@@ -12,7 +12,13 @@
 // desktop user may collapse the rail (kept in localStorage); the medium tier is
 // ALWAYS collapsed, or a stale preference would spend a third of a 600px screen
 // on chrome.
+//
+// CONSOLE MODE: on a route under `navigation.console.prefix` (the admin pages),
+// the EXPANDED rail swaps its contents for a permanent "back" row and the
+// visible cards of the console's registry, grouped under their section labels.
+// Collapsed, it stays the normal rail: 56px cannot hold a dozen card titles.
 // =============================================================================
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import {
@@ -24,14 +30,20 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  ListSubheader,
   Tooltip,
   Typography,
   useMediaQuery,
   useTheme,
 } from '@mui/material';
+import type { ElementType } from 'react';
+import { useMemo } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 
-import { NAVIGATION, resolveActiveDestination, type ShellDestination, type ShellNavigation } from './navigation';
+import { visibleSettingsSections } from '../settings/registry';
+import { useCanSeeCard } from '../settings/useCanSeeCard';
+
+import { NAVIGATION, owns, resolveActiveDestination, type ShellNavigation } from './navigation';
 import { useRailPreference } from './railPreference';
 import { useVisibleDestinations } from './useVisibleDestinations';
 
@@ -43,18 +55,21 @@ export const RAIL_WIDTH_EXPANDED = 220;
 const APPBAR_HEIGHT = 64;
 
 interface RailRowProps {
-  destination: ShellDestination;
+  to: string;
+  Icon: ElementType;
+  label: string;
+  /** The collapsed rail's caption; the label when omitted. */
+  compactLabel?: string;
   active: boolean;
   expanded: boolean;
 }
 
-function RailRow({ destination, active, expanded }: RailRowProps) {
+function RailRow({ to, Icon, label, compactLabel, active, expanded }: RailRowProps) {
   const theme = useTheme();
-  const { Icon, label, compactLabel, path } = destination;
   const button = (
     <ListItemButton
       component={RouterLink}
-      to={path}
+      to={to}
       selected={active}
       aria-current={active ? 'page' : undefined}
       aria-label={label}
@@ -91,7 +106,7 @@ function RailRow({ destination, active, expanded }: RailRowProps) {
             color: active ? theme.palette.primary.main : theme.palette.text.secondary,
           }}
         >
-          {compactLabel}
+          {compactLabel ?? label}
         </Typography>
       )}
     </ListItemButton>
@@ -122,17 +137,57 @@ export function ShellNavigationRail({ navigation = NAVIGATION }: ShellNavigation
   const isDesktop = useMediaQuery(theme.breakpoints.up('lg'));
   // The medium tier ignores the preference entirely (see the file header).
   const expanded = isDesktop && !railCollapsed;
+  const consoleConfig = navigation.console;
+  // Console mode needs the expanded rail; collapsed, the normal rail shows.
+  const consoleMode = consoleConfig !== undefined && owns(consoleConfig.prefix, pathname) && expanded;
+  const can = useCanSeeCard();
+  // The same filter the hub applies, so the rail never lists a card the hub would hide.
+  const consoleSections = useMemo(
+    () => (consoleMode && consoleConfig ? visibleSettingsSections(consoleConfig.sections, can) : []),
+    [consoleMode, consoleConfig, can],
+  );
+  // The longest card path owning the pathname is the active row, so a nested card beats its parent.
+  const consoleActivePath = useMemo(
+    () =>
+      consoleSections
+        .flatMap((section) => section.cards)
+        .reduce<string | null>((best, card) => {
+          if (!card.path || card.disabled || !owns(card.path, pathname)) return best;
+          return best === null || card.path.length > best.length ? card.path : best;
+        }, null),
+    [consoleSections, pathname],
+  );
   const active = resolveActiveDestination(pathname, navigation);
   const visible = useVisibleDestinations(navigation);
   // Pinned destinations leave the list for the foot; the rest keep order.
   const listDestinations = visible.filter((d) => !d.pinned);
   const pinnedDestinations = visible.filter((d) => d.pinned);
+  const subheaderSx = {
+    fontSize: '0.65rem',
+    fontWeight: 700,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    color: theme.palette.text.disabled,
+    lineHeight: '2rem',
+    backgroundColor: 'transparent',
+  } as const;
+  const destinationRow = (destination: (typeof visible)[number]) => (
+    <RailRow
+      key={destination.key}
+      to={destination.path}
+      Icon={destination.Icon}
+      label={destination.label}
+      compactLabel={destination.compactLabel}
+      active={active === destination.key}
+      expanded={expanded}
+    />
+  );
   const focusRing = { '&.Mui-focusVisible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 } };
 
   return (
     <Box
       component="nav"
-      aria-label="Main navigation"
+      aria-label={consoleMode ? 'Console navigation' : 'Main navigation'}
       sx={{
         width: expanded ? RAIL_WIDTH_EXPANDED : RAIL_WIDTH_COLLAPSED,
         flexShrink: 0,
@@ -152,21 +207,47 @@ export function ShellNavigationRail({ navigation = NAVIGATION }: ShellNavigation
         '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
       }}
     >
-      <Box sx={{ flexGrow: 1, py: 1, minWidth: 0 }}>
-        <List dense disablePadding>
-          {listDestinations.map((destination) => (
-            <RailRow key={destination.key} destination={destination} active={active === destination.key} expanded={expanded} />
-          ))}
-        </List>
-      </Box>
-      {pinnedDestinations.length > 0 && (
-        <>
-          <Divider />
-          <List dense disablePadding sx={{ py: 0.5 }} aria-label="Administration">
-            {pinnedDestinations.map((destination) => (
-              <RailRow key={destination.key} destination={destination} active={active === destination.key} expanded={expanded} />
-            ))}
+      {consoleMode && consoleConfig ? (
+        <Box sx={{ flexGrow: 1, py: 1, minWidth: 0 }}>
+          <List dense disablePadding>
+            <RailRow to={consoleConfig.back.path} Icon={ArrowBackIcon} label={consoleConfig.back.label} active={false} expanded />
           </List>
+          <Divider sx={{ my: 1 }} />
+          {consoleSections.map((section) => (
+            <List
+              key={section.label}
+              dense
+              disablePadding
+              aria-label={section.label}
+              subheader={
+                <ListSubheader disableSticky sx={subheaderSx}>
+                  {section.label}
+                </ListSubheader>
+              }
+            >
+              {section.cards.map((card) =>
+                !card.path || card.disabled ? null : (
+                  <RailRow key={card.path} to={card.path} Icon={card.Icon} label={card.title} active={card.path === consoleActivePath} expanded />
+                ),
+              )}
+            </List>
+          ))}
+        </Box>
+      ) : (
+        <>
+          <Box sx={{ flexGrow: 1, py: 1, minWidth: 0 }}>
+            <List dense disablePadding>
+              {listDestinations.map(destinationRow)}
+            </List>
+          </Box>
+          {pinnedDestinations.length > 0 && (
+            <>
+              <Divider />
+              <List dense disablePadding sx={{ py: 0.5 }} aria-label="Administration">
+                {pinnedDestinations.map(destinationRow)}
+              </List>
+            </>
+          )}
         </>
       )}
       {isDesktop && (

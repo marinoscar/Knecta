@@ -14,9 +14,12 @@ import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
-import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
+
+import { settingsPageTitle, type SettingsSectionDef } from '../settings/registry';
+import { ADMIN_HUB_PATH, ADMIN_HUB_TITLE, ADMIN_SECTIONS } from '../../config/adminSections';
+import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS } from '../../config/userSettingsSections';
 
 /** One place the app can go. */
 export interface ShellDestination {
@@ -36,6 +39,23 @@ export interface ShellDestination {
   pinned?: boolean;
 }
 
+/** A settings hub and its card pages: below `sm` the app bar drills down on its routes. */
+export interface ShellSettingsSurface {
+  sections: readonly SettingsSectionDef[];
+  hubPath: string;
+  hubTitle: string;
+}
+
+/**
+ * Console mode: on a route under `prefix`, the EXPANDED rail swaps its
+ * contents for a back row and the visible cards of `sections`.
+ */
+export interface ShellConsole {
+  prefix: string;
+  sections: readonly SettingsSectionDef[];
+  back: { label: string; path: string };
+}
+
 export interface ShellNavigation {
   destinations: ShellDestination[];
   /** The route prefixes each destination owns. A destination missing here owns its own `path`. */
@@ -44,6 +64,10 @@ export interface ShellNavigation {
   homePath: string;
   /** The phone bar's priority: these keys come first, the rest follow in table order. */
   bottomBarOrder: string[];
+  /** The settings surfaces, most specific first: the compact app bar's drill-down reads them. */
+  settingsSurfaces?: ShellSettingsSurface[];
+  /** The administration console's rail mode. */
+  console?: ShellConsole;
 }
 
 export const NAVIGATION: ShellNavigation = {
@@ -62,8 +86,7 @@ export const NAVIGATION: ShellNavigation = {
     { key: 'ontologies', label: 'Ontologies', compactLabel: 'Ontologies', Icon: HubOutlinedIcon, path: '/ontologies', permission: 'ontologies:read' },
     { key: 'data-imports', label: 'Data Import', compactLabel: 'Import', Icon: FileUploadOutlinedIcon, path: '/data-imports', permission: 'data_imports:read' },
     { key: 'settings', label: 'Settings', compactLabel: 'Settings', Icon: SettingsOutlinedIcon, path: '/settings' },
-    { key: 'users', label: 'Users', compactLabel: 'Users', Icon: PeopleOutlineIcon, path: '/admin/users', adminOnly: true, pinned: true },
-    { key: 'system', label: 'System Settings', compactLabel: 'System', Icon: AdminPanelSettingsOutlinedIcon, path: '/admin/settings', adminOnly: true, pinned: true },
+    { key: 'admin', label: 'Administration', compactLabel: 'Admin', Icon: AdminPanelSettingsOutlinedIcon, path: ADMIN_HUB_PATH, adminOnly: true, pinned: true },
   ],
   destinationRoutes: {
     home: ['/'],
@@ -73,11 +96,15 @@ export const NAVIGATION: ShellNavigation = {
     ontologies: ['/ontologies'],
     'data-imports': ['/data-imports'],
     settings: ['/settings'],
-    users: ['/admin/users'],
-    system: ['/admin/settings'],
+    admin: ['/admin'],
   },
   homePath: '/',
   bottomBarOrder: ['home', 'agent', 'semantic-models', 'ontologies'],
+  settingsSurfaces: [
+    { sections: ADMIN_SECTIONS, hubPath: ADMIN_HUB_PATH, hubTitle: ADMIN_HUB_TITLE },
+    { sections: USER_SETTINGS_SECTIONS, hubPath: USER_SETTINGS_HUB_PATH, hubTitle: USER_SETTINGS_HUB_TITLE },
+  ],
+  console: { prefix: '/admin', sections: ADMIN_SECTIONS, back: { label: 'Back to Knecta', path: '/' } },
 };
 
 /** Whether `prefix` owns `path`. `/` owns only itself, or it would own every route. */
@@ -108,4 +135,31 @@ export function isDestinationVisible(destination: ShellDestination, hasPermissio
   if (destination.adminOnly && !isAdmin) return false;
   if (destination.permission && !hasPermission(destination.permission)) return false;
   return true;
+}
+
+/** The compact app bar's drill-down: the page title and where its back arrow goes. */
+export interface ShellDrillDown {
+  title: string;
+  upPath: string;
+}
+
+/**
+ * Resolve a pathname to the compact bar's title and its UP destination, or
+ * `null` when the path is on no settings surface.
+ *
+ * UP ONE LEVEL, NEVER `navigate(-1)`: history-relative back diverges the
+ * moment the user arrived any other way (a deep link, a redirect, an OAuth
+ * callback), and then "back" silently means "leave the app". A card page goes
+ * up to its hub; the hub's own parent is the home path. No permission gate:
+ * the route guard denies an unpermitted page, and naming the page the user is
+ * looking at leaks nothing.
+ */
+export function resolveDrillDown(surfaces: readonly ShellSettingsSurface[], pathname: string, homePath = '/'): ShellDrillDown | null {
+  for (const surface of surfaces) {
+    const title = settingsPageTitle(surface.sections, surface.hubPath, surface.hubTitle, pathname);
+    // `null` means "not this surface", a different answer from the hub's own title.
+    if (title === null) continue;
+    return { title, upPath: pathname === surface.hubPath ? homePath : surface.hubPath };
+  }
+  return null;
 }

@@ -68,17 +68,19 @@ describe('ShellLayout', () => {
       expect(within(rail).getByRole('link', { name: 'Home' })).toBeInTheDocument();
       expect(within(rail).getByRole('link', { name: 'Connections' })).toBeInTheDocument();
       expect(within(rail).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
-      for (const name of ['Data Agent', 'Semantic Models', 'Ontologies', 'Data Import', 'Users', 'System Settings']) {
+      for (const name of ['Data Agent', 'Semantic Models', 'Ontologies', 'Data Import', 'Administration']) {
         expect(within(rail).queryByRole('link', { name })).toBeNull();
       }
     });
 
-    it('shows the pinned admin destinations to an admin', () => {
+    it('shows the one pinned Administration destination to an admin', () => {
       renderShell(1440, { user: mockAdminUser });
       const rail = screen.getByRole('navigation', { name: 'Main navigation' });
       const admin = within(rail).getByRole('list', { name: 'Administration' });
-      expect(within(admin).getByRole('link', { name: 'Users' })).toBeInTheDocument();
-      expect(within(admin).getByRole('link', { name: 'System Settings' })).toBeInTheDocument();
+      expect(within(admin).getAllByRole('link')).toHaveLength(1);
+      expect(within(admin).getByRole('link', { name: 'Administration' })).toHaveAttribute('href', '/admin/settings');
+      expect(within(rail).queryByRole('link', { name: 'Users' })).toBeNull();
+      expect(within(rail).queryByRole('link', { name: 'System Settings' })).toBeNull();
     });
 
     it('marks the destination that owns a nested route as the current page', () => {
