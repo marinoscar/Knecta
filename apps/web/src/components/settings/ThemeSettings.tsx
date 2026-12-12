@@ -33,9 +33,9 @@ export function ThemeSettings({
   };
 
   return (
-    <Card id="theme">
+    <Card id="theme" variant="outlined">
       <CardContent>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           Appearance
         </Typography>
         <Typography variant="body2" color="text.secondary" paragraph>
@@ -48,7 +48,11 @@ export function ThemeSettings({
           onChange={handleChange}
           aria-label="theme selection"
           disabled={disabled}
-          sx={{ mt: 1 }}
+          sx={{
+            mt: 1,
+            width: { xs: '100%', sm: 'auto' },
+            '& .MuiToggleButton-root': { flex: { xs: 1, sm: 'initial' }, minHeight: 44 },
+          }}
         >
           <ToggleButton value="light" aria-label="light mode">
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1 }}>

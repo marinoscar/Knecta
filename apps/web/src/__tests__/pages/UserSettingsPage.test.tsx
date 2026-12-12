@@ -39,7 +39,7 @@ describe('UserSettingsPage', () => {
   });
 
   describe('Loading State', () => {
-    it('should show loading spinner while fetching settings', () => {
+    it('should show loading skeleton while fetching settings', () => {
       mockUseUserSettings.mockReturnValue({
         settings: null,
         isLoading: true,
@@ -53,7 +53,7 @@ describe('UserSettingsPage', () => {
 
       render(<UserSettingsPage />);
 
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     });
 
     it('should display settings after loading', async () => {
