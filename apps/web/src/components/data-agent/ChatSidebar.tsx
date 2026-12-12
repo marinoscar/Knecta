@@ -25,6 +25,7 @@ import {
   Search as SearchIcon,
 } from '@mui/icons-material';
 import type { DataChat } from '../../types';
+import { useConfirm } from '../../ui';
 
 interface ChatSidebarProps {
   chats: DataChat[];
@@ -100,11 +101,20 @@ function ChatListItem({
     <ListItem
       disablePadding
       secondaryAction={
-        <Box sx={{ display: 'flex', gap: 0.5, opacity: 0, '.MuiListItem-root:hover &': { opacity: 1 } }}>
-          <IconButton edge="end" size="small" onClick={onRename}>
+        <Box
+          sx={{
+            display: 'flex',
+            gap: 0.5,
+            opacity: 0,
+            // Shown on hover, while a control in the row has focus, and always on a touch screen (no hover there).
+            '.MuiListItem-root:hover &, .MuiListItem-root:focus-within &': { opacity: 1 },
+            '@media (hover: none)': { opacity: 1 },
+          }}
+        >
+          <IconButton edge="end" size="small" onClick={onRename} aria-label={`Rename ${chat.name}`}>
             <EditIcon fontSize="small" />
           </IconButton>
-          <IconButton edge="end" size="small" onClick={onDelete}>
+          <IconButton edge="end" size="small" onClick={onDelete} aria-label={`Delete ${chat.name}`}>
             <DeleteIcon fontSize="small" />
           </IconButton>
         </Box>
@@ -160,7 +170,7 @@ export function ChatSidebar({
   const [searchQuery, setSearchQuery] = useState('');
   const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const [deleteConfirmChatId, setDeleteConfirmChatId] = useState<string | null>(null);
+  const confirm = useConfirm();
 
   const filteredChats = useMemo(() => {
     if (!searchQuery.trim()) return chats;
@@ -186,16 +196,19 @@ export function ChatSidebar({
     }
   };
 
-  const handleDeleteConfirm = async () => {
-    if (deleteConfirmChatId) {
-      await onDeleteChat(deleteConfirmChatId);
-      setDeleteConfirmChatId(null);
-    }
+  const handleDeleteClick = async (chat: DataChat) => {
+    const ok = await confirm({
+      title: 'Delete conversation?',
+      body: `“${chat.name}” and its messages will be deleted. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (ok) await onDeleteChat(chat.id);
   };
 
   const content = (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', flex: 'none' }}>
         <Button
           variant="contained"
           fullWidth
@@ -217,7 +230,7 @@ export function ChatSidebar({
         />
       </Box>
 
-      <Box sx={{ flex: 1, overflowY: 'auto' }}>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {isLoading ? (
           <Typography variant="body2" sx={{ p: 2, color: 'text.secondary' }}>
             Loading conversations...
@@ -249,7 +262,7 @@ export function ChatSidebar({
                     isActive={chat.id === activeChatId}
                     onSelect={() => onSelectChat(chat.id)}
                     onRename={() => handleRenameClick(chat)}
-                    onDelete={() => setDeleteConfirmChatId(chat.id)}
+                    onDelete={() => void handleDeleteClick(chat)}
                   />
                 ))}
               </List>
@@ -290,21 +303,6 @@ export function ChatSidebar({
         </DialogActions>
       </Dialog>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={deleteConfirmChatId !== null} onClose={() => setDeleteConfirmChatId(null)}>
-        <DialogTitle>Delete Conversation</DialogTitle>
-        <DialogContent>
-          <Typography>
-            Are you sure you want to delete this conversation? This action cannot be undone.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConfirmChatId(null)}>Cancel</Button>
-          <Button variant="contained" color="error" onClick={handleDeleteConfirm}>
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 
@@ -334,13 +332,18 @@ export function ChatSidebar({
   }
 
   return (
+    // A rail panel beside the thread: the surface colour, a divider on its right, its own scroll.
     <Box
+      component="nav"
+      aria-label="Conversations"
       sx={{
         width: SIDEBAR_WIDTH,
         flexShrink: 0,
         borderRight: 1,
         borderColor: 'divider',
-        height: '100%',
+        bgcolor: 'background.paper',
+        minHeight: 0,
+        overflow: 'hidden',
       }}
     >
       {content}

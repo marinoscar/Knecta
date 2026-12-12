@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Box, Alert, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
+import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ChatSidebar } from '../components/data-agent/ChatSidebar';
 import { ChatView } from '../components/data-agent/ChatView';
@@ -16,8 +16,23 @@ import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useSystemSettings } from '../hooks/useSystemSettings';
+import { useShellMainVariant } from '../components/shell';
+import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, ErrorBanner } from '../ui';
+
+/**
+ * The shell's top bar on a phone: the theme's toolbar height plus the bar's
+ * 1 px bottom border (from `sm` up the theme gives that pixel back, so
+ * `APP_BAR_HEIGHT` already includes it there).
+ */
+function phoneAppBarHeight(toolbarMinHeight: unknown): string {
+  // MUI's phone toolbar and the bottom bar are both 56 px; the theme always sets the former.
+  const toolbar = typeof toolbarMinHeight === 'number' ? toolbarMinHeight : BOTTOM_BAR_HEIGHT;
+  return `${toolbar + 1}px`;
+}
 
 export default function DataAgentPage() {
+  // A chat renders edge to edge: no shell padding, and only the thread scrolls.
+  useShellMainVariant('full-bleed');
   const { chatId } = useParams<{ chatId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -265,10 +280,22 @@ export default function DataAgentPage() {
 
   return (
     <Box
+      data-testid="data-agent-page"
       sx={{
         display: 'flex',
-        height: '100%',
+        // Fills <main> exactly, so the window never scrolls: the window less the
+        // top bar (and, on a phone, the fixed bottom bar and the safe area).
+        height: {
+          xs: `calc(100dvh - ${phoneAppBarHeight(theme.mixins.toolbar.minHeight)} - ${BOTTOM_BAR_HEIGHT}px - ${SAFE_AREA_BOTTOM})`,
+          sm: `calc(100dvh - ${APP_BAR_HEIGHT}px)`,
+        },
+        flex: 'none',
+        minHeight: 0,
+        minWidth: 0,
         overflow: 'hidden',
+        // <main> keeps its bottom padding under a full-bleed page (it clears the
+        // phone's bottom bar); the chat takes back the part the bar does not need.
+        mb: -3,
       }}
     >
       {/* Sidebar */}
@@ -285,18 +312,12 @@ export default function DataAgentPage() {
       />
 
       {/* Main content area */}
-      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
+      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
         {/* Error alerts */}
-        {chatsError && (
-          <Alert severity="error" sx={{ m: 2 }}>
-            {chatsError}
-          </Alert>
-        )}
-        {chatError && (
-          <Alert severity="error" onClose={clearError} sx={{ m: 2 }}>
-            {chatError}
-          </Alert>
-        )}
+        <Box sx={{ flex: 'none', px: 2, pt: 2, '&:empty': { display: 'none' } }}>
+          <ErrorBanner error={chatsError} />
+          <ErrorBanner error={chatError} onClose={clearError} />
+        </Box>
 
         {/* Content */}
         {showWelcome ? (
@@ -321,16 +342,8 @@ export default function DataAgentPage() {
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
             />
-            {/* Input area - pinned to bottom, always visible */}
-            <Box
-              sx={{
-                position: 'absolute',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                zIndex: 10,
-              }}
-            >
+            {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
+            <Box sx={{ flex: 'none' }}>
               {preferenceSuggestions.length > 0 && (
                 <PreferenceSuggestionBanner
                   suggestions={preferenceSuggestions}
@@ -359,7 +372,8 @@ export default function DataAgentPage() {
             flexShrink: 0,
             borderLeft: 1,
             borderColor: 'divider',
-            height: '100%',
+            minHeight: 0,
+            overflow: 'hidden',
           }}
         >
           <AgentInsightsPanel
