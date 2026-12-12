@@ -49,7 +49,7 @@ const me = {
 const connections = [
   { id: 'c-1', name: 'Production warehouse', description: 'Snowflake analytics warehouse', dbType: 'snowflake', host: 'acme.snowflakecomputing.com', port: 443, databaseName: 'ANALYTICS', username: 'knecta_reader', hasCredential: true, useSsl: true, options: null, lastTestedAt: ago(42), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 40), updatedAt: ago(42) },
   { id: 'c-2', name: 'Operations Postgres', description: 'Field operations and assets', dbType: 'postgresql', host: 'ops-db.internal', port: 5432, databaseName: 'operations', username: 'readonly', hasCredential: true, useSsl: true, options: null, lastTestedAt: ago(60 * 5), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 5) },
-  { id: 'c-3', name: 'Finance SQL Server', description: 'General ledger', dbType: 'mssql', host: 'fin-sql.internal', port: 1433, databaseName: 'gl', username: 'svc_knecta', hasCredential: true, useSsl: false, options: null, lastTestedAt: ago(60 * 26), lastTestResult: false, lastTestMessage: 'Login timeout', createdAt: ago(60 * 24 * 12), updatedAt: ago(60 * 26) },
+  { id: 'c-3', name: 'Finance SQL Server', description: 'General ledger', dbType: 'sqlserver', host: 'fin-sql.internal', port: 1433, databaseName: 'gl', username: 'svc_knecta', hasCredential: true, useSsl: false, options: null, lastTestedAt: ago(60 * 26), lastTestResult: false, lastTestMessage: 'Login timeout', createdAt: ago(60 * 24 * 12), updatedAt: ago(60 * 26) },
 ];
 const model = (id, name, status, conn, tables, fields, rels, metrics, minutes) => ({
   id, name, description: `${name} across ${tables} tables`, connectionId: conn.id, databaseName: conn.databaseName, status,
@@ -186,7 +186,7 @@ const SHOTS = [
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
-  { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.locator('[aria-controls="user-menu"], button[aria-haspopup="true"]').last().click(); await p.waitForTimeout(400); } },
+  { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },
   { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
 ];
