@@ -1,0 +1,138 @@
+// The settings and administration routes of the real route table (App.tsx):
+// every hub and card page is routed, the admin pages are guarded by their
+// cards, and the old addresses redirect to the new pages.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { mockUser, mockAdminUser, type MockUser } from './utils/test-utils';
+
+const auth = vi.hoisted(() => ({ user: null as unknown }));
+
+vi.mock('../contexts/AuthContext', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../contexts/AuthContext')>();
+  return {
+    ...actual,
+    AuthProvider: ({ children }: { children: ReactNode }) => (
+      <actual.AuthContext.Provider
+        value={{
+          user: auth.user as never,
+          isLoading: false,
+          isAuthenticated: auth.user !== null,
+          providers: [],
+          login: vi.fn(),
+          logout: vi.fn(),
+          refreshUser: vi.fn(),
+        } as never}
+      >
+        {children}
+      </actual.AuthContext.Provider>
+    ),
+  };
+});
+
+vi.mock('../contexts/NotificationContext', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../contexts/NotificationContext')>();
+  return { ...actual, NotificationProvider: ({ children }: { children: ReactNode }) => <>{children}</> };
+});
+
+// Each page is a stub that names itself and the path it rendered at.
+function stub(name: string) {
+  return {
+    default: function Stub() {
+      const { pathname } = useLocation();
+      return <div data-testid="page">{`${name} ${pathname}`}</div>;
+    },
+  };
+}
+vi.mock('../pages/HomePage', () => stub('home'));
+vi.mock('../pages/settings/ProfileSettingsPage', () => stub('profile'));
+vi.mock('../pages/settings/AppearanceSettingsPage', () => stub('appearance'));
+vi.mock('../pages/settings/AiProviderSettingsPage', () => stub('ai-provider'));
+vi.mock('../pages/admin/AdminSettingsHubPage', () => stub('admin-hub'));
+vi.mock('../pages/admin/UsersPage', () => stub('users'));
+vi.mock('../pages/admin/AllowlistPage', () => stub('allowlist'));
+vi.mock('../pages/admin/LlmProvidersPage', () => stub('llm-providers'));
+vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
+vi.mock('../pages/admin/InterfaceSettingsPage', () => stub('interface'));
+vi.mock('../pages/admin/FeatureFlagsPage', () => stub('feature-flags'));
+vi.mock('../pages/admin/AdvancedSettingsPage', () => stub('advanced'));
+
+import App from '../App';
+
+const fullAdmin: MockUser = {
+  ...mockAdminUser,
+  permissions: [...mockAdminUser.permissions, 'allowlist:read', 'llm_providers:read'],
+};
+
+async function visit(route: string, user: MockUser) {
+  auth.user = user;
+  render(
+    <MemoryRouter initialEntries={[route]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+describe('settings routes', () => {
+  beforeEach(() => {
+    auth.user = null;
+  });
+
+  it.each([
+    ['/settings/profile', 'profile'],
+    ['/settings/appearance', 'appearance'],
+    ['/settings/ai-provider', 'ai-provider'],
+  ])('routes %s to its card page', async (route, name) => {
+    await visit(route, mockUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
+  });
+
+  it('routes /settings to the settings hub', async () => {
+    await visit('/settings', mockUser);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Search settings' })).toBeInTheDocument();
+  });
+
+  it('redirects the old /settings#theme anchor to the appearance page', async () => {
+    await visit('/settings#theme', mockUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('appearance /settings/appearance');
+  });
+
+  it.each([
+    ['/admin/settings', 'admin-hub'],
+    ['/admin/settings/users', 'users'],
+    ['/admin/settings/allowlist', 'allowlist'],
+    ['/admin/settings/llm-providers', 'llm-providers'],
+    ['/admin/settings/agents', 'agents'],
+    ['/admin/settings/interface', 'interface'],
+    ['/admin/settings/feature-flags', 'feature-flags'],
+    ['/admin/settings/advanced', 'advanced'],
+  ])('routes %s for an admin', async (route, name) => {
+    await visit(route, fullAdmin);
+    expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
+  });
+
+  it('redirects the old /admin/users to the users page', async () => {
+    await visit('/admin/users', fullAdmin);
+    expect(await screen.findByTestId('page')).toHaveTextContent('users /admin/settings/users');
+  });
+
+  it('redirects /admin to the administration hub', async () => {
+    await visit('/admin', fullAdmin);
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
+
+  it.each(['/admin/settings', '/admin/settings/users', '/admin/settings/advanced', '/admin/users'])(
+    'sends a non-admin home from %s',
+    async (route) => {
+      await visit(route, mockUser);
+      expect(await screen.findByTestId('page')).toHaveTextContent('home /');
+    },
+  );
+
+  it('sends an admin without allowlist:read from the allowlist page to the hub', async () => {
+    await visit('/admin/settings/allowlist', mockAdminUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
+});

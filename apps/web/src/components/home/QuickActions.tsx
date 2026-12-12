@@ -34,7 +34,7 @@ const quickActions: QuickAction[] = [
     title: 'Theme',
     description: 'Customize your display preferences',
     icon: <ThemeIcon />,
-    path: '/settings#theme',
+    path: '/settings/appearance',
   },
   {
     title: 'System Settings',

@@ -80,7 +80,7 @@ export function HomeQuickActions() {
                 fullWidth
                 variant="outlined"
                 startIcon={<PeopleIcon />}
-                onClick={() => navigate('/admin/users')}
+                onClick={() => navigate('/admin/settings/users')}
                 sx={{ justifyContent: 'flex-start', minHeight: 44 }}
               >
                 User Management
