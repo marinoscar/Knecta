@@ -1,6 +1,6 @@
 # Knecta UX Design System
 
-**Status:** adopted · **Palette:** Petrol & Copper · **Reference implementation:** `marinoscar/knecta`, branch `claude/admiring-hawking-l3uedi`; web in `apps/web/src/{theme,ui,config,components/{shell,settings,navigation,auth}}`, CLI in `tools/app/src/{utils,interactive}`.
+**Status:** adopted · **Palette:** Petrol & Copper · **Reference implementation:** `marinoscar/knecta` (`main`); web in `apps/web/src/{theme,ui,config,components/{shell,settings,navigation,auth}}`, CLI in `tools/app/src/{utils,interactive}`.
 
 This is the single specification of how Knecta looks and behaves, in the web app and in the CLI. You can hand this one file to another Knecta repository (same stack: React 18, MUI 5, react-router 6, Vite, Vitest; CLI in Node, commander, inquirer, chalk). People can read it. Coding agents can follow it. Every token, prop, path and route below was read from the reference code. Where code is shown, it is copy-paste ready.
 
