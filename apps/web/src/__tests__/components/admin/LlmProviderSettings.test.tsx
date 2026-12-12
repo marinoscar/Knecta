@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
-import { LlmProviderSettings } from '../../../components/admin/LlmProviderSettings';
+import { LlmProviderSettings as LlmProviderSettingsComponent } from '../../../components/admin/LlmProviderSettings';
+import { ConfirmProvider } from '../../../ui';
 import type { LLMProviderInfo, LLMProviderDetail } from '../../../types';
 import * as api from '../../../services/api';
 
@@ -13,6 +14,15 @@ vi.mock('../../../hooks/useLlmProvidersCrud', () => ({
 vi.mock('../../../services/api', () => ({
   getLlmProviderById: vi.fn(),
 }));
+
+// Deleting asks through useConfirm(), which App.tsx provides above the shell.
+function LlmProviderSettings() {
+  return (
+    <ConfirmProvider>
+      <LlmProviderSettingsComponent />
+    </ConfirmProvider>
+  );
+}
 
 // Import after mock so we can configure per-test
 import { useLlmProvidersCrud } from '../../../hooks/useLlmProvidersCrud';

@@ -1,0 +1,47 @@
+/**
+ * The Knecta brand tokens: Petrol & Copper. Petrol blue is the primary (trust,
+ * enterprise data); copper is the accent (work in progress, highlights, the
+ * logo's hub). The structure (one primary, one accent, a neutral ground) is the
+ * Hexactra Console's. Every colour the app draws comes from here, through the
+ * MUI theme; components never hard-code one. Contrast is WCAG AA in both modes
+ * (docs/UX-DESIGN-SYSTEM.md, "Colour").
+ */
+export const BRAND = {
+  light: {
+    primary: '#155e95',
+    primaryLight: '#3d82b8',
+    primaryDark: '#0e4570',
+    accent: '#c2410c',
+    accentDark: '#9a3412',
+    background: '#f5f7fa',
+    surface: '#ffffff',
+    text: '#101828',
+    muted: '#556070',
+    divider: '#e0e5ec',
+    // Status colours: each takes white text at 5:1 or better (MUI's defaults for info and warning do not).
+    info: '#0369a1',
+    success: '#1e7a3c',
+    warning: '#a15c07',
+    error: '#c62828',
+  },
+  dark: {
+    primary: '#6cb4e8',
+    primaryLight: '#9acff2',
+    primaryDark: '#3f93d0',
+    accent: '#fb923c',
+    accentDark: '#ea7a1e',
+    background: '#0b1220',
+    surface: '#141d2e',
+    text: '#e8edf5',
+    muted: '#a0aabb',
+    divider: '#253047',
+    // Status colours: each takes the dark ground as text at 6:1 or better.
+    info: '#7dd3fc',
+    success: '#4ade80',
+    warning: '#fbbf24',
+    error: '#f87171',
+  },
+} as const;
+
+/** The wordmark and heading face; body text stays Inter. */
+export const DISPLAY_FONT = '"Space Grotesk", "Inter", "Helvetica Neue", Arial, sans-serif';

@@ -98,6 +98,7 @@ describe('DataAgentAgentService', () => {
     mockLlmService = {
       getChatModel: jest.fn().mockReturnValue({ model: 'mock-llm' }),
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
+      resolveModelName: jest.fn().mockResolvedValue('mock-model'),
     } as any;
 
     mockEmbeddingService = {

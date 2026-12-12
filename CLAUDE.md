@@ -210,6 +210,16 @@ If the diff feels “big,” you waited too long. **Split the work and commit so
 3. **Security by Default**: All API endpoints require authentication unless explicitly public
 4. **API-First**: All business logic resides in the API layer
 
+## UI and UX
+
+The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). Read it before changing how anything looks or behaves.
+
+- **Web pages** compose the kit in `apps/web/src/ui` (`PageContainer` → `PageHeader` → content; `ResponsiveList`, `StatusChip`, `EmptyState`, `ErrorBanner`, skeletons, `useConfirm`). No hex colours in components: use the theme (`apps/web/src/theme/brand.ts`).
+- **Navigation** lives in one table, `NAVIGATION` in `apps/web/src/components/shell/navigation.ts`. Add destinations there only.
+- **Settings and admin cards** are declared in `apps/web/src/config/userSettingsSections.ts` and `apps/web/src/config/adminSections.ts` (the hub, console rail, drill-down title and route guard all read them). Add a card there, add its page and route; use the permission the API enforces. See §7.5 of the design doc.
+- **CLI** output uses `tools/app/src/utils/brand.ts` (tokens, banner, colour rules) and `tools/app/src/utils/output.ts` (helpers); menus use `tools/app/src/interactive/prompt-theme.ts`. Never colour with chalk or ANSI codes directly.
+- **Screenshots** in `docs/ux/screenshots/` are regenerated with `scripts/ux-screens/web.mjs` and `cli.mjs` (headful Chromium under `xvfb-run -a`, never headless).
+
 ## Key Commands
 
 ```bash
@@ -498,10 +508,11 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 - This email is automatically added to the allowlist during database seeding
 
 ### Admin Management
-- Access allowlist management at `/admin/users` (Allowlist tab)
-- Two tabs available:
-  - **Users**: Manage existing registered users
-  - **Allowlist**: Pre-authorize email addresses for future logins
+- Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
+- Two admin cards cover access:
+  - **Users** (`/admin/settings/users`): Manage existing registered users
+  - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
+- The old addresses `/admin` and `/admin/users` redirect to the new ones
 
 ### Status Tracking
 - **Pending**: Email added to allowlist but user hasn't logged in yet

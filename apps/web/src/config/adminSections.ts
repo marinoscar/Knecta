@@ -1,0 +1,90 @@
+// The administration hub (`/admin/settings`): its groups and cards, declared once.
+// The hub, the console rail, the app bar's drill-down title and the settings
+// route guard read this array, so a card's `permission` is the page's guard:
+// the hub never shows a card whose page would deny the viewer.
+// Imports only icons and types, so the shell navigation can import it without a cycle.
+import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
+import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
+import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
+import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
+import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
+import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
+import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
+import type { SettingsSectionDef } from '../components/settings/registry';
+
+export const ADMIN_HUB_PATH = '/admin/settings';
+export const ADMIN_HUB_TITLE = 'Administration';
+export const ADMIN_HUB_SUBTITLE = 'Users, access, AI providers and platform settings.';
+
+export const ADMIN_SECTIONS: SettingsSectionDef[] = [
+  {
+    label: 'People & access',
+    cards: [
+      {
+        title: 'Users',
+        description: 'Roles and activation of everyone who has signed in.',
+        Icon: PeopleOutlineIcon,
+        path: '/admin/settings/users',
+        // `users:read` is what GET /api/users enforces.
+        permission: 'users:read',
+        adminOnly: true,
+      },
+      {
+        title: 'Allowlist',
+        description: 'The email addresses allowed to sign in.',
+        Icon: PlaylistAddCheckOutlinedIcon,
+        path: '/admin/settings/allowlist',
+        // `allowlist:read` is what GET /api/allowlist enforces.
+        permission: 'allowlist:read',
+      },
+    ],
+  },
+  {
+    label: 'AI',
+    cards: [
+      {
+        title: 'LLM providers',
+        description: 'Add, test and choose the default AI providers.',
+        Icon: MemoryOutlinedIcon,
+        path: '/admin/settings/llm-providers',
+        // Every role can read the enabled providers (the chat's model picker),
+        // so the admin page also needs the admin role, as its edits need `llm_providers:write`.
+        permission: 'llm_providers:read',
+        adminOnly: true,
+      },
+      {
+        title: 'Agent configuration',
+        description: 'Per-provider model parameters for the Data Agent and the Semantic Model Agent.',
+        Icon: TuneOutlinedIcon,
+        path: '/admin/settings/agents',
+        permission: 'system_settings:read',
+      },
+    ],
+  },
+  {
+    label: 'Platform',
+    cards: [
+      {
+        title: 'Interface',
+        description: 'Interface options for every user.',
+        Icon: DashboardCustomizeOutlinedIcon,
+        path: '/admin/settings/interface',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Feature flags',
+        description: 'Switch features on or off for everyone.',
+        Icon: FlagOutlinedIcon,
+        path: '/admin/settings/feature-flags',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Advanced (JSON)',
+        description: 'Edit the raw system settings object.',
+        Icon: CodeOutlinedIcon,
+        path: '/admin/settings/advanced',
+        permission: 'system_settings:read',
+      },
+    ],
+  },
+];

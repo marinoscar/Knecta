@@ -1,39 +1,44 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
-  Container,
-  Typography,
   Box,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TablePagination,
-  TextField,
-  Button,
-  IconButton,
+  Card,
+  CardContent,
   Chip,
   CircularProgress,
-  Alert,
-  Tooltip,
   FormControl,
+  IconButton,
   InputLabel,
-  Select,
   MenuItem,
+  Select,
   Snackbar,
+  Alert,
+  Stack,
+  TablePagination,
+  TextField,
+  Tooltip,
+  Typography,
 } from '@mui/material';
 import {
   Edit as EditIcon,
   Delete as DeleteIcon,
   PlayArrow as PlayArrowIcon,
   Add as AddIcon,
+  Storage as StorageIcon,
 } from '@mui/icons-material';
 import { useConnections } from '../hooks/useConnections';
 import { usePermissions } from '../hooks/usePermissions';
 import type { DataConnection, DatabaseType, CreateConnectionPayload } from '../types';
 import { ConnectionDialog } from '../components/connections/ConnectionDialog';
+import {
+  EmptyState,
+  ErrorBanner,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  ResponsiveList,
+  useConfirm,
+  type Column,
+} from '../ui';
 
 const DB_TYPE_CONFIG: Record<
   DatabaseType,
@@ -70,6 +75,7 @@ export default function ConnectionsPage() {
   const canWrite = hasPermission('connections:write');
   const canDelete = hasPermission('connections:delete');
   const canTest = hasPermission('connections:test');
+  const confirm = useConfirm();
 
   const [search, setSearch] = useState('');
   const [dbTypeFilter, setDbTypeFilter] = useState<string>('');
@@ -82,6 +88,21 @@ export default function ConnectionsPage() {
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
 
+  // The skeleton shows until the first load has finished; later loads dim the list instead.
+  const sawLoading = useRef(false);
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
+  useEffect(() => {
+    if (isLoading) sawLoading.current = true;
+    else if (sawLoading.current) setFirstLoadDone(true);
+  }, [isLoading]);
+
+  const currentParams = () => ({
+    page,
+    pageSize,
+    search: search || undefined,
+    dbType: dbTypeFilter || undefined,
+  });
+
   useEffect(() => {
     fetchConnections({
       page,
@@ -92,48 +113,40 @@ export default function ConnectionsPage() {
   }, [page, pageSize, search, dbTypeFilter, fetchConnections]);
 
   const handlePageChange = (_: unknown, newPage: number) => {
-    fetchConnections({
-      page: newPage + 1,
-      pageSize,
-      search: search || undefined,
-      dbType: dbTypeFilter || undefined,
-    });
+    fetchConnections({ ...currentParams(), page: newPage + 1 });
   };
 
   const handleRowsPerPageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const newPageSize = parseInt(event.target.value, 10);
-    fetchConnections({
-      page: 1,
-      pageSize: newPageSize,
-      search: search || undefined,
-      dbType: dbTypeFilter || undefined,
-    });
+    fetchConnections({ ...currentParams(), page: 1, pageSize: parseInt(event.target.value, 10) });
   };
 
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
+  const openNew = () => {
+    setEditingConnection(null);
+    setDialogOpen(true);
   };
 
-  const handleDbTypeFilterChange = (value: string) => {
-    setDbTypeFilter(value);
+  const openEdit = (connection: DataConnection) => {
+    setEditingConnection(connection);
+    setDialogOpen(true);
   };
 
   const handleDelete = async (id: string, name: string) => {
-    if (window.confirm(`Are you sure you want to delete connection "${name}"?`)) {
-      try {
-        await deleteConnection(id);
-        setSnackbar({
-          open: true,
-          message: 'Connection deleted successfully',
-          severity: 'success',
-        });
-      } catch (err) {
-        setSnackbar({
-          open: true,
-          message: err instanceof Error ? err.message : 'Failed to delete connection',
-          severity: 'error',
-        });
-      }
+    const ok = await confirm({
+      title: 'Delete this connection?',
+      body: `“${name}” will be deleted. Semantic models built on it stop working.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteConnection(id);
+      setSnackbar({ open: true, message: 'Connection deleted successfully', severity: 'success' });
+    } catch (err) {
+      setSnackbar({
+        open: true,
+        message: err instanceof Error ? err.message : 'Failed to delete connection',
+        severity: 'error',
+      });
     }
   };
 
@@ -149,12 +162,7 @@ export default function ConnectionsPage() {
         severity: result.success ? 'success' : 'error',
       });
       // Refresh the list to update test results
-      await fetchConnections({
-        page,
-        pageSize,
-        search: search || undefined,
-        dbType: dbTypeFilter || undefined,
-      });
+      await fetchConnections(currentParams());
     } catch (err) {
       setSnackbar({
         open: true,
@@ -180,171 +188,186 @@ export default function ConnectionsPage() {
     );
   };
 
+  const typeChip = (connection: DataConnection) => (
+    <Chip
+      label={DB_TYPE_CONFIG[connection.dbType].label}
+      color={DB_TYPE_CONFIG[connection.dbType].color}
+      size="small"
+    />
+  );
+
   const formatLastTested = (lastTestedAt: string | null) => {
     if (!lastTestedAt) return '-';
     return new Date(lastTestedAt).toLocaleString();
   };
 
-  return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
-        <Box sx={{ mb: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Database Connections
-          </Typography>
-          <Typography variant="body1" color="text.secondary">
-            Manage your database connection configurations
-          </Typography>
-        </Box>
-
-        <Paper>
-          <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
-            <TextField
-              label="Search"
-              variant="outlined"
+  const rowActions = (connection: DataConnection) => (
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+      {canTest && (
+        <Tooltip title="Test connection">
+          <span>
+            <IconButton
               size="small"
-              value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search by name or description"
-              sx={{ minWidth: 250 }}
-            />
-            <FormControl size="small" sx={{ minWidth: 150 }}>
-              <InputLabel>Database Type</InputLabel>
-              <Select
-                value={dbTypeFilter}
-                onChange={(e) => handleDbTypeFilterChange(e.target.value)}
-                label="Database Type"
-              >
-                <MenuItem value="">All</MenuItem>
-                {DB_TYPE_OPTIONS.map((type) => (
-                  <MenuItem key={type} value={type}>
-                    {DB_TYPE_CONFIG[type].label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <Box sx={{ flexGrow: 1 }} />
-            {canWrite && (
-              <Button
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={() => {
-                  setEditingConnection(null);
-                  setDialogOpen(true);
-                }}
-              >
-                Add Connection
-              </Button>
-            )}
-          </Box>
+              aria-label={`Test connection ${connection.name}`}
+              onClick={() => handleTest(connection.id, connection.name)}
+              disabled={testingId === connection.id}
+            >
+              {testingId === connection.id ? <CircularProgress size={20} /> : <PlayArrowIcon />}
+            </IconButton>
+          </span>
+        </Tooltip>
+      )}
+      {canWrite && (
+        <Tooltip title="Edit connection">
+          <IconButton size="small" aria-label={`Edit connection ${connection.name}`} onClick={() => openEdit(connection)}>
+            <EditIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+      {canDelete && (
+        <Tooltip title="Delete connection">
+          <IconButton
+            size="small"
+            aria-label={`Delete connection ${connection.name}`}
+            onClick={() => handleDelete(connection.id, connection.name)}
+            color="error"
+          >
+            <DeleteIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+    </Box>
+  );
 
-          {error && (
-            <Alert severity="error" sx={{ mx: 2, mb: 2 }}>
-              {error}
-            </Alert>
-          )}
+  const nameCell = (connection: DataConnection) => (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+        {connection.name}
+      </Typography>
+      {connection.description && (
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          {connection.description}
+        </Typography>
+      )}
+    </Box>
+  );
 
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-              <CircularProgress />
-            </Box>
-          ) : connections.length === 0 ? (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography color="text.secondary">
-                {search || dbTypeFilter ? 'No connections found matching your filters' : 'No connections found'}
-              </Typography>
-            </Box>
-          ) : (
-            <>
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Name</TableCell>
-                      <TableCell>Type</TableCell>
-                      <TableCell>Host</TableCell>
-                      <TableCell>Database</TableCell>
-                      <TableCell>Status</TableCell>
-                      <TableCell>Last Tested</TableCell>
-                      <TableCell align="right">Actions</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {connections.map((connection) => (
-                      <TableRow key={connection.id} hover>
-                        <TableCell>
-                          <Box>
-                            <Typography variant="body2">{connection.name}</Typography>
-                            {connection.description && (
-                              <Typography variant="caption" color="text.secondary">
-                                {connection.description}
-                              </Typography>
-                            )}
-                          </Box>
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            label={DB_TYPE_CONFIG[connection.dbType].label}
-                            color={DB_TYPE_CONFIG[connection.dbType].color}
-                            size="small"
-                          />
-                        </TableCell>
-                        <TableCell>
-                          {connection.host}:{connection.port}
-                        </TableCell>
-                        <TableCell>{connection.databaseName || '-'}</TableCell>
-                        <TableCell>{getStatusChip(connection)}</TableCell>
-                        <TableCell>{formatLastTested(connection.lastTestedAt)}</TableCell>
-                        <TableCell align="right">
-                          <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-                            {canTest && (
-                              <Tooltip title="Test connection">
-                                <span>
-                                  <IconButton
-                                    size="small"
-                                    onClick={() => handleTest(connection.id, connection.name)}
-                                    disabled={testingId === connection.id}
-                                  >
-                                    {testingId === connection.id ? (
-                                      <CircularProgress size={20} />
-                                    ) : (
-                                      <PlayArrowIcon />
-                                    )}
-                                  </IconButton>
-                                </span>
-                              </Tooltip>
-                            )}
-                            {canWrite && (
-                              <Tooltip title="Edit connection">
-                                <IconButton
-                                  size="small"
-                                  onClick={() => {
-                                    setEditingConnection(connection);
-                                    setDialogOpen(true);
-                                  }}
-                                >
-                                  <EditIcon />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                            {canDelete && (
-                              <Tooltip title="Delete connection">
-                                <IconButton
-                                  size="small"
-                                  onClick={() => handleDelete(connection.id, connection.name)}
-                                  color="error"
-                                >
-                                  <DeleteIcon />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                          </Box>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+  const columns: Column<DataConnection>[] = [
+    { key: 'name', header: 'Name', render: nameCell },
+    { key: 'type', header: 'Type', render: typeChip },
+    { key: 'host', header: 'Host', render: (c) => `${c.host}:${c.port}` },
+    { key: 'database', header: 'Database', render: (c) => c.databaseName || '-' },
+    { key: 'status', header: 'Status', render: getStatusChip },
+    { key: 'lastTested', header: 'Last Tested', hideBelow: 'lg', render: (c) => formatLastTested(c.lastTestedAt) },
+    { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
+  ];
+
+  const renderCard = (connection: DataConnection) => (
+    <Card variant="outlined">
+      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <Box sx={{ flexGrow: 1, minWidth: 0 }}>{nameCell(connection)}</Box>
+          {getStatusChip(connection)}
+        </Stack>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+          {typeChip(connection)}
+          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+            {connection.host}:{connection.port}
+            {connection.databaseName ? ` · ${connection.databaseName}` : ''}
+          </Typography>
+        </Stack>
+        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+            Last tested: {formatLastTested(connection.lastTestedAt)}
+          </Typography>
+          {rowActions(connection)}
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+
+  const filtered = Boolean(search || dbTypeFilter);
+  const showSkeleton = !firstLoadDone && !error;
+  const isEmpty = firstLoadDone && !isLoading && connections.length === 0;
+
+  return (
+    <PageContainer width="wide">
+      <PageHeader
+        title="Database Connections"
+        subtitle="Manage your database connection configurations"
+        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, onClick: openNew, hidden: !canWrite }}
+      />
+
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1.5}
+        sx={{ mb: 2, alignItems: { sm: 'center' } }}
+        role="search"
+        aria-label="Find connections"
+      >
+        <TextField
+          label="Search"
+          variant="outlined"
+          size="small"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name or description"
+          sx={{ width: { xs: '100%', sm: 300 } }}
+        />
+        <FormControl size="small" sx={{ width: { xs: '100%', sm: 180 } }}>
+          <InputLabel>Database Type</InputLabel>
+          <Select value={dbTypeFilter} onChange={(e) => setDbTypeFilter(e.target.value)} label="Database Type">
+            <MenuItem value="">All</MenuItem>
+            {DB_TYPE_OPTIONS.map((type) => (
+              <MenuItem key={type} value={type}>
+                {DB_TYPE_CONFIG[type].label}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      </Stack>
+
+      <ErrorBanner
+        error={error}
+        onRetry={() => fetchConnections(currentParams())}
+      />
+
+      {showSkeleton && <ListSkeleton rows={5} />}
+
+      {isEmpty && !filtered && (
+        <EmptyState
+          Icon={StorageIcon}
+          title="No connections found"
+          body="Connect a database or storage account to build semantic models and import data."
+          action={{ key: 'new', label: 'New connection', Icon: AddIcon, onClick: openNew, hidden: !canWrite }}
+        />
+      )}
+
+      {isEmpty && filtered && (
+        <EmptyState
+          title="No connections found matching your filters"
+          body="Try another search or database type."
+          action={{
+            key: 'clear',
+            label: 'Clear filters',
+            onClick: () => {
+              setSearch('');
+              setDbTypeFilter('');
+            },
+          }}
+        />
+      )}
+
+      {connections.length > 0 && (
+        <Box sx={{ opacity: isLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={isLoading}>
+          <ResponsiveList
+            aria-label="Connections"
+            items={connections}
+            columns={columns}
+            getKey={(c) => c.id}
+            getLabel={(c) => c.name}
+            renderCard={renderCard}
+            footer={
               <TablePagination
                 component="div"
                 count={total}
@@ -354,10 +377,10 @@ export default function ConnectionsPage() {
                 onRowsPerPageChange={handleRowsPerPageChange}
                 rowsPerPageOptions={[10, 20, 50]}
               />
-            </>
-          )}
-        </Paper>
-      </Box>
+            }
+          />
+        </Box>
+      )}
 
       <Snackbar
         open={snackbar.open}
@@ -365,11 +388,7 @@ export default function ConnectionsPage() {
         onClose={() => setSnackbar({ ...snackbar, open: false })}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
-        <Alert
-          onClose={() => setSnackbar({ ...snackbar, open: false })}
-          severity={snackbar.severity}
-          sx={{ width: '100%' }}
-        >
+        <Alert onClose={() => setSnackbar({ ...snackbar, open: false })} severity={snackbar.severity} sx={{ width: '100%' }}>
           {snackbar.message}
         </Alert>
       </Snackbar>
@@ -392,6 +411,6 @@ export default function ConnectionsPage() {
         onTestNew={testNewConnection}
         connection={editingConnection}
       />
-    </Container>
+    </PageContainer>
   );
 }

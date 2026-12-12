@@ -156,7 +156,7 @@ describe('HomeQuickActions', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/admin/settings');
     });
 
-    it('navigates to /admin/users when User Management is clicked (admin)', async () => {
+    it('navigates to /admin/settings/users when User Management is clicked (admin)', async () => {
       const user = userEvent.setup();
       mockUsePermissions.mockReturnValue(makePermissions(true));
 
@@ -164,7 +164,7 @@ describe('HomeQuickActions', () => {
 
       await user.click(screen.getByRole('button', { name: /user management/i }));
 
-      expect(mockNavigate).toHaveBeenCalledWith('/admin/users');
+      expect(mockNavigate).toHaveBeenCalledWith('/admin/settings/users');
     });
   });
 

@@ -10,7 +10,6 @@ import {
   getConnectionSummary,
 } from '../commands/prisma.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 
 /**
  * Show the Prisma menu
@@ -38,39 +37,39 @@ export async function showPrismaMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Database (Prisma):',
+        message: output.frameHeader('Database'),
         choices: [
           {
-            name: `${getIcon('🔄', '>')} Generate Prisma client`,
+            name: 'Generate Prisma client',
             value: 'generate',
           },
           {
-            name: `${getIcon('📤', '>')} Apply migrations`,
+            name: 'Apply migrations',
             value: 'migrate',
           },
           {
-            name: `${getIcon('📊', '>')} Check migration status`,
+            name: 'Check migration status',
             value: 'status',
           },
           {
-            name: `${getIcon('⬆️', '>')} Push schema (no migration)`,
+            name: 'Push schema (no migration)',
             value: 'push',
           },
           {
-            name: `${getIcon('🌱', '>')} Seed database`,
+            name: 'Seed database',
             value: 'seed',
           },
           {
-            name: `${getIcon('🖥️', '>')} Open Prisma Studio`,
+            name: 'Open Prisma Studio',
             value: 'studio',
           },
           {
-            name: `${getIcon('🗑️', '!')} Reset database`,
+            name: 'Reset database',
             value: 'reset',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

@@ -78,9 +78,9 @@ export function ProfileSettings({
     : customImageUrl || user?.profileImageUrl;
 
   return (
-    <Card>
+    <Card variant="outlined">
       <CardContent>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           Profile
         </Typography>
         <Typography variant="body2" color="text.secondary" paragraph>
@@ -93,13 +93,17 @@ export function ProfileSettings({
             <Typography variant="subtitle2" gutterBottom>
               Profile Image
             </Typography>
-            <Stack direction="row" spacing={3} alignItems="center">
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={{ xs: 2, sm: 3 }}
+              alignItems={{ xs: 'flex-start', sm: 'center' }}
+            >
               <Avatar
                 src={currentImageUrl || undefined}
                 alt={user?.displayName || user?.email}
                 sx={{ width: 80, height: 80 }}
               />
-              <Box sx={{ flexGrow: 1 }}>
+              <Box sx={{ flexGrow: 1, minWidth: 0, width: { xs: '100%', sm: 'auto' } }}>
                 <FormControlLabel
                   control={
                     <Switch
@@ -146,6 +150,7 @@ export function ProfileSettings({
               variant="contained"
               onClick={handleSave}
               disabled={disabled || !hasChanges || isSaving}
+              sx={{ width: { xs: '100%', sm: 'auto' }, minHeight: { xs: 44, sm: 'auto' } }}
             >
               {isSaving ? 'Saving...' : 'Save Changes'}
             </Button>

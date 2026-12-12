@@ -1,6 +1,6 @@
-# EnterpriseAppBase CLI (`app`)
+# Knecta CLI (`app`)
 
-A cross-platform CLI for managing the EnterpriseAppBase development environment and interacting with the API.
+A cross-platform CLI for managing the Knecta development environment and interacting with the API.
 
 ## Features
 
@@ -65,22 +65,43 @@ app
 
 ### Interactive Mode
 
-Run `app` with no arguments to launch the interactive menu:
+Run `app` with no arguments to launch the interactive menu. It opens with the
+Knecta banner in a frame, the configured server and (when logged in) your
+email, then the menu; sub-menus are titled with a breadcrumb
+(`Knecta v1.0.0 · Development`):
 
 ```
 $ app
 
-? What would you like to do? (Use arrow keys)
-❯ 🚀 Development (start, stop, rebuild...)
-  🧪 Testing (run tests, typecheck...)
-  🗄️  Database (prisma operations...)
-  🔐 Authentication (login, logout...)
-  👥 API Commands (users, allowlist...)
-  📦 Storage (list, upload, download...)
-  🔄 Sync Folder (init, run, status...)
-  ⚙️  Settings (API URL, config...)
+╭──────────────────────────────────────────────────────╮
+│                                                      │
+│  Knecta v1.0.0 · Menu                                │
+│                                                      │
+│  ⣴⣿⣷⡀⠀⠀⠀⠀⣴⣶⣄                                         │
+│  ⠙⣿⡟⠀⠀⢀⣠⣼⠿⣿⠟                                         │
+│  ⣠⣿⣧⣤⣶⠿⠋⠁      knecta                                │
+│  ⣿⣿⣿⣏          Turn your databases into knowledge    │
+│  ⠙⣿⡟⠛⠿⣶⣄⡀      your whole team can ask.              │
+│  ⣠⣿⣧⠀⠀⠈⠙⢻⣶⣿⣦                                         │
+│  ⠻⣿⡿⠁⠀⠀⠀⠀⠻⠿⠋                                         │
+│                                                      │
+│  Server: http://localhost:8319/api                   │
+│                                                      │
+╰──────────────────────────────────────────────────────╯
+
+Choose an area
+❯ Development     start, stop, rebuild
+  Testing         run tests, typecheck
+  Database        prisma operations
+  Authentication  login, logout
+  API             users, allowlist, settings
+  Storage         upload, download, list
+  Sync folder     sync files to cloud
+  Settings        API URL, config
   ──────────────
-  ❌ Exit
+  Exit
+
+↑↓ move  ·  enter select  ·  ctrl-c exit
 ```
 
 ### Command Mode
@@ -278,7 +299,28 @@ $ app auth login
 | `APP_URL` | Application URL | `http://localhost:8319` |
 | `APP_API_URL` | API base URL (if different from APP_URL/api) | Derived from `APP_URL` |
 | `APP_CONFIG_DIR` | Config directory | `~/.config/app` |
-| `APP_NO_EMOJI` | Disable emojis | `0` |
+| `APP_NO_EMOJI` | Disable emojis in command output | `0` |
+| `NO_COLOR` | Turn colour off (any non-empty value) | unset |
+| `FORCE_COLOR` | Keep colour when piped (`0` leaves it off) | unset |
+| `COLORTERM` | `truecolor` or `24bit` for 24-bit brand colours | unset |
+
+### Output and colour
+
+The CLI uses Knecta's Petrol & Copper brand (the web UI's dark-scheme
+tokens: petrol `#6cb4e8`, light petrol `#9acff2`, copper `#fb923c`); status
+lines keep the terminal's own green, yellow and red, with `✔` and `✖` glyphs.
+
+- Colour is on in a terminal and off when output is piped or redirected.
+- `NO_COLOR=1`, `TERM=dumb` or `--no-color` turn it off everywhere (banner,
+  menus, tables, boxes). `FORCE_COLOR=1` keeps it on in a pipe.
+- Brand colours are 24-bit when `COLORTERM` is `truecolor` or `24bit`, and
+  the nearest of the xterm 256 colours otherwise.
+- `app --help` prints the banner above the help: the large mark and tagline
+  at 60 columns or more, the small mark from 26, one line below that.
+- `node scripts/demo-output.mjs` (after `npm run build`) prints every piece
+  of the look with sample data, without a server or Docker.
+- The mark is generated: `node scripts/render-brand-mark.mjs` rewrites
+  `src/utils/brand-mark.ts`.
 
 ### Configuration Storage
 

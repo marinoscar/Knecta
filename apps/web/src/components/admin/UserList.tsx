@@ -17,13 +17,13 @@ import {
   Menu,
   MenuItem,
   CircularProgress,
-  Alert,
   Checkbox,
   ListItemText,
 } from '@mui/material';
 import { MoreVert as MoreVertIcon } from '@mui/icons-material';
 import { useUsers } from '../../hooks/useUsers';
 import type { UserListItem } from '../../types';
+import { ErrorBanner } from '../../ui';
 
 const AVAILABLE_ROLES = ['admin', 'contributor', 'viewer'];
 
@@ -134,7 +134,7 @@ export function UserList() {
   };
 
   return (
-    <Paper sx={{ width: '100%', overflow: 'hidden' }}>
+    <Paper variant="outlined" sx={{ width: '100%', overflow: 'hidden' }}>
       <Box sx={{ p: 2 }}>
         <TextField
           label="Search by email or name"
@@ -146,11 +146,9 @@ export function UserList() {
         />
       </Box>
 
-      {error && (
-        <Alert severity="error" sx={{ mx: 2, mb: 2 }}>
-          {error}
-        </Alert>
-      )}
+      <Box sx={{ px: 2 }}>
+        <ErrorBanner error={error} />
+      </Box>
 
       {isLoading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>

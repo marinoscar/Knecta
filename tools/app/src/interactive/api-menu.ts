@@ -8,7 +8,6 @@ import {
 import { getUserSettings, getSystemSettings } from '../commands/settings.js';
 import { healthCheck } from '../commands/health.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 import { showAuthMenu } from './auth-menu.js';
 
 /**
@@ -40,38 +39,38 @@ export async function showApiMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'API Commands:',
+        message: output.frameHeader('API'),
         choices: [
           {
-            name: `${getIcon('💚', '>')} Check API health`,
+            name: 'Check API health',
             value: 'health',
           },
           new inquirer.Separator('─── Users ───'),
           {
-            name: `${getIcon('👥', '>')} List users`,
+            name: 'List users',
             value: 'users-list',
           },
           new inquirer.Separator('─── Allowlist ───'),
           {
-            name: `${getIcon('📋', '>')} View allowlist`,
+            name: 'View allowlist',
             value: 'allowlist-list',
           },
           {
-            name: `${getIcon('➕', '>')} Add to allowlist`,
+            name: 'Add to allowlist',
             value: 'allowlist-add',
           },
           new inquirer.Separator('─── Settings ───'),
           {
-            name: `${getIcon('⚙️', '>')} View my settings`,
+            name: 'View my settings',
             value: 'settings-user',
           },
           {
-            name: `${getIcon('🔧', '>')} View system settings`,
+            name: 'View system settings',
             value: 'settings-system',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

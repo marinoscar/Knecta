@@ -1,0 +1,1701 @@
+# Knecta UX Design System
+
+**Status:** adopted · **Palette:** Petrol & Copper · **Reference implementation:** `marinoscar/knecta` (`main`); web in `apps/web/src/{theme,ui,config,components/{shell,settings,navigation,auth}}`, CLI in `tools/app/src/{utils,interactive}`.
+
+This is the single specification of how Knecta looks and behaves, in the web app and in the CLI. You can hand this one file to another Knecta repository (same stack: React 18, MUI 5, react-router 6, Vite, Vitest; CLI in Node, commander, inquirer, chalk). People can read it. Coding agents can follow it. Every token, prop, path and route below was read from the reference code. Where code is shown, it is copy-paste ready.
+
+**Contents**
+
+0. [How to use this document](#0-how-to-use-this-document)
+1. [Principles](#1-principles)
+2. [Colour (Petrol & Copper)](#2-colour-petrol--copper)
+3. [Typography, shape, spacing, elevation, motion](#3-typography-shape-spacing-elevation-motion)
+4. [Theme code and fonts](#4-theme-code-and-fonts)
+5. [Brand mark and wordmark](#5-brand-mark-and-wordmark)
+6. [App shell](#6-app-shell)
+7. [Settings and administration UX](#7-settings-and-administration-ux)
+8. [Page kit components](#8-page-kit-components)
+9. [Page patterns](#9-page-patterns)
+10. [Status vocabulary and wording](#10-status-vocabulary-and-wording)
+11. [Accessibility](#11-accessibility)
+12. [CLI design system](#12-cli-design-system)
+13. [Screenshots: how to regenerate](#13-screenshots-how-to-regenerate)
+14. [Implementation plan for another repo](#14-implementation-plan-for-another-repo)
+15. [Review checklist](#15-review-checklist-definition-of-done)
+16. [File map](#16-file-map)
+- [Appendix: what users notice compared with the old UI](#appendix-what-users-notice-compared-with-the-old-ui)
+
+---
+
+## 0. How to use this document
+
+### For people
+
+Each section starts with a short **What and why**. Then comes the **Contract**: the exact values. Then **Do / Don't**. Read §1 to §6 once to get the feel. Open the later sections when you build or review something.
+
+| You are... | Read |
+|---|---|
+| Applying the design to another repo | §0, §14 (plan), then the sections each story names |
+| Building a new page | §8 (kit), §9 (patterns), §10 (wording) |
+| Adding a settings or admin page | §7.5 (add a card) |
+| Choosing a colour | §2. Never pick a hex inside a component |
+| Changing the CLI | §12 |
+| Reviewing a PR | §15 |
+| Updating screenshots | §13 |
+
+### For coding agents
+
+1. **Read order:** §1 → §2 → §4 → §6 → §7 → §8 → §9 → §12 → §14. Then do the story you were given (§14), one at a time.
+2. **Match values exactly.** Do not invent colours, spacing, props, routes, copy or icon names. If a value you need is not here, copy the pattern of the nearest value that is, and say so in your report.
+3. **Do not change behaviour.** Keep existing routes, API calls, permission names and test ids unless a story says so.
+4. **Use the file map (§16)** to find the reference file for every item. When this document and the reference code disagree, the code wins. Report the mismatch.
+5. **Run the stories in this order:** 1 theme and fonts → 2 brand → 3 page kit → 4 app shell → 5 settings hubs, admin console and routes → 6 list pages → 7 detail, full-bleed and auth pages → 8 CLI → 9 sweep. After each story: typecheck and the full test suite must pass, and you report the exact result lines.
+6. **Prerequisites of the target repo:** React 18, MUI 5 (`@mui/material`, `@mui/icons-material`), react-router 6, Vite, Vitest + React Testing Library. On MUI 6 or later, replace `PaperProps` and `primaryTypographyProps` with their `slotProps` forms. Icons: `@mui/icons-material` only.
+
+**Lineage.** The structure (theme base, app shell, page kit, settings hub, responsive rules) is ported from the Hexactra Console, so both products behave the same. The colours are Knecta's own (Petrol & Copper), so the two products are not confused.
+
+---
+
+## 1. Principles
+
+**What and why.** These eight rules explain most decisions below. When two options both look fine, pick the one that follows them.
+
+1. **One source of colour.** Every colour comes from the MUI theme, which comes from one `BRAND` constant. Components never hard-code a hex. Exceptions: third-party brand marks (Google and Microsoft sign-in buttons) and the code-block syntax theme.
+2. **Colour is never the only signal.** Status chips always carry an icon and a word.
+3. **One navigation surface at any width.** A rail from 600 px up, a bottom bar below. Never both, never neither.
+4. **The shell owns the viewport.** Pages never set `100vh` themselves, except full-bleed pages through the documented formula (§6.8).
+5. **Pages compose the kit.** A page is `PageContainer` → `PageHeader` → content. No page re-implements a header, empty state, error banner or confirmation.
+6. **Every destructive action asks once**, through `useConfirm()`.
+7. **Works on a phone.** Every page is checked at 360, 390, 768, 900, 1024 and 1440 px. Touch targets are at least 44 px below `sm`.
+8. **WCAG AA.** Text contrast is at least 4.5:1 in both modes. All pairs in §2.3 are measured.
+
+Two more rules for settings (§7): **one registry declares every settings card** (the hub, the rail, the app bar title and the route guard all read it), and **the app bar's back arrow goes up one level, never `navigate(-1)`**.
+
+---
+
+## 2. Colour (Petrol & Copper)
+
+**What and why.**
+
+- **Petrol blue (primary)** is the trust colour of enterprise data platforms, deepened so it does not look generic. It marks the main action, the active navigation item, links and focus rings.
+- **Copper (accent)** is warm and physical, a nod to the assets and pipelines Knecta connects to. Use it sparingly: the logo hub, an occasional highlight.
+- **Cool neutral ground:** a slightly blue grey, so white (or deep navy) cards lift off the page without heavy shadows.
+- **Dark mode** is a full mode with its own values, not an inversion.
+
+<table>
+<tr>
+<td align="center"><b>Light</b><br><img src="ux/screenshots/web-home-desktop-light.png" width="420" alt="Home, desktop, light mode"></td>
+<td align="center"><b>Dark</b><br><img src="ux/screenshots/web-home-desktop-dark.png" width="420" alt="Home, desktop, dark mode"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-home-phone-light.png" width="200" alt="Home, phone, light mode"></td>
+<td align="center"><img src="ux/screenshots/web-home-phone-dark.png" width="200" alt="Home, phone, dark mode"></td>
+</tr>
+</table>
+
+### 2.1 Contract: tokens
+
+Source: `apps/web/src/theme/brand.ts`. Values are exact.
+
+| Role | `BRAND` key | Light | Dark | MUI palette key |
+|---|---|---|---|---|
+| Primary | `primary` | `#155e95` | `#6cb4e8` | `primary.main` |
+| Primary, lighter | `primaryLight` | `#3d82b8` | `#9acff2` | `primary.light` |
+| Primary, darker | `primaryDark` | `#0e4570` | `#3f93d0` | `primary.dark` |
+| Text on primary | (derived) | `#ffffff` | `#0b1220` | `primary.contrastText` |
+| Accent (copper) | `accent` | `#c2410c` | `#fb923c` | `secondary.main` |
+| Accent, darker | `accentDark` | `#9a3412` | `#ea7a1e` | `secondary.dark` |
+| Text on accent | (derived) | `#ffffff` | `#0b1220` | `secondary.contrastText` |
+| Page background | `background` | `#f5f7fa` | `#0b1220` | `background.default` |
+| Surface (cards, bars, rail) | `surface` | `#ffffff` | `#141d2e` | `background.paper` |
+| Text | `text` | `#101828` | `#e8edf5` | `text.primary` |
+| Secondary text | `muted` | `#556070` | `#a0aabb` | `text.secondary` |
+| Hairlines, borders | `divider` | `#e0e5ec` | `#253047` | `divider` |
+| Status: in progress | `info` | `#0369a1` | `#7dd3fc` | `info.main` |
+| Status: done | `success` | `#1e7a3c` | `#4ade80` | `success.main` |
+| Status: partial | `warning` | `#a15c07` | `#fbbf24` | `warning.main` |
+| Status: failed | `error` | `#c62828` | `#f87171` | `error.main` |
+| Text on any status colour | (derived) | `#ffffff` | `#0b1220` | `*.contrastText` |
+
+"Derived" text colour = `#ffffff` in light mode and the mode's `background` (`#0b1220`) in dark mode.
+
+### 2.2 Semantic roles
+
+| Need | Use | Never |
+|---|---|---|
+| The one main action on a page | `Button variant="contained"` (primary) | copper |
+| Links, selected state, active nav, focus ring | `primary.main` | a new blue |
+| Brand highlight (logo hub) | `secondary.main` | warning or error meaning |
+| Something is running | `StatusChip` live tone → `info` | a spinner colour of your own |
+| Done, partial, failed | `success`, `warning`, `error` through `StatusChip` or `Alert` | decoration |
+| Selected row, soft chip, hover tint | `alpha(theme.palette.primary.main, 0.08–0.18)` | a new hex |
+| Disabled text | `text.disabled` | grey hexes |
+| Rail group labels | `text.disabled` | |
+
+### 2.3 Measured contrast (WCAG 2.x)
+
+Computed from the tokens above (re-measured for this document).
+
+| Pair | Light | Dark |
+|---|---|---|
+| Text on background | 16.5:1 | 15.9:1 |
+| Secondary text on surface | 6.4:1 | 7.2:1 |
+| Secondary text on background | 5.9:1 | 8.0:1 |
+| Primary on surface (links, outlined buttons) | 6.8:1 | 7.5:1 |
+| Text on primary button | 6.8:1 | 8.3:1 |
+| Text on accent button | 5.2:1 | 8.3:1 |
+| Text on info / success / warning / error | 5.9 / 5.4 / 5.2 / 5.6 : 1 | 11.2 / 10.7 / 11.2 / 6.8 : 1 |
+
+MUI's default `info` (`#0288d1`) and `warning` (`#ed6c02`) fail AA with white text. That is why the status colours are set explicitly. Do not remove them.
+
+### 2.4 Do / Don't
+
+- Do read colours from `theme.palette` (`sx={{ color: 'text.secondary' }}`, `theme.palette.primary.main`).
+- Do test both modes. Use the theme toggle in the app bar.
+- Don't write a hex or `rgb()` in a component. Exceptions are listed in §1, rule 1.
+- Don't use copper for a primary action, a warning or an error.
+- Don't use a status colour to decorate.
+- Don't use a gradient. The one sanctioned wash is the Home hero (§3.4).
+
+### 2.5 Acceptance checks
+
+- [ ] `grep -rnE "#[0-9a-fA-F]{6}|rgb\(" apps/web/src --include=*.tsx` shows only the sanctioned exceptions.
+- [ ] Every pair a new screen uses is in §2.3 or has been measured at 4.5:1 or better.
+
+---
+
+## 3. Typography, shape, spacing, elevation, motion
+
+**What and why.** Two typefaces: Inter for everything you read, Space Grotesk for page titles and the wordmark. Space Grotesk gives titles a distinct, technical feel. A single 8 px corner radius, flat bars and outlined cards keep the surface calm.
+
+### 3.1 Typography contract
+
+| Use | Face | Weight | Notes |
+|---|---|---|---|
+| Body, UI, tables | **Inter** | 400 / 500 / 600 | MUI `fontFamily`: `"Inter", "Roboto", "Helvetica", "Arial", sans-serif` |
+| `h1`–`h4` (page titles, hero numbers) | **Space Grotesk** | 700 | `letterSpacing: '-0.01em'` |
+| `h5`, `h6` (card and section titles) | Inter | 600 | |
+| Wordmark `knecta` | Space Grotesk | 700 | lowercase, `-0.02em`, `1.3rem`, line height 1 |
+| Hub group labels | Inter | 600 | `variant="overline"`, `letterSpacing: '0.1em'`, rail uses `0.65rem`, 700, `0.08em`, uppercase |
+| Rail caption (collapsed) | Inter | 400 | `0.625rem`, line height 1.2 |
+| Code, YAML, SQL | system monospace | 400 | |
+
+- Fonts are **self-hosted** (`@fontsource/inter`, `@fontsource/space-grotesk`). There is no Google Fonts call at runtime, so a strict CSP (`font-src 'self'`) works.
+- Page title: `h4` rendered as `<h1>`, `1.625rem` on phone, `2.125rem` from `sm`. This is done inside `PageHeader`. Card titles: `h6` rendered as `<h2>` so the document outline is correct. Hub card names use `subtitle1` rendered as `<h3>`.
+- Buttons: sentence case, no uppercase (`textTransform: 'none'`), weight 500.
+- Display face is exported as `DISPLAY_FONT` from `theme/brand.ts`:
+  `'"Space Grotesk", "Inter", "Helvetica Neue", Arial, sans-serif'`.
+
+### 3.2 Shape and spacing contract
+
+| Property | Value |
+|---|---|
+| Base radius | 8 px (`shape.borderRadius`). Rail rows use `borderRadius: 1` (8 px) |
+| Chips | MUI default (pill) |
+| Bottom sheet | 16 px top corners |
+| Spacing unit | 8 px (MUI). Page sections: `spacing={{ xs: 2, sm: 3 }}` |
+| Page container vertical padding | `{ xs: 2, sm: 3, md: 4 }` (no side gutters: `<main>` pads 24 px) |
+| Header bottom margin | `{ xs: 2, sm: 3 }` |
+
+### 3.3 Elevation contract
+
+| Surface | Value |
+|---|---|
+| Cards | `variant="outlined"` by default. Theme card shadow: `0 2px 8px rgba(0,0,0,.1)` light, `.3` dark |
+| App bar | flat: `boxShadow: none`, 1 px bottom border in `divider`, `elevation 0` |
+| Rail | surface colour, 1 px right border in `divider`, no shadow |
+| Phone bottom bar | `Paper elevation={3}` |
+| Menus and dialogs | MUI defaults |
+
+### 3.4 The one wash
+
+No gradients and no left-border "accent" cards. The Home hero is the only wash: a faint diagonal `alpha(primary, ~0.08)` to `alpha(secondary, ~0.06)` on an outlined card (visible in the Home screenshots in §2).
+
+### 3.5 Motion and states
+
+- Transitions use MUI defaults. Layout transitions are never longer than `shorter`. The rail's width transition is turned off under `@media (prefers-reduced-motion: reduce)`.
+- Hover: MUI defaults. No lift or scale on cards. A clickable card may tint its border to primary.
+- Focus: always visible. Rail rows, the brand button and the rail toggle draw a 2 px primary outline (`outlineOffset: -2` inside rows, `2` on the brand button).
+- Disabled: MUI defaults. Prefer hiding over disabling when the user can never enable the control.
+- Loading: skeleton on first load only (§8.7). Spinners only for full-screen auth transitions.
+
+---
+
+## 4. Theme code and fonts
+
+**What and why.** The theme is one small file of tokens plus one file that builds the light and dark MUI themes. Copy both unchanged. Everything else reads the theme.
+
+### 4.1 Dependencies
+
+```bash
+npm install -w apps/web @fontsource/inter@^5 @fontsource/space-grotesk@^5
+```
+
+`src/main.tsx`, at the very top (before React imports):
+
+```ts
+// Self-hosted brand fonts: Inter for text, Space Grotesk for the wordmark and headings.
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/space-grotesk/700.css';
+```
+
+### 4.2 `src/theme/brand.ts`
+
+```ts
+export const BRAND = {
+  light: {
+    primary: '#155e95',
+    primaryLight: '#3d82b8',
+    primaryDark: '#0e4570',
+    accent: '#c2410c',
+    accentDark: '#9a3412',
+    background: '#f5f7fa',
+    surface: '#ffffff',
+    text: '#101828',
+    muted: '#556070',
+    divider: '#e0e5ec',
+    // Status colours: each takes white text at 5:1 or better (MUI's defaults for info and warning do not).
+    info: '#0369a1',
+    success: '#1e7a3c',
+    warning: '#a15c07',
+    error: '#c62828',
+  },
+  dark: {
+    primary: '#6cb4e8',
+    primaryLight: '#9acff2',
+    primaryDark: '#3f93d0',
+    accent: '#fb923c',
+    accentDark: '#ea7a1e',
+    background: '#0b1220',
+    surface: '#141d2e',
+    text: '#e8edf5',
+    muted: '#a0aabb',
+    divider: '#253047',
+    // Status colours: each takes the dark ground as text at 6:1 or better.
+    info: '#7dd3fc',
+    success: '#4ade80',
+    warning: '#fbbf24',
+    error: '#f87171',
+  },
+} as const;
+
+/** The wordmark and heading face; body text stays Inter. */
+export const DISPLAY_FONT = '"Space Grotesk", "Inter", "Helvetica Neue", Arial, sans-serif';
+```
+
+### 4.3 `src/theme/index.ts`
+
+```ts
+import { createTheme } from '@mui/material/styles';
+import type { Components, Theme, ThemeOptions } from '@mui/material/styles';
+
+import { BRAND, DISPLAY_FONT } from './brand';
+
+export { BRAND, DISPLAY_FONT } from './brand';
+
+type Mode = 'light' | 'dark';
+
+/** Inter for text, 600-weight headings, an 8 px radius: the shell's base. */
+const BASE_THEME: ThemeOptions = {
+  typography: {
+    fontFamily: '"Inter", "Roboto", "Helvetica", "Arial", sans-serif',
+    h1: { fontWeight: 600 },
+    h2: { fontWeight: 600 },
+    h3: { fontWeight: 600 },
+    h4: { fontWeight: 600 },
+    h5: { fontWeight: 600 },
+    h6: { fontWeight: 600 },
+  },
+  shape: { borderRadius: 8 },
+};
+
+/** No-uppercase 500-weight buttons, a soft card shadow, a flat AppBar with a hairline. */
+function componentOverrides(mode: Mode): Components<Theme> {
+  return {
+    MuiButton: { styleOverrides: { root: { textTransform: 'none', fontWeight: 500 } } },
+    MuiCard: {
+      styleOverrides: {
+        root: { boxShadow: mode === 'light' ? '0 2px 8px rgba(0, 0, 0, 0.1)' : '0 2px 8px rgba(0, 0, 0, 0.3)' },
+      },
+    },
+    MuiAppBar: { styleOverrides: { root: { boxShadow: 'none', borderBottom: '1px solid' } } },
+  };
+}
+
+/** The brand on top of the base: Space Grotesk display headings and the AppBar's hairline in the divider colour. */
+function brandTypography(theme: Theme): Theme {
+  const heading = { fontFamily: DISPLAY_FONT, fontWeight: 700, letterSpacing: '-0.01em' };
+  return createTheme(theme, {
+    typography: { h1: heading, h2: heading, h3: heading, h4: heading },
+    components: {
+      MuiAppBar: {
+        styleOverrides: {
+          root: {
+            borderBottomColor: theme.palette.divider,
+            // The rail sticks 64 px down and is `100dvh - 64px` tall, but the bar is its 64 px toolbar PLUS its 1 px
+            // border: every page was 1 px taller than the window and scrolled by it. The toolbar gives the pixel back,
+            // so the bar is 64 px with its border. Only where the rail is (from `sm`).
+            [theme.breakpoints.up('sm')]: { '& > .MuiToolbar-root': { minHeight: 63 } },
+          },
+        },
+      },
+    },
+  });
+}
+
+function knectaTheme(mode: Mode): Theme {
+  const t = BRAND[mode];
+  const onStatus = mode === 'light' ? '#ffffff' : t.background;
+  const base = createTheme({
+    ...BASE_THEME,
+    palette: {
+      mode,
+      primary: { main: t.primary, light: t.primaryLight, dark: t.primaryDark, contrastText: mode === 'light' ? '#ffffff' : t.background },
+      // Copper takes white text in light mode (5.2:1) and the dark ground in dark mode (8.3:1).
+      secondary: { main: t.accent, dark: t.accentDark, contrastText: mode === 'light' ? '#ffffff' : t.background },
+      background: { default: t.background, paper: t.surface },
+      text: { primary: t.text, secondary: t.muted },
+      divider: t.divider,
+      // Explicit, so a filled status chip's text passes AA (white in light mode, the dark ground in dark mode).
+      info: { main: t.info, contrastText: onStatus },
+      success: { main: t.success, contrastText: onStatus },
+      warning: { main: t.warning, contrastText: onStatus },
+      error: { main: t.error, contrastText: onStatus },
+    },
+    components: componentOverrides(mode),
+  });
+  return brandTypography(base);
+}
+
+export const lightTheme = knectaTheme('light');
+export const darkTheme = knectaTheme('dark');
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+```
+
+### 4.4 Theme mode
+
+- Modes: `light | dark | system`. Stored in `localStorage` under `theme_mode` (`ThemeContext.tsx`). `system` follows `prefers-color-scheme`.
+- Two places change it: the toggle in the app bar (`aria-label="toggle theme"`, `Brightness4` in light mode, `Brightness7` in dark mode) and the Appearance settings card (§7), which offers Light, Dark and System as a `ToggleButtonGroup`.
+- Mount `<ThemeProvider theme={theme}>` and `<CssBaseline />` once at the top of the routes.
+
+### 4.5 Acceptance checks
+
+- [ ] The app renders in both modes with the colours of §2.
+- [ ] `h1`–`h4` render in Space Grotesk, body text in Inter.
+- [ ] No hex remains in `src/theme/` outside `brand.ts` and the two `#ffffff` literals in `index.ts`.
+- [ ] Fonts load from your own origin (check the Network tab: no `fonts.googleapis.com`).
+
+---
+
+## 5. Brand mark and wordmark
+
+**What and why.** The mark is a "K" drawn as a small knowledge graph: a spine, two branches, four leaf nodes and a copper hub where they meet. It says "connected data" without a clip-art database. The wordmark is lowercase `knecta`.
+
+<table>
+<tr>
+<td align="center"><img src="ux/screenshots/web-login-desktop-light.png" width="420" alt="Login card with the brand lockup"></td>
+<td align="center"><img src="ux/screenshots/web-login-phone-light.png" width="200" alt="Login on a phone"></td>
+</tr>
+</table>
+
+### 5.1 Web contract
+
+File: `apps/web/src/components/navigation/BrandLogo.tsx`. Exports `BrandMark({ size = 28 })` and `BrandLogo({ label = 'Knecta' })`.
+
+- Grid: `viewBox="0 0 120 120"`.
+- Edges: one path, `M34 24V96M34 60L86 28M34 60L86 92`, stroke 10, round caps and joins, `fill="none"`, stroke = `theme.palette.primary.main`.
+- Four leaf nodes, radius 11, fill = primary: (34,24), (34,96), (86,28), (86,92).
+- Hub: (34,60), radius 14, fill = `theme.palette.secondary.main` (copper).
+- The mark is `aria-hidden` and `focusable="false"`.
+- Lockup: mark (28 px) + 8 px gap (`gap: 1`) + wordmark `knecta`, Space Grotesk 700, `1.3rem`, `letter-spacing -0.02em`, colour `text.primary`.
+- The lockup is `role="img" aria-label="Knecta"`. Inside the app bar it sits in a button named **"Knecta home"** that goes to `/`.
+- The mark reads its colours from the theme, so it follows light and dark automatically.
+
+```tsx
+const EDGES_PATH = 'M34 24V96M34 60L86 28M34 60L86 92';
+const NODES: ReadonlyArray<[number, number]> = [[34, 24], [34, 96], [86, 28], [86, 92]];
+
+export function BrandMark({ size = 28 }: { size?: number }) {
+  const theme = useTheme();
+  const stroke = theme.palette.primary.main;
+  return (
+    <svg viewBox="0 0 120 120" width={size} height={size} aria-hidden="true" focusable="false">
+      <path d={EDGES_PATH} fill="none" stroke={stroke} strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" />
+      {NODES.map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={11} fill={stroke} />)}
+      <circle cx={34} cy={60} r={14} fill={theme.palette.secondary.main} />
+    </svg>
+  );
+}
+```
+
+### 5.2 CLI contract
+
+The CLI draws the same mark in Unicode Braille (`tools/app/src/utils/brand-mark.ts`, generated by `tools/app/scripts/render-brand-mark.mjs` from the same grid, stroke and radii). Two sizes: `large` (7 rows) and `small` (5 rows). See §12.3 for the banner.
+
+### 5.3 Do / Don't
+
+- Do use `BrandLogo` in the app bar and `AuthCard`. Do use `BrandMark` alone only where there is no room for the word.
+- Don't recolour the hub, stretch the mark, add a box around it or write the wordmark in capitals.
+- Don't edit `brand-mark.ts` by hand. Change the script and run it.
+
+---
+
+## 6. App shell
+
+**What and why.** The shell is the frame around every signed-in page: a top bar, one navigation surface (a rail on tablet and desktop, a bottom bar on a phone) and the page area. People always know where they are, and a page never has to think about navigation.
+
+<table>
+<tr>
+<td align="center"><b>Desktop, expanded rail</b><br><img src="ux/screenshots/web-home-desktop-light.png" width="420" alt="Expanded rail on desktop"></td>
+<td align="center"><b>Phone, bottom bar</b><br><img src="ux/screenshots/web-home-phone-light.png" width="200" alt="Bottom bar on a phone"></td>
+</tr>
+</table>
+
+### 6.1 Anatomy
+
+```
+┌───────────────────────────────────────────────────────────┐
+│ App bar (sticky, 64 px): logo · · · · · theme ◐  avatar ▾ │
+├──────┬────────────────────────────────────────────────────┤
+│ Rail │ <main>  p: 3 (24 px), pb: { xs: 10, sm: 3 }       │
+│ 56 / │   PageContainer → PageHeader → content            │
+│ 220  │                                                    │
+│ ──── │                                                    │
+│ pins │                                                    │
+└──────┴────────────────────────────────────────────────────┘
+Phone (< 600 px): no rail; fixed bottom bar (56 px) instead.
+```
+
+Files: `components/shell/ShellLayout.tsx` (frame), `ShellAppBar.tsx`, `ShellNavigationRail.tsx`, `ShellBottomNav.tsx`, `ShellUserMenu.tsx`, `navigation.ts` (the table), `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts`.
+
+### 6.2 Breakpoints: the coupled gates
+
+| Width | MUI key | Navigation | Rail |
+|---|---|---|---|
+| < 600 px | `xs` | Bottom bar (56 px) | none |
+| 600–1199 px | `sm`, `md` | Rail | always collapsed: 56 px, icon over a `0.625rem` caption, tooltip with the full label |
+| ≥ 1200 px | `lg`+ | Rail | expanded 220 px by default; a toggle collapses it (saved in `localStorage` key `knecta.railCollapsed`) |
+
+Other breakpoints used in the kit: `md` (900 px) switches lists from cards to a table (`useBreakpoint().isDesktop`), and the settings hub from one to three card columns.
+
+**The coupled gates.** These move together:
+
+1. `ShellLayout` mounts the rail at `useMediaQuery(theme.breakpoints.up('sm'))`.
+2. It mounts the bottom bar at the exact complement (`!showRail`).
+3. `<main>` clears the bottom bar with `pb: { xs: 10, sm: 3 }`.
+4. `ShellAppBar` uses `down('sm')` for the compact drill-down (§7.7), and `SettingsHub` uses `down('sm')` for list vs grid (§7.3).
+
+Change one and you must change all. The navigation surface is chosen by **mounting**, not by CSS hiding, so there are never two at once.
+
+### 6.3 The navigation table
+
+All surfaces (rail, bottom bar, More sheet, user menu) draw from one declarative table, `NAVIGATION` in `navigation.ts`. Add, rename or gate a destination there only.
+
+```ts
+export interface ShellDestination {
+  key: string;            // stable id and active-state value
+  label: string;          // expanded rail, More sheet, user menu, accessible name
+  compactLabel: string;   // collapsed rail and phone bar
+  Icon: SvgIconComponent;
+  path: string;
+  permission?: string;    // hidden unless the viewer has it
+  adminOnly?: boolean;    // hidden unless the viewer is an admin
+  pinned?: boolean;       // foot of the rail, last on the phone
+}
+```
+
+| Key | Label | Compact | Icon (`@mui/icons-material`) | Path | Visible when |
+|---|---|---|---|---|---|
+| `home` | Home | Home | `DashboardOutlined` | `/` | always |
+| `agent` | Data Agent | Agent | `ChatBubbleOutline` | `/agent` | `data_agent:read` |
+| `connections` | Connections | Connections | `StorageOutlined` | `/connections` | always |
+| `semantic-models` | Semantic Models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read` |
+| `ontologies` | Ontologies | Ontologies | `HubOutlined` | `/ontologies` | `ontologies:read` |
+| `data-imports` | Data Import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read` |
+| `settings` | Settings | Settings | `SettingsOutlined` | `/settings` | always |
+| `admin` *(pinned)* | Administration | Admin | `AdminPanelSettingsOutlined` | `/admin/settings` | admin (`adminOnly`) |
+
+There is **one** admin destination, **Administration**. Users, allowlist, LLM providers and system settings are cards inside it (§7), not separate navigation items.
+
+Other fields of the navigation object:
+
+```ts
+export const NAVIGATION: ShellNavigation = {
+  destinations: [/* the table above */],
+  destinationRoutes: { home: ['/'], agent: ['/agent'], connections: ['/connections'],
+    'semantic-models': ['/semantic-models'], ontologies: ['/ontologies'],
+    'data-imports': ['/data-imports'], settings: ['/settings'], admin: ['/admin'] },
+  homePath: '/',
+  bottomBarOrder: ['home', 'agent', 'semantic-models', 'ontologies'], // phone priority
+  settingsSurfaces: [ /* admin first, then user settings: drill-down titles */ ],
+  console: { prefix: '/admin', sections: ADMIN_SECTIONS, back: { label: 'Back to Knecta', path: '/' } },
+};
+```
+
+### 6.4 Active destination resolution
+
+`resolveActiveDestination(pathname)` returns the key of the destination whose route prefix is the **longest** owner of the path. `/` owns only itself (`owns('/', p)` is `p === '/'`); any other prefix owns itself and its children on a segment boundary (`/agent` owns `/agent/ch-1`, not `/agents`). Returns `null` for a path no destination owns (nothing is drawn active). Because `admin` owns `/admin`, the Administration item stays active on every admin card page.
+
+Visibility is decided by one function, `isDestinationVisible(destination, hasPermission, isAdmin)`; `useVisibleDestinations()` applies it. Every surface uses it.
+
+### 6.5 App bar
+
+- Sticky, `color="default"`, surface background, `elevation 0`, divider hairline.
+- Left: the brand button (`aria-label="Knecta home"`, goes to `/`, focus outline 2 px primary, offset 2).
+- Right: theme toggle (`IconButton`, `aria-label="toggle theme"`), then the user menu.
+- No hamburger: the rail is always there from `sm` up and the bottom bar below it.
+- **Compact drill-down** (below `sm`, on a settings route only): the brand is replaced by a **Back** arrow (`aria-label="Back"`) and the page title (`h6`, weight 600, `noWrap`). The theme toggle is hidden there; the avatar stays. See §7.7.
+
+### 6.6 Rail
+
+<table>
+<tr>
+<td align="center"><b>Collapsed (768 px tablet)</b><br><img src="ux/screenshots/web-rail-collapsed-tablet-light.png" width="300" alt="Collapsed rail on a tablet"></td>
+<td align="center"><b>Console mode (admin, expanded)</b><br><img src="ux/screenshots/web-admin-hub-desktop-light.png" width="460" alt="Console rail with Back to Knecta and grouped admin cards"></td>
+</tr>
+</table>
+
+Contract (`ShellNavigationRail.tsx`):
+
+- `<nav>`; `aria-label="Main navigation"` (or `"Console navigation"` in console mode).
+- Width `RAIL_WIDTH_EXPANDED = 220`, `RAIL_WIDTH_COLLAPSED = 56`. Surface background, 1 px right border in `divider`, `position: sticky`, `top: 64`, `height: calc(100dvh - 64px)` (with a `100vh` fallback), scrolls inside itself, `overflowX: hidden`.
+- Expanded = `lg` and up **and** not collapsed by the user. Between 600 and 1199 px it is always collapsed, whatever the saved preference.
+- Preference: `useRailPreference()` reads and writes `localStorage` key `knecta.railCollapsed` (`'true'` or `'false'`). Absent means expanded. A default is never written back. A storage error is ignored.
+- Row (`RailRow`): `ListItemButton` as a router link, `selected` when active, `aria-current="page"`, `aria-label` = full label, `borderRadius: 1`. Selected row = MUI `selected` background, primary-coloured icon and caption; other rows use `text.secondary`.
+- Collapsed row: icon (`fontSize="small"`) over a `0.625rem` caption (`compactLabel`), centred; wrapped in a tooltip (`placement="right"`) with the full label. Long captions are ellipsised (visible in the tablet screenshot: "Connec...", "Ontolog...").
+- Expanded row: icon (40 px column) and label (`body2`, no wrap).
+- Pinned destinations (Administration) sit at the foot under a `Divider`, in a list with `aria-label="Administration"`.
+- Toggle (desktop only, `lg`+): a small `IconButton` at the bottom under a divider; `ChevronLeft` when expanded (`aria-label="Collapse navigation"`), `ChevronRight` when collapsed (`aria-label="Expand navigation"`), `aria-expanded` set.
+- Width transition: `shorter`, off under `prefers-reduced-motion`.
+
+**Console mode.** On a route under `navigation.console.prefix` (`/admin`) **and** with the rail expanded, the rail swaps its content:
+
+1. A **Back to Knecta** row (`ArrowBack` icon, goes to `/`).
+2. A divider.
+3. The visible cards of `ADMIN_SECTIONS`, grouped under their group labels (People & access, AI, Platform), one row per card with the card's own icon and title.
+4. The active row is the card whose `path` is the **longest** prefix of the current path.
+
+Cards are filtered by the same function as the hub (`visibleSettingsSections`), so the rail never lists a card the hub would hide. A card without a `path` or with `disabled` is not drawn. Collapsed, the rail stays the normal rail (56 px cannot hold card titles), with Administration active.
+
+### 6.7 Phone bottom bar and More sheet
+
+<table>
+<tr>
+<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Bottom bar: Home, Agent, Models, More"></td>
+<td align="center"><b>More sheet</b><br><img src="ux/screenshots/web-phone-more-sheet-phone-light.png" width="200" alt="The More bottom sheet"></td>
+</tr>
+</table>
+
+Contract (`ShellBottomNav.tsx`):
+
+- `Paper elevation={3}`, `position: fixed`, bottom, `zIndex: theme.zIndex.appBar`. Inside it a `BottomNavigation` (56 px) with `showLabels`, `aria-label="Main navigation"`.
+- **At most 4 actions** (`DEFAULT_MAX_ITEMS = 4`), including More. Five labelled tabs do not fit at 360 px.
+- Order (`orderForBottomBar`): the keys in `bottomBarOrder` first (`home`, `agent`, `semantic-models`, `ontologies`), then the rest in table order, **pinned items last**.
+- If more destinations are visible than the limit, the bar draws the first **3** and a **More** action (`MoreHoriz` icon, `aria-label="More destinations"`, `aria-haspopup="dialog"`). With 4 or fewer visible destinations there is no More.
+- Tab label = `compactLabel`; the accessible name = the full `label`.
+- More opens a bottom `Drawer`: 16 px top corners, `maxHeight: 70vh`, bottom padding `env(safe-area-inset-bottom)`, a "More" subtitle (`subtitle2`, an `h2`), then a list of the remaining destinations (icon, full label, `selected` + `aria-current` when active). Choosing one closes the sheet.
+- Active state: the destination's tab is selected if it is in the bar; **More** is selected if the active destination is in the sheet; nothing is selected (value `false`) on a route no destination owns.
+- Example for an admin: bar = Home, Agent, Models, More; sheet = Ontologies, Connections, Data Import, Settings, Administration. For a viewer without admin rights the sheet lacks Administration.
+
+### 6.8 User menu and full-bleed main
+
+<table>
+<tr>
+<td align="center"><b>User menu</b><br><img src="ux/screenshots/web-user-menu-desktop-light.png" width="460" alt="User menu open on Connections"></td>
+<td align="center"><b>Full-bleed chat (phone)</b><br><img src="ux/screenshots/web-agent-phone-light.png" width="200" alt="Data Agent full-bleed on a phone"></td>
+</tr>
+</table>
+
+**User menu** (`ShellUserMenu.tsx`): a 32 px `Avatar` button (`aria-label="Account menu"`; initials, or the profile image). The menu (`minWidth 200`, anchored bottom right) shows: name (`subtitle2`, "No name set" if empty) and email, a divider, **every visible destination except Home** (icon + full label), a divider, **Logout**. It renders nothing without a signed-in user.
+
+**Main variants** (`mainVariant.ts`):
+
+| Variant | When | Behaviour |
+|---|---|---|
+| `padded` (default) | every ordinary page | `<main>` pads 24 px (`p: 3`) |
+| `full-bleed` | chat (Data Agent), canvases | the page calls `useShellMainVariant('full-bleed')`; `<main>` drops its padding and becomes a flex column |
+
+The variant is reset when the page unmounts. The bottom padding that clears the phone bar applies in both variants.
+
+A full-bleed page fills the window exactly and only its inner region scrolls. Use the constants from `ui/bottomBar.ts` (`APP_BAR_HEIGHT = 64`, `BOTTOM_BAR_HEIGHT = 56`, `SAFE_AREA_BOTTOM = 'env(safe-area-inset-bottom, 0px)'`, `aboveBottomBar(gap)`):
+
+```ts
+// DataAgentPage.tsx: phone app bar = theme toolbar height (56) + the bar's 1 px border
+const phoneAppBar = `${(typeof theme.mixins.toolbar.minHeight === 'number' ? theme.mixins.toolbar.minHeight : BOTTOM_BAR_HEIGHT) + 1}px`;
+sx={{
+  height: {
+    xs: `calc(100dvh - ${phoneAppBar} - ${BOTTOM_BAR_HEIGHT}px - ${SAFE_AREA_BOTTOM})`,
+    sm: `calc(100dvh - ${APP_BAR_HEIGHT}px)`,
+  },
+  flex: 'none', minHeight: 0, minWidth: 0, overflow: 'hidden',
+  mb: -3, // take back <main>'s bottom padding
+}}
+```
+
+### 6.9 Do / Don't
+
+- Do add destinations only in `NAVIGATION`. Do gate with `permission` or `adminOnly`.
+- Do keep the four coupled gates together (§6.2).
+- Don't render the rail and the bottom bar together, hide one with CSS, or add a hamburger or a drawer.
+- Don't compare paths in a surface to decide "active": call `resolveActiveDestination`.
+- Don't use `100vh` in a page. Use the variant and the constants.
+
+### 6.10 Acceptance checks
+
+- [ ] At 1440 px: expanded rail. At 768 px: collapsed rail. At 390 px: bottom bar. Never two surfaces.
+- [ ] A viewer without a permission does not see that destination in the rail, the bar, the sheet or the user menu.
+- [ ] Nested routes (`/semantic-models/m-1`) keep their parent active; `/admin/settings/users` keeps Administration active.
+- [ ] The collapse choice persists across reloads; the 600–1199 px rail ignores it.
+- [ ] No page scrolls by 1 px (the app bar is 64 px including its border from `sm` up).
+- [ ] On `/admin/*` at 1440 px the rail shows Back to Knecta and the grouped cards.
+
+---
+
+## 7. Settings and administration UX
+
+**What and why.** Settings used to be one long page with tabs. Now there are two **hubs**: **Settings** (`/settings`) for the person, and **Administration** (`/admin/settings`) for admins. A hub is a searchable, grouped set of cards. Each card opens its own page. People find a setting by name, pages stay short, and a new setting is one entry in a list. Both hubs are the same component with a different list.
+
+<table>
+<tr>
+<td align="center"><b>Settings hub, desktop</b><br><img src="ux/screenshots/web-settings-hub-desktop-light.png" width="420" alt="Settings hub on desktop"></td>
+<td align="center"><b>Settings hub, phone</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Settings hub on a phone as a drill-down list"></td>
+</tr>
+</table>
+
+### 7.1 The registry (one declaration, four readers)
+
+Files: `components/settings/registry.ts` (types and helpers), `config/userSettingsSections.ts`, `config/adminSections.ts` (the data). The hub, the console rail, the app bar's drill-down title and the route guard **all read the same arrays and call the same helpers**, so they cannot disagree about what exists and who may see it. `registry.ts` imports nothing from the app (types only) to avoid import cycles; the section files import only icons and types.
+
+```ts
+export interface SettingsCardDef {
+  title: string;
+  description: string;
+  Icon: ElementType;              // an @mui/icons-material component
+  path?: string;                  // no path = declared but not routed: drawn inert
+  permission?: string | string[]; // an array needs ANY ONE; [] admits nobody
+  adminOnly?: boolean;
+  disabled?: boolean;             // drawn as "Coming soon", never clickable
+  alwaysShow?: boolean;           // visible whatever the permissions (still subject to search)
+}
+export interface SettingsSectionDef { label: string; cards: SettingsCardDef[] }
+export type CanSeeCard = (card: SettingsCardDef) => boolean;
+```
+
+Helpers (all exported from `registry.ts`):
+
+| Helper | Signature | Behaviour |
+|---|---|---|
+| `cardPermissionGranted` | `(permission, hasPermission) => boolean` | none = allowed; string = need it (`''` = allowed); array = any one; `[]` = nobody |
+| `cardVisibility` | `(hasPermission, isAdmin) => CanSeeCard` | `alwaysShow` → true; `adminOnly && !isAdmin` → false; else `cardPermissionGranted` |
+| `visibleSettingsSections` | `(sections, can, query = '') => SettingsSectionDef[]` | filters cards by `can` and by a case-insensitive **title** match of `query`; drops empty sections |
+| `settingsCardForPath` | `(sections, pathname) => SettingsCardDef \| null` | the card with the **longest** `path` that owns the pathname on a segment boundary |
+| `settingsPageTitle` | `(sections, hubPath, hubTitle, pathname) => string \| null` | `null` if not under the hub; the card title, or `hubTitle` for the hub or an unregistered child |
+| `settingsCard` | `(sections, path) => SettingsCardDef` | the card routed exactly at `path`; **throws** if none (a page names its own card) |
+
+Hook: `useCanSeeCard()` builds `CanSeeCard` from `usePermissions()` (`hasPermission`, `isAdmin`). Every settings surface asks this one function.
+
+### 7.2 The two registries (current content)
+
+User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subtitle "Your profile, appearance and AI preferences."):
+
+| Group | Card | Description | Icon | Path | Gate |
+|---|---|---|---|---|---|
+| Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
+| Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
+| AI | Default AI provider | The provider new conversations and agent runs use. | `SmartToyOutlined` | `/settings/ai-provider` | none |
+
+Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration", subtitle "Users, access, AI providers and platform settings."):
+
+| Group | Card | Description | Icon | Path | Gate |
+|---|---|---|---|---|---|
+| People & access | Users | Roles and activation of everyone who has signed in. | `PeopleOutline` | `/admin/settings/users` | `users:read` **and** admin |
+| People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
+| AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
+| AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
+| Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
+| Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
+| Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
+
+Why LLM providers needs admin **and** `llm_providers:read`: every role can read the enabled providers (the chat's model picker), so the admin page also needs the admin role, as its edits need `llm_providers:write`. Why Users needs `adminOnly` too: keep the card list and the API in agreement (`GET /api/users` enforces `users:read`).
+
+**Rule for new admin cards:** the card's `permission` must be the permission the page's API enforces, so the hub never shows a card whose page would deny the viewer.
+
+### 7.3 The hub component
+
+File: `components/settings/SettingsHub.tsx`. Props: `{ sections: readonly SettingsSectionDef[]; title: string; subtitle?: string }`. Nothing in it names a surface.
+
+Layout (top to bottom): `PageContainer` (default width) → `PageHeader` (title, subtitle) → search field → one `<section>` per visible group (an `overline` heading rendered as `<h2>`, then the cards).
+
+- **Search:** `TextField size="small"`, placeholder and accessible name `Search settings`, search icon at the start, a **clear** button (`aria-label="Clear settings search"`) only when there is text. Width 100% on phone, max 420 px from `sm`. No debounce (the list is in memory). It matches card **titles** only.
+- **No match:** a `role="status"` line: `No settings match “{query}”.`
+- **A group with no visible cards is not drawn** (no bare headers).
+- **From `sm` (600 px) up: card grid.** `Grid` with `xs=12 sm=6 md=4` (1, 2, then 3 columns). Each card is an outlined `Card` with a `CardActionArea` holding: icon (40 px, primary), title (`subtitle1`, `<h3>`, weight 600), description (`body2`, secondary text). Cards are equal height.
+- **Below `sm`: drill-down list.** A `List` of rows (min height 48 px, divider under each): primary icon (small), title, then a `ChevronRight`. Descriptions are not shown on a phone.
+- **Inert card** (`disabled` or no `path`): grid card at 60% opacity with a **Coming soon** chip and `aria-disabled="true"`; list row disabled with the same chip.
+
+<table>
+<tr>
+<td align="center"><b>Admin hub, light</b><br><img src="ux/screenshots/web-admin-hub-desktop-light.png" width="420" alt="Administration hub, desktop, light"></td>
+<td align="center"><b>Admin hub, dark</b><br><img src="ux/screenshots/web-admin-hub-desktop-dark.png" width="420" alt="Administration hub, desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-admin-hub-phone-light.png" width="200" alt="Administration hub, phone, light"></td>
+<td align="center"><img src="ux/screenshots/web-admin-hub-phone-dark.png" width="200" alt="Administration hub, phone, dark"></td>
+</tr>
+</table>
+
+### 7.4 Card page frame
+
+**What and why.** Every card page looks the same: a header with the card's title and description, a link back to its hub, then the form.
+
+File: `components/settings/SettingsPage.tsx`.
+
+```tsx
+<SettingsPage
+  card={settingsCard(SECTIONS, '/settings/appearance')}   // title + description come from the registry
+  back={{ to: '/settings', label: 'Settings' }}
+  width="narrow"                                          // default; use 'wide' for admin tables
+  meta={<>...status line...</>}                           // under the title
+  primary={...}>                                          // optional PageAction
+  {children}
+</SettingsPage>
+```
+
+- Renders `PageContainer width` → `PageHeader title={card.title} subtitle={card.description} back=...`.
+- **On a phone the `back` link is omitted.** The app bar already shows a back arrow and the title; two ways back on a small screen look like two destinations.
+- Width: `narrow` for user forms, `wide` for admin tables. System-settings pages default to `wide`.
+
+Frames that wrap it (all in `pages/`):
+
+| Frame | For | Adds |
+|---|---|---|
+| `pages/settings/UserSettingsFrame.tsx` | the three user cards | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
+| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
+| `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Interface, Feature flags, Advanced | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper`; passes `{ settings, disabled, save, saveAgentConfig, updateSettings }` |
+
+A card page is tiny:
+
+```tsx
+// pages/settings/AppearanceSettingsPage.tsx
+export default function AppearanceSettingsPage() {
+  return (
+    <UserSettingsFrame path="/settings/appearance">
+      {({ settings, isSaving, updateTheme, succeed, fail }) => (
+        <ThemeSettings
+          currentTheme={settings.theme}
+          disabled={isSaving}
+          onThemeChange={async (theme) => {
+            try { await updateTheme(theme); succeed('Theme updated'); }
+            catch (err) { fail(err, 'Failed to update theme'); }
+          }}
+        />
+      )}
+    </UserSettingsFrame>
+  );
+}
+```
+
+<table>
+<tr>
+<td align="center"><b>Appearance, desktop</b><br><img src="ux/screenshots/web-settings-appearance-desktop-light.png" width="420" alt="Appearance card page, desktop"></td>
+<td align="center"><b>Appearance, phone</b><br><img src="ux/screenshots/web-settings-appearance-phone-light.png" width="200" alt="Appearance card page, phone, with app-bar drill-down"></td>
+</tr>
+<tr>
+<td align="center"><b>Users</b><br><img src="ux/screenshots/web-admin-users-desktop-light.png" width="420" alt="Administration, Users"></td>
+<td align="center"><b>LLM providers</b><br><img src="ux/screenshots/web-admin-llm-providers-desktop-light.png" width="420" alt="Administration, LLM providers"></td>
+</tr>
+</table>
+
+### 7.5 How to add a settings card (step by step)
+
+1. **Pick the registry.** A per-person setting goes in `config/userSettingsSections.ts`; an admin setting goes in `config/adminSections.ts`. Pick or add a group (`label`).
+2. **Add the card** to the group's `cards`: `title` (sentence case, short), `description` (one sentence, ends with a full stop), `Icon` (an outlined `@mui/icons-material` icon), `path` (under the hub path), and the gate: `permission` = the permission the page's API enforces; add `adminOnly: true` if the page is admin-only.
+3. **Create the page** in `pages/settings/` or `pages/admin/`. Wrap it in the right frame (`UserSettingsFrame`, `AdminSettingsPage` or `SystemSettingsFrame`) with `path="<the card path>"`. The title, description and back link come from the registry; do not retype them.
+4. **Lazy-load and route it** in `App.tsx`: `const XPage = lazy(() => import('./pages/…/XPage'));` and `<Route path="…" element={<XPage />} />`. Admin routes go **inside** the `RequireSettingsCard` layout route (§7.9).
+5. **Save feedback:** use `succeed('…')` and `fail(err, '…')` from `useSaveFeedback` (§7.8). Never write your own snackbar.
+6. **Nothing else to wire.** The hub, search, console rail row, app-bar drill-down title and route guard pick the card up from the registry.
+7. **Test:** the hub lists the card for a permitted viewer and hides it for another; the URL redirects to the hub for the viewer who may not see it.
+
+Do / Don't:
+- Do give every card a `path` that starts with its hub path (the longest-prefix helpers rely on it).
+- Don't register a card with `path` but without a route (it would 404 to the fallback). Use no `path` (or `disabled: true`) for "Coming soon".
+- Don't copy permission strings into the page. The registry is the single source.
+
+### 7.6 Permissions model
+
+- The **hub** and the **`RequireSettingsCard` guard** read the same card permissions through the same `useCanSeeCard()` check. The hub never shows a card whose page would deny the viewer, and a hidden card's page is not reachable by typing the URL.
+- Visibility, in order: `alwaysShow` → visible. `adminOnly` and the viewer is not admin → hidden. Otherwise the `permission` gate: none = visible; string = needs it; array = needs any one; empty array = nobody.
+- **`adminOnly` plus `permission` means both** (e.g. LLM providers: admin AND `llm_providers:read`).
+- The guard is a **layout route**:
+
+| Where the viewer is | Card visible | Result |
+|---|---|---|
+| A card page | yes (and not `disabled`) | the page (`<Outlet />`) |
+| A card page | no, or `disabled` | redirect (replace) to the hub, or to `fallbackPath` (default `/`) if the hub shows nothing |
+| The hub | at least one card visible | the hub |
+| The hub | nothing visible | redirect (replace) to `fallbackPath` |
+
+```tsx
+<RequireSettingsCard sections={ADMIN_SECTIONS} hubPath={ADMIN_HUB_PATH} fallbackPath="/" />
+```
+
+- Only the admin routes are wrapped today. The three user cards have no gate, so their routes are plain routes. If you add a gated user card, wrap those routes in `<RequireSettingsCard sections={USER_SETTINGS_SECTIONS} hubPath={USER_SETTINGS_HUB_PATH} />`.
+- The UI is a convenience. The API enforces the same permissions on every endpoint.
+
+### 7.7 Console-mode rail and compact drill-down
+
+**Console mode** (desktop): see §6.6. Under `/admin` with the expanded rail, the rail lists "Back to Knecta" and the admin cards by group, so an admin can jump between cards without returning to the hub.
+
+**Compact drill-down** (below `sm`): there is no rail, so the hub **is** the navigation and the app bar shows where you are.
+
+| On phone, at... | App bar shows | Back arrow goes to |
+|---|---|---|
+| `/settings` | "Settings" | `/` (home) |
+| `/settings/appearance` | "Appearance" | `/settings` |
+| `/admin/settings` | "Administration" | `/` |
+| `/admin/settings/users` | "Users" | `/admin/settings` |
+| any other route | the brand lockup, theme toggle, avatar | n/a |
+
+Implementation: `resolveDrillDown(surfaces, pathname, homePath)` in `shell/navigation.ts` returns `{ title, upPath }` or `null`. `NAVIGATION.settingsSurfaces` lists the surfaces most specific first (admin, then user settings). **Up one level, never `navigate(-1)`:** history-relative back breaks when the user arrived by a deep link, a redirect or an OAuth callback, and "back" would leave the app. The title is resolved without a permission check (the route guard denies an unpermitted page, and naming the page the user is on leaks nothing).
+
+### 7.8 Save feedback and read-only state
+
+- `useSaveFeedback()` returns `{ succeed(message), fail(error, fallback), feedback }`. Render `feedback` once in the page. It draws a success snackbar (3 s) and an error snackbar (5 s, `Alert severity="error"`, closable). `fail` shows the error's own message if it has one, else the fallback.
+- Copy: success = past tense, short ("Theme updated", "Profile updated", "Settings saved"). Failure = "Failed to …".
+- **Read-only (system settings).** `SystemSettingsFrame` computes `canWrite = hasPermission('system_settings:write')`. Without it the page still renders (the viewer has `system_settings:read`), `disabled` is passed to every control, and the header shows: *"Read-only: you can view these settings but not change them."* If `settings.updatedBy` exists it also shows *"Last updated by {email} on {date}"* (`body2`, secondary text, `overflowWrap: anywhere`). `disabled` is also true while a save is in flight.
+- First load: `CardSkeleton rows={2}`. Load error: `ErrorBanner`.
+
+### 7.9 Route table (settings, admin and old addresses)
+
+All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider>}>` → `<Route element={<ShellLayout />}>` in `App.tsx`.
+
+| Path | Page | Guard | Notes |
+|---|---|---|---|
+| `/settings` | `UserSettingsHubPage` | none | hub; redirects the old anchors below |
+| `/settings/profile` | `ProfileSettingsPage` | none | |
+| `/settings/appearance` | `AppearanceSettingsPage` | none | |
+| `/settings/ai-provider` | `AiProviderSettingsPage` | none | |
+| `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
+| `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | |
+| `/admin/settings/allowlist` | `AllowlistPage` | `RequireSettingsCard` | |
+| `/admin/settings/llm-providers` | `LlmProvidersPage` | `RequireSettingsCard` | |
+| `/admin/settings/agents` | `AgentConfigPage` | `RequireSettingsCard` | |
+| `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
+| `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
+| `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
+| `/admin` | redirect → `/admin/settings` | | old address (`replace`) |
+| `/admin/users` | redirect → `/admin/settings/users` | | old address (`replace`) |
+| `/settings#theme` | redirect → `/settings/appearance` | | old tab anchor, handled in `UserSettingsHubPage` |
+| `/settings#profile` | redirect → `/settings/profile` | | old tab anchor |
+| `*` | redirect → `/` | | fallback |
+
+Public routes: `/login`, `/auth/callback`, `/share/:shareToken`, and (development only) `/testing/login`. `/activate` (device activation) is protected but outside the shell.
+
+### 7.10 Do / Don't
+
+- Do declare a card once in the registry and let every surface read it.
+- Do keep card titles short; the search matches titles only.
+- Do send people back one level with the hub link (or the app bar arrow on a phone).
+- Don't build tabs for settings. Add a card.
+- Don't gate in the page only. The registry `permission` is the guard; the API is the authority.
+- Don't call `navigate(-1)` for "back" on a settings page.
+
+### 7.11 Acceptance checks
+
+- [ ] `/settings` and `/admin/settings` use the same `SettingsHub` component.
+- [ ] A viewer without `allowlist:read` does not see the Allowlist card in the hub or the console rail, and `/admin/settings/allowlist` redirects to the hub.
+- [ ] A non-admin with `llm_providers:read` does not see LLM providers.
+- [ ] Searching "prov" shows only matching cards and drops empty groups; a no-match search shows the status line.
+- [ ] At 390 px the hub is a list, the app bar shows a back arrow and the page title, and the card page has no "← Settings" link.
+- [ ] The old addresses and anchors in §7.9 redirect.
+- [ ] Without `system_settings:write` the system pages show the read-only line and disabled controls.
+
+---
+
+## 8. Page kit components
+
+**What and why.** Seven small building blocks that every page composes. They keep every page's header, list, empty state, error and confirmation identical, and they make the phone layout automatic. Import everything from `src/ui/index.ts`.
+
+```ts
+export { PageContainer, type PageWidth } from './PageContainer';
+export { PageHeader, PRIMARY_ICON_MAX_LABEL, type PageAction, type PageHeaderProps } from './PageHeader';
+export { StatusChip, STATUS_COLOR, STATUS_ICON, isLive, isTerminal, statusLabel, type KnownStatus } from './StatusChip';
+export { ConfirmDialog, ConfirmProvider, useConfirm, type Confirm, type ConfirmOptions } from './ConfirmDialog';
+export { EmptyState } from './EmptyState';
+export { ErrorBanner } from './ErrorBanner';
+export { CardSkeleton, ListSkeleton } from './Skeletons';
+export { ResponsiveList, WINDOW_CHUNK, type Column, type ListSelection, type ResponsiveListProps } from './ResponsiveList';
+export { useBreakpoint, type Breakpoint } from './useBreakpoint';
+export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
+```
+
+### 8.1 `PageContainer`
+
+Purpose: the centred column of a page. `width` maps to the MUI Container `maxWidth`.
+
+| Prop | Type | Default | Meaning |
+|---|---|---|---|
+| `width` | `'narrow' \| 'default' \| 'wide'` | `'default'` | `sm` (600) / `md` (900) / `lg` (1200) |
+| `children` | `ReactNode` | | |
+
+It is a `Container` with `disableGutters` and `py: { xs: 2, sm: 3, md: 4 }`, `minWidth: 0`. `narrow`: forms and settings cards. `default`: wizards, text detail pages, the hubs. `wide`: lists, dashboards, admin tables.
+
+```tsx
+<PageContainer width="wide"><PageHeader title="Connections" />…</PageContainer>
+```
+
+Don't add side gutters (the shell pads 24 px) and don't nest containers.
+
+### 8.2 `PageHeader` and `PageAction`
+
+```ts
+interface PageAction {
+  key: string; label: string;
+  Icon?: ElementType;                 // an @mui/icons-material component
+  onClick?: () => void; to?: string;  // give one of them; `to` renders a router link
+  color?: 'primary'|'secondary'|'inherit'|'error'|'warning'|'success'|'info';
+  disabled?: boolean;
+  hidden?: boolean;                   // not rendered (viewer lacks permission)
+}
+interface PageHeaderProps {
+  title: ReactNode;                   // the page's <h1>; wraps, never truncates
+  subtitle?: ReactNode;               // secondary text under the title
+  back?: { to: string; label: string };  // "← Label" link above the title
+  actions?: PageAction[];             // secondary: outlined buttons; "More" (⋮) menu on a phone
+  primary?: PageAction;               // the one contained button
+  variant?: 'h4' | 'h5' | 'h6';       // default 'h4'; smaller for long titles
+  children?: ReactNode;               // chips or a meta line under the title
+}
+```
+
+Behaviour:
+
+- `back` is a real link (router `Link`), min height 44 px on phone. Never `navigate(-1)`.
+- `primary` on a phone: an icon button (44×44) beside the title if it has an `Icon` and its label is at most `PRIMARY_ICON_MAX_LABEL` (12) characters; otherwise a full-width contained button (min height 44) under the header.
+- `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
+- Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
+
+```tsx
+<PageHeader
+  title="Connections"
+  subtitle="Manage your database connection configurations"
+  primary={{ key: 'new', label: 'New connection', Icon: AddIcon, onClick: openCreate, hidden: !canWrite }}
+/>
+```
+
+Visible in every page screenshot in §9.
+
+### 8.3 `ResponsiveList`
+
+Purpose: **every list page uses it**. A table from `md` (900 px) up, a stack of cards below.
+
+```ts
+interface Column<T> {
+  key: string; header: ReactNode; render: (item: T) => ReactNode;
+  hideBelow?: 'lg' | 'xl';              // hide the column below this breakpoint (values stay on the card)
+  align?: 'left' | 'right' | 'center'; width?: number | string;
+  grow?: boolean;                       // this column grows/wraps instead of the first
+}
+interface ResponsiveListProps<T> {
+  items: readonly T[]; columns: Column<T>[];
+  renderCard: (item: T) => ReactNode;   // one item below md
+  getKey: (item: T) => string;
+  onRowClick?: (item: T) => void;       // row click or Enter on a focused row
+  selection?: ListSelection;            // { selected: Set<string>, onToggle, onToggleAll, disabledReason? }
+  footer?: ReactNode;                   // pagination, "load more", a count
+  'aria-label'?: string; getLabel?: (item: T) => string;
+  windowAfter?: number;                 // window long lists in chunks of WINDOW_CHUNK (25)
+}
+```
+
+- Table: sticky header, `size="small"`, first column grows (or the one with `grow`), others `nowrap`, a container that scrolls sideways so the page never does. Rows are focusable and open with Enter when `onRowClick` is set; clicks on controls inside a row (buttons, links, checkboxes) do not open the row.
+- Cards: `<ul>` of `renderCard(item)`, 12 px gap; with `selection`, a 44 px checkbox beside each card and a "Select all" row.
+- Low-value columns (Last tested, Updated, Created) get `hideBelow: 'lg'`; their values still appear on the card.
+- Paging is the caller's: put `TablePagination` in `footer`.
+
+### 8.4 `StatusChip`
+
+`{ status: string; size?: 'small' | 'medium' }` (default `small`). One table maps every backend status to a tone, a colour and an icon; the label is the humanised status ("in_progress" → "In progress"). An unknown status renders a default chip with its raw text and no icon. Full mapping in §10.1. Helpers: `statusLabel`, `isLive` (live or waiting), `isTerminal` (done, partial, failed, stopped), `STATUS_COLOR`, `STATUS_ICON`.
+
+```tsx
+<StatusChip status={model.status} />
+```
+
+Never colour a status any other way. A new backend status is added to the table in `StatusChip.tsx`, not styled in a page.
+
+### 8.5 `EmptyState`
+
+`{ Icon?: ElementType; title: string; body?: ReactNode; action?: PageAction }`. Centred, `role="status"`, 48 px icon at 70% opacity, title as `h6`-sized text, optional contained button (min height 44 on phone).
+
+- Two kinds per list: **nothing yet** (with the create action) and **no matches** (with "Clear filters").
+- Show it only after the first load finishes, so an empty list never flashes.
+
+```tsx
+<EmptyState Icon={StorageOutlined} title="No connections yet" body="Add one to start modelling."
+  action={{ key: 'new', label: 'New connection', onClick: openCreate }} />
+```
+
+### 8.6 `ErrorBanner`
+
+`{ error: string | null; onRetry?: () => void; onClose?: () => void }`. An error `Alert` with `role="alert"`, bottom margin 16 px, and a **Retry** button when `onRetry` is given. Renders nothing for `null`. Every failed load or mutation uses it. No raw `Alert`s in pages.
+
+### 8.7 `ListSkeleton` / `CardSkeleton`
+
+`{ rows?: number }` (default 3). `role="status" aria-label="Loading" aria-busy="true"`. `ListSkeleton` draws 48 px rounded bars; `CardSkeleton` draws outlined cards with three text lines.
+
+- **First load only.** Later refetches keep the content visible and dim it (`opacity: 0.6`) or show a thin `LinearProgress`. Never blank a loaded list.
+- Spinners (`LoadingSpinner fullScreen`) are only for full-screen auth transitions and lazy-route fallbacks.
+
+### 8.8 `useConfirm` / `ConfirmProvider` / `ConfirmDialog`
+
+<table>
+<tr><td align="center"><img src="ux/screenshots/web-confirm-dialog-desktop-light.png" width="460" alt="Confirm dialog for deleting a connection"></td></tr>
+</table>
+
+```ts
+interface ConfirmOptions {
+  title: string;            // a question
+  body?: ReactNode;         // what will happen, one or two sentences
+  confirmLabel?: string;    // default "Confirm"; repeat the verb: "Delete"
+  cancelLabel?: string;     // default "Cancel"
+  destructive?: boolean;    // error-coloured confirm button; initial focus on Cancel
+  requireText?: string;     // the user must type this word first (irreversible bulk actions)
+}
+type Confirm = (options: ConfirmOptions) => Promise<boolean>; // true on confirm; false on Cancel, Escape, backdrop; never rejects
+
+const confirm = useConfirm();
+if (await confirm({ title: 'Delete this connection?', body: 'Models built on it stop syncing.',
+                    confirmLabel: 'Delete', destructive: true })) await remove(id);
+```
+
+- `ConfirmProvider` is mounted **once** around the protected routes (`App.tsx`: `<ConfirmProvider><ProtectedRoute /></ConfirmProvider>`). `useConfirm()` throws without it, so tests wrap the page in one.
+- One question at a time: asking again while a dialog is open answers the earlier one `false`. Unmounting answers a pending question `false`.
+- Dialog: `maxWidth="xs"`, `fullWidth`. On a phone the buttons stack full width (Cancel under the confirm button, 44 px high) and the dialog goes full-screen **only** if its body does not fit the viewport.
+- Never use `window.confirm` or a hand-built delete dialog.
+
+### 8.9 `useBreakpoint`
+
+`{ isPhone (< 600 px), isTablet (600–899), isDesktop (≥ 900) }`, from the theme's breakpoints, never the user agent. Where `matchMedia` is missing (a test that did not mock it) the window reads as desktop. Tests use `mockViewportWidth` from `src/__tests__/utils/viewport.ts`.
+
+### 8.10 `bottomBar.ts`
+
+`APP_BAR_HEIGHT = 64`, `BOTTOM_BAR_HEIGHT = 56`, `SAFE_AREA_BOTTOM`, and `aboveBottomBar(gap = 0)` → `{ xs: 'calc(56px + gap + safe-area)', sm: 'calc(gap + safe-area)' }`. Anything pinned to the bottom of the window (a sticky action bar, a floating button) takes its `bottom` from `aboveBottomBar`, so no page carries its own magic number.
+
+### 8.11 `AuthCard` (`components/auth/AuthCard.tsx`)
+
+`{ title?: ReactNode; subtitle?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage` and `ActivateDevicePage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
+
+---
+
+## 9. Page patterns
+
+**What and why.** Seven page shapes cover the whole app. Pick the one that fits and fill in the kit. Each pattern shows the layout, then the rules.
+
+### 9.1 List page (Connections, Semantic models, Ontologies, Data imports)
+
+```
+PageContainer wide
+  PageHeader  title · one-line subtitle · primary "New <thing>" (hidden without write permission)
+  Filter row  search + selects; stacks on phone
+  ErrorBanner (Retry)
+  ListSkeleton  first load
+  ResponsiveList  StatusChip column · row click opens detail · pagination in footer
+  EmptyState  "nothing yet" (create action) | "no matches" (Clear filters)
+```
+
+Row actions (test, edit, delete) are icon buttons with `aria-label="Delete connection {name}"` (and `Test connection …`, `Edit connection …`) plus a tooltip. Delete goes through `useConfirm`.
+
+<table>
+<tr>
+<td align="center"><b>Connections, desktop</b><br><img src="ux/screenshots/web-connections-desktop-light.png" width="420" alt="Connections table"></td>
+<td align="center"><b>Connections, phone</b><br><img src="ux/screenshots/web-connections-phone-light.png" width="200" alt="Connections as cards"></td>
+</tr>
+<tr>
+<td align="center"><b>Semantic models, light</b><br><img src="ux/screenshots/web-semantic-models-desktop-light.png" width="420" alt="Semantic models, light"></td>
+<td align="center"><b>Semantic models, dark</b><br><img src="ux/screenshots/web-semantic-models-desktop-dark.png" width="420" alt="Semantic models, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Ontologies, desktop</b><br><img src="ux/screenshots/web-ontologies-desktop-light.png" width="420" alt="Ontologies, desktop"></td>
+<td align="center"><b>Ontologies, phone</b><br><img src="ux/screenshots/web-ontologies-phone-light.png" width="200" alt="Ontologies, phone"></td>
+</tr>
+<tr>
+<td align="center" colspan="2"><b>Data imports</b><br><img src="ux/screenshots/web-data-imports-desktop-light.png" width="460" alt="Data imports list"></td>
+</tr>
+</table>
+
+### 9.2 Detail page (Semantic model, Ontology, Data import)
+
+`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`.
+
+<table>
+<tr>
+<td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-light.png" width="420" alt="Semantic model detail"></td>
+</tr>
+<tr>
+<td align="center"><b>Ontology detail (graph canvas), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
+<td align="center"><b>Ontology detail, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Ontology detail, dark"></td>
+</tr>
+</table>
+
+### 9.3 Wizard (New semantic model, New data import)
+
+`PageContainer default`, `PageHeader` with `back`. Stepper horizontal from `sm`, vertical or `alternativeLabel` on a phone. Step buttons: Back (text) + Next (contained). On a phone they stack full width, 44 px high, main action on top.
+
+### 9.4 Settings and administration pages
+
+Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user forms, wide for admin tables); outlined section cards use an `h6`-as-`h2` title. Destructive admin actions (remove an allowlist email, delete an LLM provider) confirm through `useConfirm`.
+
+### 9.5 Chat (Data Agent): full-bleed
+
+`useShellMainVariant('full-bleed')`, window-filling height (§6.8). Left: the conversation list styled as a rail panel (surface, right divider, own scroll, `<nav aria-label="Conversations">`). Right: the thread scrolls; the composer is pinned below it (`flex: none`, never absolutely positioned over the thread). Errors in a collapsing `ErrorBanner` strip.
+
+<table>
+<tr>
+<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-agent-desktop-light.png" width="420" alt="Data Agent, desktop, light"></td>
+<td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-agent-desktop-dark.png" width="420" alt="Data Agent, desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-agent-phone-light.png" width="200" alt="Data Agent, phone, light"></td>
+<td align="center"><img src="ux/screenshots/web-agent-phone-dark.png" width="200" alt="Data Agent, phone, dark"></td>
+</tr>
+</table>
+
+### 9.6 Home
+
+`PageContainer wide`; `PageHeader` title = greeting by time of day + first name ("Good afternoon, Maria"), subtitle one line. Sections in a `Stack spacing={{ xs: 2, sm: 3 }}`; all cards outlined with `h6`-as-`h2` titles. Content: an optional info banner (notifications), the hero ("Ask anything about your data": an input and ontology chips; the one sanctioned wash), a strip of four counters, then Recent conversations and Platform summary. The pipeline steps (Connect → Model → Ontology → Ask) are 2 columns below `md`, 4 from `md`. Screenshots: §2.
+
+### 9.7 Auth pages (outside the shell)
+
+`AuthCard` (§8.11): logo, title, provider buttons. Used for Login, the sign-in callback and device activation. No rail, no bottom bar.
+
+### 9.8 Do / Don't (all patterns)
+
+- Do keep the order: header, filters, error, skeleton, content, empty state.
+- Do give icon-only buttons an `aria-label` that names the item.
+- Don't set side padding, `100vh` or your own `Container` in a page.
+- Don't show a blank page while loading: skeleton on first load, then content.
+
+---
+
+## 10. Status vocabulary and wording
+
+### 10.1 StatusChip tones
+
+**What and why.** One word means one colour everywhere. "Failed" is always red with an error icon; "Ready" is always green with a check. People learn the colours once.
+
+| Tone | Statuses (backend value) | Chip colour | Icon (`@mui/icons-material`) |
+|---|---|---|---|
+| Draft | `draft` | default | `EditNote` |
+| Waiting | `pending`, `queued` | default | `HourglassEmpty` |
+| Live (in progress) | `planning`, `running`, `in_progress`, `generating`, `executing`, `creating`, `importing`, `parsing`, `converting`, `uploading`, `connecting` | **info** | `Autorenew` |
+| Done | `completed`, `complete`, `succeeded`, `ready` | **success** | `CheckCircleOutlined` |
+| Partial | `partial` | **warning** | `WarningAmber` |
+| Failed | `failed`, `error` | **error** | `ErrorOutlined` |
+| Stopped | `cancelled` | default | `Block` |
+| Unknown | anything else | default, raw text | none |
+
+Domain mapping, as seen in the app:
+
+| Domain | Status values used |
+|---|---|
+| Semantic model | `draft`, `generating`, `ready`, `failed` |
+| Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
+| Ontology | `creating`, `ready`, `failed` |
+| Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
+| Connection test | rendered as "Connected" / "Failed" chips (success / error) |
+
+The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-status` and an icon (`aria-hidden`), so colour is never the only signal.
+
+### 10.2 Wording rules
+
+| Rule | Example |
+|---|---|
+| Sentence case everywhere | "New semantic model", not "New Semantic Model" |
+| Create buttons: "New &lt;thing&gt;" | "New connection", "New ontology" |
+| Confirm titles are questions | "Delete this connection?" |
+| Confirm button repeats the verb | "Delete", "Remove", not "OK" |
+| Status labels: humanised, capitalised | "In progress", "Ready", "Failed" |
+| Empty states say what to do | "No connections yet. Add one to start modelling." |
+| Errors say what failed, then offer Retry | "Couldn't load connections." [Retry] |
+| Settings card descriptions: one sentence with a full stop | "The email addresses allowed to sign in." |
+| Success toasts: past tense | "Profile updated" |
+| Failure toasts: "Failed to …" | "Failed to update theme" |
+| Search placeholders say what is searched | "Search settings" |
+| The CLI uses the same words (§12.9) | "Not authenticated" |
+
+Navigation names: use the **full label** (Data Agent, Semantic Models, Data Import, Administration) everywhere except the collapsed rail and the phone bar, which use the compact label (Agent, Models, Import, Admin).
+
+---
+
+## 11. Accessibility
+
+- **Contrast:** at least 4.5:1 for text in both modes (§2.3).
+- **Focus:** always visible. Rail rows, the brand button and the rail toggle use a 2 px primary outline. Table rows that open on click are focusable (`tabIndex 0`) and show a 2 px primary outline on `:focus-visible`.
+- **Names:** every icon-only button has an `aria-label`: `toggle theme`, `Account menu`, `Back`, `More`, `More destinations`, `Collapse navigation` / `Expand navigation`, `Clear settings search`, and item-specific ones (`Delete connection {name}`).
+- **Landmarks:** `<nav aria-label="Main navigation">` (rail and bottom bar, never both), `Console navigation` in console mode, `Conversations` in chat. One `<h1>` per page (from `PageHeader` or `AuthCard`); card titles are `<h2>`; hub card names `<h3>`.
+- **Current page:** rail rows and More-sheet rows carry `aria-current="page"`.
+- **Live regions:** `EmptyState` and loading skeletons use `role="status"`; `ErrorBanner` uses `role="alert"`; the hub's no-match line uses `role="status"`.
+- **Touch targets:** at least 44 px below `sm` (header actions, back link, confirm buttons, list rows min 48 px, the 44×44 icon buttons).
+- **Colour is never the only signal:** status chips have icon plus word; the active rail row has a background plus a coloured icon.
+- **Reduced motion:** the rail's width transition is disabled under `prefers-reduced-motion: reduce`. Keep other layout transitions at `shorter` or less.
+- **Keyboard:** rows open with Enter; dialogs trap focus (MUI); the destructive confirm focuses Cancel first.
+- **CLI:** colour is never the only signal either: errors carry `✖`, success `✔`, and colour switches off with `NO_COLOR` (§12.8).
+
+---
+
+## 12. CLI design system
+
+**What and why.** The CLI (`tools/app`, command name `app`) looks like the web app: the same petrol and copper, the same wordmark, the same words. It shows a banner, framed menus and tidy output. It also behaves well in pipes and in terminals without colour.
+
+<table>
+<tr>
+<td align="center"><b>app --help</b><br><img src="ux/screenshots/cli-help.png" width="460" alt="CLI help with the brand banner"></td>
+<td align="center"><b>Interactive main menu</b><br><img src="ux/screenshots/cli-menu.png" width="460" alt="CLI main menu in a frame"></td>
+</tr>
+</table>
+
+Files: `tools/app/src/utils/brand.ts` (tokens, glyphs, banner, colour decision, painting), `utils/brand-mark.ts` (generated mark), `utils/output.ts` (helpers), `interactive/prompt-theme.ts` (menu look), `interactive/*-menu.ts` (menus), `src/index.ts` (entry: help text, colour flags).
+
+### 12.1 Colour tokens
+
+Terminals are mostly dark, so the CLI takes the web UI's **dark-mode** tokens.
+
+| CLI token (`THEME`) | Value | Relation to the web palette | Used for |
+|---|---|---|---|
+| `primary` | `#6cb4e8` | `BRAND.dark.primary` | titles, header text, wordmark |
+| `banner` | `#6cb4e8` | same as `primary` | the banner mark |
+| `info` | `#9acff2` | `BRAND.dark.primaryLight` | info lines, URLs, the menu pointer |
+| `accent` | `#fb923c` | `BRAND.dark.accent` (copper) | highlights (exported; the hub node is drawn in the primary colour in Braille) |
+| `success` | `green` | terminal's named green | ✔ lines |
+| `warning` | `yellow` | terminal's named yellow | warnings |
+| `error` | `red` | terminal's named red | ✖ lines, errors |
+| `dim` | `gray` | terminal's bright black (ANSI 90) | labels, rules, hints, borders |
+
+Status colours stay the terminal's named green, yellow and red because every terminal palette tunes them for legibility. Contrast of the three hexes on a `#0d1117` terminal ground: primary 8.4:1, info 11.3:1, accent 8.4:1.
+
+**Painting.** `paint(text, color, env, bold)` emits `38;2;r;g;b` (24-bit) when `COLORTERM` is `truecolor` or `24bit`; otherwise the nearest xterm-256 colour (`16 + 36·r + 6·g + b` with each channel rounded to 0–5). Named colours map to ANSI 31/32/33/90. Every coloured string goes through `style(token, text, bold?)`, which returns plain text when colour is off.
+
+Shorthands (`c`): `c.primary`, `c.title` (bold primary), `c.info`, `c.infoBold`, `c.accent`, `c.success`, `c.warning`, `c.error`, `c.errorBold`, `c.dim`, `c.bold`.
+
+### 12.2 Glyphs (no emoji)
+
+| Name | Glyph | Use |
+|---|---|---|
+| `chevron` | `›` | breadcrumbs / hierarchy |
+| `pointer` | `❯` | the selected menu row |
+| `ellipsis` | `…` | truncated values |
+| `bullet` | `•` | lists |
+| `check` | `✔` | success lines |
+| `cross` | `✖` | error lines and notices |
+| `rule` | `─` | header underlines, separators, table rules |
+| `dot` | `·` | separators in headers, hints, subtitles |
+
+Box drawing for frames: `╭ ╮ ╰ ╯ │ ─ ├ ┤`.
+
+### 12.3 Banner
+
+`brandBanner(columns)` returns the banner lines for a terminal `columns` wide (`BANNER_BREAKPOINTS = { full: 60, compact: 26 }`):
+
+| Columns | Form |
+|---|---|
+| ≥ 60 | **full:** the large Braille mark (7 rows) beside the wordmark `knecta` and the two-line tagline "Turn your databases into knowledge / your whole team can ask." |
+| 26–59 | **compact:** the small mark (5 rows) with `knecta` on the middle row |
+| < 26 | **narrow:** one line, `◉ knecta` |
+
+`colorBanner(lines, on, env)` paints the mark in `banner` (petrol) and the wordmark bold petrol. It is plain text when colour is off. `helpBanner(output, env, argv)` prints the banner above `app --help` only (`isTopLevelHelp(args)`: exactly `--help`, `-h` or `help`, ignoring `--no-color`), ending with a blank line.
+
+### 12.4 Frames, boxes and notices
+
+<table>
+<tr>
+<td align="center"><b>Output helpers</b><br><img src="ux/screenshots/cli-output.png" width="460" alt="Header, fields, table, status lines, notice, URLs"></td>
+<td align="center"><b>Connection box</b><br><img src="ux/screenshots/cli-connection-box.png" width="460" alt="Bordered connection info box"></td>
+</tr>
+<tr>
+<td align="center" colspan="2"><b>Main menu at 40 columns (borderless frame, stacked hints)</b><br><img src="ux/screenshots/cli-menu-narrow.png" width="320" alt="Main menu at 40 columns"></td>
+</tr>
+</table>
+
+Constants in `output.ts`: `NARROW_COLUMNS = 56`, `TINY_COLUMNS = 30`, field label width 10.
+
+| Columns | Frame |
+|---|---|
+| ≥ 56 | round dim border `╭─╮ │ ╰─╯`, 2 columns of side padding, 1 blank row top and bottom; width = widest line + 4, at least 54, at most `columns - 2` |
+| 30–55 | borderless: header, blank line, content, hints stacked one per line |
+| < 30 | borderless and the header line is dropped too |
+
+Frame content order: **header** (`frameHeader(title)` = bold petrol "Knecta", dim ` v{version}`, dim ` · `, bold title), a blank line, the content lines, a blank line, **key hints**.
+
+**Key hints** (`keyHints(hints, columns)`): dim, joined by `  ·  `; one per line below 56 columns. The real menu uses `MENU_HINTS = ['↑↓ move', 'enter select', 'ctrl-c exit']`.
+
+**Notice** (`noticeLines(message, hint?)`): bold red `✖ message`, then a dim hint line. Example: `✖ Not authenticated` / `Run \`app auth login\` to sign in.`
+
+**Box** (`boxLines(lines, inner, paddingX = 2)`): a `null` entry draws a divider `├─┤`. `connectionBox(params)` builds the "Database Connection" box: a bold petrol title, divider, `Field` rows (Source, Host, Port, Database, User, Password masked, SSL), divider, the URL in the info colour, truncated with `…` so the box stays inside the terminal.
+
+### 12.5 Helper API (`utils/output.ts`)
+
+| Function | Signature | Prints / returns |
+|---|---|---|
+| `info` | `(message: string): void` | info colour line |
+| `success` | `(message: string): void` | green `✔ message` |
+| `warn` | `(message: string): void` | yellow line |
+| `error` | `(message: string): void` | red `✖ message` (no glyph if the line starts with whitespace: an indented continuation) |
+| `dim` | `(message: string): void` | dim line |
+| `bold` | `(message: string): void` | bold line |
+| `header` | `(title: string): void` | blank line, bold petrol title, dim `─` rule as long as the title |
+| `field` | `(label: string, value: string): string` | dim label padded to 10, a space, the value |
+| `keyValue` | `(key: string, value: string): void` | prints `field('key:', value)` |
+| `tableHeader` | `(columns: string[], widths: number[]): void` | dim column names padded to widths (2-space gap), then a dim rule |
+| `tableRow` | `(columns: string[], widths: number[]): void` | one padded row; width falls back to 20 |
+| `blank` | `(): void` | an empty line |
+| `step` | `(number: number, message: string): void` | dim `[n]` and an info message |
+| `printServiceUrls` | `(includeOtel?: boolean): void` | `Field` rows for App, API, Swagger, Health (and Uptrace), URLs in the info colour |
+| `maskPassword` | `(password?: string): string` | first 2 characters plus up to 8 `*`; `(empty)` if none |
+| `boxLines` | `(lines: Array<string \| null>, inner: number, paddingX?: number): string[]` | box lines |
+| `frameHeader` | `(title: string): string` | the header line |
+| `keyHints` | `(hints: readonly string[], columns?: number): string[]` | dim hint lines |
+| `frameLines` | `(title, lines, hints?, columns?): string[]` | the frame as lines |
+| `frame` | `(title, lines, hints?): void` | prints the frame |
+| `noticeLines` / `notice` | `(message: string, hint?: string)` | the notice as lines / printed |
+| `connectionBox` | `(params: { host; port; database; user; password; ssl: boolean; databaseUrl; source }): void` | the connection box |
+| `terminalColumns` | `(): number` | `process.stdout.columns`, or 80 |
+| `cliVersion` | `(): string` | version from `package.json` |
+
+From `utils/brand.ts`: `GLYPHS`, `THEME`, `BRAND_COLORS`, `DISPLAY_NAME` (`Knecta`), `WORDMARK` (`knecta`), `TAGLINE`, `brandBanner`, `colorBanner`, `helpBanner`, `isTopLevelHelp`, `colorEnabled`, `setColorEnabled`, `isColorEnabled`, `paint`, `style`, `c`, `stripAnsi`, `visibleLength` (printed width, ANSI-aware: always use it to pad).
+
+Use pattern for a command:
+
+```ts
+import * as output from '../utils/output.js';
+output.header('Current user');
+output.keyValue('Email', user.email);
+output.keyValue('Status', c.success('active'));
+output.success('Services started!');
+output.notice('Not authenticated', 'Run `app auth login` to sign in.');
+```
+
+### 12.6 Menus and "breadcrumbs"
+
+- **Entry:** `app` with no arguments, or `-i` / `--interactive`, starts the interactive menu (`showMainMenu`). Any other arguments run a normal command.
+- **Main menu** (`interactive/main-menu.ts`): a framed header (`mainMenuFrame`: banner, blank line, dim subtitle `Server: {api url}  ·  {email}` when logged in), then a list prompt with the dim message "Choose an area". Rows are `label.padEnd(16)` plus a **dim description**, no icons: Development, Testing, Database, Authentication, API, Storage, Sync folder, Settings, a separator, **Exit** (prints a dim "Goodbye.").
+- **Submenus** (`dev-menu.ts` and its siblings): each loops until **Back**. The prompt's message is `output.frameHeader('<Area>')`, for example `Knecta v1.0.0 · Development`. That header line is the CLI's breadcrumb: product, version, then the current area. The last row after a separator is always **Back**.
+- **Prompt look** (`interactive/prompt-theme.ts`, `installPromptTheme()` once): no `?` prefix; the active row is `❯ ` in bold info colour, others are indented two spaces; separators are a dim `─` rule (14 wide); disabled rows are dim with their reason in brackets; `pageSize` 12 (shows every menu whole); the answered line shows the short label in the info colour; the cursor is hidden; key hints (`MENU_HINTS`) print under the list. The `list`, `confirm` and `input` prompts all drop the `?` prefix. Answers, keys and flows are inquirer's own.
+- **Confirm and input prompts:** plain messages in sentence case ("Save this URL?", "Enter App URL (e.g., https://myapp.com):").
+- **Mismatch to know about:** the demo script prints the hints `↑↓ move · enter select · q quit · ctrl-c exit`, but the real menu's `MENU_HINTS` has no `q quit`. Follow `MENU_HINTS`.
+
+### 12.7 Output conventions
+
+- One thing per line. Sentence case. No emoji. A success line starts with `✔`, an error with `✖`.
+- Group related output under a `header(title)`; show attributes as `keyValue` rows; show lists as `tableHeader` plus `tableRow`s and end with a dim count ("3 of 3 users").
+- Warnings are plain yellow lines ("Warning: …"). Errors that need a next step use `notice(message, hint)`.
+- Secrets are masked (`maskPassword`), URLs are in the info colour, anything secondary is dim.
+- Long values are truncated with `…` rather than wrapping a box.
+
+### 12.8 Colour rules
+
+Colour is decided **once** at start-up (`isColorEnabled()` in `src/index.ts`) and applies to every helper and to chalk.
+
+| Condition | Colour |
+|---|---|
+| `NO_COLOR` set to anything non-empty | off |
+| `TERM=dumb` | off |
+| `--no-color` argument (also declared as a commander option) | off |
+| `FORCE_COLOR` set and not `''`, `0`, `false` | **on**, even when piped |
+| stdout is a TTY | on |
+| otherwise (a pipe or file) | off |
+
+Order of precedence: `NO_COLOR`, `TERM=dumb` and `--no-color` beat `FORCE_COLOR`, which beats the TTY check. 24-bit colour needs `COLORTERM=truecolor` or `24bit`; otherwise the 256-colour fallback is used. With colour off, the banner and frames are plain text with the same layout. A closed pipe (`app … | head`) exits quietly on `EPIPE`.
+
+### 12.9 Wording
+
+Same rules as §10.2: sentence case, short, say what failed and what to do next ("Not authenticated", hint "Run `app auth login` to sign in."). Names match the web app (Semantic models, Data import, Administration areas).
+
+### 12.10 Preview with the demo script
+
+`tools/app/scripts/demo-output.mjs` prints every piece of the look with sample data: the banner, a framed main menu, a header with fields, a table, status lines, a notice and the connection box. It needs no server and no Docker.
+
+```bash
+npm -w tools/app run build                    # the script imports from dist/
+node tools/app/scripts/demo-output.mjs        # colour on, even when piped
+COLUMNS=40 node tools/app/scripts/demo-output.mjs   # try another width
+NO_COLOR=1 node tools/app/scripts/demo-output.mjs   # plain text
+node tools/app/scripts/demo-output.mjs --no-color
+node tools/app/bin/app.js --help              # banner above the help
+```
+
+To change the mark: edit the shapes in `tools/app/scripts/render-brand-mark.mjs`, run `node tools/app/scripts/render-brand-mark.mjs` (add `--print` to preview), and commit the regenerated `brand-mark.ts`.
+
+### 12.11 Do / Don't
+
+- Do route every coloured string through `c.*` or `style`. Do pad with `visibleLength`, never `.length`.
+- Do keep the menu rows as label plus a dim description. Do end every submenu with Back.
+- Don't hard-code ANSI escapes outside `brand.ts`. Don't use emoji. Don't colour with chalk directly.
+- Don't print a banner on a command other than top-level help and the interactive menu.
+
+### 12.12 Acceptance checks
+
+- [ ] `app --help` shows the banner (full at 80 columns, compact at 40, one line at 20) and then the normal help.
+- [ ] `app | cat` and `NO_COLOR=1 app --help` print no escape codes.
+- [ ] `FORCE_COLOR=1 app --help | cat` prints colour.
+- [ ] The main menu frame is bordered at ≥ 56 columns and borderless below.
+- [ ] Every submenu header reads `Knecta v{version} · {Area}` and ends with Back.
+- [ ] The three hexes of §12.1 appear only in `brand.ts`.
+
+---
+
+## 13. Screenshots: how to regenerate
+
+**What and why.** The screenshots in this document are produced by two scripts, so they never go stale: run them after any visible UI change. They need no API, database or sign-in: the web script answers every `/api` request from built-in fixtures, and the CLI script photographs the CLI's own demo output.
+
+### 13.1 The no-headless rule
+
+Screenshots are taken in a **real, headful Chromium window** (`chromium.launch({ headless: false })`). Never use headless mode or a headless shell, in scripts, tests or CI. On a machine without a desktop (CI, a container), run under a virtual display with `xvfb-run -a`.
+
+### 13.2 Web
+
+Script: `scripts/ux-screens/web.mjs`. It serves the production build with `vite preview` on port 4319, intercepts `**/api/**` with Playwright routes (fixtures: connections, models, ontologies, imports, chats, LLM providers, users, allowlist, user and system settings; shapes follow `apps/web/src/types`), sets `localStorage` `theme_mode` and `knecta.railCollapsed` before load, and photographs at device scale 2.
+
+```bash
+npm -w apps/web run build
+xvfb-run -a node scripts/ux-screens/web.mjs                 # every shot
+xvfb-run -a node scripts/ux-screens/web.mjs home agent     # only these names
+```
+
+Needs `playwright` resolvable from the repo root and a Chromium it can launch (headful). Viewports: desktop 1440×900, phone 390×844 (mobile, touch), tablet 768×900.
+
+Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`.
+
+| Name | Path | Viewports | Modes |
+|---|---|---|---|
+| `home` | `/` | desktop, phone | light, dark |
+| `connections` | `/connections` | desktop, phone | light |
+| `semantic-models` | `/semantic-models` | desktop | light, dark |
+| `semantic-model-detail` | `/semantic-models/m-1` | desktop | light |
+| `ontologies` | `/ontologies` | desktop, phone | light |
+| `ontology-detail` | `/ontologies/o-1` | desktop | light, dark |
+| `agent` | `/agent/ch-1` | desktop, phone | light, dark |
+| `data-imports` | `/data-imports` | desktop | light |
+| `settings-hub` | `/settings` | desktop, phone | light |
+| `settings-appearance` | `/settings/appearance` | desktop, phone | light |
+| `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
+| `admin-users` | `/admin/settings/users` | desktop | light |
+| `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light |
+| `rail-collapsed` | `/semantic-models` | tablet | light |
+| `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
+| `user-menu` | `/connections` (opens "Account menu") | desktop | light |
+| `confirm-dialog` | `/connections` (clicks "Delete connection …") | desktop | light |
+| `login` | `/login` (signed out) | desktop, phone | light |
+
+To add a screen: add an entry to `SHOTS` (and any fixtures its API calls need to `respond()`), rebuild, run the script with its name, then reference `ux/screenshots/web-<name>-…png` here.
+
+### 13.3 CLI
+
+Script: `scripts/ux-screens/cli.mjs`. It runs the CLI's demo (`tools/app/scripts/demo-output.mjs`) and `app --help` with `FORCE_COLOR=3`, `COLORTERM=truecolor` and a fixed `COLUMNS` (80, and 40 for the narrow shot), converts the ANSI output to HTML (foreground, bold, dim; Braille cells pinned to one column) on a terminal-dark background, and photographs it in headful Chromium.
+
+```bash
+npm -w tools/app run build
+xvfb-run -a node scripts/ux-screens/cli.mjs
+```
+
+Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.png`, `cli-menu-narrow.png` in `docs/ux/screenshots/`.
+
+### 13.4 Do / Don't
+
+- Do re-run both scripts when you change a screen, then review the diff of the PNGs.
+- Don't edit a screenshot by hand. Don't commit screenshots that show real data: the fixtures are made up.
+- Don't launch the browser headless, even "just for CI".
+
+---
+
+## 14. Implementation plan for another repo
+
+**What and why.** Nine stories, each small enough for one coding-agent run. Do them in order. After each: typecheck and the full test suite must pass. Copy the files named in §16 from the reference repo, or write them from the contracts in this document.
+
+**Epic: Adopt the Knecta UX Design System (Petrol & Copper).**
+
+**Assumptions:** React 18, MUI 5, react-router 6, Vitest + RTL. Keep the target repo's existing routes, API calls, permission names and test ids.
+
+### Story 1: Theme and fonts
+
+- **Scope:** §4 verbatim; §2 tokens; §3 typography.
+- **Create / change:** `src/theme/brand.ts`, `src/theme/index.ts`, font imports at the top of `src/main.tsx`, `@fontsource/inter` and `@fontsource/space-grotesk` in `package.json`. Keep the existing exports (`lightTheme`, `darkTheme`, `ThemeMode`) so the theme context keeps working. Theme mode in `localStorage` key `theme_mode`.
+- **Accept:**
+  - [ ] App renders in both modes with Petrol & Copper.
+  - [ ] `h1`–`h4` in Space Grotesk; body in Inter; fonts self-hosted.
+  - [ ] No hex left in `theme/` outside `brand.ts` (and the two `#ffffff`).
+  - [ ] Typecheck and tests green.
+- **Prompt:**
+> Apply Story 1 of `docs/UX-DESIGN-SYSTEM.md` (§2, §3, §4). Create `src/theme/brand.ts` and `src/theme/index.ts` exactly as in §4.2 and §4.3, add the four font imports from §4.1 at the top of `src/main.tsx` and install the two `@fontsource` packages. Keep the existing exported names. Do not change any component. Finish with typecheck and the full test suite green and report the exact result lines.
+
+### Story 2: Brand mark and wordmark
+
+- **Scope:** §5 (web).
+- **Create:** `src/components/navigation/BrandLogo.tsx` with `BrandMark` and `BrandLogo`.
+- **Accept:**
+  - [ ] Mark uses the path, radii and colours of §5.1 and follows light/dark.
+  - [ ] Lockup has `role="img" aria-label="Knecta"`; the mark is `aria-hidden`.
+  - [ ] A test renders the logo and finds the accessible name.
+- **Prompt:**
+> Apply Story 2 of `docs/UX-DESIGN-SYSTEM.md` (§5). Create `BrandLogo.tsx` with the exact geometry in §5.1. Replace any existing logo in the app bar and sign-in page with it. Add a small test. Typecheck and tests green; report result lines.
+
+### Story 3: Page kit
+
+- **Scope:** §8.1–§8.10 and `AuthCard` (§8.11).
+- **Create:** `src/ui/{PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,useBreakpoint,bottomBar}.ts(x)`, `src/ui/index.ts`, `src/components/auth/AuthCard.tsx`. Mount `ConfirmProvider` around the protected routes. Add `ConfirmProvider` and a viewport mock (`mockViewportWidth`) to the shared test utilities.
+- **Accept:**
+  - [ ] `PageHeader` collapses secondary actions into "More" at 390 px and shows a full-width primary for a long label.
+  - [ ] `useConfirm` resolves `true` on confirm and `false` on Cancel and Escape; `requireText` gates the button.
+  - [ ] `StatusChip` renders an unknown status as a plain chip with its raw text.
+  - [ ] `ResponsiveList` renders cards below 900 px and a table from 900 px.
+  - [ ] `ErrorBanner` renders nothing for `null`; Retry is called.
+- **Prompt:**
+> Apply Story 3 of `docs/UX-DESIGN-SYSTEM.md` (§8). Create `src/ui/` with the components, props and behaviour in §8.1–§8.10 and `AuthCard` per §8.11; export them from `src/ui/index.ts`. Mount `ConfirmProvider` around the protected routes and in the shared test render wrapper. Do not change any page yet. Add the unit tests listed in the story's acceptance criteria. Typecheck and tests green; report result lines.
+
+### Story 4: App shell
+
+- **Scope:** §6.
+- **Create:** `src/components/shell/{navigation.ts,ShellLayout.tsx,ShellAppBar.tsx,ShellNavigationRail.tsx,ShellBottomNav.tsx,ShellUserMenu.tsx,mainVariant.ts,railPreference.ts,useVisibleDestinations.ts,index.ts}`. Replace the old layout, drawer and top bar. Fill `NAVIGATION` with the target repo's own destinations (the reference table in §6.3 is the template: one pinned `admin` "Administration" destination).
+- **Note:** `navigation.ts` imports the settings registries (Story 5). If Story 5 is not done yet, leave `settingsSurfaces` and `console` unset; the bar and rail still work.
+- **Accept:**
+  - [ ] At 1440 px expanded rail, at 768 px collapsed rail, at 390 px bottom bar; never two surfaces.
+  - [ ] Permission and admin gating in the rail, bar, sheet and user menu.
+  - [ ] Active item correct on nested routes; the collapse choice persists in `knecta.railCollapsed`.
+  - [ ] Phone bar has at most 4 items; More sheet lists the rest; pinned last.
+  - [ ] No page scrolls by 1 px.
+- **Prompt:**
+> Apply Story 4 of `docs/UX-DESIGN-SYSTEM.md` (§6). Build the shell from the contracts in §6.1–§6.8 and move the app's routes under `<ShellLayout />`. Keep every route path unchanged. Declare destinations only in `NAVIGATION`. Keep the four coupled breakpoint gates of §6.2 together. Add tests for `resolveActiveDestination`, `orderForBottomBar` and the layout at 1440, 768 and 390 px. Typecheck and tests green; report result lines.
+
+### Story 5: Settings hubs, admin console and routes
+
+- **Scope:** §7 in full.
+- **Create:** `components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`, `config/{userSettingsSections.ts,adminSections.ts}`, `pages/settings/{UserSettingsHubPage,UserSettingsFrame,…}`, `pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,…}`; split the old tabbed settings and admin pages into card pages; add the routes and redirects of §7.9; connect `NAVIGATION.settingsSurfaces` and `NAVIGATION.console`.
+- **Accept:**
+  - [ ] Hub shows groups, search, grid from 600 px, list below.
+  - [ ] Hub and guard use the same permission check; a hidden card's URL redirects to the hub.
+  - [ ] Console-mode rail at ≥ 1200 px under `/admin`; compact drill-down below 600 px with a back arrow that goes **up one level**.
+  - [ ] Old addresses redirect (§7.9).
+  - [ ] Read-only line and disabled controls without `system_settings:write`.
+  - [ ] No tab-based settings page remains.
+- **Prompt:**
+> Apply Story 5 of `docs/UX-DESIGN-SYSTEM.md` (§7). Copy the registry types and helpers from §7.1, build `SettingsHub`, `SettingsPage` and `RequireSettingsCard` per §7.3, §7.4 and §7.6, declare the two registries from §7.2 (adapt cards to this repo's existing settings, keeping the permission each API enforces), turn each old tab into a card page using the frames of §7.4, and add the routes and redirects of §7.9. Settings feedback goes through `useSaveFeedback`. Do not change any API call. Add tests for the registry helpers, the hub (search, permissions, phone list), the guard and the redirects. Typecheck and tests green; report result lines.
+
+### Story 6: Migrate list pages
+
+- **Scope:** §9.1 for every list page.
+- **Do:** each list page = `PageContainer wide` → `PageHeader` → filters → `ErrorBanner` → skeleton → `ResponsiveList` → `EmptyState`; statuses through `StatusChip`; deletes through `useConfirm`.
+- **Accept:**
+  - [ ] Skeleton on first load only; both empty states; deletes confirm.
+  - [ ] Cards at 390 px; table at ≥ 900 px; low-value columns hidden below 1200 px.
+  - [ ] No page-level `Container`, `py` or `window.confirm`.
+- **Prompt:**
+> Apply Story 6 of `docs/UX-DESIGN-SYSTEM.md` (§9.1, §8.3–§8.8, §10). Migrate every list page to the list pattern. Replace local status styling with `StatusChip` (add any missing status to its table) and every delete with `useConfirm`. Keep the data hooks and API calls. Update tests broken by intentional UI changes. Typecheck and tests green; report result lines.
+
+### Story 7: Detail, wizard, full-bleed and auth pages
+
+- **Scope:** §9.2, §9.3, §9.5, §9.6, §9.7, §6.8.
+- **Do:** detail pages with `back`, status chip and confirmed Delete; wizards with stacked buttons on a phone; chat and canvas pages with `useShellMainVariant('full-bleed')` and the height formula; login, callback and activation on `AuthCard`; Home per §9.6.
+- **Accept:**
+  - [ ] Back links are real links; delete confirms and returns to the list.
+  - [ ] At 390, 768 and 1440 px the window never scrolls on the chat page; only the thread scrolls; the composer stays visible.
+  - [ ] `grep -rn "window.confirm" src` is empty; auth pages show the logo card.
+- **Prompt:**
+> Apply Story 7 of `docs/UX-DESIGN-SYSTEM.md` (§9.2, §9.3, §9.5–§9.7, §6.8). Migrate detail, wizard, chat/canvas, Home and auth pages. Use the height formula of §6.8 with constants from `ui/bottomBar.ts`. Keep behaviour and routes. Typecheck and tests green; report result lines.
+
+### Story 8: CLI
+
+- **Scope:** §12.
+- **Create:** `tools/app/src/utils/{brand.ts,brand-mark.ts,output.ts}`, `tools/app/src/interactive/prompt-theme.ts`, `tools/app/scripts/{demo-output.mjs,render-brand-mark.mjs}`; update `src/index.ts` (colour decided once, `--no-color`, help banner) and every menu (`frameHeader` as the prompt message, `Back` last). Replace direct chalk colouring with `c.*` and the `output` helpers.
+- **Accept:**
+  - [ ] Banner at 80, 40 and 20 columns; frames bordered ≥ 56 columns.
+  - [ ] No escape codes when piped, with `NO_COLOR=1`, `TERM=dumb` or `--no-color`; colour with `FORCE_COLOR=1`.
+  - [ ] Menus use the themed prompt (`❯` pointer, key hints, no `?`).
+  - [ ] Unit tests for `colorEnabled`, `brandBanner`, `frameLines`, `keyHints`.
+- **Prompt:**
+> Apply Story 8 of `docs/UX-DESIGN-SYSTEM.md` (§12). Create the brand, mark, output and prompt-theme modules with the exact tokens, thresholds and signatures in §12.1–§12.6, wire the colour rules of §12.8 in `src/index.ts`, move all existing menus onto the themed prompts and `frameHeader`, and add the demo script. Keep every command's behaviour and flags. Add tests for the pure functions. Typecheck and tests green; report result lines.
+
+### Story 9: Sweep and screenshots
+
+- **Scope:** §2.5, §15, §13.
+- **Do:** grep for hard-coded colours (`#[0-9a-fA-F]{6}`, `rgb(`) outside `theme/`, the OAuth buttons and the code-block theme and replace them with theme tokens; check every page at 360/390/768/900/1024/1440 px in both modes; add `scripts/ux-screens/{web,cli}.mjs` with the target repo's fixtures and generate the screenshots.
+- **Accept:** §15 checklist passes; the screenshot scripts run under `xvfb-run -a` with headful Chromium.
+- **Prompt:**
+> Apply Story 9 of `docs/UX-DESIGN-SYSTEM.md`. Remove every hard-coded colour outside the sanctioned exceptions, then walk the §15 checklist page by page and fix each failure. Add the two screenshot scripts per §13 (headful Chromium only) and regenerate the screenshots. Report any remaining deviation.
+
+### Reusable prompt template (per story)
+
+> Apply Story N of `docs/UX-DESIGN-SYSTEM.md` to this repo. Follow the sections it references exactly; do not invent colours, spacing, props, routes or copy. Keep existing behaviour, routes, API calls, permission names and test ids. Update tests broken by intentional UI changes and add the tests in the story's acceptance criteria. If the document and this repo disagree, stop and report the difference instead of guessing. Finish with typecheck and the full test suite green, and report the exact result lines and the list of files changed.
+
+---
+
+## 15. Review checklist (Definition of Done)
+
+For every UI change:
+
+- [ ] No hex or `rgb()` in components; colours from the theme (or `alpha()` of a theme colour)
+- [ ] Page = `PageContainer` → `PageHeader` → content; no own gutters, `Container` or `100vh`
+- [ ] Lists use `ResponsiveList`; statuses use `StatusChip`
+- [ ] First-load skeleton, empty state(s), `ErrorBanner` with Retry
+- [ ] Every destructive action confirms via `useConfirm`
+- [ ] Icon-only buttons have `aria-label`; one `<h1>` per page; card titles are `<h2>`
+- [ ] Touch targets ≥ 44 px below 600 px
+- [ ] Checked at 360 / 390 / 768 / 900 / 1024 / 1440 px, light and dark
+- [ ] Text contrast ≥ 4.5:1 (token pairs of §2.3)
+- [ ] Copy follows §10.2
+- [ ] New settings are cards in a registry, with the permission the API enforces (§7.5)
+- [ ] New destinations are in `NAVIGATION` only
+- [ ] Settings pages use `useSaveFeedback`; back goes up one level, never `navigate(-1)`
+- [ ] CLI output goes through `c.*` and `output.*`; colour off in pipes and with `NO_COLOR`
+- [ ] Screenshots regenerated if the look changed (§13)
+- [ ] Typecheck and full test suite green
+
+---
+
+## 16. File map
+
+Reference implementation paths (all verified to exist).
+
+| Area | Files |
+|---|---|
+| Tokens, theme | `apps/web/src/theme/brand.ts`, `apps/web/src/theme/index.ts` |
+| Fonts, theme mode | `apps/web/src/main.tsx`, `apps/web/package.json`, `apps/web/src/contexts/ThemeContext.tsx` |
+| Brand | `apps/web/src/components/navigation/BrandLogo.tsx` |
+| Shell | `apps/web/src/components/shell/{ShellLayout,ShellAppBar,ShellNavigationRail,ShellBottomNav,ShellUserMenu}.tsx`, `navigation.ts`, `mainVariant.ts`, `railPreference.ts`, `useVisibleDestinations.ts`, `index.ts` |
+| Settings components | `apps/web/src/components/settings/{registry.ts,useCanSeeCard.ts,SettingsHub.tsx,SettingsPage.tsx,RequireSettingsCard.tsx,useSaveFeedback.tsx}`; form components `ThemeSettings.tsx`, `ProfileSettings.tsx`, `DefaultProviderSettings.tsx`, `ImageUpload.tsx` |
+| Settings registries | `apps/web/src/config/userSettingsSections.ts`, `apps/web/src/config/adminSections.ts` |
+| Settings pages | `apps/web/src/pages/settings/{UserSettingsHubPage,UserSettingsFrame,ProfileSettingsPage,AppearanceSettingsPage,AiProviderSettingsPage}.tsx` |
+| Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,FeatureFlagsPage,AdvancedSettingsPage}.tsx` |
+| Routes and redirects | `apps/web/src/App.tsx` |
+| Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
+| Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
+| Full-bleed examples | `apps/web/src/pages/DataAgentPage.tsx`, `apps/web/src/pages/OntologyDetailPage.tsx` |
+| Web tests | `apps/web/src/__tests__/components/shell/*`, `apps/web/src/__tests__/components/settings/*`, `apps/web/src/__tests__/ui/*`, `apps/web/src/__tests__/utils/viewport.ts` (`mockViewportWidth`), `apps/web/src/__tests__/AppSettingsRoutes.test.tsx` |
+| CLI brand and output | `tools/app/src/utils/brand.ts`, `tools/app/src/utils/brand-mark.ts` (generated), `tools/app/src/utils/output.ts` |
+| CLI menus | `tools/app/src/interactive/prompt-theme.ts`, `main-menu.ts`, `dev-menu.ts`, `test-menu.ts`, `prisma-menu.ts`, `auth-menu.ts`, `api-menu.ts`, `storage-menu.ts`, `sync-menu.ts`, `settings-menu.ts` |
+| CLI entry and scripts | `tools/app/src/index.ts`, `tools/app/scripts/demo-output.mjs`, `tools/app/scripts/render-brand-mark.mjs` |
+| Screenshot tooling | `scripts/ux-screens/web.mjs`, `scripts/ux-screens/cli.mjs`, output in `docs/ux/screenshots/` |
+| This document | `docs/UX-DESIGN-SYSTEM.md` |
+
+---
+
+## Appendix: what users notice compared with the old UI
+
+| Area | Before | Now |
+|---|---|---|
+| Colours | MUI blue and default status colours | Petrol & Copper; explicit, accessible status colours; a real dark mode |
+| Status | Mixed colours and wording per page | One `StatusChip`: colour, icon and word ("In progress", "Ready", "Failed") |
+| Titles and logo | System fonts, text-only logo | Space Grotesk titles; the knowledge-graph "K" mark with `knecta` wordmark |
+| Navigation | A drawer or sidebar on every width | A permanent rail on tablet and desktop (collapsible at ≥ 1200 px); a bottom bar on a phone |
+| Phone navigation | Hamburger drawer | Four tabs: Home, Agent, Models, More; More opens a sheet with the rest |
+| Admin | Separate "Users" and "System Settings" items, tabbed pages | One **Administration** destination: a hub of cards; on desktop a console rail with "Back to Knecta" |
+| Allowlist | A tab on `/admin/users` | A card at `/admin/settings/allowlist` |
+| Settings | One tabbed page | A hub of cards (Profile, Appearance, Default AI provider), each its own page, with search |
+| Settings on a phone | Tabs | A list; the app bar shows the page title and a back arrow that goes up one level |
+| Saving | Mixed alerts | A short snackbar ("Profile updated") or an error snackbar |
+| System settings without write access | Editable-looking | Visible but read-only, with a note |
+| Delete | Browser `confirm()` or custom dialogs | One confirm dialog ("Delete this connection?") with a verb button |
+| Lists | Tables that overflowed on a phone | A table from 900 px, cards below; skeletons on first load; two kinds of empty state |
+| Old links | `/admin`, `/admin/users`, `/settings#theme`, `/settings#profile` | Redirect to `/admin/settings`, `/admin/settings/users`, `/settings/appearance`, `/settings/profile` |
+| CLI | Plain output | Banner, framed menus, tidy fields and tables, notices; colour off in pipes and with `NO_COLOR` |

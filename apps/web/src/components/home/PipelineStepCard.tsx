@@ -1,15 +1,17 @@
 import { ReactNode } from 'react';
-import { Paper, Box, Typography, CardActionArea, Skeleton, alpha } from '@mui/material';
+import { Box, Card, CardActionArea, Skeleton, Typography, alpha } from '@mui/material';
 
 interface PipelineStepCardProps {
   icon: ReactNode;
   count: number;
   label: string;
+  /** A palette colour (`theme.palette.<x>.main`): tints the icon. */
   accentColor: string;
   onClick: () => void;
   isLoading?: boolean;
 }
 
+/** One stage of the pipeline: an icon, a count and what it counts. Opens the stage's page. */
 export function PipelineStepCard({
   icon,
   count,
@@ -19,49 +21,45 @@ export function PipelineStepCard({
   isLoading = false,
 }: PipelineStepCardProps) {
   return (
-    <Paper
-      elevation={0}
+    <Card
+      variant="outlined"
       sx={{
-        border: '1px solid',
-        borderColor: 'divider',
-        borderLeft: `4px solid ${accentColor}`,
-        borderRadius: 1,
-        overflow: 'hidden',
-        transition: 'all 0.2s ease-in-out',
-        '&:hover': {
-          transform: 'translateY(-2px)',
-          boxShadow: 4,
-          borderColor: accentColor,
-        },
+        height: '100%',
+        transition: 'border-color 120ms',
+        '&:hover': { borderColor: accentColor },
       }}
     >
-      <CardActionArea onClick={onClick} sx={{ p: 2 }}>
-        <Box display="flex" alignItems="center" gap={2}>
+      <CardActionArea onClick={onClick} sx={{ p: 2, height: '100%' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1.5, sm: 2 }, minWidth: 0 }}>
           <Box
+            aria-hidden
             sx={{
-              bgcolor: alpha(accentColor, 0.1),
-              borderRadius: '50%',
-              p: 1,
-              display: 'flex',
+              bgcolor: alpha(accentColor, 0.12),
               color: accentColor,
-              fontSize: 24,
-              '& svg': { fontSize: 24 },
+              borderRadius: 1,
+              width: 40,
+              height: 40,
+              flexShrink: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              '& svg': { fontSize: 22 },
             }}
           >
             {icon}
           </Box>
-          <Box>
+          <Box sx={{ minWidth: 0 }}>
             {isLoading ? (
               <>
-                <Skeleton variant="text" width={48} height={40} />
+                <Skeleton variant="text" width={48} height={36} />
                 <Skeleton variant="text" width={80} height={20} />
               </>
             ) : (
               <>
-                <Typography variant="h4" fontWeight="bold" lineHeight={1.2}>
+                <Typography variant="h5" component="p" fontWeight={600} lineHeight={1.2}>
                   {count}
                 </Typography>
-                <Typography variant="body2" color="text.secondary">
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
                   {label}
                 </Typography>
               </>
@@ -69,6 +67,6 @@ export function PipelineStepCard({
           </Box>
         </Box>
       </CardActionArea>
-    </Paper>
+    </Card>
   );
 }

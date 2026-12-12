@@ -1,4 +1,4 @@
-import { Paper, Box, Typography, Grid, Skeleton } from '@mui/material';
+import { Box, Card, CardContent, Typography, Grid, Skeleton } from '@mui/material';
 import {
   Storage as StorageIcon,
   Share as ShareIcon,
@@ -36,7 +36,7 @@ function StatItem({ icon, label, value }: StatItemProps) {
           {label}
         </Typography>
       </Box>
-      <Typography variant="h5" fontWeight="bold">
+      <Typography variant="h5" component="p" fontWeight={600}>
         {value}
       </Typography>
     </Box>
@@ -66,55 +66,50 @@ export function PlatformSummary({
   isLoading = false,
 }: PlatformSummaryProps) {
   return (
-    <Paper
-      elevation={0}
-      sx={{
-        border: 1,
-        borderColor: 'divider',
-        p: 2,
-      }}
-    >
-      <Typography variant="h6" fontWeight="medium" sx={{ mb: 2 }}>
-        Platform Summary
-      </Typography>
+    <Card variant="outlined" component="section" aria-label="Platform Summary">
+      <CardContent sx={{ p: { xs: 2, sm: 3 }, '&:last-child': { pb: { xs: 2, sm: 3 } } }}>
+        <Typography variant="h6" component="h2" sx={{ mb: 2 }}>
+          Platform Summary
+        </Typography>
 
-      <Grid container spacing={2}>
-        <Grid item xs={6}>
-          {isLoading ? (
-            <StatSkeleton />
-          ) : (
-            <StatItem
-              icon={<StorageIcon fontSize="inherit" />}
-              label="Datasets"
-              value={totalDatasets}
-            />
-          )}
-        </Grid>
+        <Grid container spacing={2}>
+          <Grid item xs={6}>
+            {isLoading ? (
+              <StatSkeleton />
+            ) : (
+              <StatItem
+                icon={<StorageIcon fontSize="inherit" />}
+                label="Datasets"
+                value={totalDatasets}
+              />
+            )}
+          </Grid>
 
-        <Grid item xs={6}>
-          {isLoading ? (
-            <StatSkeleton />
-          ) : (
-            <StatItem
-              icon={<ShareIcon fontSize="inherit" />}
-              label="Relationships"
-              value={totalRelationships}
-            />
-          )}
-        </Grid>
+          <Grid item xs={6}>
+            {isLoading ? (
+              <StatSkeleton />
+            ) : (
+              <StatItem
+                icon={<ShareIcon fontSize="inherit" />}
+                label="Relationships"
+                value={totalRelationships}
+              />
+            )}
+          </Grid>
 
-        <Grid item xs={12}>
-          {isLoading ? (
-            <StatSkeleton />
-          ) : (
-            <StatItem
-              icon={<PsychologyIcon fontSize="inherit" />}
-              label="LLM Providers"
-              value={providerCount}
-            />
-          )}
+          <Grid item xs={12}>
+            {isLoading ? (
+              <StatSkeleton />
+            ) : (
+              <StatItem
+                icon={<PsychologyIcon fontSize="inherit" />}
+                label="LLM Providers"
+                value={providerCount}
+              />
+            )}
+          </Grid>
         </Grid>
-      </Grid>
-    </Paper>
+      </CardContent>
+    </Card>
   );
 }

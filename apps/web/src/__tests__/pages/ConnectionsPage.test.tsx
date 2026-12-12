@@ -3,8 +3,13 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils/test-utils';
+import { render as baseRender } from '../utils/test-utils';
+import { mockViewportWidth } from '../utils/viewport';
+import { ConfirmProvider } from '../../ui';
 import ConnectionsPage from '../../pages/ConnectionsPage';
+
+// The page asks through useConfirm(), so it needs a ConfirmProvider above it.
+const render = (ui: React.ReactElement) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>);
 
 // Mock usePermissions to control permissions
 vi.mock('../../hooks/usePermissions', () => ({
@@ -49,10 +54,9 @@ describe('ConnectionsPage', () => {
       expect(screen.getByText('Manage your database connection configurations')).toBeInTheDocument();
     });
 
-    it('shows loading state initially', () => {
+    it('shows a loading skeleton initially', () => {
       render(<ConnectionsPage />);
-      // The loading spinner should be visible initially
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     });
   });
 
@@ -160,11 +164,11 @@ describe('ConnectionsPage', () => {
   });
 
   describe('Permissions', () => {
-    it('shows Add Connection button for users with write permission', async () => {
+    it('shows New connection button for users with write permission', async () => {
       render(<ConnectionsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Add Connection')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'New connection' })).toBeInTheDocument();
       });
     });
 
@@ -220,19 +224,85 @@ describe('ConnectionsPage', () => {
       expect(actionButtons.length).toBeGreaterThan(0);
     });
 
-    it('opens dialog when Add Connection is clicked', async () => {
+    it('opens dialog when New connection is clicked', async () => {
       render(<ConnectionsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Add Connection')).toBeInTheDocument();
+        expect(screen.getByText('Test PostgreSQL')).toBeInTheDocument();
       });
 
-      const addButton = screen.getByText('Add Connection');
+      const addButton = screen.getByRole('button', { name: 'New connection' });
       await userEvent.click(addButton);
 
       await waitFor(() => {
         expect(screen.getByTestId('connection-dialog')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('Delete confirmation', () => {
+    it('asks through the confirm dialog and deletes on confirm', async () => {
+      let deleted = false;
+      server.use(
+        http.delete('*/api/connections/:id', () => {
+          deleted = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      render(<ConnectionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Test PostgreSQL')).toBeInTheDocument();
+      });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Delete connection Test PostgreSQL' }));
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Delete this connection?')).toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => expect(deleted).toBe(true));
+    });
+
+    it('does not delete when cancelled', async () => {
+      let deleted = false;
+      server.use(
+        http.delete('*/api/connections/:id', () => {
+          deleted = true;
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      render(<ConnectionsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Test PostgreSQL')).toBeInTheDocument();
+      });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Delete connection Test PostgreSQL' }));
+      const dialog = await screen.findByRole('dialog');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(deleted).toBe(false);
+    });
+  });
+
+  describe('Phone layout', () => {
+    it('renders connections as cards (no table) below md', async () => {
+      const restore = mockViewportWidth(390);
+      try {
+        render(<ConnectionsPage />);
+
+        await waitFor(() => {
+          expect(screen.getByText('Test PostgreSQL')).toBeInTheDocument();
+        });
+
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        const list = screen.getByRole('list', { name: 'Connections' });
+        expect(within(list).getByText('localhost:5432 · testdb')).toBeInTheDocument();
+        expect(within(list).getByRole('button', { name: 'Test connection Test PostgreSQL' })).toBeInTheDocument();
+      } finally {
+        restore();
+      }
     });
   });
 

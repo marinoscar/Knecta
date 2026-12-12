@@ -9,6 +9,7 @@ import { AuthContext } from '../../contexts/AuthContext';
 import { ThemeContextProvider } from '../../contexts/ThemeContext';
 import { NotificationContext } from '../../contexts/NotificationContext';
 import type { AuthProvider as AuthProviderType } from '../../types';
+import { ConfirmProvider } from '../../ui';
 
 interface WrapperOptions {
   route?: string;
@@ -125,7 +126,7 @@ function createWrapper(options: WrapperOptions = {}) {
             isLoading={isLoading}
             providers={providers}
           >
-            {children}
+            <ConfirmProvider>{children}</ConfirmProvider>
           </MockAuthProvider>
         </ThemeContextProvider>
       </MemoryRouter>

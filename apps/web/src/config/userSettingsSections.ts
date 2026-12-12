@@ -1,0 +1,42 @@
+// The per-user settings hub (`/settings`): its groups and cards, declared once.
+// The hub, the app bar's drill-down title and the route table read this array.
+// Imports only icons and types, so the shell navigation can import it without a cycle.
+import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
+import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import type { SettingsSectionDef } from '../components/settings/registry';
+
+export const USER_SETTINGS_HUB_PATH = '/settings';
+export const USER_SETTINGS_HUB_TITLE = 'Settings';
+export const USER_SETTINGS_HUB_SUBTITLE = 'Your profile, appearance and AI preferences.';
+
+export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
+  {
+    label: 'Account',
+    cards: [
+      {
+        title: 'Profile',
+        description: 'Your display name and profile image.',
+        Icon: PersonOutlineIcon,
+        path: '/settings/profile',
+      },
+      {
+        title: 'Appearance',
+        description: 'Light, dark or follow your system.',
+        Icon: PaletteOutlinedIcon,
+        path: '/settings/appearance',
+      },
+    ],
+  },
+  {
+    label: 'AI',
+    cards: [
+      {
+        title: 'Default AI provider',
+        description: 'The provider new conversations and agent runs use.',
+        Icon: SmartToyOutlinedIcon,
+        path: '/settings/ai-provider',
+      },
+    ],
+  },
+];

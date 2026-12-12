@@ -16,12 +16,12 @@ import {
   Typography,
   Tooltip,
   CircularProgress,
-  Alert,
 } from '@mui/material';
 import { Delete as DeleteIcon, Add as AddIcon } from '@mui/icons-material';
 import { useAllowlist } from '../../hooks/useAllowlist';
 import { AddEmailDialog } from './AddEmailDialog';
 import type { AllowedEmailEntry } from '../../types';
+import { ErrorBanner, useConfirm } from '../../ui';
 
 export function AllowlistTable() {
   const {
@@ -34,6 +34,7 @@ export function AllowlistTable() {
     removeEmail,
   } = useAllowlist();
 
+  const confirm = useConfirm();
   const [search, setSearch] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
@@ -64,13 +65,18 @@ export function AllowlistTable() {
     setCurrentPage(0);
   };
 
-  const handleRemove = async (id: string) => {
-    if (window.confirm('Are you sure you want to remove this email from the allowlist?')) {
-      try {
-        await removeEmail(id);
-      } catch (err) {
-        // Error is handled by the hook
-      }
+  const handleRemove = async (entry: AllowedEmailEntry) => {
+    const ok = await confirm({
+      title: 'Remove email from allowlist',
+      body: `Remove ${entry.email} from the allowlist? They will not be able to sign in until added again.`,
+      confirmLabel: 'Remove',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await removeEmail(entry.id);
+    } catch (err) {
+      // Error is handled by the hook
     }
   };
 
@@ -90,8 +96,16 @@ export function AllowlistTable() {
   };
 
   return (
-    <Paper sx={{ width: '100%', overflow: 'hidden' }}>
-      <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
+    <Paper variant="outlined" sx={{ width: '100%', overflow: 'hidden' }}>
+      <Box
+        sx={{
+          p: 2,
+          display: 'flex',
+          flexDirection: { xs: 'column', sm: 'row' },
+          gap: 2,
+          alignItems: { xs: 'stretch', sm: 'center' },
+        }}
+      >
         <TextField
           label="Search by email"
           variant="outlined"
@@ -104,16 +118,15 @@ export function AllowlistTable() {
           variant="contained"
           startIcon={<AddIcon />}
           onClick={() => setDialogOpen(true)}
+          sx={{ minHeight: { xs: 44, sm: 'auto' }, flexShrink: 0 }}
         >
           Add Email
         </Button>
       </Box>
 
-      {error && (
-        <Alert severity="error" sx={{ mx: 2, mb: 2 }}>
-          {error}
-        </Alert>
-      )}
+      <Box sx={{ px: 2 }}>
+        <ErrorBanner error={error} />
+      </Box>
 
       {isLoading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
@@ -163,7 +176,7 @@ export function AllowlistTable() {
                       {entry.claimedBy ? (
                         <Tooltip title="Cannot remove claimed emails">
                           <span>
-                            <IconButton size="small" disabled>
+                            <IconButton size="small" disabled aria-label={`Cannot remove ${entry.email}`}>
                               <DeleteIcon />
                             </IconButton>
                           </span>
@@ -171,8 +184,9 @@ export function AllowlistTable() {
                       ) : (
                         <IconButton
                           size="small"
-                          onClick={() => handleRemove(entry.id)}
+                          onClick={() => handleRemove(entry)}
                           color="error"
+                          aria-label={`Remove ${entry.email}`}
                         >
                           <DeleteIcon />
                         </IconButton>

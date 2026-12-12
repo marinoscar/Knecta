@@ -3,7 +3,6 @@ import { loadTokens } from '../lib/auth-store.js';
 import { initSync, runSync, syncStatus, resetSync } from '../commands/sync.js';
 import { isSyncFolder } from '../lib/sync-engine.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 import { showAuthMenu } from './auth-menu.js';
 
 /**
@@ -55,27 +54,27 @@ export async function showSyncMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Sync Folder Operations:',
+        message: output.frameHeader('Sync folder'),
         choices: [
           {
-            name: `${getIcon('📁', '>')} Initialize sync folder`,
+            name: 'Initialize sync folder',
             value: 'init',
           },
           {
-            name: `${getIcon('🔄', '>')} Run sync now`,
+            name: 'Run sync now',
             value: 'run',
           },
           {
-            name: `${getIcon('📊', '>')} Check sync status`,
+            name: 'Check sync status',
             value: 'status',
           },
           {
-            name: `${getIcon('🗑️', '>')} Reset sync state`,
+            name: 'Reset sync state',
             value: 'reset',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

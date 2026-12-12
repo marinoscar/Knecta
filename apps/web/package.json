@@ -19,6 +19,8 @@
     "@codemirror/lang-yaml": "^6.1.2",
     "@emotion/react": "^11.x",
     "@emotion/styled": "^11.x",
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/space-grotesk": "^5.3.1",
     "@mui/icons-material": "^5.x",
     "@mui/material": "^5.x",
     "@mui/x-charts": "^8.27.0",

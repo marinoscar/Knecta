@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import DataImportDetailPage from '../../pages/DataImportDetailPage';
+import { ConfirmProvider } from '../../ui';
 import type { DataImport } from '../../types';
 
 // ------------------------------------------------------------------
@@ -108,6 +109,15 @@ const importWithOutputTables: DataImport = buildImport({
   totalSizeBytes: 1024 * 256,
 });
 
+// The page asks through useConfirm(), which App.tsx provides above the shell.
+function renderPage() {
+  return render(
+    <ConfirmProvider>
+      <DataImportDetailPage />
+    </ConfirmProvider>,
+  );
+}
+
 // ------------------------------------------------------------------
 // Test suite
 // ------------------------------------------------------------------
@@ -128,7 +138,7 @@ describe('DataImportDetailPage', () => {
   // ================================================================
 
   describe('Loading state', () => {
-    it('shows a loading spinner while fetching import details', async () => {
+    it('shows a loading skeleton while fetching import details', async () => {
       server.use(
         http.get('*/api/data-imports/import-detail-1', async () => {
           await new Promise((r) => setTimeout(r, 200));
@@ -136,12 +146,12 @@ describe('DataImportDetailPage', () => {
         }),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
 
       await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+        expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
       });
     });
   });
@@ -152,7 +162,7 @@ describe('DataImportDetailPage', () => {
 
   describe('Page header', () => {
     it('renders the import name as heading', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('heading', { name: 'Sales Import' })).toBeInTheDocument();
@@ -160,7 +170,7 @@ describe('DataImportDetailPage', () => {
     });
 
     it('renders source file name', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('sales.csv')).toBeInTheDocument();
@@ -168,32 +178,19 @@ describe('DataImportDetailPage', () => {
     });
 
     it('renders file type chip', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('CSV')).toBeInTheDocument();
       });
     });
 
-    it('renders Back button', async () => {
-      render(<DataImportDetailPage />);
+    it('renders a back link to the data imports list', async () => {
+      renderPage();
 
       await waitFor(() => {
-        expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: /data imports/i })).toHaveAttribute('href', '/data-imports');
       });
-    });
-
-    it('navigates to /data-imports when Back is clicked', async () => {
-      const user = userEvent.setup();
-      render(<DataImportDetailPage />);
-
-      await waitFor(() => {
-        expect(screen.getByRole('button', { name: /back/i })).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByRole('button', { name: /back/i }));
-
-      expect(mockNavigate).toHaveBeenCalledWith('/data-imports');
     });
   });
 
@@ -203,7 +200,7 @@ describe('DataImportDetailPage', () => {
 
   describe('Tabs', () => {
     it('renders Tables and Config tabs', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('tab', { name: 'Tables' })).toBeInTheDocument();
@@ -212,7 +209,7 @@ describe('DataImportDetailPage', () => {
     });
 
     it('does not render a Runs tab', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         // Runs tab was removed from the detail page
@@ -221,7 +218,7 @@ describe('DataImportDetailPage', () => {
     });
 
     it('Tables tab is selected by default', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('tab', { name: 'Tables' })).toHaveAttribute(
@@ -233,7 +230,7 @@ describe('DataImportDetailPage', () => {
 
     it('switches to Config tab', async () => {
       const user = userEvent.setup();
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('tab', { name: 'Config' })).toBeInTheDocument();
@@ -262,7 +259,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /run import/i })).toBeInTheDocument();
@@ -276,7 +273,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /run import/i })).toBeInTheDocument();
@@ -292,7 +289,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /run import/i })).toBeInTheDocument();
@@ -306,7 +303,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.queryByRole('button', { name: /run import/i })).not.toBeInTheDocument();
@@ -320,7 +317,7 @@ describe('DataImportDetailPage', () => {
 
   describe('Stats cards', () => {
     it('shows total row count stat', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('5,000')).toBeInTheDocument();
@@ -329,7 +326,7 @@ describe('DataImportDetailPage', () => {
     });
 
     it('shows Source Size stat', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('Source Size')).toBeInTheDocument();
@@ -337,7 +334,7 @@ describe('DataImportDetailPage', () => {
     });
 
     it('shows Output Tables stat', async () => {
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('Output Tables')).toBeInTheDocument();
@@ -359,7 +356,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(
@@ -375,7 +372,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('sales_data')).toBeInTheDocument();
@@ -397,7 +394,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText('id: BIGINT')).toBeInTheDocument();
@@ -423,7 +420,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByText(/import failed/i)).toBeInTheDocument();
@@ -438,7 +435,7 @@ describe('DataImportDetailPage', () => {
         ),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         // Falls into the error/not-found render path
@@ -454,7 +451,7 @@ describe('DataImportDetailPage', () => {
   describe('Delete flow', () => {
     it('opens delete confirmation dialog when Delete button is clicked', async () => {
       const user = userEvent.setup();
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /delete/i })).toBeInTheDocument();
@@ -479,7 +476,7 @@ describe('DataImportDetailPage', () => {
         }),
       );
 
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /delete/i })).toBeInTheDocument();
@@ -502,7 +499,7 @@ describe('DataImportDetailPage', () => {
 
     it('closes dialog without deleting when Cancel is clicked', async () => {
       const user = userEvent.setup();
-      render(<DataImportDetailPage />);
+      renderPage();
 
       await waitFor(() => {
         expect(screen.getByRole('button', { name: /delete/i })).toBeInTheDocument();

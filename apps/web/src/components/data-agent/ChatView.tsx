@@ -27,6 +27,7 @@ import {
 import { ChatMessage } from './ChatMessage';
 import { PhaseIndicator } from './PhaseIndicator';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
+import { useConfirm } from '../../ui';
 
 interface ChatViewProps {
   chat: DataChat | null;
@@ -71,7 +72,7 @@ export function ChatView({
   const [userScrolled, setUserScrolled] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameValue, setEditNameValue] = useState('');
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const confirm = useConfirm();
 
   // Auto-scroll to bottom on new messages (unless user has scrolled up)
   useEffect(() => {
@@ -108,9 +109,14 @@ export function ChatView({
     }
   };
 
-  const handleDeleteConfirm = async () => {
-    await onDelete();
-    setDeleteConfirmOpen(false);
+  const handleDeleteClick = async () => {
+    const ok = await confirm({
+      title: 'Delete conversation?',
+      body: chat ? `“${chat.name}” and its messages will be deleted. This cannot be undone.` : 'This cannot be undone.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (ok) await onDelete();
   };
 
   if (!chat) {
@@ -135,7 +141,9 @@ export function ChatView({
       {/* Header */}
       <Box
         sx={{
-          p: 2,
+          px: { xs: 1, sm: 2 },
+          py: 1.5,
+          gap: 1,
           borderBottom: 1,
           borderColor: 'divider',
           display: 'flex',
@@ -145,13 +153,15 @@ export function ChatView({
           flexShrink: 0,
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
-          <IconButton size="small" onClick={onToggleSidebar}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+          <IconButton size="small" onClick={onToggleSidebar} aria-label={sidebarOpen ? 'Hide conversations' : 'Show conversations'}>
             {sidebarOpen ? <ChevronLeftIcon /> : <MenuIcon />}
           </IconButton>
           <Typography
             variant="h6"
+            noWrap
             sx={{
+              minWidth: 0,
               cursor: 'pointer',
               '&:hover': { color: 'primary.main' },
             }}
@@ -159,7 +169,7 @@ export function ChatView({
           >
             {chat.name}
           </Typography>
-          <IconButton size="small" onClick={handleEditName}>
+          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation">
             <EditIcon fontSize="small" />
           </IconButton>
           {chat.ontology && (
@@ -197,7 +207,7 @@ export function ChatView({
               </IconButton>
             </Tooltip>
           )}
-          <IconButton onClick={() => setDeleteConfirmOpen(true)} color="error">
+          <IconButton onClick={() => void handleDeleteClick()} color="error" aria-label="Delete conversation">
             <DeleteIcon />
           </IconButton>
         </Box>
@@ -212,9 +222,10 @@ export function ChatView({
             flex: 1,
             minHeight: 0,
             overflowY: 'auto',
-            px: 3,
+            px: { xs: 2, sm: 3 },
             pt: 3,
-            pb: '100px',
+            // The composer sits below the thread (not over it), so only the fade needs clearing.
+            pb: 3,
             bgcolor: theme.palette.mode === 'dark' ? 'background.default' : 'grey.50',
           }}
         >
@@ -315,7 +326,7 @@ export function ChatView({
             size="small"
             sx={{
               position: 'absolute',
-              bottom: 100,
+              bottom: (t) => t.spacing(2),
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 2,
@@ -373,21 +384,6 @@ export function ChatView({
         </DialogActions>
       </Dialog>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={deleteConfirmOpen} onClose={() => setDeleteConfirmOpen(false)}>
-        <DialogTitle>Delete Conversation</DialogTitle>
-        <DialogContent>
-          <Typography>
-            Are you sure you want to delete this conversation? This action cannot be undone.
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConfirmOpen(false)}>Cancel</Button>
-          <Button variant="contained" color="error" onClick={handleDeleteConfirm}>
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 }

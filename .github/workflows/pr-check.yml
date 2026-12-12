@@ -56,6 +56,9 @@ jobs:
         working-directory: apps/api
 
       - name: Type check
+        # tsc needs ~5.8 GB for the API (measured with --extendedDiagnostics); the default heap ran out at 4 GB.
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: npm run typecheck --workspace=api
 
       - name: Run tests

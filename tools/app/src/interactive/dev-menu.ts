@@ -9,7 +9,6 @@ import {
   cleanServices,
 } from '../commands/docker.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 
 /**
  * Show the development menu
@@ -22,39 +21,39 @@ export async function showDevMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Development:',
+        message: output.frameHeader('Development'),
         choices: [
           {
-            name: `${getIcon('▶️', '>')} Start services`,
+            name: 'Start services',
             value: 'start',
           },
           {
-            name: `${getIcon('⏹️', 'x')} Stop services`,
+            name: 'Stop services',
             value: 'stop',
           },
           {
-            name: `${getIcon('🔄', '~')} Restart services`,
+            name: 'Restart services',
             value: 'restart',
           },
           {
-            name: `${getIcon('🔨', '#')} Rebuild services`,
+            name: 'Rebuild services',
             value: 'rebuild',
           },
           {
-            name: `${getIcon('📋', '>')} View logs`,
+            name: 'View logs',
             value: 'logs',
           },
           {
-            name: `${getIcon('📊', '>')} Show status`,
+            name: 'Show status',
             value: 'status',
           },
           {
-            name: `${getIcon('🗑️', '!')} Clean (remove volumes)`,
+            name: 'Clean (remove volumes)',
             value: 'clean',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

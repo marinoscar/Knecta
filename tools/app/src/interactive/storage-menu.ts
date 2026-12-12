@@ -8,7 +8,6 @@ import {
   deleteObject,
 } from '../commands/storage.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 import { showAuthMenu } from './auth-menu.js';
 
 /**
@@ -80,31 +79,31 @@ export async function showStorageMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Storage Operations:',
+        message: output.frameHeader('Storage'),
         choices: [
           {
-            name: `${getIcon('📋', '>')} List my files`,
+            name: 'List my files',
             value: 'list',
           },
           {
-            name: `${getIcon('📤', '>')} Upload a file`,
+            name: 'Upload a file',
             value: 'upload',
           },
           {
-            name: `${getIcon('📥', '>')} Download a file`,
+            name: 'Download a file',
             value: 'download',
           },
           {
-            name: `${getIcon('🔍', '>')} Get file details`,
+            name: 'Get file details',
             value: 'get',
           },
           {
-            name: `${getIcon('🗑️', '>')} Delete a file`,
+            name: 'Delete a file',
             value: 'delete',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

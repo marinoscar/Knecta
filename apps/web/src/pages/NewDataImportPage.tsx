@@ -1,7 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Container,
   Typography,
   Box,
   Paper,
@@ -31,8 +30,21 @@ import type {
   SheetConfig,
   SheetPreviewResult,
 } from '../types';
+import { ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../ui';
 
 const STEPS = ['Upload File', 'Configure', 'Review & Name', 'Importing'];
+
+const BACK = { to: '/data-imports', label: 'Data imports' };
+
+/** A step's buttons: right-aligned in a row, stacked full-width (44 px) on a phone with the main action on top. */
+const ACTIONS_SX = {
+  display: 'flex',
+  flexDirection: { xs: 'column-reverse', sm: 'row' },
+  justifyContent: 'flex-end',
+  gap: { xs: 1, sm: 2 },
+  mt: 3,
+  '& > .MuiButton-root': { minHeight: { xs: 44, sm: 'auto' } },
+} as const;
 
 // Helper to build table preview entries for the Review step
 interface TablePreviewEntry {
@@ -80,6 +92,7 @@ function buildExcelTablePreviews(
 export default function NewDataImportPage() {
   const navigate = useNavigate();
   const runHook = useDataImportRun();
+  const { isPhone } = useBreakpoint();
 
   const [activeStep, setActiveStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -215,171 +228,167 @@ export default function NewDataImportPage() {
     null;
 
   return (
-    <Container maxWidth="md">
-      <Box sx={{ py: 4 }}>
-        <Typography variant="h4" component="h1" gutterBottom>
-          New Data Import
-        </Typography>
+    <PageContainer>
+      <PageHeader title="New Data Import" back={BACK} />
 
-        <Stepper activeStep={activeStep} sx={{ mb: 4 }}>
-          {STEPS.map((label) => (
-            <Step key={label}>
-              <StepLabel>{label}</StepLabel>
-            </Step>
-          ))}
-        </Stepper>
+      <Stepper
+        activeStep={activeStep}
+        alternativeLabel={isPhone}
+        sx={{ mb: { xs: 3, sm: 4 } }}
+      >
+        {STEPS.map((label) => (
+          <Step key={label}>
+            <StepLabel>{label}</StepLabel>
+          </Step>
+        ))}
+      </Stepper>
 
-        {error && (
-          <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError(null)}>
-            {error}
-          </Alert>
+      <ErrorBanner error={error} onClose={() => setError(null)} />
+
+      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+        {/* Step 0: Upload File */}
+        {activeStep === 0 && (
+          <Box>
+            <Typography variant="h6" gutterBottom>
+              Upload File
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+              Upload a CSV or Excel file to begin. The file will be parsed automatically.
+            </Typography>
+            <DataImportFileUpload
+              onFileSelected={handleFileSelected}
+              uploadProgress={uploadProgress}
+              isUploading={isUploading}
+            />
+            <Box sx={ACTIONS_SX}>
+              <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
+            </Box>
+          </Box>
         )}
 
-        <Paper sx={{ p: 3 }}>
-          {/* Step 0: Upload File */}
-          {activeStep === 0 && (
-            <Box>
-              <Typography variant="h6" gutterBottom>
-                Upload File
-              </Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                Upload a CSV or Excel file to begin. The file will be parsed automatically.
-              </Typography>
-              <DataImportFileUpload
-                onFileSelected={handleFileSelected}
-                uploadProgress={uploadProgress}
-                isUploading={isUploading}
+        {/* Step 1: Configure */}
+        {activeStep === 1 && parseResult && dataImport && (
+          <Box>
+            {parseResult.type === 'csv' ? (
+              <CsvConfigPanel
+                parseResult={parseResult}
+                delimiter={csvDelimiter}
+                hasHeader={csvHasHeader}
+                encoding={csvEncoding}
+                onDelimiterChange={setCsvDelimiter}
+                onHasHeaderChange={setCsvHasHeader}
+                onEncodingChange={setCsvEncoding}
               />
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
-                <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
-              </Box>
-            </Box>
-          )}
-
-          {/* Step 1: Configure */}
-          {activeStep === 1 && parseResult && dataImport && (
-            <Box>
-              {parseResult.type === 'csv' ? (
-                <CsvConfigPanel
-                  parseResult={parseResult}
-                  delimiter={csvDelimiter}
-                  hasHeader={csvHasHeader}
-                  encoding={csvEncoding}
-                  onDelimiterChange={setCsvDelimiter}
-                  onHasHeaderChange={setCsvHasHeader}
-                  onEncodingChange={setCsvEncoding}
-                />
-              ) : (
-                <ExcelSheetSelector
-                  importId={dataImport.id}
-                  parseResult={parseResult as ExcelParseResult}
-                  sheetConfigs={sheetConfigs}
-                  onSheetConfigsChange={(configs) => {
-                    setSheetConfigs(configs);
-                  }}
-                />
-              )}
-
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 3 }}>
-                <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
-                <Button
-                  variant="contained"
-                  onClick={handleProceedToReview}
-                  disabled={!canProceedStep1()}
-                >
-                  Continue
-                </Button>
-              </Box>
-            </Box>
-          )}
-
-          {/* Step 2: Review & Name */}
-          {activeStep === 2 && dataImport && (
-            <Box>
-              <Typography variant="h6" gutterBottom>
-                Review & Name
-              </Typography>
-
-              <TextField
-                label="Import Name"
-                fullWidth
-                value={importName}
-                onChange={(e) => setImportName(e.target.value)}
-                sx={{ mb: 3 }}
-                required
-                helperText="Give this import a descriptive name"
+            ) : (
+              <ExcelSheetSelector
+                importId={dataImport.id}
+                parseResult={parseResult as ExcelParseResult}
+                sheetConfigs={sheetConfigs}
+                onSheetConfigsChange={(configs) => {
+                  setSheetConfigs(configs);
+                }}
               />
+            )}
 
-              {parseResult && (
-                <ImportPreview tables={getTablePreviews()} />
-              )}
+            <Box sx={ACTIONS_SX}>
+              <Button onClick={() => navigate('/data-imports')}>Cancel</Button>
+              <Button
+                variant="contained"
+                onClick={handleProceedToReview}
+                disabled={!canProceedStep1()}
+              >
+                Continue
+              </Button>
+            </Box>
+          </Box>
+        )}
 
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 3 }}>
-                <Button onClick={() => setActiveStep(1)}>Back</Button>
-                <Button
-                  variant="contained"
-                  onClick={handleStartImport}
-                  disabled={!importName.trim()}
-                >
-                  Start Import
-                </Button>
+        {/* Step 2: Review & Name */}
+        {activeStep === 2 && dataImport && (
+          <Box>
+            <Typography variant="h6" gutterBottom>
+              Review & Name
+            </Typography>
+
+            <TextField
+              label="Import Name"
+              fullWidth
+              value={importName}
+              onChange={(e) => setImportName(e.target.value)}
+              sx={{ mb: 3 }}
+              required
+              helperText="Give this import a descriptive name"
+            />
+
+            {parseResult && (
+              <ImportPreview tables={getTablePreviews()} />
+            )}
+
+            <Box sx={ACTIONS_SX}>
+              <Button onClick={() => setActiveStep(1)}>Back</Button>
+              <Button
+                variant="contained"
+                onClick={handleStartImport}
+                disabled={!importName.trim()}
+              >
+                Start Import
+              </Button>
+            </Box>
+          </Box>
+        )}
+
+        {/* Step 3: Importing */}
+        {activeStep === 3 && (
+          <Box>
+            <Typography variant="h6" gutterBottom>
+              Importing
+            </Typography>
+
+            {/* Success state */}
+            {!runHook.isStreaming && isRunComplete && (
+              <Alert severity="success" sx={{ mb: 3 }}>
+                Import completed successfully! Your data tables are ready.
+                {runHook.run?.progress?.totalTables != null && (
+                  <> {runHook.run.progress.totalTables} table(s) imported.</>
+                )}
+              </Alert>
+            )}
+
+            {/* Error state */}
+            {!runHook.isStreaming && isRunError && (
+              <Alert severity="error" sx={{ mb: 3 }}>
+                {runErrorMessage || 'The import failed. Please retry from the import detail page.'}
+              </Alert>
+            )}
+
+            <ImportProgressView
+              events={runHook.events}
+              progress={runHook.progress}
+              isStreaming={runHook.isStreaming}
+              startTime={runHook.streamStartTime}
+            />
+
+            {/* Actions after streaming ends */}
+            {!runHook.isStreaming && (isRunComplete || isRunError) && (
+              <Box sx={ACTIONS_SX}>
+                {isRunError && (
+                  <Button onClick={() => navigate('/data-imports')}>
+                    Back to Imports
+                  </Button>
+                )}
+                {dataImport && (
+                  <Button
+                    variant="contained"
+                    onClick={() => navigate(`/data-imports/${dataImport.id}`)}
+                  >
+                    View Import
+                  </Button>
+                )}
               </Box>
-            </Box>
-          )}
-
-          {/* Step 3: Importing */}
-          {activeStep === 3 && (
-            <Box>
-              <Typography variant="h6" gutterBottom>
-                Importing
-              </Typography>
-
-              {/* Success state */}
-              {!runHook.isStreaming && isRunComplete && (
-                <Alert severity="success" sx={{ mb: 3 }}>
-                  Import completed successfully! Your data tables are ready.
-                  {runHook.run?.progress?.totalTables != null && (
-                    <> {runHook.run.progress.totalTables} table(s) imported.</>
-                  )}
-                </Alert>
-              )}
-
-              {/* Error state */}
-              {!runHook.isStreaming && isRunError && (
-                <Alert severity="error" sx={{ mb: 3 }}>
-                  {runErrorMessage || 'The import failed. Please retry from the import detail page.'}
-                </Alert>
-              )}
-
-              <ImportProgressView
-                events={runHook.events}
-                progress={runHook.progress}
-                isStreaming={runHook.isStreaming}
-                startTime={runHook.streamStartTime}
-              />
-
-              {/* Actions after streaming ends */}
-              {!runHook.isStreaming && (isRunComplete || isRunError) && (
-                <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 3 }}>
-                  {isRunError && (
-                    <Button onClick={() => navigate('/data-imports')}>
-                      Back to Imports
-                    </Button>
-                  )}
-                  {dataImport && (
-                    <Button
-                      variant="contained"
-                      onClick={() => navigate(`/data-imports/${dataImport.id}`)}
-                    >
-                      View Import
-                    </Button>
-                  )}
-                </Box>
-              )}
-            </Box>
-          )}
-        </Paper>
-      </Box>
-    </Container>
+            )}
+          </Box>
+        )}
+      </Paper>
+    </PageContainer>
   );
 }

@@ -55,9 +55,12 @@ export function WelcomeScreen({ onOntologySelect }: WelcomeScreenProps) {
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        justifyContent: 'center',
-        height: '100%',
-        p: 4,
+        // Fills the page's content column and scrolls on its own; the inner box
+        // centres with auto margins, so a long ontology list is never clipped at the top.
+        flex: 1,
+        minHeight: 0,
+        overflowY: 'auto',
+        p: { xs: 2, sm: 4 },
         bgcolor: theme.palette.mode === 'dark' ? 'background.default' : 'grey.50',
       }}
     >
@@ -66,6 +69,7 @@ export function WelcomeScreen({ onOntologySelect }: WelcomeScreenProps) {
           textAlign: 'center',
           maxWidth: 900,
           mx: 'auto',
+          my: 'auto',
           width: '100%',
         }}
       >

@@ -51,8 +51,8 @@ describe('OntologiesPage', () => {
 
     it('shows loading state initially', () => {
       render(<OntologiesPage />);
-      // The loading spinner should be visible initially
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      // The list skeleton is visible on the first load
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     });
   });
 
@@ -152,11 +152,11 @@ describe('OntologiesPage', () => {
   });
 
   describe('Permissions', () => {
-    it('shows New Ontology button for users with write permission', async () => {
+    it('shows New ontology button for users with write permission', async () => {
       render(<OntologiesPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('New Ontology')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'New ontology' })).toBeInTheDocument();
       });
     });
   });
@@ -208,14 +208,14 @@ describe('OntologiesPage', () => {
       expect(actionButtons.length).toBeGreaterThan(0);
     });
 
-    it('opens dialog when New Ontology button is clicked', async () => {
+    it('opens dialog when New ontology button is clicked', async () => {
       render(<OntologiesPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('New Ontology')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'New ontology' })).toBeInTheDocument();
       });
 
-      const newButton = screen.getByText('New Ontology');
+      const newButton = screen.getByRole('button', { name: 'New ontology' });
       await userEvent.click(newButton);
 
       await waitFor(() => {
@@ -237,9 +237,42 @@ describe('OntologiesPage', () => {
       await userEvent.click(deleteButton);
 
       await waitFor(() => {
-        expect(screen.getByText('Delete Ontology')).toBeInTheDocument();
+        expect(screen.getByRole('dialog', { name: /delete ontology/i })).toBeInTheDocument();
         expect(screen.getByText(/Are you sure you want to delete/i)).toBeInTheDocument();
       });
+    });
+
+    it('deletes the ontology when the confirmation is accepted', async () => {
+      render(<OntologiesPage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Test Ontology')).toBeInTheDocument();
+      });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Delete Test Ontology' }));
+      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => {
+        expect(screen.getByText('Ontology deleted successfully')).toBeInTheDocument();
+      });
+    });
+
+    it('does not delete when the confirmation is cancelled', async () => {
+      render(<OntologiesPage />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Test Ontology')).toBeInTheDocument();
+      });
+
+      await userEvent.click(screen.getByRole('button', { name: 'Delete Test Ontology' }));
+      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(screen.queryByText('Ontology deleted successfully')).not.toBeInTheDocument();
     });
   });
 
@@ -343,8 +376,9 @@ describe('OntologiesPage', () => {
         expect(screen.getByText('Creating')).toBeInTheDocument();
       });
 
+      // The app-wide status palette: work under way reads as info.
       const chip = screen.getByText('Creating').closest('.MuiChip-root');
-      expect(chip).toHaveClass('MuiChip-colorWarning');
+      expect(chip).toHaveClass('MuiChip-colorInfo');
     });
 
     it('displays "Failed" status for ontologies that failed', async () => {

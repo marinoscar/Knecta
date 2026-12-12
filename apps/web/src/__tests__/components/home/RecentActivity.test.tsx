@@ -181,23 +181,24 @@ describe('RecentActivity', () => {
   });
 
   describe('status chips', () => {
-    it('shows "ready" status chip for a ready model', () => {
+    it('shows "Ready" status chip for a ready model', () => {
       render(<RecentActivity models={[mockModels[0]]} ontologies={[]} />);
 
-      const chip = screen.getByText('ready');
+      // The shared StatusChip words a status as a label ("Ready").
+      const chip = screen.getByText('Ready');
       expect(chip).toBeInTheDocument();
     });
 
     it('shows "failed" status chip for a failed model', () => {
       render(<RecentActivity models={[mockModels[1]]} ontologies={[]} />);
 
-      expect(screen.getByText('failed')).toBeInTheDocument();
+      expect(screen.getByText('Failed')).toBeInTheDocument();
     });
 
     it('shows "creating" status chip for a creating ontology', () => {
       render(<RecentActivity models={[]} ontologies={[mockOntologies[1]]} />);
 
-      expect(screen.getByText('creating')).toBeInTheDocument();
+      expect(screen.getByText('Creating')).toBeInTheDocument();
     });
 
     it('uses "success" color for ready status', () => {
@@ -218,13 +219,13 @@ describe('RecentActivity', () => {
       expect(errorChip).toBeInTheDocument();
     });
 
-    it('uses "warning" color for creating status', () => {
+    it('uses "info" color for creating status (work under way)', () => {
       const { container } = render(
         <RecentActivity models={[]} ontologies={[mockOntologies[1]]} />,
       );
 
-      const warningChip = container.querySelector('.MuiChip-colorWarning');
-      expect(warningChip).toBeInTheDocument();
+      const infoChip = container.querySelector('.MuiChip-colorInfo');
+      expect(infoChip).toBeInTheDocument();
     });
   });
 

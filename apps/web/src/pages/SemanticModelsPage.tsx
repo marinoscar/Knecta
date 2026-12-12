@@ -1,36 +1,23 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Container,
-  Typography,
-  Box,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  TablePagination,
-  TextField,
-  Button,
-  IconButton,
-  Chip,
-  CircularProgress,
   Alert,
-  Tooltip,
+  Box,
+  Card,
+  CardContent,
   FormControl,
+  IconButton,
   InputLabel,
-  Select,
   MenuItem,
+  Select,
   Snackbar,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
+  Stack,
   Tab,
+  TablePagination,
   Tabs,
+  TextField,
+  Tooltip,
+  Typography,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -38,38 +25,32 @@ import {
   Download as DownloadIcon,
   Delete as DeleteIcon,
   Replay as ReplayIcon,
+  AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun } from '../services/api';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
-
-const STATUS_CONFIG: Record<
-  SemanticModelStatus,
-  { label: string; color: 'default' | 'warning' | 'success' | 'error' }
-> = {
-  draft: { label: 'Draft', color: 'default' },
-  generating: { label: 'Generating', color: 'warning' },
-  ready: { label: 'Ready', color: 'success' },
-  failed: { label: 'Failed', color: 'error' },
-};
+import {
+  EmptyState,
+  ErrorBanner,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  ResponsiveList,
+  StatusChip,
+  statusLabel,
+  useConfirm,
+  type Column,
+} from '../ui';
 
 const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed'];
 
-const RUN_STATUS_CONFIG: Record<
-  string,
-  { label: string; color: 'default' | 'warning' | 'success' | 'error' | 'info' }
-> = {
-  pending: { label: 'Pending', color: 'default' },
-  planning: { label: 'Planning', color: 'info' },
-  executing: { label: 'Executing', color: 'warning' },
-  completed: { label: 'Completed', color: 'success' },
-  failed: { label: 'Failed', color: 'error' },
-  cancelled: { label: 'Cancelled', color: 'default' },
-};
+const RUN_STATUS_OPTIONS = ['pending', 'planning', 'executing', 'completed', 'failed', 'cancelled'] as const;
 
 export default function SemanticModelsPage() {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const {
     models,
     total,
@@ -88,8 +69,6 @@ export default function SemanticModelsPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [modelToDelete, setModelToDelete] = useState<SemanticModel | null>(null);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -102,9 +81,23 @@ export default function SemanticModelsPage() {
   const [runsPage, setRunsPage] = useState(1);
   const [runsPageSize, setRunsPageSize] = useState(20);
   const [runsLoading, setRunsLoading] = useState(false);
+  const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsStatusFilter, setRunsStatusFilter] = useState<string>('');
-  const [runToDelete, setRunToDelete] = useState<SemanticModelRun | null>(null);
-  const [deleteRunDialogOpen, setDeleteRunDialogOpen] = useState(false);
+
+  // The skeleton shows until the first load has finished; later loads dim the list instead.
+  const sawLoading = useRef(false);
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
+  useEffect(() => {
+    if (isLoading) sawLoading.current = true;
+    else if (sawLoading.current) setFirstLoadDone(true);
+  }, [isLoading]);
+
+  const currentParams = () => ({
+    page,
+    pageSize,
+    search: search || undefined,
+    status: statusFilter || undefined,
+  });
 
   useEffect(() => {
     fetchModels({
@@ -133,6 +126,7 @@ export default function SemanticModelsPage() {
       });
     } finally {
       setRunsLoading(false);
+      setRunsLoaded(true);
     }
   }, [runsPage, runsPageSize, runsStatusFilter]);
 
@@ -143,30 +137,11 @@ export default function SemanticModelsPage() {
   }, [activeTab, fetchRunsData]);
 
   const handlePageChange = (_: unknown, newPage: number) => {
-    fetchModels({
-      page: newPage + 1,
-      pageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
+    fetchModels({ ...currentParams(), page: newPage + 1 });
   };
 
   const handleRowsPerPageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const newPageSize = parseInt(event.target.value, 10);
-    fetchModels({
-      page: 1,
-      pageSize: newPageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
-  };
-
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
-  };
-
-  const handleStatusFilterChange = (value: string) => {
-    setStatusFilter(value);
+    fetchModels({ ...currentParams(), page: 1, pageSize: parseInt(event.target.value, 10) });
   };
 
   const handleView = (id: string) => {
@@ -188,11 +163,7 @@ export default function SemanticModelsPage() {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
 
-      setSnackbar({
-        open: true,
-        message: 'YAML exported successfully',
-        severity: 'success',
-      });
+      setSnackbar({ open: true, message: 'YAML exported successfully', severity: 'success' });
     } catch (err) {
       setSnackbar({
         open: true,
@@ -202,36 +173,24 @@ export default function SemanticModelsPage() {
     }
   };
 
-  const handleDeleteClick = (model: SemanticModel) => {
-    setModelToDelete(model);
-    setDeleteDialogOpen(true);
-  };
-
-  const handleDeleteConfirm = async () => {
-    if (!modelToDelete) return;
-
+  const handleDelete = async (model: SemanticModel) => {
+    const ok = await confirm({
+      title: 'Delete this semantic model?',
+      body: `“${model.name}” will be deleted. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
-      await deleteModel(modelToDelete.id);
-      setSnackbar({
-        open: true,
-        message: 'Semantic model deleted successfully',
-        severity: 'success',
-      });
+      await deleteModel(model.id);
+      setSnackbar({ open: true, message: 'Semantic model deleted successfully', severity: 'success' });
     } catch (err) {
       setSnackbar({
         open: true,
         message: err instanceof Error ? err.message : 'Failed to delete semantic model',
         severity: 'error',
       });
-    } finally {
-      setDeleteDialogOpen(false);
-      setModelToDelete(null);
     }
-  };
-
-  const handleDeleteCancel = () => {
-    setDeleteDialogOpen(false);
-    setModelToDelete(null);
   };
 
   const handleRetryRun = (run: SemanticModelRun) => {
@@ -247,15 +206,16 @@ export default function SemanticModelsPage() {
     });
   };
 
-  const handleDeleteRunClick = (run: SemanticModelRun) => {
-    setRunToDelete(run);
-    setDeleteRunDialogOpen(true);
-  };
-
-  const handleDeleteRunConfirm = async () => {
-    if (!runToDelete) return;
+  const handleDeleteRun = async (run: SemanticModelRun) => {
+    const ok = await confirm({
+      title: 'Delete this run?',
+      body: `The run on “${run.databaseName}” will be deleted. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
-      await deleteSemanticModelRun(runToDelete.id);
+      await deleteSemanticModelRun(run.id);
       setSnackbar({ open: true, message: 'Run deleted successfully', severity: 'success' });
       fetchRunsData();
     } catch (err) {
@@ -264,299 +224,329 @@ export default function SemanticModelsPage() {
         message: err instanceof Error ? err.message : 'Failed to delete run',
         severity: 'error',
       });
-    } finally {
-      setDeleteRunDialogOpen(false);
-      setRunToDelete(null);
     }
-  };
-
-  const handleDeleteRunCancel = () => {
-    setDeleteRunDialogOpen(false);
-    setRunToDelete(null);
   };
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleString();
   };
 
+  // ---- Models ----
+
+  const modelActions = (model: SemanticModel) => (
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+      <Tooltip title="View details">
+        <IconButton size="small" aria-label={`View ${model.name}`} onClick={() => handleView(model.id)}>
+          <VisibilityIcon />
+        </IconButton>
+      </Tooltip>
+      {model.status === 'ready' && (
+        <Tooltip title="Export YAML">
+          <IconButton size="small" aria-label={`Export ${model.name} as YAML`} onClick={() => handleExport(model)}>
+            <DownloadIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+      {canDelete && (
+        <Tooltip title="Delete model">
+          <IconButton size="small" aria-label={`Delete ${model.name}`} onClick={() => handleDelete(model)} color="error">
+            <DeleteIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+    </Box>
+  );
+
+  const modelName = (model: SemanticModel) => (
+    <Box sx={{ minWidth: 0 }}>
+      <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+        {model.name}
+      </Typography>
+      {model.description && (
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          {model.description}
+        </Typography>
+      )}
+    </Box>
+  );
+
+  const modelColumns: Column<SemanticModel>[] = [
+    { key: 'name', header: 'Name', render: modelName },
+    { key: 'connection', header: 'Connection', render: (m) => (m.connection ? m.connection.name : '-') },
+    { key: 'database', header: 'Database', render: (m) => m.databaseName || '-' },
+    { key: 'status', header: 'Status', render: (m) => <StatusChip status={m.status} /> },
+    { key: 'tables', header: 'Tables', align: 'right', render: (m) => m.tableCount },
+    { key: 'fields', header: 'Fields', align: 'right', render: (m) => m.fieldCount },
+    { key: 'updated', header: 'Updated', hideBelow: 'lg', render: (m) => formatDate(m.updatedAt) },
+    { key: 'actions', header: 'Actions', align: 'right', render: modelActions },
+  ];
+
+  const modelCard = (model: SemanticModel) => (
+    <Card variant="outlined">
+      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <Box sx={{ flexGrow: 1, minWidth: 0 }}>{modelName(model)}</Box>
+          <StatusChip status={model.status} />
+        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
+          {[model.connection?.name, model.databaseName].filter(Boolean).join(' · ') || '-'}
+        </Typography>
+        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+            {model.tableCount} tables · {model.fieldCount} fields · Updated {formatDate(model.updatedAt)}
+          </Typography>
+          {modelActions(model)}
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+
+  // ---- Runs ----
+
+  const isRetryable = (run: SemanticModelRun) => ['failed', 'cancelled'].includes(run.status);
+
+  const runActions = (run: SemanticModelRun) => (
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+      {run.status === 'completed' && run.semanticModelId && (
+        <Tooltip title="View Model">
+          <IconButton size="small" aria-label="View model" onClick={() => navigate(`/semantic-models/${run.semanticModelId}`)}>
+            <VisibilityIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+      {isRetryable(run) && canGenerate && (
+        <Tooltip title="Retry">
+          <IconButton size="small" aria-label="Retry run" onClick={() => handleRetryRun(run)}>
+            <ReplayIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+      {isRetryable(run) && canDelete && (
+        <Tooltip title="Delete run">
+          <IconButton size="small" aria-label="Delete run" onClick={() => handleDeleteRun(run)} color="error">
+            <DeleteIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+    </Box>
+  );
+
+  const runError = (run: SemanticModelRun) =>
+    run.errorMessage ? (
+      <Tooltip title={run.errorMessage}>
+        <Typography variant="caption" color="error" noWrap sx={{ maxWidth: 200, display: 'block' }}>
+          {run.errorMessage}
+        </Typography>
+      </Tooltip>
+    ) : (
+      '-'
+    );
+
+  const runColumns: Column<SemanticModelRun>[] = [
+    { key: 'database', header: 'Database', render: (r) => r.databaseName },
+    { key: 'tables', header: 'Tables', align: 'right', render: (r) => r.selectedTables.length },
+    { key: 'status', header: 'Status', render: (r) => <StatusChip status={r.status} /> },
+    { key: 'error', header: 'Error', render: runError },
+    { key: 'created', header: 'Created', render: (r) => formatDate(r.createdAt) },
+    { key: 'actions', header: 'Actions', align: 'right', render: runActions },
+  ];
+
+  const runCard = (run: SemanticModelRun) => (
+    <Card variant="outlined">
+      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <Typography variant="body2" sx={{ fontWeight: 500, flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {run.databaseName}
+          </Typography>
+          <StatusChip status={run.status} />
+        </Stack>
+        {run.errorMessage && (
+          <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.5, overflowWrap: 'anywhere' }}>
+            {run.errorMessage}
+          </Typography>
+        )}
+        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+            {run.selectedTables.length} tables · {formatDate(run.createdAt)}
+          </Typography>
+          {runActions(run)}
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+
+  const filtered = Boolean(search || statusFilter);
+  const showSkeleton = !firstLoadDone && !error;
+  const modelsEmpty = firstLoadDone && !isLoading && models.length === 0;
+  const runsEmpty = runsLoaded && !runsLoading && runs.length === 0;
+
   return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
-        <Box sx={{ mb: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Semantic Models
-          </Typography>
-          <Typography variant="body1" color="text.secondary">
-            Generate and manage semantic models for natural language queries
-          </Typography>
-        </Box>
+    <PageContainer width="wide">
+      <PageHeader
+        title="Semantic Models"
+        subtitle="Generate and manage semantic models for natural language queries"
+        primary={{
+          key: 'new',
+          label: 'New semantic model',
+          Icon: AddIcon,
+          onClick: () => navigate('/semantic-models/new'),
+          hidden: !canGenerate,
+        }}
+      />
 
-        <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ mb: 2 }}>
-          <Tab label="Models" />
-          <Tab label="Runs" />
-        </Tabs>
+      <Tabs value={activeTab} onChange={(_, v) => setActiveTab(v)} sx={{ mb: 2, borderBottom: 1, borderColor: 'divider' }}>
+        <Tab label="Models" />
+        <Tab label="Runs" />
+      </Tabs>
 
-        {activeTab === 0 && (
-        <Paper>
-          <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
+      {activeTab === 0 && (
+        <Box>
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1.5}
+            sx={{ mb: 2, alignItems: { sm: 'center' } }}
+            role="search"
+            aria-label="Find semantic models"
+          >
             <TextField
               label="Search"
               variant="outlined"
               size="small"
               value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by name or description"
-              sx={{ minWidth: 250 }}
+              sx={{ width: { xs: '100%', sm: 300 } }}
             />
-            <FormControl size="small" sx={{ minWidth: 150 }}>
+            <FormControl size="small" sx={{ width: { xs: '100%', sm: 180 } }}>
               <InputLabel>Status</InputLabel>
-              <Select
-                value={statusFilter}
-                onChange={(e) => handleStatusFilterChange(e.target.value)}
-                label="Status"
-              >
+              <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} label="Status">
                 <MenuItem value="">All</MenuItem>
                 {STATUS_OPTIONS.map((status) => (
                   <MenuItem key={status} value={status}>
-                    {STATUS_CONFIG[status].label}
+                    {statusLabel(status)}
                   </MenuItem>
                 ))}
               </Select>
             </FormControl>
-            <Box sx={{ flexGrow: 1 }} />
-            {canGenerate && (
-              <Button
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={() => navigate('/semantic-models/new')}
-              >
-                New Model
-              </Button>
-            )}
-          </Box>
+          </Stack>
 
-          {error && (
-            <Alert severity="error" sx={{ mx: 2, mb: 2 }}>
-              {error}
-            </Alert>
+          <ErrorBanner error={error} onRetry={() => fetchModels(currentParams())} />
+
+          {showSkeleton && <ListSkeleton rows={5} />}
+
+          {modelsEmpty && !filtered && (
+            <EmptyState
+              Icon={AccountTreeIcon}
+              title="No semantic models found"
+              body="A semantic model describes your database so the Data Agent can answer questions about it."
+              action={{
+                key: 'new',
+                label: 'New semantic model',
+                Icon: AddIcon,
+                onClick: () => navigate('/semantic-models/new'),
+                hidden: !canGenerate,
+              }}
+            />
           )}
 
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-              <CircularProgress />
-            </Box>
-          ) : models.length === 0 ? (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography color="text.secondary">
-                {search || statusFilter ? 'No semantic models found matching your filters' : 'No semantic models found'}
-              </Typography>
-            </Box>
-          ) : (
-            <>
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Name</TableCell>
-                      <TableCell>Connection</TableCell>
-                      <TableCell>Database</TableCell>
-                      <TableCell>Status</TableCell>
-                      <TableCell align="right">Tables</TableCell>
-                      <TableCell align="right">Fields</TableCell>
-                      <TableCell>Updated</TableCell>
-                      <TableCell align="right">Actions</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {models.map((model) => (
-                      <TableRow key={model.id} hover>
-                        <TableCell>
-                          <Box>
-                            <Typography variant="body2">{model.name}</Typography>
-                            {model.description && (
-                              <Typography variant="caption" color="text.secondary">
-                                {model.description}
-                              </Typography>
-                            )}
-                          </Box>
-                        </TableCell>
-                        <TableCell>
-                          {model.connection ? model.connection.name : '-'}
-                        </TableCell>
-                        <TableCell>{model.databaseName || '-'}</TableCell>
-                        <TableCell>
-                          <Chip
-                            label={STATUS_CONFIG[model.status].label}
-                            color={STATUS_CONFIG[model.status].color}
-                            size="small"
-                          />
-                        </TableCell>
-                        <TableCell align="right">{model.tableCount}</TableCell>
-                        <TableCell align="right">{model.fieldCount}</TableCell>
-                        <TableCell>{formatDate(model.updatedAt)}</TableCell>
-                        <TableCell align="right">
-                          <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-                            <Tooltip title="View details">
-                              <IconButton
-                                size="small"
-                                onClick={() => handleView(model.id)}
-                              >
-                                <VisibilityIcon />
-                              </IconButton>
-                            </Tooltip>
-                            {model.status === 'ready' && (
-                              <Tooltip title="Export YAML">
-                                <IconButton
-                                  size="small"
-                                  onClick={() => handleExport(model)}
-                                >
-                                  <DownloadIcon />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                            {canDelete && (
-                              <Tooltip title="Delete model">
-                                <IconButton
-                                  size="small"
-                                  onClick={() => handleDeleteClick(model)}
-                                  color="error"
-                                >
-                                  <DeleteIcon />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                          </Box>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-              <TablePagination
-                component="div"
-                count={total}
-                page={page - 1}
-                onPageChange={handlePageChange}
-                rowsPerPage={pageSize}
-                onRowsPerPageChange={handleRowsPerPageChange}
-                rowsPerPageOptions={[10, 20, 50]}
+          {modelsEmpty && filtered && (
+            <EmptyState
+              title="No semantic models found matching your filters"
+              body="Try another search or status."
+              action={{
+                key: 'clear',
+                label: 'Clear filters',
+                onClick: () => {
+                  setSearch('');
+                  setStatusFilter('');
+                },
+              }}
+            />
+          )}
+
+          {models.length > 0 && (
+            <Box sx={{ opacity: isLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={isLoading}>
+              <ResponsiveList
+                aria-label="Semantic models"
+                items={models}
+                columns={modelColumns}
+                getKey={(m) => m.id}
+                getLabel={(m) => m.name}
+                renderCard={modelCard}
+                footer={
+                  <TablePagination
+                    component="div"
+                    count={total}
+                    page={page - 1}
+                    onPageChange={handlePageChange}
+                    rowsPerPage={pageSize}
+                    onRowsPerPageChange={handleRowsPerPageChange}
+                    rowsPerPageOptions={[10, 20, 50]}
+                  />
+                }
               />
-            </>
-          )}
-        </Paper>
-        )}
-
-        {activeTab === 1 && (
-          <Paper>
-            <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
-              <FormControl size="small" sx={{ minWidth: 150 }}>
-                <InputLabel>Status</InputLabel>
-                <Select
-                  value={runsStatusFilter}
-                  onChange={(e) => setRunsStatusFilter(e.target.value)}
-                  label="Status"
-                >
-                  <MenuItem value="">All</MenuItem>
-                  {Object.entries(RUN_STATUS_CONFIG).map(([key, config]) => (
-                    <MenuItem key={key} value={key}>{config.label}</MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
             </Box>
+          )}
+        </Box>
+      )}
 
-            {runsLoading ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-                <CircularProgress />
-              </Box>
-            ) : runs.length === 0 ? (
-              <Box sx={{ p: 4, textAlign: 'center' }}>
-                <Typography color="text.secondary">
-                  {runsStatusFilter ? 'No runs found matching your filter' : 'No runs found'}
-                </Typography>
-              </Box>
-            ) : (
-              <>
-                <TableContainer>
-                  <Table>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Database</TableCell>
-                        <TableCell>Tables</TableCell>
-                        <TableCell>Status</TableCell>
-                        <TableCell>Error</TableCell>
-                        <TableCell>Created</TableCell>
-                        <TableCell align="right">Actions</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {runs.map((run) => (
-                        <TableRow key={run.id} hover>
-                          <TableCell>{run.databaseName}</TableCell>
-                          <TableCell>{run.selectedTables.length}</TableCell>
-                          <TableCell>
-                            <Chip
-                              label={RUN_STATUS_CONFIG[run.status]?.label || run.status}
-                              color={RUN_STATUS_CONFIG[run.status]?.color || 'default'}
-                              size="small"
-                            />
-                          </TableCell>
-                          <TableCell>
-                            {run.errorMessage ? (
-                              <Tooltip title={run.errorMessage}>
-                                <Typography variant="caption" color="error" noWrap sx={{ maxWidth: 200, display: 'block' }}>
-                                  {run.errorMessage}
-                                </Typography>
-                              </Tooltip>
-                            ) : '-'}
-                          </TableCell>
-                          <TableCell>{formatDate(run.createdAt)}</TableCell>
-                          <TableCell align="right">
-                            <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-                              {run.status === 'completed' && run.semanticModelId && (
-                                <Tooltip title="View Model">
-                                  <IconButton size="small" onClick={() => navigate(`/semantic-models/${run.semanticModelId}`)}>
-                                    <VisibilityIcon />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                              {['failed', 'cancelled'].includes(run.status) && canGenerate && (
-                                <Tooltip title="Retry">
-                                  <IconButton size="small" onClick={() => handleRetryRun(run)}>
-                                    <ReplayIcon />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                              {['failed', 'cancelled'].includes(run.status) && canDelete && (
-                                <Tooltip title="Delete run">
-                                  <IconButton size="small" onClick={() => handleDeleteRunClick(run)} color="error">
-                                    <DeleteIcon />
-                                  </IconButton>
-                                </Tooltip>
-                              )}
-                            </Box>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-                <TablePagination
-                  component="div"
-                  count={runsTotal}
-                  page={runsPage - 1}
-                  onPageChange={(_, newPage) => setRunsPage(newPage + 1)}
-                  rowsPerPage={runsPageSize}
-                  onRowsPerPageChange={(e) => {
-                    setRunsPageSize(parseInt(e.target.value, 10));
-                    setRunsPage(1);
-                  }}
-                  rowsPerPageOptions={[10, 20, 50]}
-                />
-              </>
-            )}
-          </Paper>
-        )}
-      </Box>
+      {activeTab === 1 && (
+        <Box>
+          <Stack direction="row" spacing={1.5} sx={{ mb: 2 }} role="search" aria-label="Filter runs">
+            <FormControl size="small" sx={{ width: { xs: '100%', sm: 180 } }}>
+              <InputLabel>Status</InputLabel>
+              <Select value={runsStatusFilter} onChange={(e) => setRunsStatusFilter(e.target.value)} label="Status">
+                <MenuItem value="">All</MenuItem>
+                {RUN_STATUS_OPTIONS.map((key) => (
+                  <MenuItem key={key} value={key}>
+                    {statusLabel(key)}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
+
+          {!runsLoaded && <ListSkeleton rows={5} />}
+
+          {runsEmpty && (
+            <EmptyState
+              title={runsStatusFilter ? 'No runs found matching your filter' : 'No runs found'}
+              body={runsStatusFilter ? 'Try another status.' : 'Each semantic model generation is recorded here as a run.'}
+              action={
+                runsStatusFilter
+                  ? { key: 'clear', label: 'Clear filter', onClick: () => setRunsStatusFilter('') }
+                  : undefined
+              }
+            />
+          )}
+
+          {runs.length > 0 && (
+            <Box sx={{ opacity: runsLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={runsLoading}>
+              <ResponsiveList
+                aria-label="Semantic model runs"
+                items={runs}
+                columns={runColumns}
+                getKey={(r) => r.id}
+                renderCard={runCard}
+                footer={
+                  <TablePagination
+                    component="div"
+                    count={runsTotal}
+                    page={runsPage - 1}
+                    onPageChange={(_, newPage) => setRunsPage(newPage + 1)}
+                    rowsPerPage={runsPageSize}
+                    onRowsPerPageChange={(e) => {
+                      setRunsPageSize(parseInt(e.target.value, 10));
+                      setRunsPage(1);
+                    }}
+                    rowsPerPageOptions={[10, 20, 50]}
+                  />
+                }
+              />
+            </Box>
+          )}
+        </Box>
+      )}
 
       <Snackbar
         open={snackbar.open}
@@ -564,47 +554,10 @@ export default function SemanticModelsPage() {
         onClose={() => setSnackbar({ ...snackbar, open: false })}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
-        <Alert
-          onClose={() => setSnackbar({ ...snackbar, open: false })}
-          severity={snackbar.severity}
-          sx={{ width: '100%' }}
-        >
+        <Alert onClose={() => setSnackbar({ ...snackbar, open: false })} severity={snackbar.severity} sx={{ width: '100%' }}>
           {snackbar.message}
         </Alert>
       </Snackbar>
-
-      <Dialog
-        open={deleteDialogOpen}
-        onClose={handleDeleteCancel}
-      >
-        <DialogTitle>Delete Semantic Model</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to delete the semantic model "{modelToDelete?.name}"? This action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleDeleteCancel}>Cancel</Button>
-          <Button onClick={handleDeleteConfirm} color="error" variant="contained">
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <Dialog open={deleteRunDialogOpen} onClose={handleDeleteRunCancel}>
-        <DialogTitle>Delete Run</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to delete this run? This action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleDeleteRunCancel}>Cancel</Button>
-          <Button onClick={handleDeleteRunConfirm} color="error" variant="contained">
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </Container>
+    </PageContainer>
   );
 }

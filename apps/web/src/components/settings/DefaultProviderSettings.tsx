@@ -8,10 +8,10 @@ import {
   MenuItem,
   Box,
   CircularProgress,
-  Alert,
 } from '@mui/material';
 import { getLlmProviders } from '../../services/api';
 import type { LLMProviderInfo } from '../../types';
+import { ErrorBanner } from '../../ui';
 
 interface DefaultProviderSettingsProps {
   currentProvider: string | undefined;
@@ -63,20 +63,16 @@ export function DefaultProviderSettings({
   };
 
   return (
-    <Card id="default-provider">
+    <Card id="default-provider" variant="outlined">
       <CardContent>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" component="h2" gutterBottom>
           Default AI Provider
         </Typography>
         <Typography variant="body2" color="text.secondary" paragraph>
           Choose your preferred AI provider for new Data Agent conversations
         </Typography>
 
-        {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
-        )}
+        <ErrorBanner error={error} />
 
         {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>

@@ -1,6 +1,36 @@
-# Knecta
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/knecta-banner-dark.png">
+    <img src="docs/brand/knecta-banner.png" alt="knecta: Ask your databases in plain English. Get answers you can trace." width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/marinoscar/knecta/actions/workflows/ci.yml"><img src="https://github.com/marinoscar/knecta/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/marinoscar/knecta/actions/workflows/pr-check.yml"><img src="https://github.com/marinoscar/knecta/actions/workflows/pr-check.yml/badge.svg" alt="PR Check"></a>
+</p>
 
 **Knecta** (pronounced *"connect-a"*) is an open platform that connects your databases and turns them into an askable knowledge layer. Ask questions in plain English, get trusted answers backed by traceable SQL and full data lineage.
+
+<p align="center">
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-desktop-light.png" alt="Knecta home, desktop" width="32%"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-desktop-light.png" alt="The data agent answering a question, desktop" width="32%"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-ontology-detail-desktop-light.png" alt="An ontology graph, desktop" width="32%"></a>
+  <br>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-phone-light.png" alt="The data agent on a phone" width="160"></a>
+  <br>
+  <sub>The web app on desktop and phone. More in the <a href="docs/UX-DESIGN-SYSTEM.md">UX design system</a>.</sub>
+</p>
+
+- **Connect.** PostgreSQL, MySQL, SQL Server, Databricks and Snowflake, with credentials encrypted (AES-256-GCM) and validated before saving.
+- **Understand.** An AI agent introspects tables, columns, foreign keys and sample data into a semantic model that captures meaning, not just structure.
+- **Model.** Datasets become nodes and relationships become edges in a Neo4j ontology, the single source of truth for how your data connects.
+- **Ask.** Plain-English questions go through a six-phase agent (planner, navigator, SQL builder, executor, verifier, explainer) that can only use columns and joins the ontology contains.
+- **Trace.** Every answer shows the datasets, joins, filters and time windows behind it, and Python checks verify results before you see them.
+- **Every surface.** A web app that works on phone and desktop, and a CLI.
+
+
+---
 
 ## The Problem
 
@@ -117,8 +147,13 @@ Knecta/
   apps/
     api/          # NestJS backend (Fastify adapter)
     web/          # React frontend (Vite)
-  docs/           # Specifications and documentation
+  docs/           # Specifications and documentation (UI/UX: docs/UX-DESIGN-SYSTEM.md)
+    brand/        # Logo masters, PNG exports, banners (docs/brand/README.md)
+    ux/           # UI/UX screenshots
   infra/          # Docker Compose, Nginx, observability config
+  scripts/
+    brand/        # render-icons.mjs: regenerates every raster brand asset
+  tools/app/      # The CLI
 ```
 
 ## Running Tests
@@ -130,3 +165,14 @@ cd apps/api && npm test
 # Frontend tests (Vitest + React Testing Library)
 cd apps/web && npm test
 ```
+
+## Design and brand
+
+<img src="docs/brand/knecta-app-icon-512.png" alt="knecta app icon" width="96" align="left">
+
+The **Graph K** mark is the letter K drawn as a knowledge graph: four petrol nodes on two edges that meet at a copper hub. The wordmark is always lowercase **knecta**. The colors are Petrol & Copper.
+
+- [UX design system](docs/UX-DESIGN-SYSTEM.md): colors, typography, the page kit, accessibility and the CLI.
+- [Brand kit](docs/brand/README.md): logos, PNG exports, color tokens, regenerating icons (`scripts/brand/`) and usage rules.
+
+<br clear="left">

@@ -24,12 +24,9 @@ export function RecentConversations({ chats, isLoading = false }: RecentConversa
   const navigate = useNavigate();
 
   return (
-    <Card
-      elevation={0}
-      sx={{ border: 1, borderColor: 'divider' }}
-    >
-      <CardContent>
-        <Typography variant="h6" fontWeight="medium" sx={{ mb: 1 }}>
+    <Card variant="outlined" component="section" aria-label="Recent Conversations">
+      <CardContent sx={{ p: { xs: 2, sm: 3 }, '&:last-child': { pb: { xs: 2, sm: 3 } } }}>
+        <Typography variant="h6" component="h2" sx={{ mb: 1 }}>
           Recent Conversations
         </Typography>
 
@@ -38,9 +35,9 @@ export function RecentConversations({ chats, isLoading = false }: RecentConversa
             {[0, 1, 2, 3].map((i) => (
               <Skeleton
                 key={i}
-                variant="rectangular"
+                variant="rounded"
                 height={48}
-                sx={{ borderRadius: 1, mb: 1 }}
+                sx={{ mb: 1 }}
               />
             ))}
           </Box>
@@ -58,7 +55,7 @@ export function RecentConversations({ chats, isLoading = false }: RecentConversa
                 <ListItemButton
                   key={chat.id}
                   onClick={() => navigate(`/agent/${chat.id}`)}
-                  sx={{ gap: 1, px: 0 }}
+                  sx={{ gap: 1, px: 1, mx: -1, borderRadius: 1, minHeight: 48 }}
                 >
                   <ListItemText
                     primary={chat.name}

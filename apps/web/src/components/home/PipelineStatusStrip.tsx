@@ -29,7 +29,7 @@ export function PipelineStatusStrip({
 
   return (
     <Grid container spacing={2}>
-      <Grid item xs={6} sm={3}>
+      <Grid item xs={6} md={3} sx={{ display: 'flex', '& > *': { flexGrow: 1 } }}>
         <PipelineStepCard
           icon={<StorageIcon />}
           count={connectionsTotal}
@@ -39,7 +39,7 @@ export function PipelineStatusStrip({
           isLoading={isLoading}
         />
       </Grid>
-      <Grid item xs={6} sm={3}>
+      <Grid item xs={6} md={3} sx={{ display: 'flex', '& > *': { flexGrow: 1 } }}>
         <PipelineStepCard
           icon={<AccountTreeIcon />}
           count={readyModelsCount}
@@ -49,7 +49,7 @@ export function PipelineStatusStrip({
           isLoading={isLoading}
         />
       </Grid>
-      <Grid item xs={6} sm={3}>
+      <Grid item xs={6} md={3} sx={{ display: 'flex', '& > *': { flexGrow: 1 } }}>
         <PipelineStepCard
           icon={<HubIcon />}
           count={readyOntologiesCount}
@@ -59,7 +59,7 @@ export function PipelineStatusStrip({
           isLoading={isLoading}
         />
       </Grid>
-      <Grid item xs={6} sm={3}>
+      <Grid item xs={6} md={3} sx={{ display: 'flex', '& > *': { flexGrow: 1 } }}>
         <PipelineStepCard
           icon={<SmartToyIcon />}
           count={chatsTotal}

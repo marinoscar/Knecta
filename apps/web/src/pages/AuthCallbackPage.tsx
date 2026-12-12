@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Box, Typography, CircularProgress, Alert } from '@mui/material';
+import { Box, Typography, CircularProgress, Alert, Button } from '@mui/material';
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
+import { AuthCard } from '../components/auth/AuthCard';
 
 export default function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
@@ -51,18 +52,8 @@ export default function AuthCallbackPage() {
     const isNotAuthorized = error.toLowerCase().includes('not authorized');
 
     return (
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          height: '100vh',
-          gap: 2,
-          px: 2,
-        }}
-      >
-        <Alert severity="error" sx={{ maxWidth: 500 }}>
+      <AuthCard title="Sign-in failed">
+        <Alert severity="error" sx={{ mb: 3, overflowWrap: 'anywhere' }}>
           <Typography variant="body1" gutterBottom>
             {error}
           </Typography>
@@ -73,28 +64,22 @@ export default function AuthCallbackPage() {
             </Typography>
           )}
         </Alert>
-        <Typography variant="body2" color="text.secondary">
-          <a href="/login" style={{ textDecoration: 'none', color: 'inherit' }}>
-            Return to login
-          </a>
-        </Typography>
-      </Box>
+        <Button component="a" href="/login" variant="contained" fullWidth size="large" sx={{ minHeight: 44 }}>
+          Return to login
+        </Button>
+      </AuthCard>
     );
   }
 
   return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        height: '100vh',
-        gap: 2,
-      }}
-    >
-      <CircularProgress />
-      <Typography>Completing authentication...</Typography>
-    </Box>
+    <AuthCard>
+      <Box
+        role="status"
+        sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, py: 2 }}
+      >
+        <CircularProgress />
+        <Typography>Completing authentication...</Typography>
+      </Box>
+    </AuthCard>
   );
 }

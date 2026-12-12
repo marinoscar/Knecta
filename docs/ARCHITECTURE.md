@@ -868,11 +868,12 @@ Before OAuth authentication completes:
 | Login | `/login` | Public | - | OAuth provider selection |
 | Auth Callback | `/auth/callback` | Public | - | Token handling |
 | Home | `/` | Required | Any | Dashboard |
-| User Settings | `/settings` | Required | Any | User preferences |
-| System Settings | `/admin/settings` | Required | Admin | App configuration |
-| User Management | `/admin/users` | Required | Admin | User/allowlist mgmt |
-| Device Activation | `/device` | Required | Any | Device auth approval |
+| Settings hub | `/settings` | Required | Any | Cards: Profile, Appearance, Default AI provider (`/settings/profile`, `/settings/appearance`, `/settings/ai-provider`) |
+| Administration hub | `/admin/settings` | Required | Admin | Cards, each its own page, guarded by its permission (`/admin/settings/users`, `allowlist`, `llm-providers`, `agents`, `interface`, `feature-flags`, `advanced`) |
+| Device Activation | `/activate` | Required | Any | Device auth approval |
 | Test Login | `/testing/login` | Public | - | Test auth bypass (dev only) |
+
+**Navigation and settings UX:** the app shell (`apps/web/src/components/shell`) shows a permanent rail from 600 px and a bottom bar below it; there is no sidebar drawer. Settings and administration are searchable hubs of cards declared in `apps/web/src/config/*Sections.ts`, not tabbed pages. The old addresses `/admin`, `/admin/users`, `/settings#theme` and `/settings#profile` redirect. See [UX Design System](UX-DESIGN-SYSTEM.md).
 
 **Note:** The `/testing/login` route is excluded from production builds via `import.meta.env.PROD` check.
 
@@ -911,12 +912,19 @@ interface AuthContext {
 ### 9.4 Protected Routes
 
 ```tsx
-<Route path="/admin/*" element={
-  <ProtectedRoute requiredRole="admin">
-    <AdminLayout />
-  </ProtectedRoute>
-} />
+<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider>}>
+  <Route element={<ShellLayout />}>
+    {/* Each administration page is guarded by its card in ADMIN_SECTIONS */}
+    <Route element={<RequireSettingsCard sections={ADMIN_SECTIONS} hubPath="/admin/settings" />}>
+      <Route path="/admin/settings" element={<AdminSettingsHubPage />} />
+      <Route path="/admin/settings/users" element={<UsersPage />} />
+      {/* ... one route per card */}
+    </Route>
+  </Route>
+</Route>
 ```
+
+The guard and the hub read the same card permissions, so a card the viewer may not see is neither listed nor reachable by URL (see [UX Design System, section 7](UX-DESIGN-SYSTEM.md)).
 
 ---
 
@@ -1240,7 +1248,7 @@ apps/web/src/
     │   │   └── ProtectedRoute.test.tsx
     │   ├── navigation/
     │   │   ├── AppBar.test.tsx
-    │   │   ├── Sidebar.test.tsx
+    │   │   ├── (shell tests live in components/shell/)
     │   │   └── UserMenu.test.tsx
     │   └── admin/
     │       ├── UserList.test.tsx

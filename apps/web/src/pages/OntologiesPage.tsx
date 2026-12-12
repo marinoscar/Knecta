@@ -1,22 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Container,
   Typography,
   Box,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
+  Stack,
+  Card,
+  CardActionArea,
+  CardActions,
+  CardContent,
   TablePagination,
   TextField,
-  Button,
   IconButton,
-  Chip,
-  CircularProgress,
+  LinearProgress,
   Alert,
   Tooltip,
   FormControl,
@@ -24,35 +19,37 @@ import {
   Select,
   MenuItem,
   Snackbar,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
 } from '@mui/material';
 import {
   Add as AddIcon,
   Visibility as VisibilityIcon,
   Delete as DeleteIcon,
+  AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
 import { usePermissions } from '../hooks/usePermissions';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
+import {
+  EmptyState,
+  ErrorBanner,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  ResponsiveList,
+  StatusChip,
+  statusLabel,
+  useConfirm,
+  type Column,
+} from '../ui';
 import type { Ontology, OntologyStatus } from '../types';
-
-const STATUS_CONFIG: Record<
-  OntologyStatus,
-  { label: string; color: 'default' | 'warning' | 'success' | 'error' }
-> = {
-  creating: { label: 'Creating', color: 'warning' },
-  ready: { label: 'Ready', color: 'success' },
-  failed: { label: 'Failed', color: 'error' },
-};
 
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed'];
 
+const formatDate = (dateString: string) => new Date(dateString).toLocaleString();
+
 export default function OntologiesPage() {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const {
     ontologies,
     total,
@@ -71,256 +68,205 @@ export default function OntologiesPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [ontologyToDelete, setOntologyToDelete] = useState<Ontology | null>(null);
+  // The skeleton is for the first load only; a later fetch keeps the list and shows a progress bar.
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
 
+  const filters = useCallback(
+    () => ({ search: search || undefined, status: statusFilter || undefined }),
+    [search, statusFilter],
+  );
+
   useEffect(() => {
-    fetchOntologies({
-      page,
-      pageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
-  }, [page, pageSize, search, statusFilter, fetchOntologies]);
+    void fetchOntologies({ page, pageSize, ...filters() }).finally(() => setFirstLoadDone(true));
+    // `page`/`pageSize` come back from the hook after each fetch; re-running on them is the existing behaviour.
+  }, [page, pageSize, filters, fetchOntologies]);
+
+  const refetch = () => fetchOntologies({ page, pageSize, ...filters() });
 
   const handlePageChange = (_: unknown, newPage: number) => {
-    fetchOntologies({
-      page: newPage + 1,
-      pageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
+    fetchOntologies({ page: newPage + 1, pageSize, ...filters() });
   };
 
   const handleRowsPerPageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const newPageSize = parseInt(event.target.value, 10);
-    fetchOntologies({
-      page: 1,
-      pageSize: newPageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
-  };
-
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
-  };
-
-  const handleStatusFilterChange = (value: string) => {
-    setStatusFilter(value);
+    fetchOntologies({ page: 1, pageSize: parseInt(event.target.value, 10), ...filters() });
   };
 
   const handleView = (id: string) => {
     navigate(`/ontologies/${id}`);
   };
 
-  const handleCreateClick = () => {
-    setCreateDialogOpen(true);
-  };
-
   const handleCreateSuccess = async () => {
-    setSnackbar({
-      open: true,
-      message: 'Ontology created successfully',
-      severity: 'success',
-    });
-    await fetchOntologies({
-      page,
-      pageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
+    setSnackbar({ open: true, message: 'Ontology created successfully', severity: 'success' });
+    await refetch();
   };
 
-  const handleDeleteClick = (ontology: Ontology) => {
-    setOntologyToDelete(ontology);
-    setDeleteDialogOpen(true);
-  };
-
-  const handleDeleteConfirm = async () => {
-    if (!ontologyToDelete) return;
-
+  const handleDeleteClick = async (ontology: Ontology) => {
+    const ok = await confirm({
+      title: 'Delete ontology?',
+      body: `Are you sure you want to delete the ontology "${ontology.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
-      await deleteOntology(ontologyToDelete.id);
-      setSnackbar({
-        open: true,
-        message: 'Ontology deleted successfully',
-        severity: 'success',
-      });
+      await deleteOntology(ontology.id);
+      setSnackbar({ open: true, message: 'Ontology deleted successfully', severity: 'success' });
     } catch (err) {
       setSnackbar({
         open: true,
         message: err instanceof Error ? err.message : 'Failed to delete ontology',
         severity: 'error',
       });
-    } finally {
-      setDeleteDialogOpen(false);
-      setOntologyToDelete(null);
     }
   };
 
-  const handleDeleteCancel = () => {
-    setDeleteDialogOpen(false);
-    setOntologyToDelete(null);
-  };
+  const rowActions = (ontology: Ontology) => (
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+      <Tooltip title="View details">
+        <IconButton size="small" aria-label={`View ${ontology.name}`} onClick={() => handleView(ontology.id)}>
+          <VisibilityIcon />
+        </IconButton>
+      </Tooltip>
+      {canDelete && (
+        <Tooltip title="Delete ontology">
+          <IconButton
+            size="small"
+            color="error"
+            aria-label={`Delete ${ontology.name}`}
+            onClick={() => void handleDeleteClick(ontology)}
+          >
+            <DeleteIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+    </Box>
+  );
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleString();
+  const columns: Column<Ontology>[] = [
+    {
+      key: 'name',
+      header: 'Name',
+      render: (o) => (
+        <Box>
+          <Typography variant="body2" sx={{ fontWeight: 500 }}>
+            {o.name}
+          </Typography>
+          {o.description && (
+            <Typography variant="caption" color="text.secondary">
+              {o.description}
+            </Typography>
+          )}
+        </Box>
+      ),
+    },
+    { key: 'model', header: 'Semantic Model', render: (o) => (o.semanticModel ? o.semanticModel.name : '-') },
+    { key: 'status', header: 'Status', render: (o) => <StatusChip status={o.status} /> },
+    { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => o.nodeCount },
+    { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => o.relationshipCount },
+    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => formatDate(o.createdAt) },
+    { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
+  ];
+
+  const renderCard = (o: Ontology) => (
+    <Card variant="outlined">
+      <CardActionArea onClick={() => handleView(o.id)}>
+        <CardContent sx={{ pb: 1 }}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+            <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
+              {o.name}
+            </Typography>
+            <StatusChip status={o.status} />
+          </Stack>
+          {o.description && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
+              {o.description}
+            </Typography>
+          )}
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
+            {o.semanticModel ? o.semanticModel.name : '-'} · {o.nodeCount} nodes · {o.relationshipCount} relationships
+          </Typography>
+          <Typography variant="caption" color="text.secondary" component="p">
+            {formatDate(o.createdAt)}
+          </Typography>
+        </CardContent>
+      </CardActionArea>
+      <CardActions sx={{ justifyContent: 'flex-end', pt: 0 }}>{rowActions(o)}</CardActions>
+    </Card>
+  );
+
+  const filtered = Boolean(search || statusFilter);
+  const newOntology = {
+    key: 'new',
+    label: 'New ontology',
+    Icon: AddIcon,
+    onClick: () => setCreateDialogOpen(true),
+    hidden: !canWrite,
   };
 
   return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
-        <Box sx={{ mb: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Ontologies
-          </Typography>
-          <Typography variant="body1" color="text.secondary">
-            Browse and manage knowledge graph ontologies
-          </Typography>
-        </Box>
+    <PageContainer width="wide">
+      <PageHeader
+        title="Ontologies"
+        subtitle="Browse and manage knowledge graph ontologies"
+        primary={newOntology}
+      />
 
-        <Paper>
-          <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
-            <TextField
-              label="Search"
-              variant="outlined"
-              size="small"
-              value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Search by name or description"
-              sx={{ minWidth: 250 }}
-            />
-            <FormControl size="small" sx={{ minWidth: 150 }}>
-              <InputLabel>Status</InputLabel>
-              <Select
-                value={statusFilter}
-                onChange={(e) => handleStatusFilterChange(e.target.value)}
-                label="Status"
-              >
-                <MenuItem value="">All</MenuItem>
-                {STATUS_OPTIONS.map((status) => (
-                  <MenuItem key={status} value={status}>
-                    {STATUS_CONFIG[status].label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <Box sx={{ flexGrow: 1 }} />
-            {canWrite && (
-              <Button
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={handleCreateClick}
-              >
-                New Ontology
-              </Button>
-            )}
-          </Box>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
+        <TextField
+          label="Search"
+          variant="outlined"
+          size="small"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name or description"
+          sx={{ minWidth: { sm: 250 } }}
+        />
+        <FormControl size="small" sx={{ minWidth: { sm: 150 } }}>
+          <InputLabel id="ontology-status-filter-label">Status</InputLabel>
+          <Select
+            labelId="ontology-status-filter-label"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            label="Status"
+          >
+            <MenuItem value="">All</MenuItem>
+            {STATUS_OPTIONS.map((status) => (
+              <MenuItem key={status} value={status}>
+                {statusLabel(status)}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      </Stack>
 
-          {error && (
-            <Alert severity="error" sx={{ mx: 2, mb: 2 }}>
-              {error}
-            </Alert>
-          )}
+      <ErrorBanner error={error} onRetry={() => void refetch()} />
 
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-              <CircularProgress />
-            </Box>
-          ) : ontologies.length === 0 ? (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography color="text.secondary">
-                {search || statusFilter ? 'No ontologies found matching your filters' : 'No ontologies found'}
-              </Typography>
-            </Box>
-          ) : (
-            <>
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Name</TableCell>
-                      <TableCell>Semantic Model</TableCell>
-                      <TableCell>Status</TableCell>
-                      <TableCell align="right">Nodes</TableCell>
-                      <TableCell align="right">Relationships</TableCell>
-                      <TableCell>Created</TableCell>
-                      <TableCell align="right">Actions</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {ontologies.map((ontology) => (
-                      <TableRow key={ontology.id} hover>
-                        <TableCell>
-                          <Box>
-                            <Typography
-                              variant="body2"
-                              sx={{
-                                cursor: 'pointer',
-                                '&:hover': { textDecoration: 'underline' },
-                              }}
-                              onClick={() => handleView(ontology.id)}
-                            >
-                              {ontology.name}
-                            </Typography>
-                            {ontology.description && (
-                              <Typography variant="caption" color="text.secondary">
-                                {ontology.description}
-                              </Typography>
-                            )}
-                          </Box>
-                        </TableCell>
-                        <TableCell>
-                          {ontology.semanticModel
-                            ? ontology.semanticModel.name
-                            : '-'}
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            label={STATUS_CONFIG[ontology.status].label}
-                            color={STATUS_CONFIG[ontology.status].color}
-                            size="small"
-                          />
-                        </TableCell>
-                        <TableCell align="right">{ontology.nodeCount}</TableCell>
-                        <TableCell align="right">
-                          {ontology.relationshipCount}
-                        </TableCell>
-                        <TableCell>{formatDate(ontology.createdAt)}</TableCell>
-                        <TableCell align="right">
-                          <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-                            <Tooltip title="View details">
-                              <IconButton
-                                size="small"
-                                onClick={() => handleView(ontology.id)}
-                              >
-                                <VisibilityIcon />
-                              </IconButton>
-                            </Tooltip>
-                            {canDelete && (
-                              <Tooltip title="Delete ontology">
-                                <IconButton
-                                  size="small"
-                                  onClick={() => handleDeleteClick(ontology)}
-                                  color="error"
-                                >
-                                  <DeleteIcon />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                          </Box>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+      {!firstLoadDone ? (
+        <ListSkeleton rows={5} />
+      ) : ontologies.length === 0 && !isLoading ? (
+        <EmptyState
+          Icon={AccountTreeIcon}
+          title={filtered ? 'No ontologies found matching your filters' : 'No ontologies found'}
+          body={filtered ? 'Try another search or status.' : canWrite ? 'Create one from a semantic model.' : undefined}
+          action={filtered ? undefined : newOntology}
+        />
+      ) : (
+        <Box sx={{ position: 'relative' }}>
+          {isLoading && <LinearProgress sx={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1 }} />}
+          <ResponsiveList
+            aria-label="Ontologies"
+            items={ontologies}
+            columns={columns}
+            renderCard={renderCard}
+            getKey={(o) => o.id}
+            getLabel={(o) => o.name}
+            onRowClick={(o) => handleView(o.id)}
+            footer={
               <TablePagination
                 component="div"
                 count={total}
@@ -330,10 +276,10 @@ export default function OntologiesPage() {
                 onRowsPerPageChange={handleRowsPerPageChange}
                 rowsPerPageOptions={[10, 20, 50]}
               />
-            </>
-          )}
-        </Paper>
-      </Box>
+            }
+          />
+        </Box>
+      )}
 
       <CreateOntologyDialog
         open={createDialogOpen}
@@ -355,21 +301,6 @@ export default function OntologiesPage() {
           {snackbar.message}
         </Alert>
       </Snackbar>
-
-      <Dialog open={deleteDialogOpen} onClose={handleDeleteCancel}>
-        <DialogTitle>Delete Ontology</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to delete the ontology "{ontologyToDelete?.name}"? This action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleDeleteCancel}>Cancel</Button>
-          <Button onClick={handleDeleteConfirm} color="error" variant="contained">
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </Container>
+    </PageContainer>
   );
 }

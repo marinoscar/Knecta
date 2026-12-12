@@ -1,14 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Container,
   Box,
   Paper,
   Typography,
   Tabs,
   Tab,
   CircularProgress,
-  Alert,
   Chip,
   Card,
   CardContent,
@@ -18,15 +16,33 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Button,
   Divider,
+  Snackbar,
+  Alert,
 } from '@mui/material';
-import { ArrowBack as ArrowBackIcon } from '@mui/icons-material';
-import { getSemanticModel, exportSemanticModelYaml } from '../services/api';
+import { Delete as DeleteIcon, FileDownload as DownloadIcon } from '@mui/icons-material';
+import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
 import type { SemanticModel } from '../types';
+import { usePermissions } from '../hooks/usePermissions';
 import { ModelViewer } from '../components/semantic-models/ModelViewer';
 import { YamlEditor } from '../components/semantic-models/YamlEditor';
+import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 import * as jsYaml from 'js-yaml';
+
+const BACK = { to: '/semantic-models', label: 'Semantic models' };
+
+/** Saves text as a file through a temporary object URL. */
+function downloadText(text: string, fileName: string) {
+  const blob = new Blob([text], { type: 'text/yaml' });
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.URL.revokeObjectURL(url);
+}
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -57,6 +73,15 @@ export default function SemanticModelDetailPage() {
   const [isLoadingYaml, setIsLoadingYaml] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
+    open: false,
+    message: '',
+    severity: 'success',
+  });
+  const confirm = useConfirm();
+  const { hasPermission } = usePermissions();
+  const canDelete = hasPermission('semantic_models:delete');
 
   const handleYamlSave = useCallback((updatedModel: any, _validation?: { fixedIssues: string[]; warnings: string[] }) => {
     setModel(updatedModel);
@@ -88,7 +113,7 @@ export default function SemanticModelDetailPage() {
     };
 
     fetchModel();
-  }, [id]);
+  }, [id, reloadKey]);
 
   useEffect(() => {
     if (!id || activeTab !== 4) return; // YAML tab is index 4
@@ -113,26 +138,49 @@ export default function SemanticModelDetailPage() {
     setActiveTab(newValue);
   };
 
+  const handleExport = async () => {
+    if (!model) return;
+    try {
+      const result = yaml ? { yaml } : await exportSemanticModelYaml(model.id);
+      downloadText(result.yaml, `${model.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.yaml`);
+      setSnackbar({ open: true, message: 'YAML exported successfully', severity: 'success' });
+    } catch (err) {
+      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to export YAML', severity: 'error' });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!model) return;
+    const ok = await confirm({
+      title: 'Delete semantic model',
+      body: `Delete "${model.name}"? Ontologies built from it stop working. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteSemanticModel(model.id);
+      navigate('/semantic-models');
+    } catch (err) {
+      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to delete semantic model', severity: 'error' });
+    }
+  };
+
   if (isLoading) {
     return (
-      <Container maxWidth="lg">
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-          <CircularProgress />
-        </Box>
-      </Container>
+      <PageContainer width="wide">
+        <PageHeader title="Semantic model" back={BACK} />
+        <CardSkeleton rows={2} />
+      </PageContainer>
     );
   }
 
   if (error || !model) {
     return (
-      <Container maxWidth="lg">
-        <Box sx={{ py: 4 }}>
-          <Alert severity="error">{error || 'Semantic model not found'}</Alert>
-          <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/semantic-models')} sx={{ mt: 2 }}>
-            Back to Semantic Models
-          </Button>
-        </Box>
-      </Container>
+      <PageContainer width="wide">
+        <PageHeader title="Semantic model" back={BACK} />
+        <ErrorBanner error={error || 'Semantic model not found'} onRetry={error ? () => setReloadKey((k) => k + 1) : undefined} />
+      </PageContainer>
     );
   }
 
@@ -142,215 +190,214 @@ export default function SemanticModelDetailPage() {
   const metrics = osiDef?.metrics || [];
 
   return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
-        <Box sx={{ mb: 3 }}>
-          <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/semantic-models')} sx={{ mb: 2 }}>
-            Back to Semantic Models
-          </Button>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
-            <Typography variant="h4" component="h1">
-              {model.name}
-            </Typography>
-            <Chip
-              label={model.status}
-              color={
-                model.status === 'ready'
-                  ? 'success'
-                  : model.status === 'generating'
-                  ? 'warning'
-                  : model.status === 'failed'
-                  ? 'error'
-                  : 'default'
-              }
-            />
-          </Box>
-          {model.description && (
-            <Typography variant="body1" color="text.secondary">
-              {model.description}
-            </Typography>
-          )}
-        </Box>
+    <PageContainer width="wide">
+      <PageHeader
+        title={model.name}
+        subtitle={model.description || undefined}
+        back={BACK}
+        actions={[
+          { key: 'export', label: 'Export YAML', Icon: DownloadIcon, onClick: handleExport, disabled: !model.model },
+          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: handleDelete, hidden: !canDelete },
+        ]}
+      >
+        <StatusChip status={model.status} />
+      </PageHeader>
 
-        <Paper>
-          <Tabs value={activeTab} onChange={handleTabChange} sx={{ borderBottom: 1, borderColor: 'divider' }}>
-            <Tab label="Overview" />
-            <Tab label="Datasets" />
-            <Tab label="Relationships" />
-            <Tab label="Metrics" />
-            <Tab label="YAML" />
-          </Tabs>
+      <Paper>
+        <Tabs
+          value={activeTab}
+          onChange={handleTabChange}
+          variant="scrollable"
+          allowScrollButtonsMobile
+          sx={{ borderBottom: 1, borderColor: 'divider' }}
+        >
+          <Tab label="Overview" />
+          <Tab label="Datasets" />
+          <Tab label="Relationships" />
+          <Tab label="Metrics" />
+          <Tab label="YAML" />
+        </Tabs>
 
-          <TabPanel value={activeTab} index={0}>
-            <Box sx={{ px: 3 }}>
-              <Card variant="outlined" sx={{ mb: 3 }}>
-                <CardContent>
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    Connection
-                  </Typography>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-                    <Typography variant="body1">{model.connection?.name || 'Unknown'}</Typography>
-                    <Chip label={model.connection?.dbType || 'N/A'} size="small" />
-                  </Box>
-
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    Database
-                  </Typography>
-                  <Typography variant="body1" sx={{ mb: 2 }}>
-                    {model.databaseName}
-                  </Typography>
-
-                  <Divider sx={{ my: 2 }} />
-
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    Model Statistics
-                  </Typography>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 2 }}>
-                    <Box>
-                      <Typography variant="body2" color="text.secondary">
-                        Tables
-                      </Typography>
-                      <Typography variant="h6">{model.tableCount}</Typography>
-                    </Box>
-                    <Box>
-                      <Typography variant="body2" color="text.secondary">
-                        Fields
-                      </Typography>
-                      <Typography variant="h6">{model.fieldCount}</Typography>
-                    </Box>
-                    <Box>
-                      <Typography variant="body2" color="text.secondary">
-                        Relationships
-                      </Typography>
-                      <Typography variant="h6">{model.relationshipCount}</Typography>
-                    </Box>
-                    <Box>
-                      <Typography variant="body2" color="text.secondary">
-                        Metrics
-                      </Typography>
-                      <Typography variant="h6">{model.metricCount}</Typography>
-                    </Box>
-                  </Box>
-
-                  <Divider sx={{ my: 2 }} />
-
-                  <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                    Timestamps
-                  </Typography>
-                  <Typography variant="body2">
-                    Created: {new Date(model.createdAt).toLocaleString()}
-                  </Typography>
-                  <Typography variant="body2">
-                    Updated: {new Date(model.updatedAt).toLocaleString()}
-                  </Typography>
-                  <Typography variant="body2">Version: {model.modelVersion}</Typography>
-                </CardContent>
-              </Card>
-            </Box>
-          </TabPanel>
-
-          <TabPanel value={activeTab} index={1}>
-            <Box sx={{ px: 3 }}>
-              <ModelViewer model={osiDef || {}} />
-            </Box>
-          </TabPanel>
-
-          <TabPanel value={activeTab} index={2}>
-            <Box sx={{ px: 3 }}>
-              {relationships.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">
-                  No relationships defined in this model.
+        <TabPanel value={activeTab} index={0}>
+          <Box sx={{ px: { xs: 2, sm: 3 } }}>
+            <Card variant="outlined" sx={{ mb: 3 }}>
+              <CardContent>
+                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+                  Connection
                 </Typography>
-              ) : (
-                <TableContainer>
-                  <Table>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Name</TableCell>
-                        <TableCell>Type</TableCell>
-                        <TableCell>From Dataset</TableCell>
-                        <TableCell>From Columns</TableCell>
-                        <TableCell>To Dataset</TableCell>
-                        <TableCell>To Columns</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {relationships.map((rel: any, index: number) => {
-                        const fromCols = rel.from_columns || rel.fromColumns
-                          || rel.join?.map((j: any) => j.from_field || j.fromField) || [];
-                        const toCols = rel.to_columns || rel.toColumns
-                          || rel.join?.map((j: any) => j.to_field || j.toField) || [];
-                        return (
-                          <TableRow key={index}>
-                            <TableCell>{rel.name || rel.constraintName || '-'}</TableCell>
-                            <TableCell>{rel.type ? <Chip label={rel.type} size="small" /> : '-'}</TableCell>
-                            <TableCell>{rel.from || rel.from_dataset || rel.fromTable || '-'}</TableCell>
-                            <TableCell>{fromCols.join(', ') || '-'}</TableCell>
-                            <TableCell>{rel.to || rel.to_dataset || rel.toTable || '-'}</TableCell>
-                            <TableCell>{toCols.join(', ') || '-'}</TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </Box>
-          </TabPanel>
-
-          <TabPanel value={activeTab} index={3}>
-            <Box sx={{ px: 3 }}>
-              {metrics.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">
-                  No metrics defined in this model.
-                </Typography>
-              ) : (
-                <TableContainer>
-                  <Table>
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>Name</TableCell>
-                        <TableCell>Expression</TableCell>
-                        <TableCell>Description</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {metrics.map((metric: any, index: number) => (
-                        <TableRow key={index}>
-                          <TableCell>{metric.name || '-'}</TableCell>
-                          <TableCell>
-                            <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}>
-                              {metric.expression?.dialects?.[0]?.expression || '-'}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>{metric.description || '-'}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </TableContainer>
-              )}
-            </Box>
-          </TabPanel>
-
-          <TabPanel value={activeTab} index={4}>
-            <Box sx={{ px: 3 }}>
-              {isLoadingYaml ? (
-                <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-                  <CircularProgress />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+                  <Typography variant="body1">{model.connection?.name || 'Unknown'}</Typography>
+                  <Chip label={model.connection?.dbType || 'N/A'} size="small" />
                 </Box>
-              ) : (
-                <YamlEditor
-                  initialYaml={yaml}
-                  fileName={`${model.name.replace(/\s+/g, '-')}.yaml`}
-                  modelId={model.id}
-                  onSaveSuccess={handleYamlSave}
-                />
-              )}
-            </Box>
-          </TabPanel>
-        </Paper>
-      </Box>
-    </Container>
+
+                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+                  Database
+                </Typography>
+                <Typography variant="body1" sx={{ mb: 2 }}>
+                  {model.databaseName}
+                </Typography>
+
+                <Divider sx={{ my: 2 }} />
+
+                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+                  Model Statistics
+                </Typography>
+                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 2 }}>
+                  <Box>
+                    <Typography variant="body2" color="text.secondary">
+                      Tables
+                    </Typography>
+                    <Typography variant="h6">{model.tableCount}</Typography>
+                  </Box>
+                  <Box>
+                    <Typography variant="body2" color="text.secondary">
+                      Fields
+                    </Typography>
+                    <Typography variant="h6">{model.fieldCount}</Typography>
+                  </Box>
+                  <Box>
+                    <Typography variant="body2" color="text.secondary">
+                      Relationships
+                    </Typography>
+                    <Typography variant="h6">{model.relationshipCount}</Typography>
+                  </Box>
+                  <Box>
+                    <Typography variant="body2" color="text.secondary">
+                      Metrics
+                    </Typography>
+                    <Typography variant="h6">{model.metricCount}</Typography>
+                  </Box>
+                </Box>
+
+                <Divider sx={{ my: 2 }} />
+
+                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+                  Timestamps
+                </Typography>
+                <Typography variant="body2">
+                  Created: {new Date(model.createdAt).toLocaleString()}
+                </Typography>
+                <Typography variant="body2">
+                  Updated: {new Date(model.updatedAt).toLocaleString()}
+                </Typography>
+                <Typography variant="body2">Version: {model.modelVersion}</Typography>
+              </CardContent>
+            </Card>
+          </Box>
+        </TabPanel>
+
+        <TabPanel value={activeTab} index={1}>
+          <Box sx={{ px: { xs: 2, sm: 3 } }}>
+            <ModelViewer model={osiDef || {}} />
+          </Box>
+        </TabPanel>
+
+        <TabPanel value={activeTab} index={2}>
+          <Box sx={{ px: { xs: 2, sm: 3 } }}>
+            {relationships.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No relationships defined in this model.
+              </Typography>
+            ) : (
+              <TableContainer>
+                <Table>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Name</TableCell>
+                      <TableCell>Type</TableCell>
+                      <TableCell>From Dataset</TableCell>
+                      <TableCell>From Columns</TableCell>
+                      <TableCell>To Dataset</TableCell>
+                      <TableCell>To Columns</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {relationships.map((rel: any, index: number) => {
+                      const fromCols = rel.from_columns || rel.fromColumns
+                        || rel.join?.map((j: any) => j.from_field || j.fromField) || [];
+                      const toCols = rel.to_columns || rel.toColumns
+                        || rel.join?.map((j: any) => j.to_field || j.toField) || [];
+                      return (
+                        <TableRow key={index}>
+                          <TableCell>{rel.name || rel.constraintName || '-'}</TableCell>
+                          <TableCell>{rel.type ? <Chip label={rel.type} size="small" /> : '-'}</TableCell>
+                          <TableCell>{rel.from || rel.from_dataset || rel.fromTable || '-'}</TableCell>
+                          <TableCell>{fromCols.join(', ') || '-'}</TableCell>
+                          <TableCell>{rel.to || rel.to_dataset || rel.toTable || '-'}</TableCell>
+                          <TableCell>{toCols.join(', ') || '-'}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </Box>
+        </TabPanel>
+
+        <TabPanel value={activeTab} index={3}>
+          <Box sx={{ px: { xs: 2, sm: 3 } }}>
+            {metrics.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No metrics defined in this model.
+              </Typography>
+            ) : (
+              <TableContainer>
+                <Table>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Name</TableCell>
+                      <TableCell>Expression</TableCell>
+                      <TableCell>Description</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {metrics.map((metric: any, index: number) => (
+                      <TableRow key={index}>
+                        <TableCell>{metric.name || '-'}</TableCell>
+                        <TableCell>
+                          <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}>
+                            {metric.expression?.dialects?.[0]?.expression || '-'}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>{metric.description || '-'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </Box>
+        </TabPanel>
+
+        <TabPanel value={activeTab} index={4}>
+          <Box sx={{ px: { xs: 2, sm: 3 } }}>
+            {isLoadingYaml ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                <CircularProgress />
+              </Box>
+            ) : (
+              <YamlEditor
+                initialYaml={yaml}
+                fileName={`${model.name.replace(/\s+/g, '-')}.yaml`}
+                modelId={model.id}
+                onSaveSuccess={handleYamlSave}
+              />
+            )}
+          </Box>
+        </TabPanel>
+      </Paper>
+
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={6000}
+        onClose={() => setSnackbar((s) => ({ ...s, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert onClose={() => setSnackbar((s) => ({ ...s, open: false }))} severity={snackbar.severity} sx={{ width: '100%' }}>
+          {snackbar.message}
+        </Alert>
+      </Snackbar>
+    </PageContainer>
   );
 }

@@ -14,6 +14,7 @@ import {
 import { useState, useEffect } from 'react';
 import { getLlmProviders } from '../../services/api';
 import type { SystemSettings, LLMProviderInfo, AgentProviderConfig } from '../../types';
+import { ErrorBanner } from '../../ui';
 
 interface AgentConfigSettingsProps {
   agentKey: 'dataAgent' | 'semanticModel';
@@ -182,7 +183,7 @@ export function AgentConfigSettings({
     const displayName = PROVIDER_DISPLAY_NAMES[providerType] || provider.name;
 
     return (
-      <Paper key={providerType} sx={{ p: 3, mb: 3 }}>
+      <Paper key={providerType} variant="outlined" sx={{ p: { xs: 2, sm: 3 }, mb: 3 }}>
         <Typography variant="h6" gutterBottom>
           {displayName}
         </Typography>
@@ -235,11 +236,7 @@ export function AgentConfigSettings({
   }
 
   if (error) {
-    return (
-      <Alert severity="error" sx={{ mb: 2 }}>
-        {error}
-      </Alert>
-    );
+    return <ErrorBanner error={error} />;
   }
 
   if (providers.length === 0) {

@@ -5,8 +5,11 @@ import { AuthProvider } from './contexts/AuthContext';
 import { ThemeContextProvider, useThemeContext } from './contexts/ThemeContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
-import { Layout } from './components/common/Layout';
+import { ShellLayout } from './components/shell';
+import { ConfirmProvider } from './ui';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { RequireSettingsCard } from './components/settings/RequireSettingsCard';
+import { ADMIN_HUB_PATH, ADMIN_SECTIONS } from './config/adminSections';
 
 // Pages (lazy loaded)
 import { Suspense, lazy } from 'react';
@@ -16,7 +19,10 @@ const LoginPage = lazy(() => import('./pages/LoginPage'));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
 const ActivateDevicePage = lazy(() => import('./pages/ActivateDevicePage'));
 const HomePage = lazy(() => import('./pages/HomePage'));
-const UserSettingsPage = lazy(() => import('./pages/UserSettingsPage'));
+const UserSettingsHubPage = lazy(() => import('./pages/settings/UserSettingsHubPage'));
+const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsPage'));
+const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSettingsPage'));
+const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
@@ -24,8 +30,14 @@ const SemanticModelDetailPage = lazy(() => import('./pages/SemanticModelDetailPa
 const OntologiesPage = lazy(() => import('./pages/OntologiesPage'));
 const OntologyDetailPage = lazy(() => import('./pages/OntologyDetailPage'));
 const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
-const SystemSettingsPage = lazy(() => import('./pages/SystemSettingsPage'));
-const UserManagementPage = lazy(() => import('./pages/UserManagementPage'));
+const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
+const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
+const AllowlistPage = lazy(() => import('./pages/admin/AllowlistPage'));
+const LlmProvidersPage = lazy(() => import('./pages/admin/LlmProvidersPage'));
+const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
+const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
+const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
+const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
 const DataImportsPage = lazy(() => import('./pages/DataImportsPage'));
 const NewDataImportPage = lazy(() => import('./pages/NewDataImportPage'));
@@ -56,13 +68,22 @@ function AppRoutes() {
             )}
 
             {/* Protected routes */}
-            <Route element={<ProtectedRoute />}>
+            <Route
+              element={
+                <ConfirmProvider>
+                  <ProtectedRoute />
+                </ConfirmProvider>
+              }
+            >
               {/* Device activation page - without layout for full-screen experience */}
               <Route path="/activate" element={<ActivateDevicePage />} />
 
-              <Route element={<Layout />}>
+              <Route element={<ShellLayout />}>
                 <Route path="/" element={<HomePage />} />
-                <Route path="/settings" element={<UserSettingsPage />} />
+                <Route path="/settings" element={<UserSettingsHubPage />} />
+                <Route path="/settings/profile" element={<ProfileSettingsPage />} />
+                <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
+                <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
                 <Route path="/semantic-models" element={<SemanticModelsPage />} />
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
@@ -74,8 +95,21 @@ function AppRoutes() {
                 <Route path="/data-imports" element={<DataImportsPage />} />
                 <Route path="/data-imports/new" element={<NewDataImportPage />} />
                 <Route path="/data-imports/:id" element={<DataImportDetailPage />} />
-                <Route path="/admin/users" element={<UserManagementPage />} />
-                <Route path="/admin/settings" element={<SystemSettingsPage />} />
+
+                {/* Administration: every page is guarded by its card in ADMIN_SECTIONS */}
+                <Route element={<RequireSettingsCard sections={ADMIN_SECTIONS} hubPath={ADMIN_HUB_PATH} />}>
+                  <Route path="/admin/settings" element={<AdminSettingsHubPage />} />
+                  <Route path="/admin/settings/users" element={<UsersPage />} />
+                  <Route path="/admin/settings/allowlist" element={<AllowlistPage />} />
+                  <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
+                  <Route path="/admin/settings/agents" element={<AgentConfigPage />} />
+                  <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
+                  <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
+                  <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
+                </Route>
+                {/* Old addresses */}
+                <Route path="/admin" element={<Navigate to={ADMIN_HUB_PATH} replace />} />
+                <Route path="/admin/users" element={<Navigate to="/admin/settings/users" replace />} />
               </Route>
             </Route>
 

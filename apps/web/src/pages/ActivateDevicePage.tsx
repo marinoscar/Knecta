@@ -1,18 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import {
-  Box,
-  Card,
-  CardContent,
-  Typography,
-  useTheme,
-} from '@mui/material';
 import { ApiError } from '../services/api';
 import { getDeviceActivationInfo, authorizeDevice } from '../services/api';
 import { DeviceCodeInput } from '../components/device-activation/DeviceCodeInput';
 import { DeviceInfoCard } from '../components/device-activation/DeviceInfoCard';
 import { ActivationSuccess } from '../components/device-activation/ActivationSuccess';
 import type { DeviceActivationInfo } from '../types';
+import { AuthCard } from '../components/auth/AuthCard';
 
 type PageState =
   | { step: 'input' }
@@ -21,7 +15,6 @@ type PageState =
 
 export default function ActivateDevicePage() {
   const [searchParams] = useSearchParams();
-  const theme = useTheme();
   const [state, setState] = useState<PageState>({ step: 'input' });
   const [error, setError] = useState<string | null>(null);
 
@@ -97,65 +90,35 @@ export default function ActivateDevicePage() {
   };
 
   return (
-    <Box
-      sx={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background:
-          theme.palette.mode === 'dark'
-            ? 'linear-gradient(135deg, #1a1a2e 0%, #16213e 100%)'
-            : 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-        p: 2,
-      }}
+    <AuthCard
+      maxWidth={500}
+      title={state.step === 'complete' ? 'Authorization Complete' : 'Authorize Device'}
+      subtitle={state.step !== 'complete' ? 'Link a device to your account' : undefined}
     >
-      <Card
-        sx={{
-          maxWidth: 500,
-          width: '100%',
-          boxShadow: theme.shadows[10],
-        }}
-      >
-        <CardContent sx={{ p: { xs: 3, sm: 4 } }}>
-          {/* Header */}
-          <Box sx={{ textAlign: 'center', mb: 4 }}>
-            <Typography variant="h4" component="h1" fontWeight="bold">
-              {state.step === 'complete' ? 'Authorization Complete' : 'Authorize Device'}
-            </Typography>
-            {state.step !== 'complete' && (
-              <Typography color="text.secondary" sx={{ mt: 1 }}>
-                Link a device to your account
-              </Typography>
-            )}
-          </Box>
+      {/* Content based on state */}
+      {state.step === 'input' && (
+        <DeviceCodeInput
+          initialCode={codeFromUrl}
+          onVerify={handleVerifyCode}
+          error={error}
+        />
+      )}
 
-          {/* Content based on state */}
-          {state.step === 'input' && (
-            <DeviceCodeInput
-              initialCode={codeFromUrl}
-              onVerify={handleVerifyCode}
-              error={error}
-            />
-          )}
+      {state.step === 'review' && (
+        <DeviceInfoCard
+          deviceInfo={state.deviceInfo}
+          onApprove={handleApprove}
+          onDeny={handleDeny}
+          error={error}
+        />
+      )}
 
-          {state.step === 'review' && (
-            <DeviceInfoCard
-              deviceInfo={state.deviceInfo}
-              onApprove={handleApprove}
-              onDeny={handleDeny}
-              error={error}
-            />
-          )}
-
-          {state.step === 'complete' && (
-            <ActivationSuccess
-              success={state.success}
-              message={state.message}
-            />
-          )}
-        </CardContent>
-      </Card>
-    </Box>
+      {state.step === 'complete' && (
+        <ActivationSuccess
+          success={state.success}
+          message={state.message}
+        />
+      )}
+    </AuthCard>
   );
 }
