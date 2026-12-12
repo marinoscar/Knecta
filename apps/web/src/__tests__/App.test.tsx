@@ -18,10 +18,9 @@ describe('App', () => {
       () => {
         // Should either show login page or home page depending on mock auth state
         // The home page shows a notification banner while dashboard loads
-        const notificationText = screen.queryByText(/Enable notifications/i);
-        const loginText = screen.queryByText(/sign in/i);
-        const knectaText = screen.queryByText(/Knecta/i);
-        expect(notificationText || loginText || knectaText).toBeTruthy();
+        // queryAll: the brand appears more than once (the logo and the page heading).
+        const matches = [/Enable notifications/i, /sign in/i, /Knecta/i].flatMap((text) => screen.queryAllByText(text));
+        expect(matches.length).toBeGreaterThan(0);
       },
       { timeout: 5000 }
     );
