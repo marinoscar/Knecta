@@ -57,15 +57,22 @@ function brandTypography(theme: Theme): Theme {
 
 function knectaTheme(mode: Mode): Theme {
   const t = BRAND[mode];
+  const onStatus = mode === 'light' ? '#ffffff' : t.background;
   const base = createTheme({
     ...BASE_THEME,
     palette: {
       mode,
-      primary: { main: t.primary, light: t.primaryLight, dark: t.primaryDark, contrastText: mode === 'light' ? '#ffffff' : '#0d0e17' },
-      secondary: { main: t.accent, dark: t.accentDark, contrastText: mode === 'light' ? '#12131c' : '#0d0e17' },
+      primary: { main: t.primary, light: t.primaryLight, dark: t.primaryDark, contrastText: mode === 'light' ? '#ffffff' : t.background },
+      // Copper takes white text in light mode (5.2:1) and the dark ground in dark mode (7.5:1).
+      secondary: { main: t.accent, dark: t.accentDark, contrastText: mode === 'light' ? '#ffffff' : t.background },
       background: { default: t.background, paper: t.surface },
       text: { primary: t.text, secondary: t.muted },
       divider: t.divider,
+      // Explicit, so a filled status chip's text passes AA (white in light mode, the dark ground in dark mode).
+      info: { main: t.info, contrastText: onStatus },
+      success: { main: t.success, contrastText: onStatus },
+      warning: { main: t.warning, contrastText: onStatus },
+      error: { main: t.error, contrastText: onStatus },
     },
     components: componentOverrides(mode),
   });

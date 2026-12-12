@@ -1,32 +1,45 @@
 /**
- * The Knecta brand tokens: the same palette as the Hexactra Console, so the two
- * apps read as one family. Every colour the app draws comes from here, through
- * the MUI theme; components never hard-code one.
+ * The Knecta brand tokens: Petrol & Copper. Petrol blue is the primary (trust,
+ * enterprise data); copper is the accent (work in progress, highlights, the
+ * logo's hub). The structure (one primary, one accent, a neutral ground) is the
+ * Hexactra Console's. Every colour the app draws comes from here, through the
+ * MUI theme; components never hard-code one. Contrast is WCAG AA in both modes
+ * (docs/UX-DESIGN-SYSTEM.md, "Colour").
  */
 export const BRAND = {
   light: {
-    primary: '#4b4be8',
-    primaryLight: '#7a7af0',
-    primaryDark: '#2e2ea8',
-    accent: '#ff6b4a',
-    accentDark: '#c2412a',
-    background: '#f6f6fb',
+    primary: '#155e95',
+    primaryLight: '#3d82b8',
+    primaryDark: '#0e4570',
+    accent: '#c2410c',
+    accentDark: '#9a3412',
+    background: '#f5f7fa',
     surface: '#ffffff',
-    text: '#12131c',
-    muted: '#5a5e72',
-    divider: '#e3e4ef',
+    text: '#101828',
+    muted: '#556070',
+    divider: '#e0e5ec',
+    // Status colours: each takes white text at 5:1 or better (MUI's defaults for info and warning do not).
+    info: '#0369a1',
+    success: '#1e7a3c',
+    warning: '#a15c07',
+    error: '#c62828',
   },
   dark: {
-    primary: '#8c8cff',
-    primaryLight: '#b3b3ff',
-    primaryDark: '#6262e0',
-    accent: '#ff8a6e',
-    accentDark: '#ff6b4a',
-    background: '#0d0e17',
-    surface: '#181a28',
-    text: '#ecedf7',
-    muted: '#a3a7bd',
-    divider: '#2a2d42',
+    primary: '#6cb4e8',
+    primaryLight: '#9acff2',
+    primaryDark: '#3f93d0',
+    accent: '#fb923c',
+    accentDark: '#ea7a1e',
+    background: '#0b1220',
+    surface: '#141d2e',
+    text: '#e8edf5',
+    muted: '#a0aabb',
+    divider: '#253047',
+    // Status colours: each takes the dark ground as text at 6:1 or better.
+    info: '#7dd3fc',
+    success: '#4ade80',
+    warning: '#fbbf24',
+    error: '#f87171',
   },
 } as const;
 
