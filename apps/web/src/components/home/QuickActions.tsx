@@ -56,7 +56,7 @@ export function QuickActions() {
   });
 
   return (
-    <Card>
+    <Card variant="outlined">
       <CardContent>
         <Typography variant="h6" gutterBottom>
           Quick Actions

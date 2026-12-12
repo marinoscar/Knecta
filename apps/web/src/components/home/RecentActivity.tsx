@@ -6,7 +6,6 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
-  Chip,
   Skeleton,
   Box,
 } from '@mui/material';
@@ -17,6 +16,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import type { SemanticModel, Ontology } from '../../types';
 import { formatRelativeTime } from '../../utils/formatRelativeTime';
+import { StatusChip } from '../../ui';
 
 interface RecentActivityProps {
   models: SemanticModel[];
@@ -27,23 +27,6 @@ interface RecentActivityProps {
 type ActivityItem =
   | { type: 'model'; item: SemanticModel; updatedAt: string }
   | { type: 'ontology'; item: Ontology; updatedAt: string };
-
-type ChipColor = 'success' | 'warning' | 'error' | 'default';
-
-function getStatusColor(status: string): ChipColor {
-  switch (status) {
-    case 'ready':
-    case 'completed':
-      return 'success';
-    case 'generating':
-    case 'creating':
-      return 'warning';
-    case 'failed':
-      return 'error';
-    default:
-      return 'default';
-  }
-}
 
 export function RecentActivity({ models, ontologies, isLoading = false }: RecentActivityProps) {
   const navigate = useNavigate();
@@ -64,12 +47,9 @@ export function RecentActivity({ models, ontologies, isLoading = false }: Recent
   };
 
   return (
-    <Card
-      elevation={0}
-      sx={{ border: 1, borderColor: 'divider' }}
-    >
-      <CardContent>
-        <Typography variant="h6" fontWeight="medium" sx={{ mb: 1 }}>
+    <Card variant="outlined" component="section" aria-label="Recent Activity">
+      <CardContent sx={{ p: { xs: 2, sm: 3 }, '&:last-child': { pb: { xs: 2, sm: 3 } } }}>
+        <Typography variant="h6" component="h2" sx={{ mb: 1 }}>
           Recent Activity
         </Typography>
 
@@ -78,9 +58,9 @@ export function RecentActivity({ models, ontologies, isLoading = false }: Recent
             {[0, 1, 2, 3].map((i) => (
               <Skeleton
                 key={i}
-                variant="rectangular"
+                variant="rounded"
                 height={48}
-                sx={{ borderRadius: 1, mb: 1 }}
+                sx={{ mb: 1 }}
               />
             ))}
           </Box>
@@ -97,7 +77,7 @@ export function RecentActivity({ models, ontologies, isLoading = false }: Recent
               <ListItemButton
                 key={`${activity.type}-${activity.item.id}`}
                 onClick={() => handleItemClick(activity)}
-                sx={{ gap: 1, px: 0 }}
+                sx={{ gap: 1, px: 1, mx: -1, borderRadius: 1, minHeight: 48 }}
               >
                 <ListItemIcon sx={{ minWidth: 36 }}>
                   {activity.type === 'model' ? (
@@ -106,12 +86,8 @@ export function RecentActivity({ models, ontologies, isLoading = false }: Recent
                     <HubIcon sx={{ color: 'success.main' }} />
                   )}
                 </ListItemIcon>
-                <ListItemText primary={activity.item.name} primaryTypographyProps={{ noWrap: true }} />
-                <Chip
-                  size="small"
-                  label={activity.item.status}
-                  color={getStatusColor(activity.item.status)}
-                />
+                <ListItemText primary={activity.item.name} primaryTypographyProps={{ noWrap: true }} sx={{ minWidth: 0 }} />
+                <StatusChip status={activity.item.status} />
                 <Typography
                   variant="caption"
                   color="text.secondary"

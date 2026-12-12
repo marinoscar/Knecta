@@ -116,6 +116,13 @@ describe('HomePage', () => {
 
   // -------------------------------------------------------------------------
   describe('Section rendering', () => {
+    it('greets the user by first name in the page heading', () => {
+      render(<HomePage />);
+
+      const heading = screen.getByRole('heading', { level: 1 });
+      expect(heading).toHaveTextContent(/^Good (morning|afternoon|evening), Test$/);
+    });
+
     it('renders HeroBanner section in active mode', () => {
       render(<HomePage />);
 

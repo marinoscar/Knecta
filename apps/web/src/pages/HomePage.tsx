@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, Box, Button, Container, Grid, Stack } from '@mui/material';
+import { Alert, Button, Grid, Stack } from '@mui/material';
+import { useAuth } from '../contexts/AuthContext';
 import { useNotifications } from '../contexts/NotificationContext';
 import { createDataChat } from '../services/api';
 import { useHomeDashboard } from '../hooks/useHomeDashboard';
@@ -14,6 +15,22 @@ import { RecentConversations } from '../components/home/RecentConversations';
 import { RecentActivity } from '../components/home/RecentActivity';
 import { PlatformSummary } from '../components/home/PlatformSummary';
 import { HomeQuickActions } from '../components/home/HomeQuickActions';
+import { ErrorBanner, PageContainer, PageHeader } from '../ui';
+
+/** "Good morning" / "Good afternoon" / "Good evening", from the local hour. */
+function greeting(hour: number = new Date().getHours()): string {
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/** The first name the user goes by: their display name's first word, else the start of their email. */
+function firstName(displayName: string | null | undefined, email: string | undefined): string | null {
+  const name = displayName?.trim().split(/\s+/)[0];
+  if (name) return name;
+  const local = email?.split('@')[0];
+  return local || null;
+}
 
 function getNextSetupStep(
   data: HomeDashboardData,
@@ -29,6 +46,7 @@ function getNextSetupStep(
 
 export default function HomePage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const { browserPermission, requestBrowserPermission, isSupported } = useNotifications();
   const dashboard = useHomeDashboard();
   const { settings } = useUserSettings();
@@ -55,14 +73,20 @@ export default function HomePage() {
     }
   };
 
+  const name = firstName(user?.displayName, user?.email);
+
   return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
+    <PageContainer width="wide">
+      <PageHeader
+        title={name ? `${greeting()}, ${name}` : greeting()}
+        subtitle="Where your data stands, and what to do next."
+      />
+
+      <Stack spacing={{ xs: 2, sm: 3 }}>
         {/* Notification Permission Banner */}
         {isSupported && browserPermission === 'default' && (
           <Alert
             severity="info"
-            sx={{ mb: 2 }}
             action={
               <Button color="inherit" size="small" onClick={requestBrowserPermission}>
                 Enable
@@ -73,7 +97,11 @@ export default function HomePage() {
           </Alert>
         )}
 
-        {/* Hero Banner */}
+        {/* The dashboard failed to load: say so first, with a retry. */}
+        {dashboard.error && (
+          <ErrorBanner error={dashboard.error} onRetry={dashboard.refresh} />
+        )}
+
         <HeroBanner
           mode={dashboard.mode}
           readyOntologies={dashboard.readyOntologies}
@@ -83,16 +111,13 @@ export default function HomePage() {
           nextSetupStep={getNextSetupStep(dashboard)}
         />
 
-        {/* Pipeline Status Strip */}
-        <Box sx={{ mb: 3 }}>
-          <PipelineStatusStrip
-            connectionsTotal={dashboard.connectionsTotal}
-            readyModelsCount={dashboard.readyModelsCount}
-            readyOntologiesCount={dashboard.readyOntologiesCount}
-            chatsTotal={dashboard.chatsTotal}
-            isLoading={dashboard.isLoading}
-          />
-        </Box>
+        <PipelineStatusStrip
+          connectionsTotal={dashboard.connectionsTotal}
+          readyModelsCount={dashboard.readyModelsCount}
+          readyOntologiesCount={dashboard.readyOntologiesCount}
+          chatsTotal={dashboard.chatsTotal}
+          isLoading={dashboard.isLoading}
+        />
 
         {/* Setup Stepper (hidden when all steps complete) */}
         <SetupStepper
@@ -102,14 +127,11 @@ export default function HomePage() {
           chatsTotal={dashboard.chatsTotal}
         />
 
-        {/* Two-column layout: recent (8) | sidebar (4) */}
-        <Grid container spacing={3}>
+        {/* Two columns from md: recent (8) | sidebar (4) */}
+        <Grid container spacing={{ xs: 2, sm: 3 }}>
           <Grid item xs={12} md={8}>
-            <Stack spacing={3}>
-              <RecentConversations
-                chats={dashboard.recentChats}
-                isLoading={dashboard.isLoading}
-              />
+            <Stack spacing={{ xs: 2, sm: 3 }}>
+              <RecentConversations chats={dashboard.recentChats} isLoading={dashboard.isLoading} />
               <RecentActivity
                 models={dashboard.recentModels}
                 ontologies={dashboard.recentOntologies}
@@ -118,7 +140,7 @@ export default function HomePage() {
             </Stack>
           </Grid>
           <Grid item xs={12} md={4}>
-            <Stack spacing={3}>
+            <Stack spacing={{ xs: 2, sm: 3 }}>
               <PlatformSummary
                 totalDatasets={dashboard.totalDatasets}
                 totalRelationships={dashboard.totalRelationships}
@@ -129,14 +151,7 @@ export default function HomePage() {
             </Stack>
           </Grid>
         </Grid>
-
-        {/* Error alert at bottom if dashboard failed to load */}
-        {dashboard.error && (
-          <Alert severity="warning" sx={{ mt: 3 }}>
-            {dashboard.error}
-          </Alert>
-        )}
-      </Box>
-    </Container>
+      </Stack>
+    </PageContainer>
   );
 }

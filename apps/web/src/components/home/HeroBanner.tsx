@@ -10,6 +10,8 @@ import {
   useTheme,
   alpha,
   Skeleton,
+  Card,
+  CardContent,
 } from '@mui/material';
 import { ArrowForward as ArrowForwardIcon } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
@@ -33,10 +35,7 @@ const PIPELINE_STEPS = ['Connect', 'Understand', 'Model', 'Ask'];
 
 function LoadingSkeleton() {
   const theme = useTheme();
-  const skeletonBg =
-    theme.palette.mode === 'dark'
-      ? alpha(theme.palette.common.white, 0.07)
-      : alpha(theme.palette.primary.main, 0.08);
+  const skeletonBg = alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.14 : 0.08);
 
   return (
     <>
@@ -88,7 +87,7 @@ function ActiveMode({
 
   return (
     <>
-      <Typography variant="h4" fontWeight="bold" gutterBottom>
+      <Typography variant="h4" component="h2" fontWeight={600} gutterBottom sx={{ fontSize: { xs: '1.5rem', sm: '2rem' }, overflowWrap: 'anywhere' }}>
         Ask anything about your data
       </Typography>
       <Typography variant="body1" color="text.secondary">
@@ -108,10 +107,7 @@ function ActiveMode({
         sx={{
           mt: 3,
           bgcolor: 'background.paper',
-          borderRadius: 2,
-          '& .MuiOutlinedInput-root': {
-            borderRadius: 2,
-          },
+          borderRadius: 1,
         }}
         InputProps={{
           endAdornment: (
@@ -163,7 +159,7 @@ function NewMode() {
 
   return (
     <>
-      <Typography variant="h4" fontWeight="bold" gutterBottom>
+      <Typography variant="h4" component="h2" fontWeight={600} gutterBottom sx={{ fontSize: { xs: '1.5rem', sm: '2rem' }, overflowWrap: 'anywhere' }}>
         Welcome to Knecta
       </Typography>
       <Typography variant="body1" color="text.secondary">
@@ -174,7 +170,7 @@ function NewMode() {
         variant="contained"
         size="large"
         onClick={() => navigate('/connections')}
-        sx={{ mt: 2, px: 4, py: 1.5 }}
+        sx={{ mt: 3, px: 4, minHeight: 44 }}
       >
         Connect your first database
       </Button>
@@ -220,7 +216,7 @@ function SetupMode({
 
   return (
     <>
-      <Typography variant="h4" fontWeight="bold" gutterBottom>
+      <Typography variant="h4" component="h2" fontWeight={600} gutterBottom sx={{ fontSize: { xs: '1.5rem', sm: '2rem' }, overflowWrap: 'anywhere' }}>
         You're almost there
       </Typography>
       <Typography variant="body1" color="text.secondary">
@@ -232,7 +228,7 @@ function SetupMode({
         size="large"
         onClick={() => nextSetupStep && navigate(nextSetupStep.path)}
         disabled={!nextSetupStep}
-        sx={{ mt: 2, px: 4, py: 1.5 }}
+        sx={{ mt: 3, px: 4, minHeight: 44 }}
       >
         Continue Setup
       </Button>
@@ -249,34 +245,37 @@ export function HeroBanner({
   nextSetupStep,
 }: HeroBannerProps) {
   const theme = useTheme();
+  const { primary, secondary } = theme.palette;
+  const strength = theme.palette.mode === 'dark' ? 0.16 : 0.07;
 
   return (
-    <Box
+    <Card
+      variant="outlined"
+      component="section"
       sx={{
-        py: 5,
-        px: 3,
-        borderRadius: 2,
-        mb: 3,
-        bgcolor:
-          theme.palette.mode === 'dark'
-            ? alpha(theme.palette.primary.main, 0.08)
-            : alpha(theme.palette.primary.main, 0.04),
         textAlign: 'center',
+        // A quiet wash of the brand's two colours, from the palette.
+        backgroundImage: `linear-gradient(135deg, ${alpha(primary.main, strength)} 0%, ${alpha(secondary.main, strength * 0.6)} 100%)`,
+        borderColor: alpha(primary.main, 0.24),
       }}
     >
-      {isLoading ? (
-        <LoadingSkeleton />
-      ) : mode === 'active' ? (
-        <ActiveMode
-          readyOntologies={readyOntologies}
-          totalDatasets={totalDatasets}
-          onAskQuestion={onAskQuestion}
-        />
-      ) : mode === 'new' ? (
-        <NewMode />
-      ) : (
-        <SetupMode nextSetupStep={nextSetupStep} />
-      )}
-    </Box>
+      <CardContent sx={{ py: { xs: 4, sm: 5 }, px: { xs: 2, sm: 4 }, '&:last-child': { pb: { xs: 4, sm: 5 } } }}>
+        <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+          {isLoading ? (
+            <LoadingSkeleton />
+          ) : mode === 'active' ? (
+            <ActiveMode
+              readyOntologies={readyOntologies}
+              totalDatasets={totalDatasets}
+              onAskQuestion={onAskQuestion}
+            />
+          ) : mode === 'new' ? (
+            <NewMode />
+          ) : (
+            <SetupMode nextSetupStep={nextSetupStep} />
+          )}
+        </Box>
+      </CardContent>
+    </Card>
   );
 }

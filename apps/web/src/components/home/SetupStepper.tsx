@@ -1,5 +1,7 @@
 import {
-  Paper,
+  Card,
+  CardContent,
+  Typography,
   Stepper,
   Step,
   StepLabel,
@@ -55,39 +57,36 @@ export function SetupStepper({
   const activeStep = steps.findIndex((s) => !s.completed);
 
   return (
-    <Paper
-      elevation={0}
-      sx={{
-        p: 3,
-        mb: 3,
-        border: 1,
-        borderColor: 'divider',
-      }}
-    >
-      <Stepper
-        activeStep={activeStep}
-        alternativeLabel={isDesktop}
-        orientation={isDesktop ? 'horizontal' : 'vertical'}
-      >
-        {steps.map((step, index) => (
-          <Step key={step.label} completed={step.completed} active={index === activeStep}>
-            <StepLabel>
-              {step.label}
-              {index === activeStep && (
-                <Button
-                  variant="text"
-                  size="small"
-                  color="primary"
-                  onClick={() => navigate(step.path)}
-                  sx={{ display: 'block', mt: 0.5 }}
-                >
-                  {step.label}
-                </Button>
-              )}
-            </StepLabel>
-          </Step>
-        ))}
-      </Stepper>
-    </Paper>
+    <Card variant="outlined" component="section" aria-label="Set up Knecta">
+      <CardContent sx={{ p: { xs: 2, sm: 3 }, '&:last-child': { pb: { xs: 2, sm: 3 } } }}>
+        <Typography variant="h6" component="h2" sx={{ mb: 2 }}>
+          Set up Knecta
+        </Typography>
+        <Stepper
+          activeStep={activeStep}
+          alternativeLabel={isDesktop}
+          orientation={isDesktop ? 'horizontal' : 'vertical'}
+        >
+          {steps.map((step, index) => (
+            <Step key={step.label} completed={step.completed} active={index === activeStep}>
+              <StepLabel>
+                {step.label}
+                {index === activeStep && (
+                  <Button
+                    variant="text"
+                    size="small"
+                    color="primary"
+                    onClick={() => navigate(step.path)}
+                    sx={{ display: 'block', mt: 0.5 }}
+                  >
+                    {step.label}
+                  </Button>
+                )}
+              </StepLabel>
+            </Step>
+          ))}
+        </Stepper>
+      </CardContent>
+    </Card>
   );
 }
