@@ -1,6 +1,6 @@
 # CLI Architecture
 
-This document explains how the EnterpriseAppBase CLI is structured and how to extend it.
+This document explains how the Knecta CLI is structured and how to extend it.
 
 ## Directory Structure
 

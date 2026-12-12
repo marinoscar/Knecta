@@ -1,6 +1,6 @@
 # Command Reference
 
-Complete reference for all EnterpriseAppBase CLI commands.
+Complete reference for all Knecta CLI commands.
 
 ## Global Options
 
@@ -9,6 +9,15 @@ Complete reference for all EnterpriseAppBase CLI commands.
 | `-i, --interactive` | Force interactive mode |
 | `-V, --version` | Show version number |
 | `-h, --help` | Show help |
+| `--no-color` | Turn colour off |
+
+### Output and colour
+
+Colour is on in a terminal and off when piped, with `NO_COLOR=1`, with
+`TERM=dumb` or with `--no-color` (`FORCE_COLOR=1` keeps it on in a pipe).
+Brand colours (petrol `#6cb4e8`, copper `#fb923c`) are 24-bit when
+`COLORTERM=truecolor` (or `24bit`) and the nearest xterm-256 colour
+otherwise. `app --help` shows the Knecta banner above the help.
 
 ---
 
