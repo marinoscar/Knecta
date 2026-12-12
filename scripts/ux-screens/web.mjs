@@ -1,0 +1,238 @@
+#!/usr/bin/env node
+// Screenshots of the Knecta web UI for docs/UX-DESIGN-SYSTEM.md.
+//
+// Serves the production build (`vite preview`), answers every `/api` call
+// from the fixtures below (no API, database or sign-in needed), and
+// photographs each page in a real (headful) Chromium window, at desktop and
+// phone width, in light and dark mode. On a machine without a desktop, run it
+// under a virtual display:
+//
+//   npm -w apps/web run build
+//   xvfb-run -a node scripts/ux-screens/web.mjs            # every shot
+//   xvfb-run -a node scripts/ux-screens/web.mjs home agent # only these
+//
+// Output: docs/ux/screenshots/web-*.png
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const webDir = join(root, 'apps/web');
+const outDir = join(root, 'docs/ux/screenshots');
+mkdirSync(outDir, { recursive: true });
+const PORT = 4319;
+const BASE = `http://localhost:${PORT}`;
+
+// ---------------------------------------------------------------------------
+// Fixtures: a believable workspace. Shapes follow apps/web/src/types.
+// ---------------------------------------------------------------------------
+const now = Date.now();
+const ago = (minutes) => new Date(now - minutes * 60_000).toISOString();
+const page = (items) => ({ items, total: items.length, page: 1, pageSize: 20, totalPages: 1 });
+
+const ADMIN_PERMISSIONS = [
+  'user_settings:read', 'user_settings:write', 'system_settings:read', 'system_settings:write', 'users:read', 'users:write', 'rbac:manage',
+  'allowlist:read', 'allowlist:write', 'connections:read', 'connections:write', 'connections:delete', 'connections:test',
+  'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
+  'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
+  'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
+];
+const me = {
+  id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
+  roles: [{ name: 'admin' }], permissions: ADMIN_PERMISSIONS, isActive: true, createdAt: ago(60 * 24 * 90),
+};
+const connections = [
+  { id: 'c-1', name: 'Production warehouse', description: 'Snowflake analytics warehouse', dbType: 'snowflake', host: 'acme.snowflakecomputing.com', port: 443, databaseName: 'ANALYTICS', username: 'knecta_reader', hasCredential: true, useSsl: true, options: null, lastTestedAt: ago(42), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 40), updatedAt: ago(42) },
+  { id: 'c-2', name: 'Operations Postgres', description: 'Field operations and assets', dbType: 'postgresql', host: 'ops-db.internal', port: 5432, databaseName: 'operations', username: 'readonly', hasCredential: true, useSsl: true, options: null, lastTestedAt: ago(60 * 5), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 5) },
+  { id: 'c-3', name: 'Finance SQL Server', description: 'General ledger', dbType: 'mssql', host: 'fin-sql.internal', port: 1433, databaseName: 'gl', username: 'svc_knecta', hasCredential: true, useSsl: false, options: null, lastTestedAt: ago(60 * 26), lastTestResult: false, lastTestMessage: 'Login timeout', createdAt: ago(60 * 24 * 12), updatedAt: ago(60 * 26) },
+];
+const model = (id, name, status, conn, tables, fields, rels, metrics, minutes) => ({
+  id, name, description: `${name} across ${tables} tables`, connectionId: conn.id, databaseName: conn.databaseName, status,
+  model: { semantic_model: [{ name, datasets: [], relationships: [], metrics: [] }] }, modelVersion: 2, tableCount: tables, fieldCount: fields,
+  relationshipCount: rels, metricCount: metrics, createdByUserId: 'u-1', createdAt: ago(minutes + 600), updatedAt: ago(minutes),
+  connection: { name: conn.name, dbType: conn.dbType },
+});
+const models = [
+  model('m-1', 'Sales and customers', 'ready', connections[0], 18, 214, 22, 31, 90),
+  model('m-2', 'Asset maintenance', 'ready', connections[1], 12, 140, 15, 12, 60 * 7),
+  model('m-3', 'General ledger', 'generating', connections[2], 0, 0, 0, 0, 4),
+  model('m-4', 'Inventory snapshot', 'failed', connections[1], 0, 0, 0, 0, 60 * 30),
+];
+const ontologies = [
+  { id: 'o-1', name: 'Sales knowledge graph', description: 'Customers, orders, products and territories', semanticModelId: 'm-1', semanticModel: { name: 'Sales and customers', status: 'ready' }, status: 'ready', nodeCount: 232, relationshipCount: 268, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(80), updatedAt: ago(80) },
+  { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
+  { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
+];
+const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
+const graph = {
+  nodes: [
+    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table` } })),
+    ...['customer_id', 'order_id', 'product_id', 'amount', 'region', 'order_date', 'rep_id', 'sku', 'segment', 'status'].map((name, i) => ({ id: `f${i}`, label: 'Field', name, properties: { datasetName: DATASETS[i % DATASETS.length], expression: name, dataType: 'varchar' } })),
+  ],
+  edges: [
+    ...['d1:d0', 'd2:d1', 'd2:d3', 'd0:d4', 'd5:d4', 'd6:d1', 'd1:d5'].map((pair, i) => ({ id: `r${i}`, source: pair.split(':')[0], target: pair.split(':')[1], type: 'RELATES_TO', properties: { name: pair } })),
+    ...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, source: `d${i % DATASETS.length}`, target: `f${i}`, type: 'HAS_FIELD', properties: {} })),
+  ],
+};
+const imports = [
+  { id: 'i-1', name: 'Q3 production volumes', sourceFileName: 'q3-production.xlsx', sourceFileType: 'xlsx', sourceFileSizeBytes: 2_480_000, sourceStoragePath: 'x', status: 'completed', config: null, parseResult: null, outputTables: [{ tableName: 'q3_production', schemaName: 'imports', rowCount: 48_210, columnCount: 14, sizeBytes: 6_100_000 }], totalRowCount: 48_210, totalSizeBytes: 6_100_000, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(60 * 20), updatedAt: ago(60 * 19) },
+  { id: 'i-2', name: 'Supplier price list', sourceFileName: 'suppliers.csv', sourceFileType: 'csv', sourceFileSizeBytes: 310_000, sourceStoragePath: 'x', status: 'importing', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(6), updatedAt: ago(1) },
+  { id: 'i-3', name: 'Crew roster', sourceFileName: 'crews.csv', sourceFileType: 'csv', sourceFileSizeBytes: 54_000, sourceStoragePath: 'x', status: 'pending', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: null, connection: null, createdByUserId: 'u-1', createdAt: ago(2), updatedAt: ago(2) },
+];
+const chats = [
+  { id: 'ch-1', name: 'Top customers by revenue', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' }, ownerId: 'u-1', createdAt: ago(30), updatedAt: ago(25) },
+  { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(60 * 3), updatedAt: ago(60 * 3) },
+  { id: 'ch-3', name: 'Returns trend this quarter', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' }, ownerId: 'u-1', createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
+];
+const chatDetail = {
+  ...chats[0],
+  messages: [
+    { id: 'msg-1', chatId: 'ch-1', role: 'user', content: 'Who were our top 5 customers by revenue last quarter, and how did they change from the quarter before?', status: 'complete', createdAt: ago(30) },
+    {
+      id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(29),
+      content: 'Your top five customers brought in **$4.82M** last quarter, 31% of revenue.\n\n| Customer | Q3 revenue | Change vs Q2 |\n|---|---:|---:|\n| Northwind Energy | $1.42M | +12% |\n| Contoso Drilling | $1.10M | +4% |\n| Fabrikam Midstream | $0.91M | −6% |\n| Tailspin Logistics | $0.74M | +21% |\n| Adatum Services | $0.65M | +2% |\n\nTailspin grew fastest, driven by two new contracts in the Permian territory. Fabrikam is the only one that shrank.',
+      metadata: { datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 } },
+    },
+  ],
+};
+const llmProviders = [
+  { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK' },
+  { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
+  { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null },
+];
+const users = [
+  { id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', providerDisplayName: 'Maria Lopez', profileImageUrl: null, isActive: true, roles: ['admin'], createdAt: ago(60 * 24 * 90), updatedAt: ago(60) },
+  { id: 'u-2', email: 'james.chen@example.com', displayName: 'James Chen', providerDisplayName: 'James Chen', profileImageUrl: null, isActive: true, roles: ['contributor'], createdAt: ago(60 * 24 * 60), updatedAt: ago(60 * 24) },
+  { id: 'u-3', email: 'priya.natarajan@example.com', displayName: 'Priya Natarajan', providerDisplayName: 'Priya Natarajan', profileImageUrl: null, isActive: true, roles: ['contributor'], createdAt: ago(60 * 24 * 20), updatedAt: ago(60 * 24 * 2) },
+  { id: 'u-4', email: 'sam.okafor@example.com', displayName: 'Sam Okafor', providerDisplayName: 'Sam Okafor', profileImageUrl: null, isActive: false, roles: ['viewer'], createdAt: ago(60 * 24 * 10), updatedAt: ago(60 * 24 * 5) },
+];
+const allowlist = [
+  { id: 'a-1', email: 'maria.lopez@example.com', addedBy: null, addedAt: ago(60 * 24 * 90), claimedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, claimedAt: ago(60 * 24 * 90), notes: 'Initial admin' },
+  { id: 'a-2', email: 'james.chen@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 24 * 61), claimedBy: { id: 'u-2', email: 'james.chen@example.com' }, claimedAt: ago(60 * 24 * 60), notes: 'Data engineering' },
+  { id: 'a-3', email: 'lena.fischer@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 5), claimedBy: null, claimedAt: null, notes: 'Finance analyst' },
+];
+const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+const systemSettings = {
+  ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
+  agents: {}, updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
+};
+
+/** The response for one request, or `undefined` for the generic fallback. */
+function respond(method, path) {
+  const p = path.replace(/^\/api/, '').split('?')[0];
+  if (method !== 'GET') {
+    if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
+    return {};
+  }
+  const table = [
+    [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
+    [/^\/auth\/me$/, () => me],
+    [/^\/user-settings$/, () => userSettings],
+    [/^\/system-settings$/, () => systemSettings],
+    [/^\/users$/, () => page(users)],
+    [/^\/allowlist$/, () => page(allowlist)],
+    [/^\/connections$/, () => page(connections)],
+    [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
+    [/^\/semantic-models$/, () => page(models)],
+    [/^\/semantic-models\/runs$/, () => page([])],
+    [/^\/semantic-models\/([^/]+)\/runs$/, () => []],
+    [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
+    [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
+    [/^\/ontologies$/, () => page(ontologies)],
+    [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
+    [/^\/data-imports$/, () => page(imports)],
+    [/^\/data-imports\/runs$/, () => page([])],
+    [/^\/data-imports\/([^/]+)\/runs$/, () => page([])],
+    [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
+    [/^\/data-agent\/chats$/, () => page(chats)],
+    [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
+    [/^\/data-agent\/chats\/([^/]+)$/, () => chatDetail],
+    [/^\/data-agent\/preferences$/, () => []],
+    [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
+    [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
+    [/^\/health\/(live|ready)$/, () => ({ status: 'ok' })],
+  ];
+  for (const [re, fn] of table) {
+    const m = p.match(re);
+    if (m) return fn(m);
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Shots
+// ---------------------------------------------------------------------------
+const DESKTOP = { width: 1440, height: 900 };
+const PHONE = { width: 390, height: 844 };
+const SHOTS = [
+  { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
+  { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
+  { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
+  { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
+  { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop'], modes: ['light'] },
+  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
+  { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
+  { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
+  { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.locator('[aria-controls="user-menu"], button[aria-haspopup="true"]').last().click(); await p.waitForTimeout(400); } },
+  { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
+  { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
+];
+const VIEWPORTS = { desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 } };
+
+async function waitForServer(url, ms = 30_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { if ((await fetch(url)).ok) return; } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`preview server did not start at ${url}`);
+}
+
+const only = process.argv.slice(2);
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore' });
+try {
+  await waitForServer(BASE);
+  const browser = await chromium.launch({ headless: false });
+  for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
+    for (const vp of shot.viewports) {
+      for (const mode of shot.modes) {
+        const context = await browser.newContext({ viewport: VIEWPORTS[vp], deviceScaleFactor: 2, colorScheme: mode, isMobile: vp === 'phone', hasTouch: vp === 'phone' });
+        await context.addInitScript(([m]) => {
+          localStorage.setItem('theme_mode', m);
+          localStorage.setItem('knecta.railCollapsed', 'false');
+        }, [mode]);
+        await context.route('**/api/**', async (route) => {
+          const req = route.request();
+          const path = new URL(req.url()).pathname + new URL(req.url()).search;
+          if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          const body = respond(req.method(), path);
+          await route.fulfill({ status: 200, json: { data: body === undefined ? page([]) : body } });
+        });
+        const p = await context.newPage();
+        await p.goto(BASE + shot.path, { waitUntil: 'networkidle' });
+        await p.waitForTimeout(shot.settle ?? 800);
+        if (shot.action) await shot.action(p);
+        const file = `web-${shot.name}-${vp}-${mode}.png`;
+        await p.screenshot({ path: join(outDir, file) });
+        console.log(`wrote docs/ux/screenshots/${file}`);
+        await context.close();
+      }
+    }
+  }
+  await browser.close();
+} finally {
+  server.kill();
+}
