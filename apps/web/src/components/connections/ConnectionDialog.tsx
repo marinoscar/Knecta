@@ -24,6 +24,7 @@ import type {
   ConnectionTestResult,
   DatabaseType,
 } from '../../types';
+import { useBreakpoint } from '../../ui';
 
 interface ConnectionDialogProps {
   open: boolean;
@@ -47,6 +48,7 @@ const DEFAULT_PORTS: Record<DatabaseType, number> = {
 const CLOUD_STORAGE_TYPES: DatabaseType[] = ['s3', 'azure_blob'];
 
 export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection }: ConnectionDialogProps) {
+  const { isPhone } = useBreakpoint();
   // Form state
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -367,7 +369,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
   const testDisabled = isSubmitting || isTesting || (dbType === 's3' ? !region : dbType === 'snowflake' ? !account : !host);
 
   return (
-    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth fullScreen={isPhone}>
       <DialogTitle>{connection ? 'Edit Connection' : 'Add Connection'}</DialogTitle>
       <DialogContent>
         <Box display="flex" flexDirection="column" gap={2} mt={1}>
