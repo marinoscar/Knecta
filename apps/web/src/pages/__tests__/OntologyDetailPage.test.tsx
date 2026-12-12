@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
-import { getOntology, getOntologyGraph, exportOntologyRdf } from '../../services/api';
+import { ConfirmProvider } from '../../ui';
+import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
 import type { Ontology, OntologyGraph } from '../../types';
+
+const mockNavigate = vi.fn();
 
 // Mock react-router-dom hooks (MUST be before importing component)
 vi.mock('react-router-dom', async () => {
@@ -11,7 +14,7 @@ vi.mock('react-router-dom', async () => {
   return {
     ...actual,
     useParams: () => ({ id: 'test-ontology-id' }),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => mockNavigate,
   };
 });
 
@@ -20,6 +23,14 @@ vi.mock('../../services/api', () => ({
   getOntology: vi.fn(),
   getOntologyGraph: vi.fn(),
   exportOntologyRdf: vi.fn(),
+  deleteOntology: vi.fn(),
+}));
+
+// Mock usePermissions (the page gates Delete on ontologies:delete)
+vi.mock('../../hooks/usePermissions', () => ({
+  usePermissions: () => ({
+    hasPermission: (perm: string) => ['ontologies:read', 'ontologies:delete'].includes(perm),
+  }),
 }));
 
 // Mock OntologyGraph component (uses canvas/force-graph)
@@ -104,13 +115,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Verify Export to RDF button is visible
@@ -125,13 +138,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Verify Export button is not present
@@ -148,13 +163,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Verify Export button is not present
@@ -173,13 +190,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Click the export button
@@ -199,13 +218,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Click the export button
@@ -225,13 +246,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Click the export button
@@ -257,13 +280,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Click the export button
@@ -295,13 +320,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Click the export button
@@ -327,13 +354,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Verify ontology details are displayed
@@ -350,13 +379,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Verify graph component is rendered
@@ -370,13 +401,15 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Click the export button
@@ -395,17 +428,59 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     render(
       <BrowserRouter>
-        <OntologyDetailPage />
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
       </BrowserRouter>
     );
 
     // Wait for loading to complete
     await waitFor(() => {
-      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
     // Verify Show Fields toggle is present
     const showFieldsToggle = screen.getByLabelText(/show fields/i);
     expect(showFieldsToggle).toBeInTheDocument();
+  });
+
+  describe('Delete', () => {
+    const renderReady = async () => {
+      vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+      vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+      render(
+        <BrowserRouter>
+          <ConfirmProvider>
+            <OntologyDetailPage />
+          </ConfirmProvider>
+        </BrowserRouter>
+      );
+      return screen.findByRole('button', { name: 'Delete' });
+    };
+
+    it('deletes after confirmation and returns to the list', async () => {
+      vi.mocked(deleteOntology).mockResolvedValue(undefined);
+      fireEvent.click(await renderReady());
+
+      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+      await waitFor(() => {
+        expect(deleteOntology).toHaveBeenCalledWith('test-ontology-id');
+        expect(mockNavigate).toHaveBeenCalledWith('/ontologies');
+      });
+    });
+
+    it('does nothing when the confirmation is cancelled', async () => {
+      fireEvent.click(await renderReady());
+
+      const dialog = await screen.findByRole('dialog', { name: /delete ontology/i });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      expect(deleteOntology).not.toHaveBeenCalled();
+    });
   });
 });

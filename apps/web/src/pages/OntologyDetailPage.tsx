@@ -1,33 +1,43 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  Container,
   Box,
   Paper,
   Typography,
   Chip,
   CircularProgress,
   Alert,
-  Button,
   FormControlLabel,
+  Stack,
   Switch,
   Snackbar,
+  useTheme,
 } from '@mui/material';
-import { ArrowBack as ArrowBackIcon, Download as DownloadIcon } from '@mui/icons-material';
-import { getOntology, getOntologyGraph, exportOntologyRdf } from '../services/api';
+import { Delete as DeleteIcon, Download as DownloadIcon } from '@mui/icons-material';
+import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../services/api';
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { OntologyGraph as OntologyGraphComponent } from '../components/ontologies/OntologyGraph';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
+import { usePermissions } from '../hooks/usePermissions';
+import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
-const STATUS_CONFIG = {
-  creating: { label: 'Creating', color: 'warning' as const },
-  ready: { label: 'Ready', color: 'success' as const },
-  failed: { label: 'Failed', color: 'error' as const },
-};
+/** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
+const GRAPH_MIN_HEIGHT = 360;
 
+const BACK = { to: '/ontologies', label: 'Ontologies' };
+
+// No PageContainer: the graph is a canvas and uses every pixel of width the
+// shell gives it (the shell's <main> already pads 24 px). The page fills the
+// window's height (less the top bar, the phone's bottom bar and <main>'s
+// padding) as a flex column, and the graph takes whatever the header leaves,
+// with a floor, so its height follows the viewport and the header, not a guess.
 export default function OntologyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const theme = useTheme();
+  const confirm = useConfirm();
+  const { hasPermission } = usePermissions();
+  const canDelete = hasPermission('ontologies:delete');
 
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const [graph, setGraph] = useState<OntologyGraph | null>(null);
@@ -37,6 +47,7 @@ export default function OntologyDetailPage() {
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [showFields, setShowFields] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -107,11 +118,7 @@ export default function OntologyDetailPage() {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
 
-      setSnackbar({
-        open: true,
-        message: 'RDF exported successfully',
-        severity: 'success',
-      });
+      setSnackbar({ open: true, message: 'RDF exported successfully', severity: 'success' });
     } catch (err) {
       setSnackbar({
         open: true,
@@ -123,116 +130,127 @@ export default function OntologyDetailPage() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!ontology) return;
+    const ok = await confirm({
+      title: 'Delete ontology?',
+      body: `Are you sure you want to delete the ontology "${ontology.name}"? This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      await deleteOntology(ontology.id);
+      navigate('/ontologies');
+    } catch (err) {
+      setDeleting(false);
+      setSnackbar({
+        open: true,
+        message: err instanceof Error ? err.message : 'Failed to delete ontology',
+        severity: 'error',
+      });
+    }
+  };
+
+  // The window's height less what sits around the page: the top bar (its toolbar
+  // plus a 1 px border on a phone; `APP_BAR_HEIGHT` includes it from `sm` up)
+  // and <main>'s padding (its bottom padding on a phone also clears the bottom bar).
+  const phoneToolbar = typeof theme.mixins.toolbar.minHeight === 'number' ? theme.mixins.toolbar.minHeight : APP_BAR_HEIGHT;
+  const pageMinHeight = {
+    xs: `calc(100dvh - ${phoneToolbar + 1}px - ${theme.spacing(3)} - ${theme.spacing(10)})`,
+    sm: `calc(100dvh - ${APP_BAR_HEIGHT}px - ${theme.spacing(3)} - ${theme.spacing(3)})`,
+  };
+
   if (loading) {
     return (
-      <Container maxWidth={false}>
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
-          <CircularProgress />
-        </Box>
-      </Container>
-    );
-  }
-
-  if (error && !ontology) {
-    return (
-      <Container maxWidth={false}>
-        <Box sx={{ py: 4 }}>
-          <Alert severity="error">{error}</Alert>
-          <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/ontologies')} sx={{ mt: 2 }}>
-            Back to Ontologies
-          </Button>
-        </Box>
-      </Container>
+      <Box>
+        <PageHeader back={BACK} title="Ontology" />
+        <CardSkeleton rows={1} />
+      </Box>
     );
   }
 
   if (!ontology) {
     return (
-      <Container maxWidth={false}>
-        <Box sx={{ py: 4 }}>
-          <Alert severity="error">Ontology not found</Alert>
-          <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/ontologies')} sx={{ mt: 2 }}>
-            Back to Ontologies
-          </Button>
-        </Box>
-      </Container>
+      <Box>
+        <PageHeader back={BACK} title="Ontology" />
+        <ErrorBanner error={error ?? 'Ontology not found'} />
+      </Box>
     );
   }
 
+  const actions: PageAction[] = [
+    {
+      key: 'export',
+      label: exporting ? 'Exporting...' : 'Export to RDF',
+      Icon: DownloadIcon,
+      onClick: () => void handleExportRdf(),
+      disabled: exporting,
+      hidden: ontology.status !== 'ready',
+    },
+    {
+      key: 'delete',
+      label: 'Delete',
+      Icon: DeleteIcon,
+      color: 'error',
+      onClick: () => void handleDelete(),
+      disabled: deleting,
+      hidden: !canDelete,
+    },
+  ];
+
   return (
-    <Container maxWidth={false} sx={{ py: 3 }}>
-      {/* Back button */}
-      <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/ontologies')} sx={{ mb: 2 }}>
-        Back to Ontologies
-      </Button>
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: pageMinHeight, minWidth: 0 }}>
+      <PageHeader back={BACK} title={ontology.name} subtitle={ontology.description ?? undefined} actions={actions}>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
+          <StatusChip status={ontology.status} size="medium" />
+          <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />
+          <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />
+          <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
+        </Stack>
+      </PageHeader>
 
-      {/* Header: name, status chip, semantic model info */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
-        <Typography variant="h4">{ontology.name}</Typography>
-        <Chip
-          label={STATUS_CONFIG[ontology.status].label}
-          color={STATUS_CONFIG[ontology.status].color}
-        />
-      </Box>
-      {ontology.description && (
-        <Typography color="text.secondary" gutterBottom>
-          {ontology.description}
-        </Typography>
-      )}
+      {/* A graph that failed to load, with the ontology itself loaded. */}
+      <ErrorBanner error={error} onClose={() => setError(null)} />
 
-      {/* Stats row */}
-      <Box sx={{ display: 'flex', gap: 3, mb: 3 }}>
-        <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />
-        <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />
-        <Chip
-          label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`}
-          variant="outlined"
-        />
-      </Box>
-
-      {ontology.status === 'failed' && ontology.errorMessage && (
-        <Alert severity="error" sx={{ mb: 3 }}>
-          {ontology.errorMessage}
-        </Alert>
-      )}
+      {ontology.status === 'failed' && ontology.errorMessage && <ErrorBanner error={ontology.errorMessage} />}
 
       {ontology.status === 'creating' && (
-        <Alert severity="info" sx={{ mb: 3 }}>
+        <Alert severity="info" sx={{ mb: 2 }}>
           Ontology is being created. This may take a few moments.
         </Alert>
       )}
 
       {ontology.status === 'ready' && (
         <>
-          {/* Toolbar: Toggle + Export */}
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+          <Box sx={{ flex: 'none', mb: 1 }}>
             <FormControlLabel
               control={<Switch checked={showFields} onChange={(e) => setShowFields(e.target.checked)} />}
               label="Show Fields"
             />
-            <Button
-              variant="outlined"
-              startIcon={<DownloadIcon />}
-              onClick={handleExportRdf}
-              disabled={exporting}
-            >
-              {exporting ? 'Exporting...' : 'Export to RDF'}
-            </Button>
           </Box>
 
-          {/* Graph + Inspector layout */}
-          <Paper sx={{ position: 'relative', height: 'calc(100vh - 300px)', overflow: 'hidden' }}>
-            {graphLoading ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <CircularProgress />
-              </Box>
-            ) : graph ? (
-              <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} />
-            ) : (
-              <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                <Typography color="text.secondary">No graph data available</Typography>
-              </Box>
-            )}
+          {/* Takes the height the header leaves, never less than the floor. */}
+          <Paper
+            variant="outlined"
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: GRAPH_MIN_HEIGHT, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+          >
+            <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
+              {graphLoading ? (
+                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                  <CircularProgress />
+                </Box>
+              ) : graph ? (
+                <Box sx={{ position: 'absolute', inset: 0 }}>
+                  <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} />
+                </Box>
+              ) : (
+                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                  <Typography color="text.secondary">No graph data available</Typography>
+                </Box>
+              )}
+            </Box>
           </Paper>
 
           {/* Node Inspector Drawer */}
@@ -254,6 +272,6 @@ export default function OntologyDetailPage() {
           {snackbar.message}
         </Alert>
       </Snackbar>
-    </Container>
+    </Box>
   );
 }
