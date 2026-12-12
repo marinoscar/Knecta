@@ -13,11 +13,11 @@
 **Knecta** (pronounced *"connect-a"*) is an open platform that connects your databases and turns them into an askable knowledge layer. Ask questions in plain English, get trusted answers backed by traceable SQL and full data lineage.
 
 <p align="center">
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-desktop-light.png" alt="Knecta home, desktop" width="32%"></a>
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-desktop-light.png" alt="The data agent answering a question, desktop" width="32%"></a>
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-ontology-detail-desktop-light.png" alt="An ontology graph, desktop" width="32%"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-desktop-dark.png" alt="Knecta home, desktop" width="32%"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-desktop-dark.png" alt="The data agent answering a question, desktop" width="32%"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-ontology-detail-desktop-dark.png" alt="An ontology graph, desktop" width="32%"></a>
   <br>
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-phone-light.png" alt="The data agent on a phone" width="160"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-phone-dark.png" alt="The data agent on a phone" width="160"></a>
   <br>
   <sub>The web app on desktop and phone. More in the <a href="docs/UX-DESIGN-SYSTEM.md">UX design system</a>.</sub>
 </p>
