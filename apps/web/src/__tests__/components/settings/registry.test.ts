@@ -1,0 +1,145 @@
+import { describe, it, expect } from 'vitest';
+import SettingsIcon from '@mui/icons-material/Settings';
+import {
+  cardPermissionGranted,
+  cardVisibility,
+  settingsCard,
+  settingsCardForPath,
+  settingsPageTitle,
+  visibleSettingsSections,
+  type SettingsSectionDef,
+} from '../../../components/settings/registry';
+import { ADMIN_SECTIONS } from '../../../config/adminSections';
+import { USER_SETTINGS_SECTIONS } from '../../../config/userSettingsSections';
+
+const SECTIONS: SettingsSectionDef[] = [
+  {
+    label: 'Open',
+    cards: [
+      { title: 'Profile', description: 'p', Icon: SettingsIcon, path: '/hub/profile' },
+      { title: 'Jobs', description: 'j', Icon: SettingsIcon, path: '/hub/jobs', permission: 'jobs:read' },
+      { title: 'Job insights', description: 'ji', Icon: SettingsIcon, path: '/hub/jobs/insights', permission: 'jobs:read' },
+    ],
+  },
+  {
+    label: 'Admin',
+    cards: [
+      { title: 'Users', description: 'u', Icon: SettingsIcon, path: '/hub/users', adminOnly: true },
+      { title: 'Either', description: 'e', Icon: SettingsIcon, path: '/hub/either', permission: ['a:read', 'b:read'] },
+      { title: 'Nobody', description: 'n', Icon: SettingsIcon, path: '/hub/nobody', permission: [] },
+    ],
+  },
+  {
+    label: 'Help',
+    cards: [{ title: 'Help', description: 'h', Icon: SettingsIcon, path: '/hub/help', permission: 'never', alwaysShow: true }],
+  },
+];
+
+const titles = (sections: SettingsSectionDef[]) => sections.map((s) => [s.label, s.cards.map((c) => c.title)]);
+const viewer = (permissions: string[] = [], isAdmin = false) => cardVisibility((p) => permissions.includes(p), isAdmin);
+
+describe('cardPermissionGranted', () => {
+  const has = (p: string) => p === 'a:read';
+  it('admits everyone without a gate, needs the one permission of a string, any one of an array', () => {
+    expect(cardPermissionGranted(undefined, has)).toBe(true);
+    expect(cardPermissionGranted('', has)).toBe(true);
+    expect(cardPermissionGranted('a:read', has)).toBe(true);
+    expect(cardPermissionGranted('b:read', has)).toBe(false);
+    expect(cardPermissionGranted(['b:read', 'a:read'], has)).toBe(true);
+    expect(cardPermissionGranted(['b:read'], has)).toBe(false);
+  });
+  it('fails closed on an empty array', () => {
+    expect(cardPermissionGranted([], () => true)).toBe(false);
+  });
+});
+
+describe('visibleSettingsSections', () => {
+  it('filters by permission and drops groups left empty', () => {
+    expect(titles(visibleSettingsSections(SECTIONS, viewer()))).toEqual([
+      ['Open', ['Profile']],
+      ['Help', ['Help']],
+    ]);
+    expect(titles(visibleSettingsSections(SECTIONS, viewer(['jobs:read', 'b:read'])))).toEqual([
+      ['Open', ['Profile', 'Jobs', 'Job insights']],
+      ['Admin', ['Either']],
+      ['Help', ['Help']],
+    ]);
+  });
+
+  it('shows adminOnly cards to admins only', () => {
+    expect(titles(visibleSettingsSections(SECTIONS, viewer([], true)))).toContainEqual(['Admin', ['Users']]);
+    expect(visibleSettingsSections(SECTIONS, viewer(['a:read'], false)).flatMap((s) => s.cards).map((c) => c.title)).not.toContain('Users');
+  });
+
+  it('searches card titles case-insensitively, trimmed', () => {
+    expect(titles(visibleSettingsSections(SECTIONS, viewer(['jobs:read']), '  JOB '))).toEqual([['Open', ['Jobs', 'Job insights']]]);
+    expect(visibleSettingsSections(SECTIONS, viewer(), 'zzz')).toEqual([]);
+  });
+
+  it('applies the search to alwaysShow cards too', () => {
+    expect(titles(visibleSettingsSections(SECTIONS, viewer(), 'help'))).toEqual([['Help', ['Help']]]);
+    expect(titles(visibleSettingsSections(SECTIONS, viewer(), 'profile'))).toEqual([['Open', ['Profile']]]);
+  });
+});
+
+describe('settingsCardForPath and settingsPageTitle', () => {
+  it('picks the longest card path on segment boundaries', () => {
+    expect(settingsCardForPath(SECTIONS, '/hub/jobs/insights/42')?.title).toBe('Job insights');
+    expect(settingsCardForPath(SECTIONS, '/hub/jobs/7')?.title).toBe('Jobs');
+    expect(settingsCardForPath(SECTIONS, '/hub/jobsx')).toBeNull();
+    expect(settingsCardForPath(SECTIONS, '/hub')).toBeNull();
+  });
+
+  it('titles the hub with its own title and is null outside the surface', () => {
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/hub')).toBe('Hub');
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/hub/unknown')).toBe('Hub');
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/hub/profile')).toBe('Profile');
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/hub/jobs/insights')).toBe('Job insights');
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/hubs')).toBeNull();
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/')).toBeNull();
+  });
+
+  it('does not apply permissions to titles', () => {
+    expect(settingsPageTitle(SECTIONS, '/hub', 'Hub', '/hub/nobody')).toBe('Nobody');
+  });
+
+  it('finds a card by its exact path, or throws', () => {
+    expect(settingsCard(SECTIONS, '/hub/users').title).toBe('Users');
+    expect(() => settingsCard(SECTIONS, '/hub/missing')).toThrow(/No settings card/);
+  });
+});
+
+describe('the app registries', () => {
+  it('declare the per-user groups and cards', () => {
+    expect(titles(USER_SETTINGS_SECTIONS)).toEqual([
+      ['Account', ['Profile', 'Appearance']],
+      ['AI', ['Default AI provider']],
+    ]);
+    expect(USER_SETTINGS_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/settings/'))).toBe(true);
+  });
+
+  it('declare the admin groups and cards, every one under /admin/settings', () => {
+    expect(titles(ADMIN_SECTIONS)).toEqual([
+      ['People & access', ['Users', 'Allowlist']],
+      ['AI', ['LLM providers', 'Agent configuration']],
+      ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)']],
+    ]);
+    expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
+  });
+
+  it('show a plain viewer every user card and no admin card', () => {
+    const plain = viewer(['user_settings:read', 'user_settings:write', 'llm_providers:read']);
+    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(3);
+    expect(visibleSettingsSections(ADMIN_SECTIONS, plain)).toEqual([]);
+  });
+
+  it('gate the admin cards on the permissions their pages and the API check', () => {
+    const byTitle = (title: string) => ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === title)!;
+    expect(byTitle('Users')).toMatchObject({ permission: 'users:read', adminOnly: true });
+    expect(byTitle('Allowlist')).toMatchObject({ permission: 'allowlist:read' });
+    expect(byTitle('LLM providers')).toMatchObject({ permission: 'llm_providers:read', adminOnly: true });
+    for (const title of ['Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {
+      expect(byTitle(title).permission).toBe('system_settings:read');
+    }
+  });
+});
