@@ -3,8 +3,13 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils/test-utils';
+import { render as baseRender } from '../utils/test-utils';
+import { mockViewportWidth } from '../utils/viewport';
+import { ConfirmProvider } from '../../ui';
 import SemanticModelsPage from '../../pages/SemanticModelsPage';
+
+// The page asks through useConfirm(), so it needs a ConfirmProvider above it.
+const render = (ui: React.ReactElement) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>);
 
 // Mock useNavigate
 const mockNavigate = vi.fn();
@@ -83,10 +88,9 @@ describe('SemanticModelsPage', () => {
       expect(screen.getByText('Generate and manage semantic models for natural language queries')).toBeInTheDocument();
     });
 
-    it('shows loading state initially', () => {
+    it('shows a loading skeleton initially', () => {
       render(<SemanticModelsPage />);
-      // The loading spinner should be visible initially
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     });
   });
 
@@ -225,8 +229,9 @@ describe('SemanticModelsPage', () => {
         expect(screen.getByText('Generating')).toBeInTheDocument();
       });
 
+      // The shared StatusChip shows work under way as info (live), with an icon.
       const chip = screen.getByText('Generating').closest('.MuiChip-root');
-      expect(chip).toHaveClass('MuiChip-colorWarning');
+      expect(chip).toHaveClass('MuiChip-colorInfo');
     });
 
     it('shows status chip with correct color for failed status', async () => {
@@ -325,11 +330,11 @@ describe('SemanticModelsPage', () => {
   });
 
   describe('Permissions', () => {
-    it('shows New Model button for users with generate permission', async () => {
+    it('shows New semantic model button for users with generate permission', async () => {
       render(<SemanticModelsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('New Model')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'New semantic model' })).toBeInTheDocument();
       });
     });
 
@@ -489,14 +494,14 @@ describe('SemanticModelsPage', () => {
       expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-1');
     });
 
-    it('navigates to new model page on New Model click', async () => {
+    it('navigates to new model page on New semantic model click', async () => {
       render(<SemanticModelsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('New Model')).toBeInTheDocument();
+        expect(screen.getByText('Test Model')).toBeInTheDocument();
       });
 
-      const newModelButton = screen.getByText('New Model');
+      const newModelButton = screen.getByRole('button', { name: 'New semantic model' });
       await userEvent.click(newModelButton);
 
       expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new');
@@ -518,8 +523,8 @@ describe('SemanticModelsPage', () => {
       await userEvent.click(deleteButton!);
 
       await waitFor(() => {
-        expect(screen.getByText('Delete Semantic Model')).toBeInTheDocument();
-        expect(screen.getByText(/Are you sure you want to delete the semantic model "Test Model"/)).toBeInTheDocument();
+        expect(screen.getByText('Delete this semantic model?')).toBeInTheDocument();
+        expect(screen.getByText(/“Test Model” will be deleted/)).toBeInTheDocument();
       });
     });
 
@@ -547,11 +552,10 @@ describe('SemanticModelsPage', () => {
       await userEvent.click(deleteButton!);
 
       // Confirm deletion
-      await waitFor(() => {
-        expect(screen.getByText('Delete Semantic Model')).toBeInTheDocument();
-      });
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Delete this semantic model?')).toBeInTheDocument();
 
-      const confirmButton = screen.getByRole('button', { name: 'Delete' });
+      const confirmButton = within(dialog).getByRole('button', { name: 'Delete' });
       await userEvent.click(confirmButton);
 
       await waitFor(() => {
@@ -600,6 +604,27 @@ describe('SemanticModelsPage', () => {
       // Restore mocks
       createObjectURLSpy.mockRestore();
       revokeObjectURLSpy.mockRestore();
+    });
+  });
+
+  describe('Phone layout', () => {
+    it('renders models as cards (no table) below md', async () => {
+      const restore = mockViewportWidth(390);
+      try {
+        render(<SemanticModelsPage />);
+
+        await waitFor(() => {
+          expect(screen.getByText('Test Model')).toBeInTheDocument();
+        });
+
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        const list = screen.getByRole('list', { name: 'Semantic models' });
+        expect(within(list).getByText('Test Connection · testdb')).toBeInTheDocument();
+        await userEvent.click(within(list).getByRole('button', { name: 'View Test Model' }));
+        expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-1');
+      } finally {
+        restore();
+      }
     });
   });
 
