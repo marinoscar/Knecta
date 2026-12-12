@@ -117,7 +117,7 @@ Knecta/
   apps/
     api/          # NestJS backend (Fastify adapter)
     web/          # React frontend (Vite)
-  docs/           # Specifications and documentation
+  docs/           # Specifications and documentation (UI/UX: docs/UX-DESIGN-SYSTEM.md)
   infra/          # Docker Compose, Nginx, observability config
 ```
 
