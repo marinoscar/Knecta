@@ -1,0 +1,134 @@
+import AutorenewIcon from '@mui/icons-material/Autorenew';
+import BlockIcon from '@mui/icons-material/Block';
+import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutlined';
+import EditNoteIcon from '@mui/icons-material/EditNote';
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutlined';
+import HourglassEmptyIcon from '@mui/icons-material/HourglassEmpty';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import { Chip } from '@mui/material';
+import type { ElementType } from 'react';
+
+export type StatusColor = 'default' | 'info' | 'warning' | 'success' | 'error';
+
+/**
+ * Every status the app's resources report (semantic models, their runs,
+ * ontologies, data imports and their runs), in one table, so the same word
+ * looks the same on every page. The in-progress phases of a run ("parsing",
+ * "uploading") read as running.
+ */
+export type KnownStatus =
+  | 'draft'
+  | 'pending'
+  | 'queued'
+  | 'planning'
+  | 'running'
+  | 'in_progress'
+  | 'generating'
+  | 'executing'
+  | 'creating'
+  | 'importing'
+  | 'parsing'
+  | 'converting'
+  | 'uploading'
+  | 'connecting'
+  | 'completed'
+  | 'complete'
+  | 'succeeded'
+  | 'ready'
+  | 'partial'
+  | 'failed'
+  | 'error'
+  | 'cancelled';
+
+type Tone = 'waiting' | 'live' | 'done' | 'partial' | 'failed' | 'stopped' | 'draft';
+
+const TONE: Record<KnownStatus, Tone> = {
+  draft: 'draft',
+  pending: 'waiting',
+  queued: 'waiting',
+  planning: 'live',
+  running: 'live',
+  in_progress: 'live',
+  generating: 'live',
+  executing: 'live',
+  creating: 'live',
+  importing: 'live',
+  parsing: 'live',
+  converting: 'live',
+  uploading: 'live',
+  connecting: 'live',
+  completed: 'done',
+  complete: 'done',
+  succeeded: 'done',
+  ready: 'done',
+  partial: 'partial',
+  failed: 'failed',
+  error: 'failed',
+  cancelled: 'stopped',
+};
+
+const TONE_COLOR: Record<Tone, StatusColor> = {
+  draft: 'default',
+  waiting: 'default',
+  live: 'info',
+  done: 'success',
+  partial: 'warning',
+  failed: 'error',
+  stopped: 'default',
+};
+
+/** The icon of each tone, so colour is never the only signal. */
+const TONE_ICON: Record<Tone, ElementType> = {
+  draft: EditNoteIcon,
+  waiting: HourglassEmptyIcon,
+  live: AutorenewIcon,
+  done: CheckCircleOutlineIcon,
+  partial: WarningAmberIcon,
+  failed: ErrorOutlineIcon,
+  stopped: BlockIcon,
+};
+
+function isKnown(status: string): status is KnownStatus {
+  return Object.prototype.hasOwnProperty.call(TONE, status);
+}
+
+export const STATUS_COLOR = Object.fromEntries(Object.entries(TONE).map(([s, tone]) => [s, TONE_COLOR[tone]])) as Record<KnownStatus, StatusColor>;
+export const STATUS_ICON = Object.fromEntries(Object.entries(TONE).map(([s, tone]) => [s, TONE_ICON[tone]])) as Record<KnownStatus, ElementType>;
+
+/** A status in words: "in_progress" reads "In progress". Unknown ones are humanised the same way. */
+export function statusLabel(status: string): string {
+  const words = status.replace(/[_-]+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1).toLowerCase() : status;
+}
+
+/** The work is not over: waiting to start or under way. */
+export function isLive(status: string): boolean {
+  return isKnown(status) && (TONE[status] === 'live' || TONE[status] === 'waiting');
+}
+
+/** The work is over, whichever way it ended. */
+export function isTerminal(status: string): boolean {
+  return isKnown(status) && ['done', 'partial', 'failed', 'stopped'].includes(TONE[status]);
+}
+
+export interface StatusChipProps {
+  /** A status; an unknown one renders a default chip with its raw text. */
+  status: KnownStatus | string;
+  size?: 'small' | 'medium';
+}
+
+/** A status as a chip: a colour, an icon and words. */
+export function StatusChip({ status, size = 'small' }: StatusChipProps) {
+  const known = isKnown(status) ? status : null;
+  const Icon = known ? STATUS_ICON[known] : null;
+  return (
+    <Chip
+      size={size}
+      color={known ? STATUS_COLOR[known] : 'default'}
+      icon={Icon ? <Icon data-testid={`status-icon-${status}`} aria-hidden /> : undefined}
+      label={known ? statusLabel(status) : status}
+      data-status={status}
+      sx={{ maxWidth: '100%', flexShrink: 0 }}
+    />
+  );
+}
