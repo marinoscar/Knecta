@@ -1,47 +1,44 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Container,
-  Typography,
+  Alert,
   Box,
-  Paper,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
+  Card,
+  CardContent,
+  Chip,
+  FormControl,
+  IconButton,
+  InputLabel,
+  MenuItem,
+  Select,
+  Snackbar,
+  Stack,
   TablePagination,
   TextField,
-  Button,
-  IconButton,
-  Chip,
-  CircularProgress,
-  Alert,
   Tooltip,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Snackbar,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
+  Typography,
 } from '@mui/material';
 import {
   Add as AddIcon,
   Visibility as ViewIcon,
   Delete as DeleteIcon,
+  UploadFile as UploadFileIcon,
 } from '@mui/icons-material';
 import { useDataImports } from '../hooks/useDataImports';
 import { usePermissions } from '../hooks/usePermissions';
 import { DataImportStatusChip } from '../components/data-imports/DataImportStatusChip';
-import type {
-  DataImport,
-  DataImportStatus,
-} from '../types';
+import type { DataImport, DataImportStatus } from '../types';
+import {
+  EmptyState,
+  ErrorBanner,
+  ListSkeleton,
+  PageContainer,
+  PageHeader,
+  ResponsiveList,
+  statusLabel,
+  useConfirm,
+  type Column,
+} from '../ui';
 
 const STATUS_OPTIONS: DataImportStatus[] = [
   'draft', 'pending', 'importing', 'ready', 'partial', 'failed',
@@ -56,6 +53,7 @@ function formatBytes(bytes: number | null): string {
 
 export default function DataImportsPage() {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const {
     imports,
     total,
@@ -73,13 +71,26 @@ export default function DataImportsPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [importToDelete, setImportToDelete] = useState<DataImport | null>(null);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
     severity: 'success' | 'error';
   }>({ open: false, message: '', severity: 'success' });
+
+  // The skeleton shows until the first load has finished; later loads dim the list instead.
+  const sawLoading = useRef(false);
+  const [firstLoadDone, setFirstLoadDone] = useState(false);
+  useEffect(() => {
+    if (isLoading) sawLoading.current = true;
+    else if (sawLoading.current) setFirstLoadDone(true);
+  }, [isLoading]);
+
+  const currentParams = () => ({
+    page,
+    pageSize,
+    search: search || undefined,
+    status: statusFilter || undefined,
+  });
 
   useEffect(() => {
     fetchImports({
@@ -91,33 +102,23 @@ export default function DataImportsPage() {
   }, [page, pageSize, search, statusFilter, fetchImports]);
 
   const handlePageChange = (_: unknown, newPage: number) => {
-    fetchImports({
-      page: newPage + 1,
-      pageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
+    fetchImports({ ...currentParams(), page: newPage + 1 });
   };
 
   const handleRowsPerPageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const newPageSize = parseInt(event.target.value, 10);
-    fetchImports({
-      page: 1,
-      pageSize: newPageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
+    fetchImports({ ...currentParams(), page: 1, pageSize: parseInt(event.target.value, 10) });
+  };
+
+  const handleDelete = async (dataImport: DataImport) => {
+    const ok = await confirm({
+      title: 'Delete this import?',
+      body: `Are you sure you want to delete "${dataImport.name}"? This will remove all associated data and runs. This action cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
     });
-  };
-
-  const handleDeleteClick = (dataImport: DataImport) => {
-    setImportToDelete(dataImport);
-    setDeleteDialogOpen(true);
-  };
-
-  const handleDeleteConfirm = async () => {
-    if (!importToDelete) return;
+    if (!ok) return;
     try {
-      await deleteImport(importToDelete.id);
+      await deleteImport(dataImport.id);
       setSnackbar({ open: true, message: 'Import deleted successfully', severity: 'success' });
     } catch (err) {
       setSnackbar({
@@ -125,158 +126,166 @@ export default function DataImportsPage() {
         message: err instanceof Error ? err.message : 'Failed to delete import',
         severity: 'error',
       });
-    } finally {
-      setDeleteDialogOpen(false);
-      setImportToDelete(null);
     }
   };
 
   const formatDate = (dateString: string) => new Date(dateString).toLocaleString();
+  const formatRows = (imp: DataImport) => (imp.totalRowCount != null ? imp.totalRowCount.toLocaleString() : '-');
+  const typeChip = (imp: DataImport) => <Chip label={imp.sourceFileType.toUpperCase()} size="small" variant="outlined" />;
+
+  const rowActions = (imp: DataImport) => (
+    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+      <Tooltip title="View import">
+        <IconButton size="small" aria-label={`View import ${imp.name}`} onClick={() => navigate(`/data-imports/${imp.id}`)}>
+          <ViewIcon />
+        </IconButton>
+      </Tooltip>
+      {canDelete && (
+        <Tooltip title="Delete import">
+          <IconButton size="small" color="error" aria-label={`Delete import ${imp.name}`} onClick={() => handleDelete(imp)}>
+            <DeleteIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+    </Box>
+  );
+
+  const columns: Column<DataImport>[] = [
+    {
+      key: 'name',
+      header: 'Name',
+      render: (imp) => (
+        <Typography variant="body2" fontWeight="medium" sx={{ overflowWrap: 'anywhere' }}>
+          {imp.name}
+        </Typography>
+      ),
+    },
+    {
+      key: 'source',
+      header: 'Source File',
+      render: (imp) => (
+        <Typography variant="body2" color="text.secondary" noWrap sx={{ maxWidth: 200 }}>
+          {imp.sourceFileName}
+        </Typography>
+      ),
+    },
+    { key: 'type', header: 'Type', render: typeChip },
+    { key: 'status', header: 'Status', render: (imp) => <DataImportStatusChip status={imp.status} /> },
+    { key: 'rows', header: 'Rows', align: 'right', render: formatRows },
+    { key: 'size', header: 'Size', align: 'right', render: (imp) => formatBytes(imp.totalSizeBytes) },
+    { key: 'created', header: 'Created', hideBelow: 'lg', render: (imp) => formatDate(imp.createdAt) },
+    { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
+  ];
+
+  const renderCard = (imp: DataImport) => (
+    <Card variant="outlined">
+      <CardContent sx={{ p: 2, '&:last-child': { pb: 2 } }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+            <Typography variant="body2" fontWeight="medium" sx={{ overflowWrap: 'anywhere' }}>
+              {imp.name}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {imp.sourceFileName}
+            </Typography>
+          </Box>
+          <DataImportStatusChip status={imp.status} />
+        </Stack>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+          {typeChip(imp)}
+          <Typography variant="body2" color="text.secondary">
+            {formatRows(imp)} rows · {formatBytes(imp.totalSizeBytes)}
+          </Typography>
+        </Stack>
+        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+            {formatDate(imp.createdAt)}
+          </Typography>
+          {rowActions(imp)}
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+
+  const filtered = Boolean(search || statusFilter);
+  const showSkeleton = !firstLoadDone && !error;
+  const isEmpty = firstLoadDone && !isLoading && imports.length === 0;
 
   return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
-        <Box sx={{ mb: 3 }}>
-          <Typography variant="h4" component="h1" gutterBottom>
-            Data Import
-          </Typography>
-          <Typography variant="body1" color="text.secondary">
-            Upload CSV or Excel files, configure parsing, and import clean Parquet tables
-          </Typography>
-        </Box>
+    <PageContainer width="wide">
+      <PageHeader
+        title="Data Import"
+        subtitle="Upload CSV or Excel files, configure parsing, and import clean Parquet tables"
+        primary={{ key: 'new', label: 'New Import', Icon: AddIcon, onClick: () => navigate('/data-imports/new'), hidden: !canWrite }}
+      />
 
-        <Paper>
-          <Box sx={{ p: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
-            <TextField
-              label="Search"
-              variant="outlined"
-              size="small"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name or file"
-              sx={{ minWidth: 250 }}
-            />
-            <FormControl size="small" sx={{ minWidth: 150 }}>
-              <InputLabel>Status</InputLabel>
-              <Select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                label="Status"
-              >
-                <MenuItem value="">All</MenuItem>
-                {STATUS_OPTIONS.map((status) => (
-                  <MenuItem key={status} value={status}>
-                    {status.charAt(0).toUpperCase() + status.slice(1)}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <Box sx={{ flexGrow: 1 }} />
-            {canWrite && (
-              <Button
-                variant="contained"
-                startIcon={<AddIcon />}
-                onClick={() => navigate('/data-imports/new')}
-              >
-                New Import
-              </Button>
-            )}
-          </Box>
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        spacing={1.5}
+        sx={{ mb: 2, alignItems: { sm: 'center' } }}
+        role="search"
+        aria-label="Find imports"
+      >
+        <TextField
+          label="Search"
+          variant="outlined"
+          size="small"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name or file"
+          sx={{ width: { xs: '100%', sm: 300 } }}
+        />
+        <FormControl size="small" sx={{ width: { xs: '100%', sm: 180 } }}>
+          <InputLabel>Status</InputLabel>
+          <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} label="Status">
+            <MenuItem value="">All</MenuItem>
+            {STATUS_OPTIONS.map((status) => (
+              <MenuItem key={status} value={status}>
+                {statusLabel(status)}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      </Stack>
 
-          {error && (
-            <Alert severity="error" sx={{ mx: 2, mb: 2 }}>
-              {error}
-            </Alert>
-          )}
+      <ErrorBanner error={error} onRetry={() => fetchImports(currentParams())} />
 
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
-              <CircularProgress />
-            </Box>
-          ) : imports.length === 0 ? (
-            <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography color="text.secondary">
-                {search || statusFilter
-                  ? 'No imports found matching your filters'
-                  : 'No imports yet. Create one to get started!'}
-              </Typography>
-            </Box>
-          ) : (
-            <>
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Name</TableCell>
-                      <TableCell>Source File</TableCell>
-                      <TableCell>Type</TableCell>
-                      <TableCell>Status</TableCell>
-                      <TableCell align="right">Rows</TableCell>
-                      <TableCell align="right">Size</TableCell>
-                      <TableCell>Created</TableCell>
-                      <TableCell align="right">Actions</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {imports.map((imp) => (
-                      <TableRow key={imp.id} hover>
-                        <TableCell>
-                          <Typography variant="body2" fontWeight="medium">
-                            {imp.name}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Typography variant="body2" color="text.secondary" noWrap sx={{ maxWidth: 200 }}>
-                            {imp.sourceFileName}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            label={imp.sourceFileType.toUpperCase()}
-                            size="small"
-                            variant="outlined"
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <DataImportStatusChip status={imp.status} />
-                        </TableCell>
-                        <TableCell align="right">
-                          {imp.totalRowCount != null
-                            ? imp.totalRowCount.toLocaleString()
-                            : '-'}
-                        </TableCell>
-                        <TableCell align="right">
-                          {formatBytes(imp.totalSizeBytes)}
-                        </TableCell>
-                        <TableCell>{formatDate(imp.createdAt)}</TableCell>
-                        <TableCell align="right">
-                          <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-                            <Tooltip title="View import">
-                              <IconButton
-                                size="small"
-                                onClick={() => navigate(`/data-imports/${imp.id}`)}
-                              >
-                                <ViewIcon />
-                              </IconButton>
-                            </Tooltip>
-                            {canDelete && (
-                              <Tooltip title="Delete import">
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  onClick={() => handleDeleteClick(imp)}
-                                >
-                                  <DeleteIcon />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                          </Box>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+      {showSkeleton && <ListSkeleton rows={5} />}
+
+      {isEmpty && !filtered && (
+        <EmptyState
+          Icon={UploadFileIcon}
+          title="No imports yet"
+          body="Upload a CSV or Excel file to turn it into clean, queryable tables."
+          action={{ key: 'new', label: 'New Import', Icon: AddIcon, onClick: () => navigate('/data-imports/new'), hidden: !canWrite }}
+        />
+      )}
+
+      {isEmpty && filtered && (
+        <EmptyState
+          title="No imports found matching your filters"
+          body="Try another search or status."
+          action={{
+            key: 'clear',
+            label: 'Clear filters',
+            onClick: () => {
+              setSearch('');
+              setStatusFilter('');
+            },
+          }}
+        />
+      )}
+
+      {imports.length > 0 && (
+        <Box sx={{ opacity: isLoading ? 0.6 : 1, transition: 'opacity 120ms' }} aria-busy={isLoading}>
+          <ResponsiveList
+            aria-label="Data imports"
+            items={imports}
+            columns={columns}
+            getKey={(imp) => imp.id}
+            getLabel={(imp) => imp.name}
+            renderCard={renderCard}
+            footer={
               <TablePagination
                 component="div"
                 count={total}
@@ -286,10 +295,10 @@ export default function DataImportsPage() {
                 onRowsPerPageChange={handleRowsPerPageChange}
                 rowsPerPageOptions={[10, 20, 50]}
               />
-            </>
-          )}
-        </Paper>
-      </Box>
+            }
+          />
+        </Box>
+      )}
 
       <Snackbar
         open={snackbar.open}
@@ -297,43 +306,10 @@ export default function DataImportsPage() {
         onClose={() => setSnackbar({ ...snackbar, open: false })}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
       >
-        <Alert
-          onClose={() => setSnackbar({ ...snackbar, open: false })}
-          severity={snackbar.severity}
-          sx={{ width: '100%' }}
-        >
+        <Alert onClose={() => setSnackbar({ ...snackbar, open: false })} severity={snackbar.severity} sx={{ width: '100%' }}>
           {snackbar.message}
         </Alert>
       </Snackbar>
-
-      <Dialog
-        open={deleteDialogOpen}
-        onClose={() => {
-          setDeleteDialogOpen(false);
-          setImportToDelete(null);
-        }}
-      >
-        <DialogTitle>Delete Import</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to delete "{importToDelete?.name}"? This will remove all
-            associated data and runs. This action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button
-            onClick={() => {
-              setDeleteDialogOpen(false);
-              setImportToDelete(null);
-            }}
-          >
-            Cancel
-          </Button>
-          <Button onClick={handleDeleteConfirm} color="error" variant="contained">
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </Container>
+    </PageContainer>
   );
 }

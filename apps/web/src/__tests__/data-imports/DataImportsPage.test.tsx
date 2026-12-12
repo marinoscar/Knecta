@@ -3,8 +3,13 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
-import { render } from '../utils/test-utils';
+import { render as baseRender } from '../utils/test-utils';
+import { mockViewportWidth } from '../utils/viewport';
+import { ConfirmProvider } from '../../ui';
 import DataImportsPage from '../../pages/DataImportsPage';
+
+// The page asks through useConfirm(), so it needs a ConfirmProvider above it.
+const render = (ui: React.ReactElement) => baseRender(<ConfirmProvider>{ui}</ConfirmProvider>);
 import type { DataImport } from '../../types';
 
 // Mock useNavigate so navigation calls can be asserted
@@ -114,7 +119,7 @@ describe('DataImportsPage', () => {
       render(<DataImportsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('New Import')).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: 'New Import' }).length).toBeGreaterThan(0);
       });
     });
 
@@ -173,7 +178,7 @@ describe('DataImportsPage', () => {
   });
 
   describe('Loading state', () => {
-    it('shows a loading spinner while fetching imports', async () => {
+    it('shows a loading skeleton while fetching imports', async () => {
       server.use(
         http.get('*/api/data-imports', async () => {
           await new Promise((resolve) => setTimeout(resolve, 200));
@@ -183,10 +188,10 @@ describe('DataImportsPage', () => {
 
       render(<DataImportsPage />);
 
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
 
       await waitFor(() => {
-        expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+        expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
       });
     });
   });
@@ -206,6 +211,26 @@ describe('DataImportsPage', () => {
           }),
         ),
       );
+    });
+
+    it('renders imports as cards (no table) on a phone', async () => {
+      const restore = mockViewportWidth(390);
+      try {
+        const user = userEvent.setup();
+        render(<DataImportsPage />);
+
+        await waitFor(() => {
+          expect(screen.getByText('Sales Data')).toBeInTheDocument();
+        });
+
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
+        const list = screen.getByRole('list', { name: 'Data imports' });
+        expect(within(list).getByText('5,000 rows · 256.0 KB')).toBeInTheDocument();
+        await user.click(within(list).getByRole('button', { name: 'View import Sales Data' }));
+        expect(mockNavigate).toHaveBeenCalledWith('/data-imports/import-1');
+      } finally {
+        restore();
+      }
     });
 
     it('renders import name in the table', async () => {
@@ -283,11 +308,9 @@ describe('DataImportsPage', () => {
       const user = userEvent.setup();
       render(<DataImportsPage />);
 
-      await waitFor(() => {
-        expect(screen.getByText('New Import')).toBeInTheDocument();
-      });
-
-      await user.click(screen.getByText('New Import'));
+      // The header's primary action (the empty state offers the same action below it).
+      const [headerButton] = await screen.findAllByRole('button', { name: 'New Import' });
+      await user.click(headerButton);
 
       expect(mockNavigate).toHaveBeenCalledWith('/data-imports/new');
     });
@@ -356,7 +379,7 @@ describe('DataImportsPage', () => {
       await user.click(rowButtons[rowButtons.length - 1]);
 
       await waitFor(() => {
-        expect(screen.getByText('Delete Import')).toBeInTheDocument();
+        expect(screen.getByText('Delete this import?')).toBeInTheDocument();
       });
 
       expect(
@@ -377,7 +400,7 @@ describe('DataImportsPage', () => {
       await user.click(rowButtons[rowButtons.length - 1]);
 
       await waitFor(() => {
-        expect(screen.getByText('Delete Import')).toBeInTheDocument();
+        expect(screen.getByText('Delete this import?')).toBeInTheDocument();
       });
 
       const dialog = screen.getByRole('dialog');

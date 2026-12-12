@@ -51,12 +51,19 @@ describe('DataImportStatusChip', () => {
       expect(DATA_IMPORT_STATUS_CONFIG['draft'].color).toBe('default');
     });
 
-    it('uses "info" color for pending status', () => {
-      expect(DATA_IMPORT_STATUS_CONFIG['pending'].color).toBe('info');
+    // The shared StatusChip: waiting is neutral, work under way is info.
+    it('uses "default" color for pending status', () => {
+      expect(DATA_IMPORT_STATUS_CONFIG['pending'].color).toBe('default');
     });
 
-    it('uses "primary" color for importing status', () => {
-      expect(DATA_IMPORT_STATUS_CONFIG['importing'].color).toBe('primary');
+    it('uses "info" color for importing status', () => {
+      expect(DATA_IMPORT_STATUS_CONFIG['importing'].color).toBe('info');
+    });
+
+    it('renders the chip with the shared status colour and icon', () => {
+      const { container } = render(<DataImportStatusChip status="importing" />);
+      expect(container.querySelector('.MuiChip-colorInfo')).toBeInTheDocument();
+      expect(screen.getByTestId('status-icon-importing')).toBeInTheDocument();
     });
 
     it('uses "success" color for ready status', () => {

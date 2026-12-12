@@ -1,17 +1,15 @@
-import { Chip } from '@mui/material';
 import type { DataImportStatus } from '../../types';
+import { STATUS_COLOR, StatusChip, statusLabel, type StatusColor } from '../../ui';
 
-const STATUS_CONFIG: Record<
-  DataImportStatus,
-  { label: string; color: 'default' | 'info' | 'primary' | 'warning' | 'success' | 'error' }
-> = {
-  draft: { label: 'Draft', color: 'default' },
-  pending: { label: 'Pending', color: 'info' },
-  importing: { label: 'Importing', color: 'primary' },
-  ready: { label: 'Ready', color: 'success' },
-  partial: { label: 'Partial', color: 'warning' },
-  failed: { label: 'Failed', color: 'error' },
-};
+/**
+ * A data import's status. A thin wrapper over the shared `StatusChip`, so an
+ * import's status looks the same as every other status in the app.
+ */
+const STATUSES: DataImportStatus[] = ['draft', 'pending', 'importing', 'ready', 'partial', 'failed'];
+
+const STATUS_CONFIG = Object.fromEntries(
+  STATUSES.map((status) => [status, { label: statusLabel(status), color: STATUS_COLOR[status] }]),
+) as Record<DataImportStatus, { label: string; color: StatusColor }>;
 
 interface DataImportStatusChipProps {
   status: DataImportStatus;
@@ -19,14 +17,7 @@ interface DataImportStatusChipProps {
 }
 
 export function DataImportStatusChip({ status, size = 'small' }: DataImportStatusChipProps) {
-  const config = STATUS_CONFIG[status] ?? { label: status, color: 'default' as const };
-  return (
-    <Chip
-      label={config.label}
-      color={config.color}
-      size={size}
-    />
-  );
+  return <StatusChip status={status} size={size} />;
 }
 
 export { STATUS_CONFIG as DATA_IMPORT_STATUS_CONFIG };
