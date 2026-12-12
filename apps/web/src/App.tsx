@@ -5,7 +5,8 @@ import { AuthProvider } from './contexts/AuthContext';
 import { ThemeContextProvider, useThemeContext } from './contexts/ThemeContext';
 import { NotificationProvider } from './contexts/NotificationContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
-import { Layout } from './components/common/Layout';
+import { ShellLayout } from './components/shell';
+import { ConfirmProvider } from './ui';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 // Pages (lazy loaded)
@@ -56,11 +57,17 @@ function AppRoutes() {
             )}
 
             {/* Protected routes */}
-            <Route element={<ProtectedRoute />}>
+            <Route
+              element={
+                <ConfirmProvider>
+                  <ProtectedRoute />
+                </ConfirmProvider>
+              }
+            >
               {/* Device activation page - without layout for full-screen experience */}
               <Route path="/activate" element={<ActivateDevicePage />} />
 
-              <Route element={<Layout />}>
+              <Route element={<ShellLayout />}>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/settings" element={<UserSettingsPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
