@@ -1,5 +1,4 @@
 import {
-  Container,
   Typography,
   Box,
   Alert,
@@ -13,7 +12,7 @@ import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { usePermissions } from '../hooks/usePermissions';
 import { useSystemSettings } from '../hooks/useSystemSettings';
-import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { CardSkeleton, ErrorBanner, PageContainer, PageHeader } from '../ui';
 import { SystemSettingsEditor } from '../components/admin/SystemSettingsEditor';
 import { FeatureFlagsList } from '../components/admin/FeatureFlagsList';
 import { UISettings } from '../components/admin/UISettings';
@@ -30,7 +29,7 @@ interface TabPanelProps {
 function TabPanel({ children, value, index }: TabPanelProps) {
   return (
     <div role="tabpanel" hidden={value !== index}>
-      {value === index && <Box sx={{ py: 3 }}>{children}</Box>}
+      {value === index && children}
     </div>
   );
 }
@@ -82,125 +81,122 @@ export default function SystemSettingsPage() {
     }
   };
 
+  const subtitle = `Configure application-wide settings${canWrite ? '' : ' (read-only)'}`;
+
   if (isLoading) {
-    return <LoadingSpinner />;
+    return (
+      <PageContainer width="wide">
+        <PageHeader title="System Settings" subtitle={subtitle} />
+        <CardSkeleton rows={2} />
+      </PageContainer>
+    );
   }
 
   return (
-    <Container maxWidth="lg">
-      <Box sx={{ py: 4 }}>
-        <Typography variant="h4" component="h1" gutterBottom>
-          System Settings
-        </Typography>
-        <Typography color="text.secondary" paragraph>
-          Configure application-wide settings
-          {!canWrite && ' (read-only)'}
-        </Typography>
-
+    <PageContainer width="wide">
+      <PageHeader title="System Settings" subtitle={subtitle}>
         {/* Last Updated Info */}
         {settings?.updatedBy && (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             Last updated by {settings.updatedBy.email} on{' '}
             {new Date(settings.updatedAt).toLocaleString()}
           </Typography>
         )}
+      </PageHeader>
 
-        {error && (
-          <Alert severity="error" sx={{ mb: 3 }}>
-            {error}
-          </Alert>
-        )}
+      <ErrorBanner error={error} />
 
-        {settings && (
-          <Paper sx={{ mt: 2 }}>
-            <Tabs
-              value={tabIndex}
-              onChange={(_, newValue) => setTabIndex(newValue)}
-              sx={{ borderBottom: 1, borderColor: 'divider' }}
-            >
-              <Tab label="UI Settings" />
-              <Tab label="Feature Flags" />
-              <Tab label="LLM Providers" />
-              <Tab label="Agent Configuration" />
-              <Tab label="Advanced (JSON)" />
-            </Tabs>
+      {settings && (
+        <Paper variant="outlined">
+          <Tabs
+            value={tabIndex}
+            onChange={(_, newValue) => setTabIndex(newValue)}
+            variant="scrollable"
+            allowScrollButtonsMobile
+            sx={{ borderBottom: 1, borderColor: 'divider' }}
+          >
+            <Tab label="UI Settings" />
+            <Tab label="Feature Flags" />
+            <Tab label="LLM Providers" />
+            <Tab label="Agent Configuration" />
+            <Tab label="Advanced (JSON)" />
+          </Tabs>
 
-            <Box sx={{ p: 3 }}>
-              {/* Tab 0: UI Settings */}
-              <TabPanel value={tabIndex} index={0}>
-                <UISettings
-                  settings={settings.ui}
-                  onSave={(ui) => handleSave('ui', ui)}
-                  disabled={!canWrite || isSaving}
-                />
-              </TabPanel>
+          <Box sx={{ p: { xs: 2, sm: 3 } }}>
+            {/* Tab 0: UI Settings */}
+            <TabPanel value={tabIndex} index={0}>
+              <UISettings
+                settings={settings.ui}
+                onSave={(ui) => handleSave('ui', ui)}
+                disabled={!canWrite || isSaving}
+              />
+            </TabPanel>
 
-              {/* Tab 1: Feature Flags */}
-              <TabPanel value={tabIndex} index={1}>
-                <FeatureFlagsList
-                  flags={settings.features}
-                  onSave={(features) => handleSave('features', features)}
-                  disabled={!canWrite || isSaving}
-                />
-              </TabPanel>
+            {/* Tab 1: Feature Flags */}
+            <TabPanel value={tabIndex} index={1}>
+              <FeatureFlagsList
+                flags={settings.features}
+                onSave={(features) => handleSave('features', features)}
+                disabled={!canWrite || isSaving}
+              />
+            </TabPanel>
 
-              {/* Tab 2: LLM Providers */}
-              <TabPanel value={tabIndex} index={2}>
-                <LlmProviderSettings />
-              </TabPanel>
+            {/* Tab 2: LLM Providers */}
+            <TabPanel value={tabIndex} index={2}>
+              <LlmProviderSettings />
+            </TabPanel>
 
-              {/* Tab 3: Agent Configuration */}
-              <TabPanel value={tabIndex} index={3}>
-                <AgentConfigSettings
-                  agentKey="dataAgent"
-                  agentDisplayName="Data Agent"
-                  settings={settings}
-                  onSave={(configs) => handleAgentConfigSave('dataAgent', configs)}
-                  disabled={!canWrite || isSaving}
-                />
+            {/* Tab 3: Agent Configuration */}
+            <TabPanel value={tabIndex} index={3}>
+              <AgentConfigSettings
+                agentKey="dataAgent"
+                agentDisplayName="Data Agent"
+                settings={settings}
+                onSave={(configs) => handleAgentConfigSave('dataAgent', configs)}
+                disabled={!canWrite || isSaving}
+              />
 
-                <Divider sx={{ my: 4 }} />
+              <Divider sx={{ my: 4 }} />
 
-                <AgentConfigSettings
-                  agentKey="semanticModel"
-                  agentDisplayName="Semantic Model Agent"
-                  settings={settings}
-                  onSave={(configs) => handleAgentConfigSave('semanticModel', configs)}
-                  disabled={!canWrite || isSaving}
-                />
-              </TabPanel>
+              <AgentConfigSettings
+                agentKey="semanticModel"
+                agentDisplayName="Semantic Model Agent"
+                settings={settings}
+                onSave={(configs) => handleAgentConfigSave('semanticModel', configs)}
+                disabled={!canWrite || isSaving}
+              />
+            </TabPanel>
 
-              {/* Tab 4: Advanced (JSON) */}
-              <TabPanel value={tabIndex} index={4}>
-                <SystemSettingsEditor
-                  settings={settings}
-                  onSave={updateSettings}
-                  disabled={!canWrite || isSaving}
-                />
-              </TabPanel>
-            </Box>
-          </Paper>
-        )}
+            {/* Tab 4: Advanced (JSON) */}
+            <TabPanel value={tabIndex} index={4}>
+              <SystemSettingsEditor
+                settings={settings}
+                onSave={updateSettings}
+                disabled={!canWrite || isSaving}
+              />
+            </TabPanel>
+          </Box>
+        </Paper>
+      )}
 
-        {/* Success Snackbar */}
-        <Snackbar
-          open={!!successMessage}
-          autoHideDuration={3000}
-          onClose={() => setSuccessMessage(null)}
-          message={successMessage}
-        />
+      {/* Success Snackbar */}
+      <Snackbar
+        open={!!successMessage}
+        autoHideDuration={3000}
+        onClose={() => setSuccessMessage(null)}
+        message={successMessage}
+      />
 
-        {/* Error Snackbar */}
-        <Snackbar
-          open={!!localError}
-          autoHideDuration={5000}
-          onClose={() => setLocalError(null)}
-        >
-          <Alert severity="error" onClose={() => setLocalError(null)}>
-            {localError}
-          </Alert>
-        </Snackbar>
-      </Box>
-    </Container>
+      {/* Error Snackbar */}
+      <Snackbar
+        open={!!localError}
+        autoHideDuration={5000}
+        onClose={() => setLocalError(null)}
+      >
+        <Alert severity="error" onClose={() => setLocalError(null)}>
+          {localError}
+        </Alert>
+      </Snackbar>
+    </PageContainer>
   );
 }

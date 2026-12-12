@@ -14,12 +14,6 @@ import {
   Chip,
   Switch,
   CircularProgress,
-  Alert,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogContentText,
-  DialogActions,
   Tooltip,
   Snackbar,
 } from '@mui/material';
@@ -40,6 +34,7 @@ import type {
   UpdateLlmProviderRequest,
 } from '../../types';
 import { getLlmProviderById } from '../../services/api';
+import { ErrorBanner, useConfirm } from '../../ui';
 
 const TYPE_DISPLAY_NAMES: Record<string, string> = {
   openai: 'OpenAI',
@@ -52,9 +47,9 @@ export function LlmProviderSettings() {
   const { providers, isLoading, error, addProvider, editProvider, removeProvider, testProviderConnection } =
     useLlmProvidersCrud();
 
+  const confirm = useConfirm();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<LLMProviderDetail | null>(null);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -120,15 +115,19 @@ export function LlmProviderSettings() {
     }
   };
 
-  const handleDeleteConfirm = async () => {
-    if (!deleteConfirmId) return;
+  const handleDelete = async (id: string) => {
+    const ok = await confirm({
+      title: 'Delete LLM Provider',
+      body: 'Are you sure you want to delete this provider? This action cannot be undone. Any agents configured to use this provider will fall back to the default.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
     try {
-      await removeProvider(deleteConfirmId);
+      await removeProvider(id);
       setSuccessMessage('Provider deleted');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to delete provider');
-    } finally {
-      setDeleteConfirmId(null);
     }
   };
 
@@ -143,42 +142,48 @@ export function LlmProviderSettings() {
   }
 
   if (error) {
-    return (
-      <Alert severity="error" sx={{ mb: 2 }}>
-        {error}
-      </Alert>
-    );
+    return <ErrorBanner error={error} />;
   }
 
   return (
     <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-        <Box>
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: { xs: 'column', sm: 'row' },
+          justifyContent: 'space-between',
+          alignItems: { xs: 'stretch', sm: 'center' },
+          gap: 2,
+          mb: 2,
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
           <Typography variant="h6">LLM Providers</Typography>
           <Typography variant="body2" color="text.secondary">
             Manage LLM provider credentials and settings. The default provider is used when no
             specific provider is requested.
           </Typography>
         </Box>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenCreate}>
+        <Button
+          variant="contained"
+          startIcon={<AddIcon />}
+          onClick={handleOpenCreate}
+          sx={{ flexShrink: 0, minHeight: { xs: 44, sm: 'auto' } }}
+        >
           Add Provider
         </Button>
       </Box>
 
-      {actionError && (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActionError(null)}>
-          {actionError}
-        </Alert>
-      )}
+      <ErrorBanner error={actionError} onClose={() => setActionError(null)} />
 
       {providers.length === 0 ? (
-        <Paper sx={{ p: 4, textAlign: 'center' }}>
+        <Paper variant="outlined" sx={{ p: 4, textAlign: 'center' }}>
           <Typography color="text.secondary">
             No LLM providers configured. Click &quot;Add Provider&quot; to get started.
           </Typography>
         </Paper>
       ) : (
-        <TableContainer component={Paper}>
+        <TableContainer component={Paper} variant="outlined">
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -306,7 +311,7 @@ export function LlmProviderSettings() {
                         <IconButton
                           size="small"
                           color="error"
-                          onClick={() => setDeleteConfirmId(provider.id)}
+                          onClick={() => handleDelete(provider.id)}
                         >
                           <DeleteIcon fontSize="small" />
                         </IconButton>
@@ -328,23 +333,6 @@ export function LlmProviderSettings() {
         provider={editingProvider}
         existingTypes={existingTypes}
       />
-
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={!!deleteConfirmId} onClose={() => setDeleteConfirmId(null)}>
-        <DialogTitle>Delete LLM Provider</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            Are you sure you want to delete this provider? This action cannot be undone. Any agents
-            configured to use this provider will fall back to the default.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConfirmId(null)}>Cancel</Button>
-          <Button variant="contained" color="error" onClick={handleDeleteConfirm}>
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
 
       {/* Success Snackbar */}
       <Snackbar

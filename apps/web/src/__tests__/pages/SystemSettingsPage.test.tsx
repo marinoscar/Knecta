@@ -126,7 +126,7 @@ describe('SystemSettingsPage', () => {
   });
 
   describe('Loading State', () => {
-    it('should show loading spinner while fetching', () => {
+    it('should show loading skeleton while fetching', () => {
       mockUseSystemSettings.mockReturnValue({
         settings: null,
         isLoading: true,
@@ -141,7 +141,7 @@ describe('SystemSettingsPage', () => {
         wrapperOptions: { user: mockAdminUser },
       });
 
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     });
   });
 

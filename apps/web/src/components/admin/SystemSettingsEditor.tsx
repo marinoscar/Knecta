@@ -7,6 +7,7 @@ import {
   Alert,
 } from '@mui/material';
 import { SystemSettings } from '../../types';
+import { ErrorBanner } from '../../ui';
 
 interface SystemSettingsEditorProps {
   settings: SystemSettings;
@@ -81,11 +82,7 @@ export function SystemSettingsEditor({
         Edit the raw JSON settings. Be careful - invalid values may cause issues.
       </Alert>
 
-      {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
-      )}
+      <ErrorBanner error={error} />
 
       <TextField
         multiline

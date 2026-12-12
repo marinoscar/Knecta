@@ -1,8 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
-import { AllowlistTable } from '../../../components/admin/AllowlistTable';
+import { AllowlistTable as AllowlistTableComponent } from '../../../components/admin/AllowlistTable';
+import { ConfirmProvider } from '../../../ui';
+
+// Removing an email asks through useConfirm(), which App.tsx provides above the shell.
+function AllowlistTable() {
+  return (
+    <ConfirmProvider>
+      <AllowlistTableComponent />
+    </ConfirmProvider>
+  );
+}
 
 // Mock the hooks
 vi.mock('../../../hooks/useAllowlist', () => ({
@@ -237,10 +247,8 @@ describe('AllowlistTable', () => {
         expect(screen.getByText('claimed@example.com')).toBeInTheDocument();
       });
 
-      // Find delete button (it should be disabled)
-      const deleteButtons = screen.getAllByRole('button', { name: '' });
-      const deleteButton = deleteButtons.find((btn) => btn.disabled);
-      expect(deleteButton).toBeDefined();
+      // The remove button is disabled for a claimed email
+      expect(screen.getByRole('button', { name: 'Cannot remove claimed@example.com' })).toBeDisabled();
     });
 
     it('should enable remove button for pending entries', async () => {
@@ -262,12 +270,8 @@ describe('AllowlistTable', () => {
         expect(screen.getByText('pending@example.com')).toBeInTheDocument();
       });
 
-      // Delete button should be enabled
-      const deleteButtons = screen.getAllByRole('button', { name: '' });
-      const enabledDeleteButton = deleteButtons.find(
-        (btn) => !btn.disabled && btn.querySelector('svg'),
-      );
-      expect(enabledDeleteButton).toBeDefined();
+      // Remove button should be enabled
+      expect(screen.getByRole('button', { name: 'Remove pending@example.com' })).toBeEnabled();
     });
 
     it('should call removeEmail when remove button clicked and confirmed', async () => {
@@ -281,9 +285,6 @@ describe('AllowlistTable', () => {
         removeEmail: mockRemoveEmail,
       });
 
-      // Mock window.confirm
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
-
       const user = userEvent.setup();
 
       render(<AllowlistTable />, {
@@ -294,17 +295,15 @@ describe('AllowlistTable', () => {
         expect(screen.getByText('pending@example.com')).toBeInTheDocument();
       });
 
-      // Click delete button
-      const deleteButtons = screen.getAllByRole('button', { name: '' });
-      const deleteButton = deleteButtons.find(
-        (btn) => !btn.disabled && btn.querySelector('svg'),
-      );
-      await user.click(deleteButton!);
+      await user.click(screen.getByRole('button', { name: 'Remove pending@example.com' }));
 
-      expect(confirmSpy).toHaveBeenCalled();
-      expect(mockRemoveEmail).toHaveBeenCalledWith(mockPendingEntry.id);
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByText('Remove email from allowlist')).toBeInTheDocument();
+      await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
 
-      confirmSpy.mockRestore();
+      await waitFor(() => {
+        expect(mockRemoveEmail).toHaveBeenCalledWith(mockPendingEntry.id);
+      });
     });
 
     it('should not call removeEmail when remove cancelled', async () => {
@@ -318,9 +317,6 @@ describe('AllowlistTable', () => {
         removeEmail: mockRemoveEmail,
       });
 
-      // Mock window.confirm to return false (cancelled)
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
-
       const user = userEvent.setup();
 
       render(<AllowlistTable />, {
@@ -331,17 +327,15 @@ describe('AllowlistTable', () => {
         expect(screen.getByText('pending@example.com')).toBeInTheDocument();
       });
 
-      // Click delete button
-      const deleteButtons = screen.getAllByRole('button', { name: '' });
-      const deleteButton = deleteButtons.find(
-        (btn) => !btn.disabled && btn.querySelector('svg'),
-      );
-      await user.click(deleteButton!);
+      await user.click(screen.getByRole('button', { name: 'Remove pending@example.com' }));
 
-      expect(confirmSpy).toHaveBeenCalled();
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
       expect(mockRemoveEmail).not.toHaveBeenCalled();
-
-      confirmSpy.mockRestore();
     });
   });
 
