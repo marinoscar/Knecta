@@ -8,15 +8,61 @@ import { showStorageMenu } from './storage-menu.js';
 import { showSyncMenu } from './sync-menu.js';
 import { showSettingsMenu } from './settings-menu.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
+import { loadTokens, getUserFromToken } from '../lib/auth-store.js';
+import { getApiUrl } from '../lib/config-store.js';
+import { GLYPHS, brandBanner, c, colorBanner, isColorEnabled } from '../utils/brand.js';
+import { installPromptTheme } from './prompt-theme.js';
+
+/**
+ * Show the main interactive menu
+ */
+/** The main menu's choices: a label and a dim description, no icons. */
+export function mainMenuChoices(): Array<{ name: string; value: string; short?: string } | InstanceType<typeof inquirer.Separator>> {
+  const item = (label: string, description: string, value: string) => ({
+    name: `${label.padEnd(16)}${c.dim(description)}`,
+    short: label,
+    value,
+  });
+  return [
+    item('Development', 'start, stop, rebuild', 'dev'),
+    item('Testing', 'run tests, typecheck', 'test'),
+    item('Database', 'prisma operations', 'prisma'),
+    item('Authentication', 'login, logout', 'auth'),
+    item('API', 'users, allowlist, settings', 'api'),
+    item('Storage', 'upload, download, list', 'storage'),
+    item('Sync folder', 'sync files to cloud', 'sync'),
+    item('Settings', 'API URL, config', 'settings'),
+    new inquirer.Separator(),
+    { name: 'Exit', value: 'exit' },
+  ];
+}
+
+/** The dim subtitle: the configured API URL and, when logged in, the email. */
+export function menuSubtitle(): string {
+  let email: string | undefined;
+  try {
+    const tokens = loadTokens();
+    email = tokens ? getUserFromToken(tokens)?.email : undefined;
+  } catch {
+    email = undefined;
+  }
+  return `Server: ${getApiUrl()}${email ? `  ${GLYPHS.dot}  ${email}` : ''}`;
+}
+
+/** The framed header above the main menu: the brand banner and the subtitle. */
+export function mainMenuFrame(columns: number = output.terminalColumns()): string[] {
+  const bordered = columns >= output.NARROW_COLUMNS;
+  const banner = colorBanner(brandBanner(bordered ? columns - 6 : columns), isColorEnabled(), process.env);
+  return output.frameLines('Menu', [...banner, '', c.dim(menuSubtitle())], [], columns);
+}
 
 /**
  * Show the main interactive menu
  */
 export async function showMainMenu(): Promise<void> {
+  installPromptTheme();
   output.blank();
-  output.bold('EnterpriseAppBase CLI');
-  output.dim('Interactive mode - Use arrow keys to navigate');
+  for (const line of mainMenuFrame()) console.log(line);
   output.blank();
 
   while (true) {
@@ -24,46 +70,8 @@ export async function showMainMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'What would you like to do?',
-        choices: [
-          {
-            name: `${getIcon('🚀', '>')} Development (start, stop, rebuild...)`,
-            value: 'dev',
-          },
-          {
-            name: `${getIcon('🧪', '>')} Testing (run tests, typecheck...)`,
-            value: 'test',
-          },
-          {
-            name: `${getIcon('🗄️', '>')} Database (prisma operations...)`,
-            value: 'prisma',
-          },
-          {
-            name: `${getIcon('🔐', '>')} Authentication (login, logout...)`,
-            value: 'auth',
-          },
-          {
-            name: `${getIcon('👥', '>')} API Commands (users, allowlist...)`,
-            value: 'api',
-          },
-          {
-            name: `${getIcon('📦', '>')} Storage (upload, download, list...)`,
-            value: 'storage',
-          },
-          {
-            name: `${getIcon('🔄', '>')} Sync Folder (sync files to cloud)`,
-            value: 'sync',
-          },
-          {
-            name: `${getIcon('⚙️', '>')} Settings (API URL, config...)`,
-            value: 'settings',
-          },
-          new inquirer.Separator(),
-          {
-            name: `${getIcon('❌', 'x')} Exit`,
-            value: 'exit',
-          },
-        ],
+        message: c.dim('Choose an area'),
+        choices: mainMenuChoices(),
       },
     ]);
 
@@ -93,7 +101,7 @@ export async function showMainMenu(): Promise<void> {
         await showSettingsMenu();
         break;
       case 'exit':
-        output.info('Goodbye!');
+        output.dim('Goodbye.');
         return;
     }
   }

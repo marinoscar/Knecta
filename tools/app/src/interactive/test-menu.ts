@@ -7,7 +7,6 @@ import {
   runAllTests,
 } from '../commands/test.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 
 /**
  * Show the test menu
@@ -20,31 +19,31 @@ export async function showTestMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Testing:',
+        message: output.frameHeader('Testing'),
         choices: [
           {
-            name: `${getIcon('✅', '>')} Run all tests (typecheck + unit)`,
+            name: 'Run all tests (typecheck + unit)',
             value: 'all',
           },
           {
-            name: `${getIcon('🔍', '>')} Type check only`,
+            name: 'Type check only',
             value: 'typecheck',
           },
           {
-            name: `${getIcon('🔧', '>')} API tests`,
+            name: 'API tests',
             value: 'api',
           },
           {
-            name: `${getIcon('🌐', '>')} Web tests`,
+            name: 'Web tests',
             value: 'web',
           },
           {
-            name: `${getIcon('🔗', '>')} E2E tests`,
+            name: 'E2E tests',
             value: 'e2e',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

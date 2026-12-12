@@ -8,7 +8,6 @@ import {
 } from '../lib/config-store.js';
 import { validateUrl, normalizeUrl } from '../lib/validators.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 
 /**
  * Configure App URL interactively
@@ -146,23 +145,23 @@ export async function showSettingsMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Settings:',
+        message: output.frameHeader('Settings'),
         choices: [
           {
-            name: `${getIcon('🔗', '>')} Configure App URL`,
+            name: 'Configure App URL',
             value: 'config-url',
           },
           {
-            name: `${getIcon('📋', '>')} View current configuration`,
+            name: 'View current configuration',
             value: 'show',
           },
           {
-            name: `${getIcon('🔄', '>')} Reset to defaults`,
+            name: 'Reset to defaults',
             value: 'reset',
           },
           new inquirer.Separator(),
           {
-            name: `${getIcon('←', '<')} Back`,
+            name: 'Back',
             value: 'back',
           },
         ],

@@ -310,7 +310,7 @@ export async function startServices(
   service?: string,
   options: DockerOptions = {}
 ): Promise<void> {
-  output.info('Starting EnterpriseAppBase services...');
+  output.info('Starting Knecta services...');
 
   if (options.otel) {
     output.info('Including OpenTelemetry observability stack...');
@@ -339,7 +339,7 @@ export async function startServices(
  * Stop services
  */
 export async function stopServices(service?: string): Promise<void> {
-  output.info('Stopping EnterpriseAppBase services...');
+  output.info('Stopping Knecta services...');
 
   const composeArgs = getComposeArgs();
 
@@ -366,7 +366,7 @@ export async function stopServices(service?: string): Promise<void> {
  * Restart services
  */
 export async function restartServices(service?: string): Promise<void> {
-  output.info('Restarting EnterpriseAppBase services...');
+  output.info('Restarting Knecta services...');
 
   const composeArgs = getComposeArgs();
 
@@ -399,7 +399,7 @@ export async function rebuildServices(
   service?: string,
   options: DockerOptions = {}
 ): Promise<void> {
-  output.info('Rebuilding EnterpriseAppBase services (no cache)...');
+  output.info('Rebuilding Knecta services (no cache)...');
 
   if (options.otel) {
     output.info('Including OpenTelemetry observability stack...');
@@ -475,7 +475,7 @@ export async function cleanServices(): Promise<void> {
   const confirmed = await confirm('Are you sure?');
 
   if (confirmed) {
-    output.info('Cleaning up EnterpriseAppBase services and volumes...');
+    output.info('Cleaning up Knecta services and volumes...');
     const composeArgs = getComposeArgs();
     const code = await dockerCompose(composeArgs, ['down', '-v']);
 
@@ -499,7 +499,7 @@ export function registerDockerCommands(program: Command): void {
   if (!valid) {
     output.error('ERROR: Required files not found:');
     missing.forEach((p) => output.error(`  - ${p}`));
-    output.error('Make sure you are running from the EnterpriseAppBase repository.');
+    output.error('Make sure you are running from the Knecta repository.');
     process.exit(1);
   }
 

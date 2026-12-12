@@ -13,14 +13,29 @@ import { registerConfigCommands } from './commands/config.js';
 import { registerStorageCommands } from './commands/storage.js';
 import { registerSyncCommands } from './commands/sync.js';
 import { showMainMenu } from './interactive/main-menu.js';
+import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
+import { cliVersion } from './utils/output.js';
+
+// The reader went away (`app … | head`, `| grep -q`): stop quietly, as Unix
+// tools do, instead of crashing on EPIPE.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EPIPE') process.exit(process.exitCode ?? 0);
+    throw error;
+  });
+}
+
+// Decide colour once (TTY, NO_COLOR, TERM=dumb, --no-color, FORCE_COLOR) for every helper and chalk.
+isColorEnabled();
 
 const program = new Command();
 
 program
   .name('app')
-  .description('EnterpriseAppBase CLI - Development and API management tool')
-  .version('1.0.0')
-  .option('-i, --interactive', 'Force interactive mode');
+  .description('Knecta CLI — development and API management')
+  .version(cliVersion())
+  .option('-i, --interactive', 'Force interactive mode')
+  .option('--no-color', 'Turn colour off (also NO_COLOR=1 or TERM=dumb)');
 
 // Register all command groups
 registerDockerCommands(program);
@@ -88,17 +103,24 @@ Examples:
     $ app                    # Launch interactive menu
     $ app -i                 # Force interactive mode
 
+Output:
+  Colour is on in a terminal and off when piped, with NO_COLOR=1,
+  TERM=dumb or --no-color. 24-bit colour needs COLORTERM=truecolor.
+
 Documentation:
   See README.md for full documentation
-  GitHub: https://github.com/your-org/EnterpriseAppBase
 `
 );
 
 // Parse arguments
 const args = process.argv.slice(2);
 
+// The brand banner above the top-level help only (not a command's).
+if (isTopLevelHelp(args)) process.stdout.write(helpBanner(process.stdout, process.env, args));
+
 // If no arguments or -i flag, show interactive menu
-if (args.length === 0 || args[0] === '-i' || args[0] === '--interactive') {
+const menuArgs = args.filter((arg) => arg !== '--no-color');
+if (menuArgs.length === 0 || menuArgs[0] === '-i' || menuArgs[0] === '--interactive') {
   showMainMenu().catch((error) => {
     console.error('Error:', error.message);
     process.exit(1);

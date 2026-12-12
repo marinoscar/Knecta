@@ -8,7 +8,6 @@ import {
 } from '../commands/auth.js';
 import { loadTokens } from '../lib/auth-store.js';
 import * as output from '../utils/output.js';
-import { getIcon } from '../utils/config.js';
 
 /**
  * Show the auth menu
@@ -32,26 +31,26 @@ export async function showAuthMenu(): Promise<void> {
     if (!isLoggedIn) {
       choices.push(
         {
-          name: `${getIcon('🔐', '>')} Login`,
+          name: 'Login',
           value: 'login',
         },
         {
-          name: `${getIcon('🧪', '>')} Test Login (dev only)`,
+          name: 'Test Login (dev only)',
           value: 'test-login',
         }
       );
     } else {
       choices.push(
         {
-          name: `${getIcon('👤', '>')} Who am I?`,
+          name: 'Who am I?',
           value: 'whoami',
         },
         {
-          name: `${getIcon('📊', '>')} Auth status`,
+          name: 'Auth status',
           value: 'status',
         },
         {
-          name: `${getIcon('🚪', '>')} Logout`,
+          name: 'Logout',
           value: 'logout',
         }
       );
@@ -60,7 +59,7 @@ export async function showAuthMenu(): Promise<void> {
     choices.push(
       new inquirer.Separator(),
       {
-        name: `${getIcon('←', '<')} Back`,
+        name: 'Back',
         value: 'back',
       }
     );
@@ -69,7 +68,7 @@ export async function showAuthMenu(): Promise<void> {
       {
         type: 'list',
         name: 'action',
-        message: 'Authentication:',
+        message: output.frameHeader('Authentication'),
         choices,
       },
     ]);
