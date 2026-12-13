@@ -1274,11 +1274,24 @@ cp .env.example .env
 
 ---
 
+### Warehouse access from the agents
+
+The Data Agent and the semantic model agent send LLM-written SQL to customer warehouses. The LLM reads user questions and, with web search on, web content, so that SQL is untrusted input. Warehouse access is read-only by construction, not by a keyword list alone:
+
+1. **Application layer.** Every driver that runs agent SQL calls `validateReadOnly` (`apps/api/src/connections/drivers/read-only-sql.ts`) before it opens a connection: exactly one statement, starting with `SELECT` or `WITH` (or a dialect's discovery statement), write keywords checked on tokens outside literals and comments, data-modifying CTEs rejected, ambiguous lexical rules checked every way.
+2. **Engine layer, where the engine offers one.** PostgreSQL runs the statement in a `READ ONLY` transaction over the single-statement extended protocol; Snowflake receives it with `MULTI_STATEMENT_COUNT = 1` (it has no read-only session mode); DuckDB sessions for S3 and Azure Blob disable the local file system and lock their configuration. Statement timeouts are 30 seconds on PostgreSQL and Snowflake.
+3. **Warehouse privileges.** Admins connect with a read-only role. This is the only layer that stops every side effect, and the connection form and `docs/specs/DATABASE-CONNECTIONS.md` say so.
+
+Rejections return `read-only: statement type not allowed (<reason>)` to the agent and are logged at warn level with the reason only, never the SQL.
+
+---
+
 ## 9. Attack Mitigation Matrix
 
 | Attack Vector | Mitigation Strategy | Implementation |
 |--------------|---------------------|----------------|
 | **SQL Injection** | Parameterized queries | Prisma ORM (prepared statements by default) |
+| **LLM-written warehouse SQL that writes** | Read-only by construction: shared validator, then an engine layer per driver, then a read-only role | `validateReadOnly` (one statement, `SELECT`/`WITH` only, tokenizer-based keyword checks, no data-modifying CTE) before connecting; PostgreSQL read-only transaction and single-statement protocol; Snowflake `MULTI_STATEMENT_COUNT = 1`; DuckDB local file system off and configuration locked; 30 s statement timeouts. See `docs/specs/DATABASE-CONNECTIONS.md`, "Read-only by construction" |
 | **XSS (Cross-Site Scripting)** | Output encoding, CSP headers | React automatic escaping, `X-XSS-Protection` header |
 | **CSRF (Cross-Site Request Forgery)** | SameSite cookies, same-origin | `SameSite=lax` on refresh token cookie |
 | **Token Theft (XSS)** | HttpOnly cookies for refresh tokens | Access token in memory only, refresh in HttpOnly cookie |
