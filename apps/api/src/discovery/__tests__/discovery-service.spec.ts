@@ -85,6 +85,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1'], ['val2']],
           rowCount: 2,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -113,6 +114,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -146,6 +148,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1'], ['val2'], ['val3']],
           rowCount: 3,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -168,6 +171,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [[123], [null], [true], ['text']],
           rowCount: 4,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -191,6 +195,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [],
           rowCount: 0,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -215,6 +220,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -249,6 +255,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -285,6 +292,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -312,6 +320,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -378,6 +387,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
