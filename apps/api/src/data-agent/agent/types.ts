@@ -2,9 +2,13 @@
  * Multi-phase Data Agent type definitions.
  *
  * These types define the structured artifacts passed between phases:
- * Planner → Navigator → SQL Builder → Executor → Verifier → Explainer
+ * Planner → Grounding → SQL Builder → Executor → Verifier → Explainer
+ *
+ * Grounding (DA2.7) replaced the Navigator: no LLM call, dataset choice and
+ * join trees come from the context pack and the join path resolver.
  */
 
+import type { JoinTreeEdge } from '../../ontologies/join-paths/join-path-resolver';
 import type {
   ContextPackJoins,
   ContextPackTimings,
@@ -47,7 +51,7 @@ export interface PlanArtifact {
   steps: PlanStep[];
 }
 
-// ─── Navigator Artifacts ───
+// ─── Grounding Artifacts (formerly Navigator) ───
 
 export interface JoinEdge {
   fromDataset: string;
@@ -62,10 +66,80 @@ export interface JoinPath {
   edges: JoinEdge[];
 }
 
+/**
+ * One join tree for a plan step. Edges are declared relationships in join
+ * order; `fromDataset` is the many side and `toDataset` the one side.
+ */
+export interface GroundedJoinTree {
+  /** Step datasets followed by bridge datasets. */
+  datasets: string[];
+  bridgeDatasets: string[];
+  edges: JoinTreeEdge[];
+}
+
+/**
+ * How a step's datasets join:
+ * - `ok`: one tree (`tree`)
+ * - `ambiguous`: several equally small trees (`alternatives`); the SQL Builder chooses
+ * - `single`: one dataset, nothing to join
+ * - `not_connected`: no declared path between some datasets (cannot answer)
+ * - `no_datasets`: none of the step's datasets is in the ontology (cannot answer)
+ * - `not_resolved`: a step that runs no SQL (python only)
+ */
+export type GroundedStepStatus =
+  | 'ok'
+  | 'ambiguous'
+  | 'single'
+  | 'not_connected'
+  | 'no_datasets'
+  | 'not_resolved';
+
+export interface GroundedStep {
+  stepId: number;
+  strategy: PlanStep['strategy'];
+  /** The Planner's datasets for the step, validated against the ontology (canonical names). */
+  datasets: string[];
+  /** Datasets added only to join the step's datasets (with their YAML in `relevantDatasets`). */
+  bridgeDatasets: string[];
+  status: GroundedStepStatus;
+  tree: GroundedJoinTree | null;
+  alternatives: GroundedJoinTree[];
+  alternativesTruncated?: boolean;
+  /** Pairs with no declared path (status `not_connected`). */
+  disconnected?: Array<[string, string]>;
+  /** Plan dataset names that are not in the ontology (dropped). */
+  droppedDatasets: string[];
+  /** Explicit warnings for the SQL Builder prompt. */
+  warnings: string[];
+  /** Relationship names the generated query used (set by the SQL Builder's join check). */
+  relationshipsUsed?: string[];
+}
+
+export interface GroundingTimings {
+  /** Join resolution for all steps. */
+  resolveMs: number;
+  /** The whole grounding phase. */
+  totalMs: number;
+}
+
+/**
+ * Datasets and joins for the SQL Builder.
+ *
+ * Version 2 (DA2.7) adds `steps` (per step datasets, bridge datasets, join
+ * tree or alternatives, warnings). The version 1 top-level fields stay
+ * populated for the web panel (`JoinGraphDialog`), the Executor's repair
+ * prompts and the Explainer's lineage; stored version 1 artifacts have no
+ * `version` field.
+ */
 export interface JoinPlanArtifact {
+  version?: 2;
   relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string }>;
   joinPaths: JoinPath[];
   notes: string;
+  steps?: GroundedStep[];
+  /** Warnings that concern the whole plan (dropped datasets, truncated alternatives). */
+  warnings?: string[];
+  timings?: GroundingTimings;
 }
 
 // ─── SQL Builder Artifacts ───
@@ -82,6 +156,10 @@ export interface QuerySpec {
    * plot. The chart itself is built in code by `buildChartSpec`.
    */
   chart?: ChartIntent | null;
+  /** Declared relationships the query joins through (names from the step's join tree or alternatives). */
+  relationshipsUsed?: string[];
+  /** Datasets the query reads. */
+  datasetsUsed?: string[];
 }
 
 // ─── Executor Artifacts ───
@@ -168,7 +246,7 @@ export interface VerificationReport {
   passed: boolean;
   checks: VerificationCheck[];
   diagnosis: string;
-  recommendedTarget: 'navigator' | 'sql_builder' | null;
+  recommendedTarget: 'sql_builder' | null;
 }
 
 // ─── Explainer Artifacts ───
@@ -215,6 +293,8 @@ export interface TrackedToolCall {
 
 export type DataAgentPhase =
   | 'planner'
+  | 'grounding'
+  /** Removed in DA2.7; kept so stored traces and messages still type-check. */
   | 'navigator'
   | 'sql_builder'
   | 'executor'
@@ -241,7 +321,9 @@ export type DataAgentEventType =
   | 'preference_suggested'
   | 'preference_auto_saved'
   | 'discovery_start'
-  | 'discovery_complete';
+  | 'discovery_complete'
+  /** SQL Builder: a query used a join outside its step's tree (DA2.7) */
+  | 'join_check_failed';
 
 // ─── Discovery Result ───
 

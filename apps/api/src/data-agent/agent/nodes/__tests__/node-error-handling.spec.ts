@@ -799,7 +799,7 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
     expect(checkNames).not.toContain('simple_query_bypass');
   });
 
-  it('should diagnose "SQL Builder failed" and target navigator when querySpecs is empty and no results', async () => {
+  it('should diagnose "SQL Builder failed" and target sql_builder when querySpecs is empty and no results', async () => {
     const plan = buildAnalyticalPlan(2);
     const joinPlan = buildJoinPlanWithPaths(1);
 
@@ -813,10 +813,10 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
     expect(result.verificationReport).toBeDefined();
     expect(result.verificationReport!.passed).toBe(false);
     expect(result.verificationReport!.diagnosis).toContain('SQL Builder failed');
-    expect(result.revisionTarget).toBe('navigator');
+    expect(result.revisionTarget).toBe('sql_builder');
   });
 
-  it('should diagnose "SQL Builder failed" and target navigator when querySpecs is null and no results', async () => {
+  it('should diagnose "SQL Builder failed" and target sql_builder when querySpecs is null and no results', async () => {
     const plan = buildAnalyticalPlan(2);
     const joinPlan = buildJoinPlanWithPaths(1);
 
@@ -829,10 +829,10 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
 
     expect(result.verificationReport!.passed).toBe(false);
     expect(result.verificationReport!.diagnosis).toContain('SQL Builder failed');
-    expect(result.revisionTarget).toBe('navigator');
+    expect(result.revisionTarget).toBe('sql_builder');
   });
 
-  it('should target sql_builder (not navigator) when querySpecs exist but execution produced no results', async () => {
+  it('should target sql_builder when querySpecs exist but execution produced no results', async () => {
     const plan = buildAnalyticalPlan(1);
     const joinPlan = buildJoinPlanWithPaths(1);
 

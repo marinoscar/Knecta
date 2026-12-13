@@ -2,7 +2,7 @@ import { StateGraph, START, END } from '@langchain/langgraph';
 import { DataAgentState, DataAgentStateType } from './state';
 import {
   createPlannerNode,
-  createNavigatorNode,
+  createGroundingNode,
   createSqlBuilderNode,
   createExecutorNode,
   createVerifierNode,
@@ -21,6 +21,8 @@ export interface DataAgentGraphDeps {
   /** Model per phase (DA2.9). When set, nodes take their phase's model instead of llm / structuredLlm. */
   phaseModels?: Partial<PhaseModelMap> | null;
   neoOntologyService: any;
+  /** Join path resolver (DA2.5); the grounding phase resolves each step's join tree with it. */
+  joinPathResolver: any;
   discoveryService: any;
   sandboxService: any;
   ontologyId: string;
@@ -33,7 +35,7 @@ export interface DataAgentGraphDeps {
 }
 
 // ─── Conditional routing after planner ───
-function routeAfterPlanner(state: DataAgentStateType): 'navigator' | 'explainer' | '__end__' {
+function routeAfterPlanner(state: DataAgentStateType): 'grounding' | 'explainer' | '__end__' {
   // Planner failed (after its retry) — end the run; the service reports the error
   if (!state.plan && state.error) {
     return '__end__';
@@ -46,13 +48,13 @@ function routeAfterPlanner(state: DataAgentStateType): 'navigator' | 'explainer'
   if (state.plan?.complexity === 'conversational') {
     return 'explainer';
   }
-  // ALL data queries go through Navigator (both simple and analytical)
-  return 'navigator';
+  // Every data question is grounded (no LLM call) before SQL is generated
+  return 'grounding';
 }
 
-// ─── Conditional routing after navigator ───
-function routeAfterNavigator(state: DataAgentStateType): 'sql_builder' | 'explainer' {
-  // Navigator determined the ontology can't support this query
+// ─── Conditional routing after grounding ───
+function routeAfterGrounding(state: DataAgentStateType): 'sql_builder' | 'explainer' {
+  // Missing datasets or no declared join path: explain instead of querying
   if (state.cannotAnswer) {
     return 'explainer';
   }
@@ -71,7 +73,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 // ─── Conditional routing after verifier ───
 function routeAfterVerification(
   state: DataAgentStateType,
-): 'explainer' | 'navigator' | 'sql_builder' {
+): 'explainer' | 'sql_builder' {
   const report = state.verificationReport;
 
   // Only a failed verification triggers a revision. passed, skipped and
@@ -87,32 +89,30 @@ function routeAfterVerification(
     return 'explainer';
   }
 
-  // Fail → route to recommended target
-  if (report?.recommendedTarget === 'navigator') {
-    return 'navigator';
-  }
+  // Fail → regenerate the SQL. Grounding is deterministic, so re-running it
+  // would give the same join trees; the SQL Builder gets the diagnosis.
   return 'sql_builder';
 }
 
 // ─── Graph builder ───
 export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
-  const { neoOntologyService, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
+  const { neoOntologyService, joinPathResolver, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
   const m = resolveGraphModels(deps);
 
   const workflow = new StateGraph(DataAgentState)
     .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))
-    .addNode('navigator', createNavigatorNode(m.navigator, neoOntologyService, ontologyId, emit, tracer, webSearchTool))
+    .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
     .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
     .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
     .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool))
     .addEdge(START, 'planner')
     .addConditionalEdges('planner', routeAfterPlanner, {
-      navigator: 'navigator',
+      grounding: 'grounding',
       explainer: 'explainer',
       __end__: END,
     })
-    .addConditionalEdges('navigator', routeAfterNavigator, {
+    .addConditionalEdges('grounding', routeAfterGrounding, {
       sql_builder: 'sql_builder',
       explainer: 'explainer',
     })
@@ -123,7 +123,6 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
     .addEdge('executor', 'verifier')
     .addConditionalEdges('verifier', routeAfterVerification, {
       explainer: 'explainer',
-      navigator: 'navigator',
       sql_builder: 'sql_builder',
     })
     .addEdge('explainer', END);
@@ -132,4 +131,4 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
 }
 
 // Export routing functions for testing
-export { routeAfterPlanner, routeAfterNavigator, routeAfterSqlBuilder, routeAfterVerification };
+export { routeAfterPlanner, routeAfterGrounding, routeAfterSqlBuilder, routeAfterVerification };

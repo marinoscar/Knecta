@@ -3,7 +3,7 @@
  */
 
 export { createPlannerNode } from './planner.node';
-export { createNavigatorNode } from './navigator.node';
+export { createGroundingNode } from './grounding.node';
 export { createSqlBuilderNode } from './sql-builder.node';
 export { createExecutorNode } from './executor.node';
 export { createVerifierNode } from './verifier.node';

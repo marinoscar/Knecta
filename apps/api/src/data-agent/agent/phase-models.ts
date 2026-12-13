@@ -4,7 +4,7 @@ import type { LlmTraceInput } from './types';
 /**
  * Models per Data Agent phase (DA2.9, #117), built by
  * `LlmService.getPhaseModels` and passed into the graph. `default` is the
- * provider-level model, used by nodes that have no phase entry (Navigator).
+ * provider-level model, used by calls that have no phase entry.
  */
 export type PhaseModelMap = Record<PhaseModelKey, any>;
 export type PhaseModelInfoMap = Partial<Record<PhaseModelKey, PhaseModelInfo>>;
@@ -49,7 +49,6 @@ export function resolveGraphModels(deps: {
   const structuredLlm = deps.structuredLlm ?? llm;
   return {
     planner: p.planner ?? structuredLlm,
-    navigator: llm,
     sql: p.sql ?? structuredLlm,
     executorCode: p.sql ?? llm,
     chart: p.chart ?? structuredLlm,

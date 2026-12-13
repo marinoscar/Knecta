@@ -54,6 +54,14 @@ const PlanArtifactSchema = z.object({
   steps: z.array(PlanStepSchema).describe('Ordered sub-tasks to execute'),
 });
 
+/** Ontology dataset names that are not in the context pack (listed by name only). */
+function otherDatasetNames(state: DataAgentStateType): string[] {
+  const inPack = new Set(
+    (state.relevantDatasetDetails?.length ? state.relevantDatasetDetails.map((d) => d.name) : state.relevantDatasets) ?? [],
+  );
+  return (state.ontologyDatasetNames ?? []).filter((n) => !inPack.has(n));
+}
+
 /** Prefix of `state.error` when the Planner could not produce a plan */
 export const PLANNING_FAILED_PREFIX = 'Planning failed';
 
@@ -94,12 +102,14 @@ export function createPlannerNode(
         !!webSearchTool,
         state.semanticContext,
         state.databaseType,
+        state.contextPack?.relationships ?? [],
+        otherDatasetNames(state),
       );
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
-      // returning no plan. Web search is available in other phases (navigator,
-      // executor, explainer) that use llm.invoke() instead of withStructuredOutput.
+      // returning no plan. Web search is available in other phases (Python
+      // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
       const structuredLlm = llm.withStructuredOutput(PlanArtifactSchema, {
         name: 'create_plan',
         includeRaw: true,
