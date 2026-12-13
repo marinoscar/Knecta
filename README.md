@@ -104,6 +104,8 @@ Knecta is a remote MCP server. Connect an AI app and ask your data questions fro
 - **Tools:** `list_ontologies`, `get_ontology`, `get_dataset_schema` and `ask_question`.
 - **Clients:** ChatGPT, Claude (web, desktop, Claude Code), Microsoft Copilot Studio, Microsoft 365 Copilot agents and any other MCP client.
 
+Optional settings in `infra/compose/.env`: `OAUTH_REFRESH_TTL_DAYS` (default 30) and `OAUTH_PRECONFIGURED_CLIENTS` (public clients created at startup). Admins manage the rest under **Administration** → **AI clients (MCP)**.
+
 Setup steps, a preflight check and troubleshooting are in [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). The technical spec is [docs/specs/MCP.md](docs/specs/MCP.md).
 
 ## Tech Stack

@@ -17,7 +17,7 @@ Once connected, the AI app can use four tools. All of them act as you, with your
 | `get_dataset_schema` | Shows the columns of one dataset: names, types, descriptions. No sample values. | See your ontologies |
 | `ask_question` | Asks the Knecta Data Agent a question in plain language. Returns an answer, charts and lineage. It creates a chat in your account. | Ask the Data Agent questions |
 
-`ask_question` is the only tool that changes anything: it creates a chat. The chat name starts with the app's name, for example `[Claude] Top customers by revenue`. A question that takes too long returns a partial result with the chat id. The answer then appears in that chat.
+`ask_question` is the only tool that changes anything: it creates a chat. The chat name starts with the app's name, for example `[Claude] Top customers by revenue`. A question that takes too long returns a partial result (`status: "partial"`) with the chat id. The answer then appears in that chat. If the Data Agent needs more detail, the result has `status: "clarification_needed"` and a list of `clarificationQuestions`, each with a default assumption.
 
 ## Before you start
 
@@ -173,7 +173,7 @@ Copilot Studio finds the endpoints and registers itself. Knecta supports this th
 
 Use this if Option A fails, or if dynamic registration is off. You first create a confidential client in Knecta.
 
-1. In Knecta, open **Administration** → **AI clients (MCP)** → **Clients** → **New client**. Choose type **Confidential**. Give it a name such as `Copilot Studio (Finance)`. You can leave the redirect URIs empty for now.
+1. In Knecta, open **Administration** → **AI clients (MCP)** → **Clients** → **New client**. Choose type **Confidential**. Give it a name such as `Copilot Studio (Finance)`. At least one return address is required, and you do not know Copilot Studio's yet. Enter a temporary one such as `https://global.consent.azure-apim.net/redirect/placeholder` and replace it in step 6.
 2. Knecta shows the **Client ID** and **Client secret** once. Copy both now.
 3. In Copilot Studio, add the MCP server and choose **OAuth 2.0** → **Manual**.
 4. Fill the fields from the **Connect a client** section of the AI clients page:
@@ -191,7 +191,7 @@ Use this if Option A fails, or if dynamic registration is off. You first create 
    ![The AI clients page with the Connect a client section](ux/screenshots/web-admin-ai-clients-desktop-light.png)
 
 5. Create the connection. Copilot Studio now shows a **Callback URL**. It is created for this connector and looks like `https://global.consent.azure-apim.net/redirect/<id>`. Copy it.
-6. In Knecta, open the client you created and choose **Edit redirect URIs**. Paste the callback URL. Save.
+6. In Knecta, open the client you created and choose **Edit redirect URIs**. Replace the temporary address with the callback URL. Save.
 7. Back in Copilot Studio, sign in. Choose **Allow** on the consent page.
 
 The callback URL differs for each connector and environment, so Knecta never ships it as a fixed value. If a Microsoft doc shows a different host for the callback, trust what Copilot Studio displays.
@@ -220,11 +220,11 @@ Any client that speaks MCP over Streamable HTTP and OAuth 2.1 can connect.
 
 1. Give it `<MCP URL>`. It should get a `401` and follow the `WWW-Authenticate` header to the discovery documents.
 2. The client needs one of these ways to get a client ID:
-   - **Client ID metadata document**: the client's ID is an `https://` address that serves a JSON document. Knecta reads it. This is on when **Accept client metadata documents** is on.
-   - **Dynamic registration**: `POST /api/oauth/register` with JSON. On when **Allow dynamic registration** is on.
+   - **Client ID metadata document**: the client's ID is an `https://` address that serves a JSON document. Knecta reads it. This is on when **Accept client metadata documents** is on. The client must sign in to the token endpoint with exactly the method its document declares: `none`, or `private_key_jwt` (RS256 or ES256) with a key set in the document. Knecta keeps a document for as long as its cache headers say, and for 5 minutes at least. If a refresh fails, it keeps the last good copy; if the new document is invalid, the client is refused.
+   - **Dynamic registration**: `POST /api/oauth/register` with JSON. On when **Allow dynamic registration** is on. A client that asks for `client_secret_post` or `client_secret_basic` gets a secret, shown once. Keys (`jwks`) are not accepted here.
    - **A client you create**: an admin adds it under **AI clients (MCP)**. Use this for tools that ask for a client ID and secret.
 3. The client must use PKCE with `S256`, and send the `resource` value `https://knecta.example.com/api/data-agent/mcp`.
-4. Redirect addresses must be `https://`, or loopback (`http://127.0.0.1` or `http://localhost`) for apps on a person's own computer.
+4. Redirect addresses must be `https://`, or loopback (`http://127.0.0.1` or `http://localhost`) for apps on a person's own computer. If the admin set a **Redirect host allowlist**, a self-registering client's hosts must be on it, and loopback works only if `localhost` or `127.0.0.1` is listed.
 5. Send the access token in the `Authorization: Bearer` header on every request. Never put it in the address.
 
 A client without OAuth support cannot connect to the MCP endpoint, because it accepts only OAuth access tokens made for it.
@@ -248,9 +248,11 @@ If the Data Agent needs more detail, it replies with `clarification_needed` and 
 
 **What admins see.** Under **Administration** → **AI clients (MCP)**:
 
-- **Access**: switches for MCP, dynamic registration and client metadata documents, the allowed redirect hosts, the session idle timeout and the ask-question timeout.
-- **Clients**: every client with its source (admin, dynamic registration, client document), type, last use and number of active connections. An admin can create, disable and enable clients, edit redirect addresses and rotate secrets.
+- **Access**: switches for MCP, dynamic registration and client metadata documents, the redirect host allowlist, the session idle timeout (5 to 1440 minutes) and the ask-question timeout (10 to 220 seconds). The allowlist applies to apps that register themselves and to client documents, not to clients an admin creates. An empty list allows any `https` host.
+- **Clients**: every client with its source (admin, dynamic registration, client document), type, last use and number of active connections. An admin can create, disable and enable clients, edit redirect addresses and rotate secrets. For a client that comes from a client document, an admin can only disable it: its name and return addresses come from the document. Disabling a client disconnects everyone who used it. Turning off dynamic registration stops new registrations; apps that already registered keep working. Turning off client documents refuses those apps, including ones already cached.
 - **Connect a client**: the values to copy into Copilot Studio.
+
+Public clients can also be pre-registered at startup with `OAUTH_PRECONFIGURED_CLIENTS` (a JSON array of `{clientId, name, redirectUris, type}`; public clients only, a confidential entry is skipped with a warning). See [specs/MCP.md](specs/MCP.md#13-settings-and-environment) and `infra/compose/.env.example`.
 
 Every connect, step-up, deny, disconnect, client change and tool call is recorded in the audit log. See [Security model](#security-model-in-short).
 
@@ -260,17 +262,17 @@ Every connect, step-up, deny, disconnect, client change and tool call is recorde
 |---|---|---|
 | The app says it cannot reach the server, or a well-known address returns 404 or HTML | The proxy does not map `/.well-known/*` to the API, or a firewall, VPN or login blocks it. | Use the bundled nginx config, or add the same mapping. Run the [preflight](#preflight). Allow the vendor's servers through any firewall. |
 | Sign-in fails right after you choose Allow, or the app says the issuer does not match | `APP_URL` is not the public address (wrong host, `http`, trailing path). | Set `APP_URL` to the exact public address. Restart the API. Run preflight check 3: `issuer` must equal that address. |
-| Knecta shows "This app asks to return to an address Knecta does not recognise" (`invalid_redirect_uri`) | The redirect address the app sent is not registered for that client. Vendors sometimes change theirs. | For a client you created, add the address under **Edit redirect URIs**. For Copilot Studio, copy the callback URL shown after you create the connector. Do not add addresses you do not trust. |
-| Knecta shows "This app is not recognised" (`invalid_client`) | The client ID is unknown or the client is disabled. | Check the client under **AI clients (MCP)**. Enable it, or connect again so the app registers anew. |
+| Knecta shows "This connection can't continue" (`invalid_redirect_uri`) | The redirect address the app sent is not registered for that client. Vendors sometimes change theirs. | For a client you created, add the address under **Edit redirect URIs**. For Copilot Studio, copy the callback URL shown after you create the connector. Do not add addresses you do not trust. |
+| Knecta shows "This app isn't recognised" (`invalid_client`) | The client ID is unknown or the client is disabled. | Check the client under **AI clients (MCP)**. Enable it, or connect again so the app registers anew. |
 | Knecta shows "AI app connections are off" (`mcp_disabled`), or the endpoint answers 503 `mcp_disabled` | An admin turned MCP off. | **Administration** → **AI clients (MCP)** → **Access** → switch **MCP enabled** on. |
 | A tool answers `insufficient_scope: needs data_agent:write` or the app says it needs more permission | The token lacks the permission for that tool. | Approve the new permission when the app asks. In Claude Code run `/mcp` → `knecta` → **Authenticate**. Or disconnect and connect again with the box ticked. |
-| A tool fails with `forbidden` or your role no longer allows it | Your Knecta role does not include the permission (a Viewer cannot ask questions). | Ask an admin to change your role. The app never gets more than your role. |
+| A tool fails with `forbidden` (HTTP 403, or a tool error) | The app has the permission, but your Knecta role does not (a Viewer cannot ask questions). Approving again does not help: there is no step-up for this. | Ask an admin to change your role. The app never gets more than your role. |
 | The app gets 404 "Session not found" | The MCP session expired (idle timeout, default 30 minutes), was closed, or belongs to another user. | The app starts a new session on its own. If it does not, remove the connector and add it again. |
 | The app gets 401 "Invalid or expired token" | The access token expired (15 minutes) and the app did not refresh it, or you disconnected the app. | Most apps refresh by themselves. If not, reconnect. A refresh token lasts 30 days by default. |
 | The app says "The connection was revoked" after working before | You disconnected the app, an admin disabled the client, or Knecta saw a refresh token used twice and revoked the grant. | Connect again. See the audit log for `oauth.grant_revoked` or `oauth.refresh_reuse_detected`. |
 | `ask_question` returns `partial` | The Data Agent took longer than the ask-question timeout (120 s by default, 220 s at most). | Open the chat in Knecta to see the answer when it finishes. Or ask a narrower question. |
-| Registration answers 429 | More than 20 registrations from one address in an hour. | Wait an hour, or create a client by hand under **AI clients (MCP)**. |
-| Registration or client-document sign-in is refused | **Allow dynamic registration** or **Accept client metadata documents** is off, or the redirect host is not in the allowlist. | Turn the switch on, or add the host to **Redirect host allowlist**. An empty allowlist allows any `https` host. |
+| Registration answers 429 | More than 20 registrations from one address in an hour (the address is the right-most public one in `X-Forwarded-For`). | Wait an hour, or create a client by hand under **AI clients (MCP)**. |
+| Registration or client-document sign-in is refused | **Allow dynamic registration** or **Accept client metadata documents** is off, the redirect host is not in the allowlist, or the client document is invalid or declares a different sign-in method than the app uses. | Turn the switch on, or add the host to **Redirect host allowlist** (add `localhost` or `127.0.0.1` for local apps). An empty allowlist allows any `https` host. Or create the client by hand under **AI clients (MCP)**. |
 
 ## Security model in short
 
@@ -286,7 +288,17 @@ Every connect, step-up, deny, disconnect, client change and tool call is recorde
 
 ## What CI checks
 
-Real AI apps cannot run in CI. Instead, `apps/api/test/mcp-hosted-clients.integration.spec.ts` runs a scripted client (`apps/api/test/helpers/hosted-mcp-client.ts`) that behaves the way the vendors document. Each profile runs discovery, registration or a client document, consent, `tools/list`, tool calls, step-up, token refresh, refresh reuse and disconnect. The profiles cover: a fixed-redirect client with a client document (Claude, ChatGPT), dynamic registration (Claude's fallback), a loopback redirect on a random port (Claude Code), and a confidential client with a secret (Copilot Studio, Microsoft 365 Copilot). Run it with:
+Real AI apps cannot run in CI. Instead, `apps/api/test/mcp-hosted-clients.integration.spec.ts` runs scripted clients (`apps/api/test/helpers/hosted-mcp-client.ts`) that behave the way each vendor documents. The profiles are:
+
+| Profile | How it gets a client ID | Token endpoint sign-in | Return address | Step-up form |
+|---|---|---|---|---|
+| `claude` | Client document | `none` | `https://claude.ai/api/mcp/auth_callback` | HTTP 403 |
+| `claude-code` | Dynamic registration | `none` | Loopback, random port | HTTP 403 |
+| `chatgpt` | Client document | `private_key_jwt` (keys fetched through the safe fetcher) | `https://chatgpt.com/connector_platform_oauth_redirect` | Tool result |
+| `copilot-studio` | Client created by an admin | `client_secret_post` | `https://global.consent.azure-apim.net/redirect/<id>` | HTTP 403 |
+| `m365-copilot` | Dynamic registration with a secret | `client_secret_basic` | `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect` | HTTP 403 |
+
+Each profile runs discovery, client identification, consent with a reduced scope set, `tools/list`, tool calls, step-up, re-consent, token refresh, refresh reuse and disconnect, and checks that every OAuth endpoint answers quickly. Extra cases cover a changing loopback port, a wrong client secret, an unregistered return address, a client document whose `client_id` differs from its URL, MCP switched off, and web and MCP tokens used on the wrong endpoint. Run it with:
 
 ```bash
 cd apps/api && npx jest --config ./test/jest.config.js mcp-hosted-clients

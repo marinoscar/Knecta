@@ -459,9 +459,9 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
-- `DELETE /api/data-agent/mcp` - Close a session
+- `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
 Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide).
 
@@ -533,6 +533,10 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Consent and grants only through the consent API.** `POST /api/oauth/requests/:id/decision`, called with the signed-in user's web token in a header, is the only place a grant is created or widened. No other route, job or tool may create or widen one.
 - **Never hard-code vendor redirect addresses as an allowlist.** Redirects are accepted only when they match a registered client exactly (loopback ignores the port). Vendor addresses belong in docs, tests and the admin page's reference list only.
 - **Never log or audit a token, code, secret or question text.** Audit meta holds ids, tool names and outcomes.
+- **The redirect host allowlist (`mcp.redirectHostAllowlist`) applies only to dynamic registration and client metadata documents**, not to admin-created clients or `OAUTH_PRECONFIGURED_CLIENTS`. Loopback passes only if `localhost` or `127.0.0.1` is on a non-empty list.
+- **A metadata-document client authenticates with exactly the method its document declares** (`none` or `private_key_jwt`). `private_key_jwt` and its algorithms are advertised only while metadata documents are on; with them off, cached document clients are refused too. Admins can disable such a client but not edit its name or return addresses.
+- **A scope the user's role lacks is a final 403 `forbidden`**, with no step-up challenge.
+- **`jose` stays on v5** (CommonJS); v6 is ESM only.
 - **Every redirect back to a client carries `iss`** (RFC 9207).
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
@@ -614,7 +618,9 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
 - `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
-- `OAUTH_PRECONFIGURED_CLIENTS` - Optional JSON list of OAuth clients created at startup (see `.env.example`)
+- `OAUTH_PRECONFIGURED_CLIENTS` - Optional one-line JSON array of `{clientId, name, redirectUris, type}`: public OAuth clients created at startup with source `admin`. A confidential entry is refused with a startup warning (no `clientSecret` field). See `.env.example`
+
+Both OAuth variables are passed to the API container by `infra/compose/base.compose.yml`.
 
 `APP_URL` is also the OAuth issuer for MCP clients: it must be the exact public address. MCP settings (on/off, dynamic registration, client documents, redirect host allowlist, session idle, ask-question timeout) live in the `mcp` block of system settings.
 

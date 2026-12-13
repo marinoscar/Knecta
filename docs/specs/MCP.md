@@ -26,7 +26,7 @@ Epic: marinoscar/knecta#92.
 18. [Testing](#18-testing)
 19. [Files](#19-files)
 
-Items marked **(#97)** and **(#98)** are built by those issues. This spec describes the contract they implement.
+This spec describes the code in `apps/api/src/oauth/` and `apps/api/src/mcp/`.
 
 ---
 
@@ -59,7 +59,7 @@ These addresses are for documentation and tests. They are never a hard-coded all
 AI app (ChatGPT / Claude / Copilot)
    |  1. POST /api/data-agent/mcp          -> 401 + WWW-Authenticate
    |  2. GET  /.well-known/...              (discovery)
-   |  3. POST /api/oauth/register           (optional, #97)
+   |  3. POST /api/oauth/register           (optional)
    |  4. GET  /api/oauth/authorize          -> 302 /oauth/consent?request=<id>
    v
 Browser: Knecta web  /oauth/consent   (user signs in, approves scopes)
@@ -105,16 +105,16 @@ All paths are under the API prefix `/api` unless they start with `/.well-known`.
 | GET | `/api/oauth/authorize` | Public (browser) | Authorization endpoint |
 | POST | `/api/oauth/token` | Client auth | Token endpoint |
 | POST | `/api/oauth/revoke` | Client auth | Revocation (RFC 7009) |
-| POST | `/api/oauth/register` | Public | Dynamic registration (RFC 7591) **(#97)** |
+| POST | `/api/oauth/register` | Public | Dynamic registration (RFC 7591) |
 | GET | `/api/oauth/requests/:id` | Web JWT | Consent page data |
 | POST | `/api/oauth/requests/:id/decision` | Web JWT | Approve or deny |
 | GET | `/api/oauth/grants` | Web JWT | Own connected apps |
 | DELETE | `/api/oauth/grants/:id` | Web JWT | Disconnect an app (204) |
 | GET | `/api/oauth/mcp-info` | Web JWT | MCP URL, scopes, registration switches |
-| GET | `/api/oauth/clients` | Web JWT + `oauth_clients:read` | List clients **(#98)** |
-| POST | `/api/oauth/clients` | Web JWT + `oauth_clients:write` | Create a client **(#98)** |
-| PATCH | `/api/oauth/clients/:id` | Web JWT + `oauth_clients:write` | Edit, disable, enable **(#98)** |
-| POST | `/api/oauth/clients/:id/rotate-secret` | Web JWT + `oauth_clients:write` | New secret (confidential only) **(#98)** |
+| GET | `/api/oauth/clients` | Web JWT + `oauth_clients:read` | List clients |
+| POST | `/api/oauth/clients` | Web JWT + `oauth_clients:write` | Create a client |
+| PATCH | `/api/oauth/clients/:id` | Web JWT + `oauth_clients:write` | Edit, disable, enable |
+| POST | `/api/oauth/clients/:id/rotate-secret` | Web JWT + `oauth_clients:write` | New secret (confidential only) |
 | POST | `/api/data-agent/mcp` | MCP token | JSON-RPC over Streamable HTTP |
 | GET | `/api/data-agent/mcp` | MCP token | Always 405 (no standalone SSE stream) |
 | DELETE | `/api/data-agent/mcp` | MCP token | Close a session |
@@ -156,14 +156,15 @@ Exactly one authorization server is listed, because Claude uses only the first.
   "scopes_supported": ["ontologies:read", "data_agent:read", "data_agent:write"],
   "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic", "private_key_jwt"],
   "token_endpoint_auth_signing_alg_values_supported": ["RS256", "ES256"],
+  "revocation_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic", "private_key_jwt"],
   "authorization_response_iss_parameter_supported": true,
   "client_id_metadata_document_supported": true
 }
 ```
 
-- `registration_endpoint` appears only when **Allow dynamic registration** is on (#97).
-- `client_id_metadata_document_supported` is `true` only when **Accept client metadata documents** is on (#97). At the time of the OAuth core it is `false`.
-- `private_key_jwt` and `token_endpoint_auth_signing_alg_values_supported` are added by #97.
+- `registration_endpoint` appears only when MCP is enabled and **Allow dynamic registration** is on.
+- `client_id_metadata_document_supported` is `true` only when **Accept client metadata documents** is on, and `false` otherwise.
+- `private_key_jwt` and `token_endpoint_auth_signing_alg_values_supported` (`RS256`, `ES256`) are advertised only while **Accept client metadata documents** is on. With it off, the methods are `none`, `client_secret_post` and `client_secret_basic`, and the signing algorithm list is absent. The same methods list is repeated as `revocation_endpoint_auth_methods_supported`.
 - OIDC scopes (`openid`, `profile`, `email`) are never advertised: ChatGPT requests every scope it finds.
 - `offline_access` is not advertised. A request that includes it is accepted and the scope is ignored. Refresh tokens are always issued.
 
@@ -212,7 +213,7 @@ Order of checks:
 
 1. **Errors that never redirect.** MCP is off, the client is unknown or disabled, or `redirect_uri` is not an exact registered match. The browser goes to `${APP_URL}/oauth/error?code=<code>`, with `code` one of `mcp_disabled`, `invalid_client`, `invalid_redirect_uri` (`server_error` for an unexpected failure).
    - Loopback rule (RFC 8252): `http://127.0.0.1:<any port>` and `http://localhost:<any port>` match a registered loopback URI with the same scheme, host and path.
-   - An `https` `client_id` that is not registered is resolved as a client metadata document when that setting is on (#97).
+   - An `https` `client_id` with a path that is not registered is resolved as a client metadata document when that setting is on. With the setting off, such a client is `invalid_client`, including one cached from an earlier document.
 2. **Errors that redirect.** The redirect is valid but the request is bad: `response_type` is not `code`, PKCE is missing or not `S256`, a scope is unknown, `state` is over 1024 characters, or `resource` is present and is not `MCP_RESOURCE`. The browser goes to `redirect_uri` with `error` (`invalid_request`, `invalid_scope`, `invalid_target`), `error_description`, `state` and `iss`.
 3. **Otherwise** a row is stored in `oauth_pending_authorizations` (10 minute life) and the browser goes to `${APP_URL}/oauth/consent?request=<id>`.
 
@@ -260,11 +261,11 @@ Accepts `application/x-www-form-urlencoded` and JSON. Always `Cache-Control: no-
 
 ### Revoke: `POST /api/oauth/revoke`
 
-Revokes a refresh token. With `token_type_hint=grant` it revokes the whole grant. It answers 200 for any well-formed request.
+Revokes a refresh token. With `token_type_hint=grant` it revokes the whole grant and writes `oauth.grant_revoked`. It authenticates the client like the token endpoint (a failure answers 401 `invalid_client`), then answers 200 `{}`, also for an unknown token or one that belongs to another client (nothing is revoked then).
 
 ### Grants
 
-`GET /api/oauth/grants` returns the caller's active grants `[{ id, client: { name, clientId, redirectHost, source }, scopes, createdAt, lastUsedAt }]`. `DELETE /api/oauth/grants/:id` revokes one of the caller's own grants, its refresh tokens and its MCP sessions, and answers 204. Another user's grant answers 404.
+`GET /api/oauth/grants` returns the caller's active grants `[{ id, client: { name, clientId, redirectHost, source }, scopes, createdAt, lastUsedAt }]`. `DELETE /api/oauth/grants/:id` revokes one of the caller's own grants, its refresh tokens and its MCP sessions, and answers 204. Another user's grant answers 404. Grants of disabled clients are not listed.
 
 `GET /api/oauth/mcp-info` returns `{ enabled, mcpUrl, scopes: [{ scope, label }], allowDynamicRegistration, acceptClientMetadataDocuments }`.
 
@@ -293,9 +294,9 @@ Separation from web tokens: the web `JwtStrategy` rejects any payload with `toke
 
 Runs on every MCP request:
 
-1. MCP must be enabled, else 503 `{ "error": "mcp_disabled" }`.
-2. The token must verify (signature, `aud`, `iss`, expiry), else 401 with the challenge above.
-3. The grant must exist, not be revoked, belong to `sub`, match `client_id`, and its client must not be disabled. The user must be active. Else 401.
+1. MCP must be enabled, else 503 `{ "error": "mcp_disabled", "message": "..." }`.
+2. The token must be present and verify (signature, `aud`, `iss`, expiry). A missing token gives 401 `{ "error": "unauthorized" }` with the challenge above. A bad or expired token gives 401 `{ "error": "invalid_token" }` with the same challenge plus `error="invalid_token"`.
+3. The grant must exist, not be revoked, belong to `sub`, match `client_id`, and its client must not be disabled. The user must be active. Else 401 `invalid_token`.
 4. Effective permissions are the token scopes intersected with the user's current RBAC permissions.
 5. For `tools/call` and `resources/*` requests, the needed scopes are checked (see [section 7](#7-scopes-and-step-up)).
 6. It sets `request.mcpAuth` (`McpAuthContext`, in `mcp-auth.types.ts`) and `request.mcpUser`:
@@ -340,13 +341,13 @@ A token without a needed scope is not enough. The server tells the client which 
 | Client | Form |
 |---|---|
 | Default (Claude, Copilot, others) | HTTP 403 with `WWW-Authenticate: Bearer error="insufficient_scope", scope="<all needed>", resource_metadata="…", error_description="…"` |
-| ChatGPT (client ID or return address on `chatgpt.com` or `openai.com`) | The call reaches the tool, which returns a result with `isError: true`, text `insufficient_scope: needs <scope>`, and `_meta["mcp/www_authenticate"]` holding the same challenge value |
+| ChatGPT (client ID or return address on `chatgpt.com` or `openai.com`) | The call reaches the tool, which returns a result with `isError: true`, text `insufficient_scope: needs <scope>`, and `_meta["mcp/www_authenticate"]` holding an array with the challenge value |
 
 ChatGPT is detected by the host of the client ID or redirect addresses, never by `clientInfo`.
 
 Claude Code cannot re-consent on its own: the user runs `/mcp` and authenticates again.
 
-A scope in the token that the user's role no longer allows gives 403 `{ "error": "forbidden" }`.
+A scope that is in the token but that the user's role does not allow is a final 403 `{ "error": "forbidden", "message": "Your role no longer allows this action" }`, for every client, with no `WWW-Authenticate` challenge and no step-up: approving again cannot help. Inside a tool call the same case returns `isError: true` with `forbidden: your Knecta role does not allow <scope>` and outcome `forbidden`. Role is checked only for the scopes the request needs.
 
 Tools a token cannot use are still listed, so clients can step up.
 
@@ -358,37 +359,47 @@ A client is a row in `oauth_clients`. Its `source` is how it got there.
 
 | Source | How | Type |
 |---|---|---|
-| `admin` | An admin creates it on the AI clients page (#98) | public or confidential |
-| `dynamic` | `POST /api/oauth/register` (#97) | public, or confidential when a secret method is requested |
-| `metadata_document` | Knecta fetches the `client_id` URL (#97) | public (or `private_key_jwt`) |
+| `admin` | An admin creates it on the AI clients page | public or confidential |
+| `dynamic` | `POST /api/oauth/register` | public, or confidential when a secret method is requested |
+| `metadata_document` | Knecta fetches the `client_id` URL | public (`none`) or confidential (`private_key_jwt`, no secret) |
 
-Redirect addresses must be `https`, or loopback for native apps. They are matched exactly against the stored values. Known vendor addresses are listed in [section 1](#supported-clients) and are not an allowlist.
+Clients from `OAUTH_PRECONFIGURED_CLIENTS` are stored with source `admin` and `metadata.preconfigured: true`.
 
-### Dynamic registration (RFC 7591) (#97)
+Redirect addresses must be `https`, or `http` on a loopback address for native apps, with no fragment and no credentials. They are matched exactly against the stored values (loopback ignores the port). Known vendor addresses are listed in [section 1](#supported-clients) and are not an allowlist.
+
+**Redirect host allowlist (`mcp.redirectHostAllowlist`).** It applies only to dynamic registration and to client metadata documents. It does not apply to clients an admin creates or edits, or to `OAUTH_PRECONFIGURED_CLIENTS`. When the list is empty, any `https` host is allowed. When it is not empty, a return address host must be on it, and a loopback address is allowed only if `localhost` or `127.0.0.1` is on the list.
+
+### Dynamic registration (RFC 7591)
 
 `POST /api/oauth/register`, JSON. Off (setting) answers 404.
 
-- `redirect_uris` must be `https` or loopback, and must pass **Redirect host allowlist** when it is set.
+- `redirect_uris` (1 to 20) must be `https` or loopback, and must pass **Redirect host allowlist** when it is set. Errors answer 400 `invalid_redirect_uri` or `invalid_client_metadata`.
+- `jwks` and `jwks_uri` are refused: `private_key_jwt` needs a client metadata document.
 - `token_endpoint_auth_method`: `none` or absent gives a public client. `client_secret_post` or `client_secret_basic` gives a confidential client, and the response includes `client_secret` (shown once, stored hashed) and `client_secret_expires_at: 0`. Microsoft 365 Copilot needs this.
-- Rate limit: 20 registrations per IP per hour, then 429.
+- Rate limit: 20 registrations per IP per hour, in memory per process, then 429 with `Retry-After`. The address is the socket peer when it is public. When the peer is private (the bundled nginx), it is the right-most public address in `X-Forwarded-For`, because entries to its left can be forged by the client. Then `X-Real-IP`, then the peer.
 - Answer 201: `client_id`, `client_id_issued_at`, `client_name`, `redirect_uris`, `grant_types`, `response_types`, `token_endpoint_auth_method`.
-- A cleanup job removes `dynamic` clients unused for 30 days.
+- A daily cleanup job (04:00) removes `dynamic` clients unused for 30 days, with their grants, and expired pending requests, codes and refresh tokens.
+- Turning registration off stops new registrations only. Clients already registered keep working.
 - DCR is deprecated in the MCP spec of 2026-07-28 but still used by Copilot and by Claude's fallback, so it is on by default.
 
-### Client ID metadata documents (#97)
+### Client ID metadata documents
 
-When `client_id` is an `https` URL that is not registered and **Accept client metadata documents** is on, Knecta fetches it.
+When `client_id` is an `https` URL that is not registered and **Accept client metadata documents** is on, Knecta fetches it. A `client_id` counts as a document address when it is an `https` URL with a path, no fragment and no credentials.
 
 - `https` only, 5 second timeout, 64 KB cap, at most 3 redirects. Private, loopback and link-local addresses are refused on every hop.
 - The document's `client_id` must equal the URL exactly. `client_name` and `redirect_uris` are taken from it.
-- The result is cached in the `oauth_clients` row for the HTTP cache time (at least 5 minutes, at most 24 hours), in `metadataExpiresAt`.
+- The document must contain no `client_secret`, `token_endpoint_auth_method` must be `none` (default) or `private_key_jwt` (which needs `jwks_uri` over `https` or inline `jwks`), and `redirect_uris` (1 to 20) must pass the redirect rules and the **Redirect host allowlist**.
+- The result is cached in the `oauth_clients` row in `metadataExpiresAt`, for the lifetime the HTTP cache headers give (`s-maxage`, `max-age`, then `Expires`), at least 5 minutes and at most 24 hours. With no cache headers, or `no-store` or `no-cache`, the document is kept for the 5-minute minimum. After that it is fetched again on next use.
+- A refresh that fails (host unreachable, timeout, bad status) keeps the last good document. A refresh that returns an invalid document refuses the client.
+- With **Accept client metadata documents** off, every metadata-document client is refused, including ones already cached.
+- An admin can disable a metadata-document client but cannot edit its name or return addresses (400): they come from its document. Its secret cannot be rotated.
 - The consent page shows the host of the `client_id` and the note "This app named itself".
 
-### Confidential clients created by an admin (#98)
+### Confidential clients created by an admin
 
-`POST /api/oauth/clients` with `{ name, redirectUris, type }` answers 201 `{ client, clientSecret? }`. The `clientId` is `kn_` plus 24 base62 characters. The secret is shown once and stored hashed. `PATCH` edits `name`, `redirectUris` or `disabled`. `rotate-secret` returns a new secret for a confidential client. Disabling a client stops its tokens at the next request.
+`POST /api/oauth/clients` with `{ name, redirectUris, type }` answers 201 `{ client, clientSecret? }`. The `clientId` is `kn_` plus 24 base62 characters. The secret is shown once and stored hashed. `PATCH` edits `name`, `redirectUris` or `disabled`. `rotate-secret` returns `{ clientSecret }` for a confidential client with a stored secret (400 otherwise). Disabling a client revokes all its active grants (each writes `oauth.grant_revoked`) and closes their MCP sessions, so its tokens stop at the next request. Enabling it does not restore grants.
 
-`GET /api/oauth/clients?source=&includeDisabled=` returns `{ id, clientId, name, type, source, redirectUris, createdAt, lastUsedAt, disabledAt, activeGrantCount }` for each client.
+`GET /api/oauth/clients?source=&includeDisabled=` returns `{ id, clientId, name, type, source, redirectUris, createdAt, lastUsedAt, disabledAt, activeGrantCount }` for each client. Disabled clients are left out unless `includeDisabled` is true.
 
 ---
 
@@ -401,11 +412,11 @@ At the token and revoke endpoints.
 | `none` | Public clients. `client_id` only, with PKCE. A public client must not send a secret. |
 | `client_secret_basic` | Confidential clients. `Authorization: Basic`. |
 | `client_secret_post` | Confidential clients. `client_secret` in the body. |
-| `private_key_jwt` | `metadata_document` clients only (#97). |
+| `private_key_jwt` | `metadata_document` clients only. |
 
-`private_key_jwt`: the client sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a signed `client_assertion`. Knecta verifies it with RS256 or ES256 against the document's `jwks_uri` (or inline `jwks`). The JWKS fetch follows the same safety rules as the document fetch and is cached. Checks: `iss` and `sub` equal the `client_id`, `aud` includes the token endpoint URL or the issuer, `exp` is within 5 minutes, and `jti` is used once. A document that declares `none` authenticates with `client_id` only.
+`private_key_jwt`: the client sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a signed `client_assertion`. Knecta verifies it with RS256 or ES256 against the document's `jwks_uri` (or inline `jwks`). The JWKS fetch follows the same safety rules as the document fetch and is cached. Checks: `iss` and `sub` equal the `client_id`, `aud` includes the token endpoint URL or the issuer, `exp` is within 5 minutes, and `jti` is used once. A metadata-document client must authenticate with exactly the method its document declares: a `private_key_jwt` client that sends `none` or a secret is refused, and a `none` client that sends an assertion or a secret is refused. Any other client that presents `private_key_jwt` is refused. The JOSE library is `jose`, pinned to v5 (CommonJS).
 
-Secrets are compared against the stored hash. A wrong method or secret answers 401 `invalid_client`.
+Secrets are compared against the stored hash. A wrong method or secret, an unknown or disabled client, or MCP being off answers 401 `invalid_client`.
 
 ---
 
@@ -416,7 +427,7 @@ Secrets are compared against the stored hash. A wrong method or secret answers 4
 Streamable HTTP at `POST /api/data-agent/mcp`. The server is **stateless per request**: each POST builds a fresh MCP server and transport for the caller. No per-session memory is kept in the process, so sessions survive a restart and work behind several API replicas.
 
 - `GET` answers **405** (`Allow: POST, DELETE`). There is no standalone server-to-client stream. Progress for a tool call streams on that call's own response.
-- `DELETE` closes the session (needs `Mcp-Session-Id`).
+- `DELETE` closes the session (needs `Mcp-Session-Id`) and answers 200 `{ "ok": true }`. A missing header gives 400, an unknown session 404.
 - The token goes in the `Authorization` header on every request. A token in the address is never accepted.
 
 ### Sessions (`mcp_sessions`)
@@ -489,11 +500,11 @@ Behaviour:
 - While it runs, it sends `notifications/progress` when the request has a progress token, with a heartbeat.
 - The timeout default is 120 seconds and the maximum is 220, under Claude's 240 second limit. The agent keeps running after a timeout and finishes the chat.
 - A large answer drops `charts`, then `lineage`, then trims `answer`, and sets `truncated`.
-- Failures: `agent_error`, `no_answer`, `busy`, `not_found`, `ontology_not_ready`.
+- Failures: `agent_error`, `no_answer`, `busy`, `not_found`, `ontology_not_ready`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
 
 ### Scope errors
 
-A call without the tool's scope returns `isError: true`, text `insufficient_scope: needs <scope>`, and `_meta["mcp/www_authenticate"]` set to the 403 header value (see [section 7](#7-scopes-and-step-up)).
+A call whose token lacks the tool's scope returns `isError: true`, text `insufficient_scope: needs <scope>`, and `_meta["mcp/www_authenticate"]` set to an array with the 403 header value (see [section 7](#7-scopes-and-step-up)). A call whose token has the scope but whose role does not returns `forbidden` instead.
 
 ### Chart data format
 
@@ -542,9 +553,9 @@ Stored in `system_settings`. Optional, with defaults, so older rows still parse.
 | `mcp.enabled` | `true` | MCP and OAuth sign-in on or off. Off: authorize shows `mcp_disabled`, the endpoint answers 503. |
 | `mcp.allowDynamicRegistration` | `true` | Serve `POST /api/oauth/register` and advertise it |
 | `mcp.acceptClientMetadataDocuments` | `true` | Resolve `https` client IDs |
-| `mcp.redirectHostAllowlist` | `[]` | Hosts allowed for registered return addresses. Empty means any `https` host. |
-| `mcp.sessionIdleMinutes` | `30` | Idle time before a session expires (1 to 1440) |
-| `mcp.askQuestionTimeoutSeconds` | `120` | Wait for `ask_question` (1 to 220) |
+| `mcp.redirectHostAllowlist` | `[]` | Hostnames (lowercase, at most 200) allowed for return addresses of dynamically registered clients and client metadata documents. Empty means any `https` host. Not applied to admin-created clients. Loopback needs `localhost` or `127.0.0.1` on the list. |
+| `mcp.sessionIdleMinutes` | `30` | Idle time before a session expires (whole minutes, 5 to 1440) |
+| `mcp.askQuestionTimeoutSeconds` | `120` | Wait for `ask_question` (whole seconds, 10 to 220) |
 
 ### Environment variables
 
@@ -554,9 +565,21 @@ Stored in `system_settings`. Optional, with defaults, so older rows still parse.
 | `JWT_SECRET` | none | Signs MCP access tokens too (min 32 characters) |
 | `JWT_ACCESS_TTL_MINUTES` | `15` | Access token life |
 | `OAUTH_REFRESH_TTL_DAYS` | `30` | Refresh token life |
-| `OAUTH_PRECONFIGURED_CLIENTS` | empty | Clients created at startup (#98). A JSON array of `{ name, redirectUris, type, clientId?, clientSecret? }`. Secrets here are for deployment only. |
+| `OAUTH_PRECONFIGURED_CLIENTS` | empty | Public clients created or updated at startup. See below. |
 
-`OAUTH_PRECONFIGURED_CLIENTS` is read by the #98 work. Check `infra/compose/.env.example` for its final shape.
+`OAUTH_PRECONFIGURED_CLIENTS` is a JSON array on one line, read at startup by `OAuthPreconfiguredClientsService`:
+
+```json
+[{"clientId":"claude-code","name":"Claude Code","redirectUris":["http://localhost/callback","http://127.0.0.1/callback"],"type":"public"}]
+```
+
+- `clientId` (3 to 200 characters of `A-Za-z0-9._~-`), `name` and `redirectUris` (1 to 20, `https` or loopback `http`) are required. `type` defaults to `public`.
+- Public clients only. A `confidential` entry is skipped with a startup warning, because its secret would have to live in the environment. There is no `clientSecret` field. Create confidential clients in **AI clients (MCP)**.
+- Entries are stored with source `admin`. On each start the name and return addresses follow the environment. An admin's disable is kept. An entry whose `clientId` already exists as a non-public or non-admin client is skipped.
+- Invalid JSON, an invalid entry, a bad return address or a repeated `clientId` is skipped with a warning. Startup never fails.
+- The redirect host allowlist is not applied to these entries.
+
+`OAUTH_REFRESH_TTL_DAYS` and `OAUTH_PRECONFIGURED_CLIENTS` are passed to the API container by `infra/compose/base.compose.yml`.
 
 ---
 
@@ -569,13 +592,13 @@ Stored in `audit_events`. They never hold a token, code, secret or question text
 | `oauth.grant_created` | First approval by a user for a client |
 | `oauth.grant_step_up` | Approval that widens an existing grant |
 | `oauth.consent_denied` | The user chose Deny |
-| `oauth.grant_revoked` | The user disconnected, or a refresh token was revoked with `token_type_hint=grant` |
+| `oauth.grant_revoked` | The user disconnected, a refresh token was revoked with `token_type_hint=grant`, or an admin disabled the client (one event per grant) |
 | `oauth.refresh_reuse_detected` | A rotated or revoked refresh token was presented |
-| `oauth.client_registered` | A client registered itself (#97) |
-| `oauth.client_created` | An admin created a client (#98) |
-| `oauth.client_updated` | An admin changed a client (#98) |
-| `oauth.client_disabled` | An admin disabled a client (#98) |
-| `oauth.client_secret_rotated` | An admin rotated a secret (#98) |
+| `oauth.client_registered` | A client registered itself |
+| `oauth.client_created` | An admin created a client |
+| `oauth.client_updated` | An admin changed a client's name or return addresses, or enabled it |
+| `oauth.client_disabled` | An admin disabled a client |
+| `oauth.client_secret_rotated` | An admin rotated a secret |
 | `mcp.tool_called` | Every tool call. Meta: `{ tool, clientId, outcome }` |
 
 `outcome` is one of `success`, `partial`, `error`, `insufficient_scope`, `forbidden`, `not_found`.
@@ -645,7 +668,7 @@ cd apps/api && npx jest --config ./test/jest.config.js oauth mcp         # integ
 cd apps/web && npx vitest run oauth connected ai-clients
 ```
 
-The conformance suite is added by issue #102. You can also test by hand with the MCP Inspector:
+The conformance suite replays scripted clients that behave as the vendors document. Its profiles are `claude`, `claude-code`, `chatgpt`, `copilot-studio` and `m365-copilot`. You can also test by hand with the MCP Inspector:
 
 ```bash
 npx @modelcontextprotocol/inspector
