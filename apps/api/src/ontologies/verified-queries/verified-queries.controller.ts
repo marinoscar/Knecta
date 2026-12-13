@@ -1,0 +1,126 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../auth/decorators/auth.decorator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { VerifiedQueriesService } from './verified-queries.service';
+import {
+  CreateVerifiedQueryDto,
+  UpdateVerifiedQueryDto,
+  VerifiedQueryListQueryDto,
+} from './dto/verified-query.dto';
+
+/**
+ * Verified question and SQL pairs of an ontology (DA2.15).
+ *
+ * The only place a verified query is created or changed: a signed-in user's
+ * request with `ontologies:write`. Verified queries change answers for
+ * everyone who uses the ontology. Listing needs `ontologies:read`.
+ */
+@ApiTags('Ontologies')
+@Controller('ontologies/:id/verified-queries')
+export class VerifiedQueriesController {
+  constructor(private readonly service: VerifiedQueriesService) {}
+
+  @Get()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({ summary: 'List the verified queries of an ontology (ontologies:read)' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'status', required: false, enum: ['active', 'disabled'] })
+  @ApiResponse({ status: 200, description: 'Verified queries, active first' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: VerifiedQueryListQueryDto) {
+    return this.service.list(id, query.status);
+  }
+
+  @Post()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Create a verified query (ontologies:write)',
+    description:
+      'Saves a question and its SQL as verified for the ontology. An active verified query must pass the read-only validator and a warehouse dry run (400 otherwise). The question is embedded for retrieval. Audited as verified_query.created (ids only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 201, description: 'Verified query created' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or the SQL failed the read-only validator or the dry run' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async create(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateVerifiedQueryDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.create(id, dto, userId);
+  }
+
+  @Patch(':queryId')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Update a verified query (ontologies:write)',
+    description:
+      'Edit the question, SQL or notes, or enable/disable it. Changed SQL, or enabling, runs the validator and dry run again. Audited as verified_query.updated (ids and field names only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Verified query updated' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or the SQL failed the read-only validator or the dry run' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology or verified query not found' })
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('queryId', ParseUUIDPipe) queryId: string,
+    @Body() dto: UpdateVerifiedQueryDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.update(id, queryId, dto, userId);
+  }
+
+  @Delete(':queryId')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete a verified query (ontologies:write). Audited as verified_query.deleted.' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 204, description: 'Deleted' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Verified query not found' })
+  async delete(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('queryId', ParseUUIDPipe) queryId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    await this.service.delete(id, queryId, userId);
+  }
+
+  @Post(':queryId/validate')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Dry-run a verified query now and store the result (ontologies:write)',
+    description: 'A failing active verified query is disabled with the error.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'queryId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: '{ validation, item }' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Verified query not found' })
+  async validate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('queryId', ParseUUIDPipe) queryId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.validate(id, queryId, userId);
+  }
+}
