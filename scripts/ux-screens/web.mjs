@@ -161,11 +161,43 @@ const ABOUT = {
   repository: { url: 'https://github.com/marinoscar/Knecta', commitUrl: HEAD_SHA && `https://github.com/marinoscar/Knecta/commit/${HEAD_SHA}` },
 };
 
+// A Data Agent answer caught while it is being written (DA2.10): the early
+// result table is up and the first sentences of the narrative have streamed in.
+// The stream ends here (no message_complete), so the page stays in that state.
+const STREAMING_QUESTION = 'Which regions had the most overdue work orders this month?';
+const STREAMING_EVENTS = [
+  { type: 'message_start', startedAt: now },
+  { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' },
+  { type: 'phase_complete', phase: 'planner' },
+  { type: 'phase_start', phase: 'navigator', description: 'Finding datasets and joins' },
+  { type: 'phase_complete', phase: 'navigator' },
+  { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' },
+  { type: 'phase_complete', phase: 'sql_builder' },
+  { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' },
+  {
+    type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
+    rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+  },
+  { type: 'phase_complete', phase: 'executor' },
+  { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' },
+  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ type: 'message_chunk', content })),
+];
+
+// Sends the question from the composer and waits for the early table.
+const askStreamingQuestion = async (p) => {
+  const input = p.getByPlaceholder('Ask a question about your data...');
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('step-result-preview').waitFor();
+  await p.waitForTimeout(600);
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const p = path.replace(/^\/api/, '').split('?')[0];
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
+    if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     return {};
   }
   const table = [
@@ -192,6 +224,7 @@ function respond(method, path) {
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
+    [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
     [/^\/data-agent\/chats\/([^/]+)$/, () => chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
@@ -222,6 +255,8 @@ const SHOTS = [
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: askStreamingQuestion },
   { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
@@ -238,7 +273,11 @@ const SHOTS = [
   { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
 ];
-const VIEWPORTS = { desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 } };
+const VIEWPORTS = {
+  desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
+  // The other widths of docs/UX-DESIGN-SYSTEM.md §1
+  w360: { width: 360, height: 780 }, w900: { width: 900, height: 900 }, w1024: { width: 1024, height: 900 },
+};
 
 async function waitForServer(url, ms = 30_000) {
   const end = Date.now() + ms;
@@ -273,6 +312,9 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
+            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+          }
           let body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).
