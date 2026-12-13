@@ -273,7 +273,10 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
-          const body = respond(req.method(), path);
+          let body = respond(req.method(), path);
+          // The saved theme wins over localStorage once settings load, so the
+          // fixture must report the mode being captured (else dark shots go light).
+          if (/\/user-settings/.test(path) && body && typeof body === 'object') body = { ...body, theme: mode };
           await route.fulfill({ status: 200, json: { data: body === undefined ? page([]) : body } });
         });
         const p = await context.newPage();
