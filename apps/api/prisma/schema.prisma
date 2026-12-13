@@ -665,6 +665,7 @@ model LlmTrace {
   startedAt        DateTime @map("started_at") @db.Timestamptz
   completedAt      DateTime @map("completed_at") @db.Timestamptz
   durationMs       Int      @map("duration_ms")
+  timeToFirstTokenMs Int?   @map("time_to_first_token_ms")
   error            String?  @db.Text
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
 

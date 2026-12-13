@@ -603,6 +603,7 @@ describe('DataAgentService', () => {
           startedAt: 1000,
           completedAt: 2000,
           durationMs: 1000,
+          timeToFirstTokenMs: 250,
         },
         {
           phase: 'navigator',
@@ -654,6 +655,7 @@ describe('DataAgentService', () => {
             startedAt: new Date(1000),
             completedAt: new Date(2000),
             durationMs: 1000,
+            timeToFirstTokenMs: 250,
             error: null,
           },
           {
@@ -675,6 +677,7 @@ describe('DataAgentService', () => {
             startedAt: new Date(3000),
             completedAt: new Date(4000),
             durationMs: 1000,
+            timeToFirstTokenMs: null,
             error: null,
           },
         ],

@@ -195,6 +195,7 @@ export type DataAgentEventType =
   | 'phase_artifact'
   | 'step_start'
   | 'step_complete'
+  | 'step_result'
   | 'llm_call_start'
   | 'llm_call_end'
   | 'token_update'
@@ -262,5 +263,7 @@ export interface CollectedTrace {
   startedAt: number;
   completedAt: number;
   durationMs: number;
+  /** Streaming calls only: ms from the request to the first text delta. */
+  timeToFirstTokenMs?: number;
   error?: string;
 }
