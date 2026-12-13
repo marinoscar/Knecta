@@ -2022,6 +2022,24 @@ A rebuild whose graph load failed still answers 200, with `status: "failed"` and
 
 ### Data Agent
 
+#### POST /data-agent/chats/:chatId/messages/:messageId/stream
+Run the agent for a pending assistant message and stream its progress as Server-Sent Events (`text/event-stream`, one `data: <json>` line per event). The response carries `X-Accel-Buffering: no`, so Nginx forwards each event as it is written.
+
+**Permission:** `data_agent:write` (chat owner)
+
+**Answer events (DA2.10):**
+
+| Event | Payload | Notes |
+|-------|---------|-------|
+| `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
+| `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
+| `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. |
+
+The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, "SSE Streaming". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
+
+---
+
 #### POST /data-agent/chats/:id/share
 Create a public share link for a chat conversation. Idempotent — returns existing active share if one exists.
 

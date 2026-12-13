@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { Box, OutlinedInput, IconButton, InputAdornment, Tooltip, useTheme } from '@mui/material';
-import { ArrowUpward as SendIcon, Language as LanguageIcon } from '@mui/icons-material';
+import { ArrowUpward as SendIcon, Language as LanguageIcon, StopRounded as StopIcon } from '@mui/icons-material';
 
 interface ChatInputProps {
   onSend: (content: string) => void;
@@ -9,6 +9,8 @@ interface ChatInputProps {
   webSearchEnabled?: boolean;
   onToggleWebSearch?: () => void;
   globalWebSearchEnabled?: boolean;
+  /** While streaming, the send button becomes Stop and calls this. */
+  onStop?: () => void;
 }
 
 export function ChatInput({
@@ -18,6 +20,7 @@ export function ChatInput({
   webSearchEnabled = false,
   onToggleWebSearch,
   globalWebSearchEnabled = false,
+  onStop,
 }: ChatInputProps) {
   const theme = useTheme();
   const [value, setValue] = useState('');
@@ -108,6 +111,23 @@ export function ChatInput({
           startAdornment={webSearchButton}
           endAdornment={
             <InputAdornment position="end">
+              {isStreaming && onStop ? (
+                <Tooltip title="Stop">
+                  <IconButton
+                    onClick={onStop}
+                    aria-label="Stop generating"
+                    sx={{
+                      bgcolor: theme.palette.primary.main,
+                      color: theme.palette.primary.contrastText,
+                      '&:hover': { bgcolor: theme.palette.primary.dark },
+                      width: 36,
+                      height: 36,
+                    }}
+                  >
+                    <StopIcon fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              ) : (
               <IconButton
                 onClick={handleSubmit}
                 disabled={!canSend}
@@ -123,6 +143,7 @@ export function ChatInput({
               >
                 <SendIcon fontSize="small" />
               </IconButton>
+              )}
             </InputAdornment>
           }
           sx={{

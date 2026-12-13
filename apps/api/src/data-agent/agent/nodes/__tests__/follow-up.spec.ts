@@ -55,7 +55,7 @@ function previousTurnMessages() {
   const turnSummary = buildTurnSummary({
     question: 'Revenue by category for completed orders in 2024',
     plan: previousPlan(),
-    querySpecs: [{ stepId: 1, description: '', pilotSql: '', fullSql: PREVIOUS_SQL, expectedColumns: [], notes: '' }],
+    querySpecs: [{ stepId: 1, description: '', fullSql: PREVIOUS_SQL, expectedColumns: [], notes: '' }],
     stepResults: [{ stepId: 1, description: '', strategy: 'sql', sqlResult: { rowCount: 4, columns: ['category_name', 'revenue'], data: '' } }],
     metrics: [{ name: 'revenue', expression: 'SUM(order_items.line_total)', matched: true, datasets: ['order_items'] }],
   });
@@ -150,7 +150,7 @@ describe('Follow-up questions (DA2.16)', () => {
 
     // ── SQL Builder: gets the previous SQL to start from ──
     const sqlBuilder = structuredLlm({
-      queries: [{ stepId: 1, description: 'Revenue by region', pilotSql: '', fullSql: FOLLOW_UP_SQL, expectedColumns: [], notes: 'grouped by region instead of category' }],
+      queries: [{ stepId: 1, description: 'Revenue by region', fullSql: FOLLOW_UP_SQL, expectedColumns: [], notes: 'grouped by region instead of category' }],
     });
     const sqlNode = createSqlBuilderNode(
       sqlBuilder.llm,
@@ -184,7 +184,7 @@ describe('Follow-up questions (DA2.16)', () => {
   it('a new topic gets no previous query in the SQL Builder prompt', async () => {
     const ctx = buildConversationContext(previousTurnMessages());
     const sqlBuilder = structuredLlm({
-      queries: [{ stepId: 1, description: '', pilotSql: '', fullSql: 'SELECT COUNT(*) FROM customers', expectedColumns: [], notes: '' }],
+      queries: [{ stepId: 1, description: '', fullSql: 'SELECT COUNT(*) FROM customers', expectedColumns: [], notes: '' }],
     });
     const sqlNode = createSqlBuilderNode(
       sqlBuilder.llm,

@@ -1,0 +1,86 @@
+import { useMemo } from 'react';
+import { Box, Table, TableContainer, Typography } from '@mui/material';
+import type { DataAgentStreamEvent } from '../../types';
+import { getDataTableComponents } from './DataTable';
+
+interface StepResultPreviewProps {
+  events: DataAgentStreamEvent[];
+}
+
+interface EarlyResult {
+  stepId: number;
+  columns: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+  rowCount: number;
+  truncated: boolean;
+}
+
+/** The latest `step_result` per step, in step order. */
+export function extractEarlyResults(events: DataAgentStreamEvent[]): EarlyResult[] {
+  const byStep = new Map<number, EarlyResult>();
+  for (const event of events) {
+    if (event.type !== 'step_result' || typeof event.stepId !== 'number') continue;
+    const rows = event.rows ?? [];
+    byStep.set(event.stepId, {
+      stepId: event.stepId,
+      columns: event.columns ?? [],
+      rows,
+      rowCount: event.rowCount ?? rows.length,
+      truncated: event.truncated ?? false,
+    });
+  }
+  return [...byStep.values()].sort((a, b) => a.stepId - b.stepId);
+}
+
+function formatCell(value: string | number | boolean | null): string {
+  if (value === null) return 'NULL';
+  return String(value);
+}
+
+/**
+ * The result tables of SQL steps, shown while the answer is still being
+ * written (DA2.10). The final message replaces them on `message_complete`.
+ */
+export function StepResultPreview({ events }: StepResultPreviewProps) {
+  const results = useMemo(() => extractEarlyResults(events), [events]);
+  if (results.length === 0) return null;
+
+  // Same cells as markdown tables; own container, so the caption is the only row count
+  const { thead: THead, tbody: TBody, tr: Tr, th: Th, td: Td } = getDataTableComponents();
+
+  return (
+    <Box component="section" aria-label="Query results so far" data-testid="step-result-preview" sx={{ mt: 1, mb: 2 }}>
+      {results.map((result) => (
+        <Box key={result.stepId}>
+          <Typography variant="caption" color="text.secondary" component="p">
+            {results.length > 1 ? `Step ${result.stepId} · ` : ''}
+            {result.rowCount === 1 ? '1 row' : `${result.rowCount} rows`}
+            {result.truncated ? ` (showing first ${result.rows.length})` : ''}
+          </Typography>
+          <Box sx={{ mt: 0.5, mb: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
+            <TableContainer sx={{ maxHeight: 400, overflow: 'auto' }}>
+              <Table stickyHeader size="small">
+                <THead>
+                  <Tr>
+                    {result.columns.map((column, i) => (
+                      <Th key={`${column}-${i}`}>{column}</Th>
+                    ))}
+                  </Tr>
+                </THead>
+                <TBody>
+                  {result.rows.map((row, r) => (
+                    <Tr key={r}>
+                      {row.map((cell, c) => (
+                        <Td key={c}>{formatCell(cell)}</Td>
+                      ))}
+                    </Tr>
+                  ))}
+                </TBody>
+              </Table>
+            </TableContainer>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  );
+}

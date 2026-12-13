@@ -576,7 +576,7 @@ describe('DataAgentAgentService', () => {
     it('should store a turnSummary with the executed SQL on a completed answer (DA2.16)', async () => {
       mockGraph.invoke.mockResolvedValueOnce({
         ...(await mockGraph.invoke()),
-        querySpecs: [{ stepId: 1, description: 'Count', pilotSql: '', fullSql: 'SELECT COUNT(*) FROM dataset1', expectedColumns: ['count'], notes: '' }],
+        querySpecs: [{ stepId: 1, description: 'Count', fullSql: 'SELECT COUNT(*) FROM dataset1', expectedColumns: ['count'], notes: '' }],
         stepResults: [{ stepId: 1, description: 'Count', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['count'], data: 'count\n42' } }],
       });
 

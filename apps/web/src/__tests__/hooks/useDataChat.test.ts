@@ -1,0 +1,147 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import { useDataChat, CHUNK_FLUSH_MS } from '../../hooks/useDataChat';
+import * as api from '../../services/api';
+import type { DataChat } from '../../types';
+
+vi.mock('../../services/api', () => ({
+  getDataChat: vi.fn(),
+  sendDataAgentMessage: vi.fn(),
+  updateDataChat: vi.fn(),
+  api: { getAccessToken: vi.fn(() => 'token') },
+}));
+
+vi.mock('../../contexts/NotificationContext', () => ({
+  useNotifications: () => ({ notify: vi.fn() }),
+}));
+
+const chat: DataChat = {
+  id: 'chat-1',
+  name: 'Revenue',
+  ontologyId: 'ont-1',
+  ownerId: 'user-1',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  messages: [],
+};
+
+const sse = (event: object) => `data: ${JSON.stringify(event)}\n\n`;
+
+/**
+ * A fetch response whose body the test feeds by hand, so it can check the
+ * state between SSE frames.
+ */
+function controllableStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+    },
+  });
+  const encoder = new TextEncoder();
+  return {
+    response: { ok: true, status: 200, body } as unknown as Response,
+    push: (...events: object[]) => controller.enqueue(encoder.encode(events.map(sse).join(''))),
+    close: () => controller.close(),
+  };
+}
+
+async function setup() {
+  vi.mocked(api.getDataChat).mockResolvedValue(chat);
+  vi.mocked(api.sendDataAgentMessage).mockResolvedValue({
+    userMessage: { id: 'u-1' },
+    assistantMessage: { id: 'a-1' },
+  } as any);
+  const stream = controllableStream();
+  const fetchMock = vi.fn().mockResolvedValue(stream.response);
+  vi.stubGlobal('fetch', fetchMock);
+
+  const hook = renderHook(() => useDataChat());
+  await act(async () => {
+    await hook.result.current.loadChat('chat-1');
+  });
+  let sending!: Promise<void>;
+  act(() => {
+    sending = hook.result.current.sendMessage('What is revenue by region?');
+  });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  const assistant = () => hook.result.current.messages.find((m) => m.id === 'a-1')!;
+  return { hook, stream, sending, assistant };
+}
+
+describe('useDataChat — streaming answer text', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('appends message_chunk deltas in batches, then the final text replaces them', async () => {
+    const { hook, stream, sending, assistant } = await setup();
+
+    await act(async () => {
+      stream.push(
+        { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' },
+        { type: 'message_chunk', content: 'West ' },
+        { type: 'message_chunk', content: 'leads' },
+      );
+    });
+    // Batched: the two deltas land together after the flush interval
+    await waitFor(() => expect(assistant().content).toBe('West leads'), { timeout: CHUNK_FLUSH_MS * 20 });
+    expect(assistant().status).toBe('generating');
+    // Chunks are not kept as stream events (no re-render of the phases per token)
+    expect(hook.result.current.streamEvents.map((e) => e.type)).toEqual(['phase_start']);
+
+    await act(async () => {
+      stream.push(
+        { type: 'message_chunk', content: ' with 20' },
+        { type: 'text', content: 'West leads with 20.' },
+        { type: 'message_complete', content: 'West leads with 20.', status: 'complete', metadata: {} },
+      );
+      stream.close();
+      await sending;
+    });
+
+    expect(assistant().content).toBe('West leads with 20.');
+    expect(assistant().status).toBe('complete');
+    // The buffered delta never lands after the full text
+    await new Promise((r) => setTimeout(r, CHUNK_FLUSH_MS * 2));
+    expect(assistant().content).toBe('West leads with 20.');
+    expect(hook.result.current.isStreaming).toBe(false);
+  });
+
+  it('keeps step_result events for the early table', async () => {
+    const { hook, stream, sending } = await setup();
+
+    await act(async () => {
+      stream.push({ type: 'step_result', stepId: 1, columns: ['region'], rows: [['West']], rowCount: 1, truncated: false });
+    });
+    await waitFor(() =>
+      expect(hook.result.current.streamEvents.some((e) => e.type === 'step_result')).toBe(true),
+    );
+
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Done', status: 'complete', metadata: {} });
+      stream.close();
+      await sending;
+    });
+  });
+
+  it('Stop keeps the partial text and marks the message as interrupted', async () => {
+    const { hook, stream, assistant } = await setup();
+
+    await act(async () => {
+      stream.push({ type: 'message_chunk', content: 'Revenue grew ' });
+    });
+    // Stop before the batch is flushed: the buffered text is still kept
+    act(() => {
+      hook.result.current.cancelStream();
+    });
+
+    expect(assistant().content).toBe('Revenue grew ');
+    expect(assistant().status).toBe('failed');
+    expect(assistant().interrupted).toBe(true);
+    expect(hook.result.current.isStreaming).toBe(false);
+  });
+});

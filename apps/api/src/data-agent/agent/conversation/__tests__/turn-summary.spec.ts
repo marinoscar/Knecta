@@ -56,7 +56,7 @@ describe('buildTurnSummary', () => {
         ],
         notes: '',
       },
-      querySpecs: [{ stepId: 1, description: '', pilotSql: '', fullSql: SQL, expectedColumns: [], notes: '' }],
+      querySpecs: [{ stepId: 1, description: '', fullSql: SQL, expectedColumns: [], notes: '' }],
       stepResults,
       dataLineage: { datasets: ['order_items', 'products', 'categories'], joins: [], timeWindow: '2024', filters: [], grain: 'per category', rowCount: 5 },
       metrics: [

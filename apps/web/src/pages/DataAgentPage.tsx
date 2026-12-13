@@ -75,6 +75,7 @@ export default function DataAgentPage() {
     loadChat,
     sendMessage,
     toggleWebSearch,
+    cancelStream,
     clearError,
     clearPreferenceSuggestions,
     clearAutoSavedPreferences,
@@ -358,6 +359,7 @@ export default function DataAgentPage() {
                 webSearchEnabled={chat?.webSearchEnabled === true}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
+                onStop={cancelStream}
               />
             </Box>
           </>

@@ -13,7 +13,10 @@ import {
   ColumnStatsResult,
   ColumnValueOverlapResult,
   QueryResult,
+  QueryValidationResult,
+  WarehouseSession,
 } from './driver.interface';
+import { errorMessage, isDryRunnable } from './query-helpers';
 
 /** Statement timeout for agent SQL, in milliseconds. */
 export const PG_STATEMENT_TIMEOUT_MS = 30000;
@@ -379,43 +382,157 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   }
 
   async executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows = 100): Promise<QueryResult> {
-    // Layer 1 (application): exactly one read-only statement.
+    // Layer 1 (application): exactly one read-only statement, before connecting.
     validateReadOnly(sql, { dialect: 'postgresql' });
-
-    const client = await this.createClient(params);
+    const session = await this.openSession(params);
     try {
-      // Layer 2 (engine): statement timeout and a read-only transaction.
-      await client.query(`SET statement_timeout = ${PG_STATEMENT_TIMEOUT_MS}`);
-      await client.query('BEGIN TRANSACTION READ ONLY');
-
-      // The extended query protocol accepts one statement only, so the
-      // server itself refuses a second statement.
-      const query: QueryConfig & { queryMode: 'extended' } = { text: sql, queryMode: 'extended' };
-      const result = await client.query(query);
-      await client.query('COMMIT');
-
-      const columns = result.fields.map(field => field.name);
-      const limitedRows = result.rows.slice(0, maxRows);
-      const rows = limitedRows.map(row => columns.map(col => row[col]));
-
-      return {
-        columns,
-        rows,
-        rowCount: result.rowCount || 0,
-      };
-    } catch (error) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        // Ignore rollback errors
-      }
-      throw error;
+      return await session.query(sql, maxRows);
     } finally {
-      try {
-        await client.end();
-      } catch {
-        // Ignore cleanup errors
+      await session.close();
+    }
+  }
+
+  async validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult> {
+    validateReadOnly(sql, { dialect: 'postgresql' });
+    const session = await this.openSession(params);
+    try {
+      return await session.validate(sql);
+    } finally {
+      await session.close();
+    }
+  }
+
+  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
+    const client = await this.createClient(params);
+    const session = new PostgreSQLSession(client);
+    try {
+      await session.setUp();
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+    return session;
+  }
+}
+
+/** Name of the server-side cursor that caps the rows read from PostgreSQL. */
+const PG_CURSOR_NAME = '__knecta_capped';
+
+/**
+ * A reusable PostgreSQL session for agent SQL.
+ *
+ * Read-only by construction (DA2.3): every transaction in the session is
+ * read-only by default (`default_transaction_read_only`), each query also runs
+ * in an explicit `BEGIN TRANSACTION READ ONLY`, and the agent statement is
+ * sent with the extended query protocol, which accepts one statement only.
+ * The statement timeout is set for the session; the read-only validator
+ * rejects SET and set_config, so a statement cannot change either setting.
+ *
+ * Row cap (DA2.11): a query is declared as a server-side cursor and only
+ * `maxRows + 1` rows are fetched, so PostgreSQL never sends more. The user's
+ * own ORDER BY and LIMIT keep their meaning because the statement is not
+ * rewritten.
+ */
+export class PostgreSQLSession implements WarehouseSession {
+  private broken = false;
+
+  constructor(private readonly client: Client) {
+    // An idle client whose connection drops emits 'error'; without a listener
+    // that would crash the process. Mark the session dead instead.
+    client.on('error', () => {
+      this.broken = true;
+    });
+    client.on('end', () => {
+      this.broken = true;
+    });
+  }
+
+  async setUp(): Promise<void> {
+    await this.client.query(`SET statement_timeout = ${PG_STATEMENT_TIMEOUT_MS}`);
+    await this.client.query('SET default_transaction_read_only = on');
+  }
+
+  async query(sql: string, maxRows: number): Promise<QueryResult> {
+    validateReadOnly(sql, { dialect: 'postgresql' });
+    const cap = Math.max(0, Math.floor(maxRows));
+
+    await this.client.query('BEGIN TRANSACTION READ ONLY');
+    try {
+      let fields: Array<{ name: string }>;
+      let rawRows: Record<string, unknown>[];
+
+      if (isDryRunnable(sql)) {
+        // DECLARE takes the statement as is; the newline ends a trailing line comment.
+        const declare: QueryConfig & { queryMode: 'extended' } = {
+          text: `DECLARE ${PG_CURSOR_NAME} NO SCROLL CURSOR FOR\n${sql}\n`,
+          queryMode: 'extended',
+        };
+        await this.client.query(declare);
+        const fetched = await this.client.query(`FETCH FORWARD ${cap + 1} FROM ${PG_CURSOR_NAME}`);
+        fields = fetched.fields;
+        rawRows = fetched.rows;
+      } else {
+        // EXPLAIN and SHOW cannot be declared as a cursor; their output is small.
+        const query: QueryConfig & { queryMode: 'extended' } = { text: sql, queryMode: 'extended' };
+        const result = await this.client.query(query);
+        fields = result.fields;
+        rawRows = result.rows;
       }
+      // COMMIT also closes the cursor.
+      await this.client.query('COMMIT');
+
+      const columns = fields.map((field) => field.name);
+      const truncated = rawRows.length > cap;
+      const rows = rawRows.slice(0, cap).map((row) => columns.map((col) => row[col]));
+      return { columns, rows, rowCount: rows.length, truncated };
+    } catch (error) {
+      await this.rollback();
+      throw error;
+    }
+  }
+
+  async validate(sql: string): Promise<QueryValidationResult> {
+    validateReadOnly(sql, { dialect: 'postgresql' });
+    if (!isDryRunnable(sql)) return { ok: true, skipped: true };
+    try {
+      // EXPLAIN without ANALYZE parses, analyses and plans the statement without running it.
+      const explain: QueryConfig & { queryMode: 'extended' } = {
+        text: `EXPLAIN\n${sql}\n`,
+        queryMode: 'extended',
+      };
+      await this.client.query(explain);
+      return { ok: true };
+    } catch (error) {
+      if (this.broken) throw error; // a dropped connection is not a SQL error
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  async isAlive(): Promise<boolean> {
+    if (this.broken) return false;
+    try {
+      await this.client.query('SELECT 1');
+      return true;
+    } catch {
+      this.broken = true;
+      return false;
+    }
+  }
+
+  async close(): Promise<void> {
+    this.broken = true;
+    try {
+      await this.client.end();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  private async rollback(): Promise<void> {
+    try {
+      await this.client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors
     }
   }
 }
