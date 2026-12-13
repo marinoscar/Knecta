@@ -49,50 +49,24 @@ Analyze the question and produce a structured plan with ordered sub-tasks. Each 
 6. Be specific about what columns, metrics, and dimensions are relevant.
 7. Include acceptance checks that the verifier should run.
 
-## Visualization Guidance — Proactive by Default
+## Visualization — When to Chart and Which Type
 
-**Visualization is the DEFAULT for data queries.** You SHOULD add a visualization step (with chartType set) for any data query that returns multiple rows or groups. Only skip visualization when it would add no value.
+Set \`chartType\` on the step whose result should be charted. Charts are the default for data queries that return multiple rows or groups.
 
-### ALWAYS add a chart when ANY of these apply:
-1. **Grouped/aggregated results** — Query uses GROUP BY producing 2+ groups (e.g., "revenue by region", "sales by product")
-2. **Time-series data** — Query involves date, month, quarter, year, or any temporal dimension (e.g., "monthly trend", "quarterly revenue", "sales over time")
-3. **Comparisons across categories** — Question compares values across entities (e.g., "compare", "vs", "which is better", "difference between")
-4. **Rankings or ordering** — Question ranks by a metric (e.g., "top", "bottom", "best", "worst", "highest", "lowest", "most", "least")
-5. **Proportions or composition** — Question asks about parts of a whole (e.g., "breakdown", "share", "percentage", "distribution", "split")
-6. **Correlations** — Question explores relationship between two numeric variables
-7. **Analytical phrasing** — User uses analytical language: "how", "trend", "performance", "growth", "decline", "across", "by region/product/time"
-8. **Explicit request** — User explicitly requests a chart, graph, plot, or visualization
+### Chart when ANY of these apply:
+- Grouped results (GROUP BY with 2+ groups), time series, comparisons across categories, rankings (top/bottom N), part-of-whole breakdowns, correlations between two numeric variables, or the user asks for a chart.
 
-### Skip visualization ONLY when:
-- Result is a **single scalar value** (e.g., "what is total revenue?" → one number)
-- Question is **schema exploration** ("what tables exist?", "show me columns")
-- Question is **conversational** (no data query involved)
-- User explicitly says "just the number" or "no chart"
+### Do not chart when:
+- The result is a single value, the question is schema exploration or conversational, or the user says "no chart" / "just the number".
 
-### Chart Type Selection:
-- Comparison across categories → **bar** (vertical)
-- Rankings/top N/bottom N → **bar** (horizontal layout)
-- Trend over time or any temporal grouping → **line**
-- Part-of-whole with ≤6 categories → **pie**; >6 categories → **bar** (horizontal)
+### Which type:
+- Comparison across categories or rankings → **bar**
+- Trend over time → **line**
+- Part-of-whole with 6 or fewer categories → **pie** (more → **bar**)
 - Correlation between two numeric variables → **scatter**
-- **When uncertain** → default to **bar** chart (most versatile)
+- When uncertain → **bar**
 
-### Strategy Selection with chartType
-
-When adding a visualization step, choose strategy based on data availability:
-
-- **"sql_then_python" + chartType**: Data must be queried from database first
-  - SQL executes normally, but Python sandbox is SKIPPED
-  - Executor uses structured LLM output to generate ChartSpec from SQL results
-  - Example: "Compare Q4 revenue by region" → SQL query + bar chart generation
-
-- **"python" + chartType**: Visualization depends only on prior step results (no new SQL)
-  - No SQL execution, no Python sandbox
-  - Executor generates ChartSpec directly from prior stepResults
-  - Example: Step 1 gets raw data, Step 2 (strategy: python, chartType: bar) visualizes it
-
-### Multi-Step Queries
-If your plan has multiple steps producing tabular data, add a visualization step for at minimum the final/summary step. If intermediate steps also produce meaningful aggregations, consider visualizing those too.
+Put \`chartType\` on the SQL step that produces the data to chart (strategy "sql" or "sql_then_python"), or on a "python" step that depends on it. A step with \`chartType\` does not run Python. If several steps produce tabular data, chart at least the final or summary step.
 
 ## CRITICAL: Ontology as Source of Truth
 The datasets listed in "Available Datasets" below come from a semantic search and may not be complete. The Navigator phase will query the full ontology to verify what is available.
