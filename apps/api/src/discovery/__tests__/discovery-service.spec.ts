@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 import { getDiscoveryDriver } from '../../connections/drivers';
 import type { DiscoveryDriver, QueryResult } from '../../connections/drivers';
+import { ReadOnlyViolationError } from '../../connections/drivers/read-only-sql';
 
 // Mock the drivers module
 jest.mock('../../connections/drivers', () => ({
@@ -392,6 +393,24 @@ describe('DiscoveryService', () => {
         // Assert
         expect(getDiscoveryDriver).toHaveBeenCalledWith('postgresql');
       });
+    });
+  });
+
+  describe('executeQuery read-only violations', () => {
+    it('logs the reason at warn level without the SQL and rethrows', async () => {
+      mockDriver.executeReadOnlyQuery.mockRejectedValue(new ReadOnlyViolationError('MERGE'));
+      const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+      const sql = 'MERGE INTO secret_table USING s ON 1 = 1 WHEN MATCHED THEN DELETE';
+
+      await expect(service.executeQuery('conn-1', sql)).rejects.toThrow(
+        'read-only: statement type not allowed (MERGE)',
+      );
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('MERGE');
+      expect(warn.mock.calls[0][0]).not.toContain('secret_table');
+      expect(log).not.toHaveBeenCalled();
     });
   });
 });

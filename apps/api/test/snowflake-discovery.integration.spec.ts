@@ -875,7 +875,11 @@ describe('SnowflakeDriver (mocked integration)', () => {
     });
 
     it('should respect the maxRows limit', async () => {
-      // Override execute to return 5 rows
+      // First call: ALTER SESSION (statement timeout)
+      mockExecute.mockImplementationOnce((opts) => {
+        opts.complete(null, buildMockStmt(['status']), [{ status: 'ok' }]);
+      });
+      // Second call: the agent statement — return 5 rows
       mockExecute.mockImplementationOnce(
         (opts) => {
           opts.complete(
@@ -908,7 +912,7 @@ describe('SnowflakeDriver (mocked integration)', () => {
           testParams,
           "INSERT INTO users VALUES (1, 'test')",
         ),
-      ).rejects.toThrow('Write operations are not allowed');
+      ).rejects.toThrow('read-only: statement type not allowed');
     });
 
     it('should throw for UPDATE queries', async () => {
@@ -917,7 +921,7 @@ describe('SnowflakeDriver (mocked integration)', () => {
           testParams,
           "UPDATE users SET name = 'x' WHERE id = 1",
         ),
-      ).rejects.toThrow('Write operations are not allowed');
+      ).rejects.toThrow('read-only: statement type not allowed');
     });
 
     it('should throw for DELETE queries', async () => {
@@ -926,13 +930,56 @@ describe('SnowflakeDriver (mocked integration)', () => {
           testParams,
           'DELETE FROM users WHERE id = 1',
         ),
-      ).rejects.toThrow('Write operations are not allowed');
+      ).rejects.toThrow('read-only: statement type not allowed');
     });
 
     it('should throw for DROP queries', async () => {
       await expect(
         driver.executeReadOnlyQuery(testParams, 'DROP TABLE users'),
-      ).rejects.toThrow('Write operations are not allowed');
+      ).rejects.toThrow('read-only: statement type not allowed');
+    });
+
+    it('should set a 30 second statement timeout before the agent statement', async () => {
+      await driver.executeReadOnlyQuery(testParams, 'SELECT ID, NAME FROM MY_TABLE');
+
+      const sqlTexts = mockExecute.mock.calls.map((c) => c[0].sqlText);
+      expect(sqlTexts).toEqual([
+        'ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30',
+        'SELECT ID, NAME FROM MY_TABLE',
+      ]);
+    });
+
+    it('should send the agent statement with MULTI_STATEMENT_COUNT = 1', async () => {
+      await driver.executeReadOnlyQuery(testParams, 'SELECT ID, NAME FROM MY_TABLE');
+
+      const agentCall = mockExecute.mock.calls.find(
+        (c) => c[0].sqlText === 'SELECT ID, NAME FROM MY_TABLE',
+      );
+      expect(agentCall[0].parameters).toEqual({ MULTI_STATEMENT_COUNT: 1 });
+    });
+
+    it.each([
+      'MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE',
+      'CALL my_proc()',
+      "COPY INTO @my_stage FROM users",
+      "PUT file:///tmp/x.csv @my_stage",
+      'USE ROLE ACCOUNTADMIN',
+      'SELECT 1; DROP TABLE users',
+    ])('should reject %s before opening a connection', async (sql) => {
+      await expect(driver.executeReadOnlyQuery(testParams, sql)).rejects.toThrow(
+        'read-only: statement type not allowed',
+      );
+      expect(mockCreateConnection).not.toHaveBeenCalled();
+      expect(mockExecute).not.toHaveBeenCalled();
+    });
+
+    it('should allow a write keyword inside a literal or as part of a column name', async () => {
+      await expect(
+        driver.executeReadOnlyQuery(
+          testParams,
+          "SELECT UPDATED_AT FROM AUDIT WHERE ACTION = 'DELETE'",
+        ),
+      ).resolves.toHaveProperty('columns');
     });
 
     it('should destroy the connection after executing a read-only query', async () => {
