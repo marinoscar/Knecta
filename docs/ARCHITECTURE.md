@@ -762,6 +762,7 @@ Before OAuth authentication completes:
 | **Settings** | `/api/user-settings/*` | Yes | User preferences |
 | **System Settings** | `/api/system-settings/*` | Yes (Admin) | App configuration |
 | **Allowlist** | `/api/allowlist/*` | Yes (Admin) | Access control |
+| **About** | `/api/admin/about` | Yes (`system_settings:read`) | Deployed commit, uptime, latest migration |
 
 ### 8.2 Complete Endpoint Reference
 
@@ -824,6 +825,14 @@ Before OAuth authentication completes:
 | `GET` | `/api/health` | Public | Full health check |
 | `GET` | `/api/health/live` | Public | Liveness probe |
 | `GET` | `/api/health/ready` | Public | Readiness probe (+ DB) |
+
+#### About
+
+| Method | Path | Permission | Purpose |
+|--------|------|------------|---------|
+| `GET` | `/api/admin/about` | `system_settings:read` | Deployed source commit (the git commit is the version), start time, latest migration |
+
+The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME` (API env `KNECTA_GIT_SHA`, `KNECTA_GIT_REF`, `KNECTA_BUILD_TIME`; web build `VITE_GIT_SHA`, `VITE_GIT_REF`, `VITE_BUILD_TIME`; both images also carry the OCI labels). They are set by `infra/deploy/update.sh` and CI, not at runtime.
 
 ### 8.3 Response Format
 
