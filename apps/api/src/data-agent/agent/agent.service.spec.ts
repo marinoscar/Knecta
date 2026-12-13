@@ -714,6 +714,58 @@ describe('DataAgentAgentService', () => {
       });
     });
 
+    it('should end the run with a clear error when the planner failed (no plan)', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: null,
+        error: 'Planning failed: provider timeout',
+        explainerOutput: null,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        expect.stringContaining('did not return a usable plan'),
+        expect.objectContaining({ error: 'planning_failed' }),
+        'failed',
+      );
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'message_error', code: 'planning_failed' }),
+      );
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
+    });
+
+    it('should store verification status and caveats in the message metadata', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: {
+          narrative: 'Answer',
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+          charts: [],
+        },
+        verificationReport: { status: 'skipped', passed: false, checks: [], diagnosis: '', recommendedTarget: null },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        'Answer',
+        expect.objectContaining({
+          verificationReport: { status: 'skipped', passed: false, checks: [] },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+        }),
+        'complete',
+      );
+    });
+
     it('should handle no vector search results and check ontology datasets', async () => {
       mockNeoVectorService.searchSimilar.mockResolvedValue([]);
 
