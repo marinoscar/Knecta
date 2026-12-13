@@ -5,6 +5,7 @@
 // Imports only icons and types, so the shell navigation can import it without a cycle.
 import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
+import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
@@ -58,6 +59,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         Icon: TuneOutlinedIcon,
         path: '/admin/settings/agents',
         permission: 'system_settings:read',
+      },
+      {
+        title: 'AI clients (MCP)',
+        description: 'Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients.',
+        Icon: ExtensionOutlinedIcon,
+        path: '/admin/settings/ai-clients',
+        // `oauth_clients:read` is what GET /api/oauth/clients enforces.
+        permission: 'oauth_clients:read',
       },
     ],
   },

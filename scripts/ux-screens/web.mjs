@@ -41,6 +41,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
+  'oauth_clients:read', 'oauth_clients:write',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -119,8 +120,36 @@ const allowlist = [
 const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
 const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
-  agents: {}, updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
+  agents: {},
+  mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
+  updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
 };
+// MCP for hosted AI clients (epic #92): shapes follow apps/web/src/types/oauth.ts.
+const MCP_URL = 'https://knecta.example.com/api/data-agent/mcp';
+const SCOPES = [
+  { scope: 'ontologies:read', label: 'See your ontologies and their datasets' },
+  { scope: 'data_agent:read', label: 'Read your Data Agent chats' },
+  { scope: 'data_agent:write', label: 'Ask the Data Agent questions (creates chats)' },
+];
+const mcpInfo = { enabled: true, mcpUrl: MCP_URL, scopes: SCOPES, allowDynamicRegistration: true, acceptClientMetadataDocuments: true };
+const consentRequest = {
+  id: 'req-demo', expiresAt: new Date(now + 9 * 60_000).toISOString(),
+  client: { name: 'Claude', clientId: 'https://claude.ai/oauth/mcp-oauth-client-metadata', source: 'metadata_document', redirectHost: 'claude.ai' },
+  account: { email: me.email, displayName: me.displayName },
+  scopes: SCOPES.map((s, i) => ({ ...s, previouslyGranted: i === 0 })),
+  coveredByExistingGrant: false,
+};
+const grants = [
+  { id: 'g-1', client: { name: 'ChatGPT', clientId: 'https://chatgpt.com/oauth/client.json', redirectHost: 'chatgpt.com', source: 'metadata_document' }, scopes: ['ontologies:read', 'data_agent:read', 'data_agent:write'], createdAt: ago(60 * 24 * 12), lastUsedAt: ago(35) },
+  { id: 'g-2', client: { name: 'Claude', clientId: 'https://claude.ai/oauth/mcp-oauth-client-metadata', redirectHost: 'claude.ai', source: 'metadata_document' }, scopes: ['ontologies:read', 'data_agent:write'], createdAt: ago(60 * 24 * 3), lastUsedAt: ago(60 * 5) },
+  { id: 'g-3', client: { name: 'Copilot Studio (Finance)', clientId: 'kn_7Hc2pQx9LmVt4RbN8sKdWy3Z', redirectHost: 'global.consent.azure-apim.net', source: 'admin' }, scopes: ['ontologies:read'], createdAt: ago(60 * 24 * 30), lastUsedAt: null },
+];
+const oauthClients = [
+  { id: 'oc-1', clientId: 'kn_7Hc2pQx9LmVt4RbN8sKdWy3Z', name: 'Copilot Studio (Finance)', type: 'confidential', source: 'admin', redirectUris: ['https://global.consent.azure-apim.net/redirect/cr6b1-5fknecta-5f00'], createdAt: ago(60 * 24 * 30), lastUsedAt: ago(60 * 24 * 2), disabledAt: null, activeGrantCount: 4 },
+  { id: 'oc-2', clientId: 'https://chatgpt.com/oauth/client.json', name: 'ChatGPT', type: 'public', source: 'metadata_document', redirectUris: ['https://chatgpt.com/connector_platform_oauth_redirect'], createdAt: ago(60 * 24 * 12), lastUsedAt: ago(35), disabledAt: null, activeGrantCount: 6 },
+  { id: 'oc-3', clientId: 'kn_Qm4Xr8Tz2Wb6Ny1Pc5Kv9Hs3', name: 'Claude', type: 'public', source: 'dynamic', redirectUris: ['https://claude.ai/api/mcp/auth_callback'], createdAt: ago(60 * 24 * 3), lastUsedAt: ago(60 * 5), disabledAt: null, activeGrantCount: 2 },
+  { id: 'oc-4', clientId: 'kn_Lk3Vb7Np1Rx5Tw9Mq2Hd6Gf8', name: 'Old test client', type: 'confidential', source: 'admin', redirectUris: ['https://example.net/callback'], createdAt: ago(60 * 24 * 80), lastUsedAt: ago(60 * 24 * 60), disabledAt: ago(60 * 24 * 40), activeGrantCount: 0 },
+];
 
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
@@ -156,6 +185,10 @@ function respond(method, path) {
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
+    [/^\/oauth\/mcp-info$/, () => mcpInfo],
+    [/^\/oauth\/requests\/([^/]+)$/, () => consentRequest],
+    [/^\/oauth\/grants$/, () => grants],
+    [/^\/oauth\/clients$/, () => oauthClients],
     [/^\/health\/(live|ready)$/, () => ({ status: 'ok' })],
   ];
   for (const [re, fn] of table) {
@@ -184,6 +217,9 @@ const SHOTS = [
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop'], modes: ['light'] },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
+  { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
   { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },
@@ -226,7 +262,7 @@ try {
         await p.waitForTimeout(shot.settle ?? 800);
         if (shot.action) await shot.action(p);
         const file = `web-${shot.name}-${vp}-${mode}.png`;
-        await p.screenshot({ path: join(outDir, file) });
+        await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
         console.log(`wrote docs/ux/screenshots/${file}`);
         await context.close();
       }
