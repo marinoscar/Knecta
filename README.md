@@ -94,6 +94,7 @@ Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's
 - **Enterprise auth** - Google OAuth, JWT tokens, role-based access control (Admin / Contributor / Viewer)
 - **Encrypted credentials** - AES-256-GCM encryption for all stored database credentials
 - **Audit trail** - All actions logged for compliance
+- **About page** - Administration shows which source commit is deployed (web and API), when it started and the latest migration
 - **MCP for AI apps** - Use Knecta from ChatGPT, Claude and Microsoft Copilot with OAuth consent and scoped access
 
 ## Use Knecta from ChatGPT, Claude and Copilot

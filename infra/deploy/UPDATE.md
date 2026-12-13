@@ -16,9 +16,30 @@ cd /opt/infra/apps/knecta
 # Force rebuild (if Docker cache is stale)
 ./update.sh --no-cache
 
+# Rebuild even though the latest commit is already deployed
+./update.sh --force
+
 # Skip proxy config update
 ./update.sh --skip-proxy
 ```
+
+---
+
+## One-time step for the release that adds the About page
+
+The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, and the old `update.sh` cannot update itself. For this release only:
+
+- **If `/opt/infra` is a git checkout of your infrastructure repo**, update the Knecta deploy files there (from `infra/deploy/` in this repo), `git pull` that checkout, then run `./update.sh`.
+- **Otherwise**, copy them once:
+
+  ```bash
+  cd /opt/infra/apps/knecta
+  git -C repo pull --ff-only
+  cp repo/infra/deploy/{update.sh,rollback.sh,compose.yml} .
+  ./update.sh
+  ```
+
+  From then on `update.sh` keeps these files in sync by itself.
 
 ---
 
@@ -28,19 +49,25 @@ The `update.sh` script performs 6 steps:
 
 | Step | Action | Details |
 |------|--------|---------|
-| 1 | **Pull latest code** | `git fetch` + `git reset --hard origin/main`. Exits early if already up to date. |
-| 2 | **Rebuild images** | `docker compose build`. Only layers that changed are rebuilt (fast). |
+| 1 | **Pull latest code** | `git fetch`, then compares `origin/main` with the commit that was last deployed **successfully** (see below). Exits early only if they match; otherwise `git reset --hard origin/main`. |
+| 1b | **Sync deploy files** | If `/opt/infra/apps/knecta` is tracked by git (an infrastructure repo), nothing is copied: the script warns about any of `compose.yml`, `rollback.sh`, `update.sh`, `knecta.conf` that differ from `repo/infra/deploy/` and uses the local copies; update them in the infrastructure repo. Otherwise it copies `compose.yml`, `rollback.sh` and `update.sh` from `repo/infra/deploy/` when they differ, keeping `<file>.bak`, and if `update.sh` changed runs the new copy once in its place (`KNECTA_UPDATE_REEXEC=1` stops a second re-run); it still rebuilds, because `.deployed-commit` has not moved. `.env` is never touched. |
+| 2 | **Rebuild images** | Exports `GIT_SHA`, `GIT_REF` and `BUILD_TIME`, then `docker compose build`. Only layers that changed are rebuilt (fast). The commit is baked into both images and shown on the admin **About** page. |
 | 3 | **Run migrations** | `docker compose run --rm api npm run prisma:migrate`. Runs in a temporary container before restarting the API. |
 | 4 | **Restart services** | `docker compose up -d`. Only recreates containers whose images changed. Dependencies (Neo4j, sandbox) stay running if unchanged. |
-| 5 | **Update proxy config** | Compares `knecta.conf` with the deployed copy. If changed, copies it and reloads nginx. Tests config before reloading. |
-| 6 | **Verify health** | Checks API (`/health/ready`), web container, and container count. |
+| 5 | **Update proxy config** | Compares the source `knecta.conf` with the proxy's copy: the local `/opt/infra/apps/knecta/knecta.conf` when the directory is git-managed, otherwise `repo/infra/deploy/knecta.conf`. If they are equal nothing is done; if changed, copies it, tests the config and reloads nginx, restoring the previous file (backed up to `.knecta.conf.proxy.bak` next to `compose.yml`, never in `conf.d`) if the test fails. |
+| 6 | **Verify health** | Checks API (`/health/ready`), web container, container count and that the running API reports the commit just built. Only if all pass is the commit written to `.deployed-commit`; otherwise the script exits with status 1. |
 
 ### Key design decisions
 
 - **Migrations run before restart**: A temporary container runs `prisma:migrate` so the database schema is updated before the new API starts. This prevents the API from crashing on startup due to missing tables/columns.
-- **Early exit if no changes**: If `origin/main` matches the local commit, the script exits immediately. No unnecessary rebuilds.
+- **"Up to date" means "deployed", not "checked out"**: The script exits early only if `origin/main` equals the commit that was last deployed successfully. That commit is read from, in order:
+  1. `.deployed-commit` (next to `compose.yml`), a single full commit SHA written **only after the health checks pass** (by `update.sh`, `install-knecta.sh` and `rollback.sh`);
+  2. the commit recorded in the running `api` container (image label `org.opencontainers.image.revision`, or its `KNECTA_GIT_SHA` variable);
+  3. if neither is known, the script rebuilds.
+
+  The checkout itself is never trusted: if a build, migration or start fails, the repository is already at the new commit while the old containers keep running. Because `.deployed-commit` was not updated, the next `./update.sh` sees the difference and rebuilds instead of saying "already up to date".
 - **Proxy config diffing**: The script only copies and reloads nginx if `knecta.conf` actually changed, avoiding unnecessary proxy restarts.
-- **Rollback info**: The script displays the previous commit hash and rollback commands if something goes wrong.
+- **Rollback info**: The script displays the previous commit hash and rollback commands if something goes wrong. `.update-state` records `FROM_COMMIT` as the commit that was actually deployed (not the checkout), so `./rollback.sh` returns to what was really running.
 
 ---
 
@@ -49,6 +76,7 @@ The `update.sh` script performs 6 steps:
 | Flag | Description |
 |------|-------------|
 | `--no-cache` | Passes `--no-cache` to `docker compose build`, forcing a full rebuild from scratch. Use this if you suspect stale Docker layers. Takes longer (3-5 min vs ~30s). |
+| `--force` | Rebuilds and restarts even when the latest commit is already deployed. Combine with `--no-cache` for a clean rebuild. |
 | `--skip-proxy` | Skips the proxy configuration update step entirely. Useful if you manage the proxy config separately or are testing API-only changes. |
 | `--help`, `-h` | Shows usage information. |
 
@@ -108,7 +136,7 @@ docker exec proxy-nginx nginx -s reload
 
 ## Rollback
 
-If an update breaks something, roll back to the previous version:
+If an update breaks something, roll back to the previous version. Prefer `./rollback.sh` (it also reverts migrations and records the rolled-back commit in `.deployed-commit`). To do it by hand:
 
 ```bash
 cd /opt/infra/apps/knecta
@@ -116,12 +144,14 @@ cd /opt/infra/apps/knecta
 # 1. Reset code to previous commit (shown in update output)
 git -C repo reset --hard <previous-commit-hash>
 
-# 2. Rebuild and restart
+# 2. Rebuild (recording the commit) and restart
+export GIT_SHA=$(git -C repo rev-parse HEAD) GIT_REF=main BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker compose build
 docker compose up -d
 
-# 3. Verify
+# 3. Verify, then record the deployed commit
 curl https://knecta.marin.cr/api/health/ready
+echo "$GIT_SHA" > .deployed-commit
 ```
 
 **Important**: Rollback does **not** undo database migrations. If the failed update included a migration, you may need to manually revert it:
@@ -140,7 +170,7 @@ docker compose run --rm -T api npx prisma migrate status
 
 ### "Already up to date" but I pushed changes
 
-The script compares `HEAD` with `origin/main`. Check:
+The script compares the last successfully deployed commit (`.deployed-commit`) with `origin/main`. Check:
 
 ```bash
 # Verify the branch
@@ -150,6 +180,21 @@ git branch             # Should be on main
 git fetch origin
 git log --oneline origin/main -5   # Check latest commits on remote
 ```
+
+### The site still shows old code after an update
+
+The commit that is really running is shown on the admin **About** page (Administration → About), and by `GET /api/admin/about` (`data.api.commit`). Compare it with the checkout:
+
+```bash
+cd /opt/infra/apps/knecta
+git -C repo rev-parse HEAD         # what the checkout holds
+cat .deployed-commit               # last commit deployed successfully
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' knecta-api
+```
+
+- **They differ**: a previous update did not finish (build, migration or health check failed). Run `./update.sh` again: it rebuilds because the deployed commit is not `origin/main`. Read the step that fails and fix it.
+- **The About page shows no commit**: the images were built without `GIT_SHA` (for example by a manual `docker compose build`). Run `./update.sh --force` so they are rebuilt with the commit recorded.
+- **They match but the page still looks old**: the browser cached the old bundle (hard refresh), or Docker reused stale layers. Rebuild from scratch with `./update.sh --force --no-cache`.
 
 ### API health check fails after update
 
@@ -228,5 +273,6 @@ curl -sI https://knecta.marin.cr/ | head -5
 | Database seed | Yes | No (seed is idempotent but unnecessary) |
 | TLS certificate | Post-install instructions | Not handled |
 | Proxy setup | Post-install instructions | Auto-detects changes |
-| Early exit if current | No | Yes |
+| Early exit if current | No | Yes (if `.deployed-commit` matches `origin/main`) |
+| Writes `.deployed-commit` | Yes, after health check | Yes, after health checks |
 | Rollback instructions | No | Yes (shows commit hashes) |

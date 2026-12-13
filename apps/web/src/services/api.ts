@@ -231,7 +231,13 @@ import type {
   DataImportsResponse,
   DataImportRunsResponse,
   SheetPreviewResult,
+  AboutInfo,
 } from '../types';
+
+// About API (which commit is deployed; `system_settings:read`)
+export async function getAbout(): Promise<AboutInfo> {
+  return api.get<AboutInfo>('/admin/about');
+}
 
 // Allowlist API
 export async function getAllowlist(params?: {

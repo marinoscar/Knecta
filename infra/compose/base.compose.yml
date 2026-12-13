@@ -36,6 +36,10 @@ services:
     build:
       context: ../../apps/api
       dockerfile: Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-}
+        GIT_REF: ${GIT_REF:-}
+        BUILD_TIME: ${BUILD_TIME:-}
     environment:
       - NODE_ENV=${NODE_ENV:-development}
       - PORT=${PORT:-3000}
@@ -110,6 +114,10 @@ services:
     build:
       context: ../../apps/web
       dockerfile: Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-}
+        GIT_REF: ${GIT_REF:-}
+        BUILD_TIME: ${BUILD_TIME:-}
     networks:
       - app-network
 

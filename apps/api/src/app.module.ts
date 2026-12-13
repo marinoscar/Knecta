@@ -12,6 +12,7 @@ import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthModule } from './health/health.module';
+import { AboutModule } from './about/about.module';
 import { AllowlistModule } from './allowlist/allowlist.module';
 import { DeviceAuthModule } from './device-auth/device-auth.module';
 import { StorageModule } from './storage/storage.module';
@@ -64,6 +65,7 @@ import configuration from './config/configuration';
     UsersModule,
     SettingsModule,
     HealthModule,
+    AboutModule,
     AllowlistModule,
     DeviceAuthModule,
     StorageModule,

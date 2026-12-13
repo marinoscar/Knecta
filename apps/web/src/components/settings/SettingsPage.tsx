@@ -19,15 +19,17 @@ export interface SettingsPageProps {
   /** Under the title: a status line ("Last updated by …"). */
   meta?: ReactNode;
   primary?: PageAction;
+  /** Secondary header actions (Refresh). */
+  actions?: PageAction[];
   children: ReactNode;
 }
 
 /** A settings card page. */
-export function SettingsPage({ card, back, width = 'narrow', meta, primary, children }: SettingsPageProps) {
+export function SettingsPage({ card, back, width = 'narrow', meta, primary, actions, children }: SettingsPageProps) {
   const { isPhone } = useBreakpoint();
   return (
     <PageContainer width={width}>
-      <PageHeader title={card.title} subtitle={card.description} back={isPhone ? undefined : back} primary={primary}>
+      <PageHeader title={card.title} subtitle={card.description} back={isPhone ? undefined : back} primary={primary} actions={actions}>
         {meta}
       </PageHeader>
       {children}

@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
 import { createRequire } from 'module';
+import { buildInfoDefine } from './buildDefines';
 
 // Use createRequire to obtain a CJS-compatible require() in this ESM context.
 // resolvePackage() locates packages dynamically so that the config works
@@ -17,6 +18,8 @@ const testingLibReactDir = resolve(
 
 export default defineConfig({
   plugins: [react()],
+  // The same build constants as vite.config.ts, so src/config/buildInfo.ts resolves under test.
+  define: buildInfoDefine(),
   test: {
     environment: 'jsdom',
     globals: true,

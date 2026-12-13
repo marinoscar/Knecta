@@ -12,7 +12,7 @@
 //   xvfb-run -a node scripts/ux-screens/web.mjs home agent # only these
 //
 // Output: docs/ux/screenshots/web-*.png
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,6 +152,15 @@ const oauthClients = [
   { id: 'oc-4', clientId: 'kn_Lk3Vb7Np1Rx5Tw9Mq2Hd6Gf8', name: 'Old test client', type: 'confidential', source: 'admin', redirectUris: ['https://example.net/callback'], createdAt: ago(60 * 24 * 80), lastUsedAt: ago(60 * 24 * 60), disabledAt: ago(60 * 24 * 40), activeGrantCount: 0 },
 ];
 
+// The About page compares the API's commit with the bundle's; the fixture
+// reports the same commit the local build bakes in, so the shot shows a match.
+const HEAD_SHA = (() => { try { return execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim(); } catch { return null; } })();
+const ABOUT = {
+  api: { commit: HEAD_SHA, commitShort: HEAD_SHA && HEAD_SHA.slice(0, 7), ref: 'main', builtAt: ago(42), startedAt: ago(40), uptimeSeconds: 40 * 60, nodeVersion: 'v20.19.0', environment: 'production' },
+  database: { status: 'up', latestMigration: '20260310000000_mcp_hosted_clients', appliedMigrations: 31 },
+  repository: { url: 'https://github.com/marinoscar/Knecta', commitUrl: HEAD_SHA && `https://github.com/marinoscar/Knecta/commit/${HEAD_SHA}` },
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const p = path.replace(/^\/api/, '').split('?')[0];
@@ -160,6 +169,7 @@ function respond(method, path) {
     return {};
   }
   const table = [
+    [/^\/admin\/about$/, () => ABOUT],
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
@@ -221,6 +231,7 @@ const SHOTS = [
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'admin-ai-clients', path: '/admin/settings/ai-clients', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
+  { name: 'admin-about', path: '/admin/settings/about', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], fullPage: true },
   { name: 'rail-collapsed', path: '/semantic-models', viewports: ['tablet'], modes: ['light'] },
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
   { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },

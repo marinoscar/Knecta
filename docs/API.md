@@ -2150,6 +2150,51 @@ Readiness check - includes database connectivity test.
 
 ---
 
+### About
+
+#### GET /admin/about
+Deployed version information. The git commit is the version; there is no product version.
+
+**Requires:** `system_settings:read` permission (Admin)
+
+**Response:**
+```json
+{
+  "data": {
+    "api": {
+      "commit": "3f2c9a1e8b7d6c5f4a3b2c1d0e9f8a7b6c5d4e3f",
+      "commitShort": "3f2c9a1",
+      "ref": "main",
+      "builtAt": "2026-01-01T00:00:00.000Z",
+      "startedAt": "2026-01-01T00:05:00.000Z",
+      "uptimeSeconds": 3600,
+      "nodeVersion": "v20.11.0",
+      "environment": "production"
+    },
+    "database": {
+      "status": "up",
+      "latestMigration": "20260101000000_add_table",
+      "appliedMigrations": 42
+    },
+    "repository": {
+      "url": "https://github.com/marinoscar/Knecta",
+      "commitUrl": "https://github.com/marinoscar/Knecta/commit/3f2c9a1e8b7d6c5f4a3b2c1d0e9f8a7b6c5d4e3f"
+    }
+  },
+  "meta": { "timestamp": "2026-01-01T01:05:00.000Z" }
+}
+```
+
+`commit`, `commitShort`, `ref`, `builtAt`, `latestMigration`, `appliedMigrations` and `commitUrl` are `null` when unknown (for example an image built without the build args). `database.status` is `up` or `down`. No secrets, host names or connection strings are returned.
+
+**Build args:** the values come from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME` (API environment `KNECTA_GIT_SHA`, `KNECTA_GIT_REF`, `KNECTA_BUILD_TIME`), set by `infra/deploy/update.sh` and CI.
+
+**Error Cases:**
+- 401 Unauthorized - No valid token
+- 403 Forbidden - Missing `system_settings:read`
+
+---
+
 ## HTTP Status Codes
 
 | Code | Description |

@@ -7,6 +7,7 @@ import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
@@ -92,6 +93,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Edit the raw system settings object.',
         Icon: CodeOutlinedIcon,
         path: '/admin/settings/advanced',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'About',
+        description: 'Which commit of the source code is deployed here.',
+        Icon: InfoOutlinedIcon,
+        path: '/admin/settings/about',
+        // `system_settings:read` is what GET /api/admin/about enforces.
         permission: 'system_settings:read',
       },
     ],

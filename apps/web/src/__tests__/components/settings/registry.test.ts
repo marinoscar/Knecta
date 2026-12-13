@@ -122,7 +122,7 @@ describe('the app registries', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist']],
       ['AI', ['LLM providers', 'Agent configuration', 'AI clients (MCP)']],
-      ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)']],
+      ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
   });
@@ -143,6 +143,21 @@ describe('the app registries', () => {
     for (const title of ['Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {
       expect(byTitle(title).permission).toBe('system_settings:read');
     }
+  });
+
+  it('declare About last, gated on system_settings:read (what GET /api/admin/about enforces)', () => {
+    const all = ADMIN_SECTIONS.flatMap((s) => s.cards);
+    const about = all[all.length - 1];
+    expect(about).toMatchObject({
+      title: 'About',
+      description: 'Which commit of the source code is deployed here.',
+      path: '/admin/settings/about',
+      permission: 'system_settings:read',
+    });
+    expect(about.adminOnly).toBeUndefined();
+    expect(viewer(['system_settings:read'])(about)).toBe(true);
+    expect(viewer(['user_settings:read'], true)(about)).toBe(false);
+    expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/about')).toBe('About');
   });
 });
 

@@ -49,7 +49,7 @@ Each section starts with a short **What and why**. Then comes the **Contract**: 
 2. **Match values exactly.** Do not invent colours, spacing, props, routes, copy or icon names. If a value you need is not here, copy the pattern of the nearest value that is, and say so in your report.
 3. **Do not change behaviour.** Keep existing routes, API calls, permission names and test ids unless a story says so.
 4. **Use the file map (§16)** to find the reference file for every item. When this document and the reference code disagree, the code wins. Report the mismatch.
-5. **Run the stories in this order:** 1 theme and fonts → 2 brand → 3 page kit → 4 app shell → 5 settings hubs, admin console and routes → 6 list pages → 7 detail, full-bleed and auth pages → 8 CLI → 9 sweep. After each story: typecheck and the full test suite must pass, and you report the exact result lines.
+5. **Run the stories in this order:** 1 theme and fonts → 2 brand → 3 page kit → 4 app shell → 5 settings hubs, admin console and routes → 6 list pages → 7 detail, full-bleed and auth pages → 8 CLI → 9 sweep → 10 About page. After each story: typecheck and the full test suite must pass, and you report the exact result lines.
 6. **Prerequisites of the target repo:** React 18, MUI 5 (`@mui/material`, `@mui/icons-material`), react-router 6, Vite, Vitest + React Testing Library. On MUI 6 or later, replace `PaperProps` and `primaryTypographyProps` with their `slotProps` forms. Icons: `@mui/icons-material` only.
 
 **Lineage.** The structure (theme base, app shell, page kit, settings hub, responsive rules) is ported from the Hexactra Console, so both products behave the same. The colours are Knecta's own (Petrol & Copper), so the two products are not confused.
@@ -611,6 +611,8 @@ Contract (`ShellBottomNav.tsx`):
 
 **User menu** (`ShellUserMenu.tsx`): a 32 px `Avatar` button (`aria-label="Account menu"`; initials, or the profile image). The menu (`minWidth 200`, anchored bottom right) shows: name (`subtitle2`, "No name set" if empty) and email, a divider, **every visible destination except Home** (icon + full label), a divider, **Logout**. It renders nothing without a signed-in user.
 
+**Commit line:** the last row of the menu, below Logout, is a small caption with the short commit this web bundle was built from (`buildInfo.commitShort`, from `config/buildInfo.ts`), or "Not recorded" when the build did not record one. For a viewer who may see the About card (`system_settings:read`, decided with the same `canSeeCard` as the hub) it is a link to `/admin/settings/about`; for everyone else it is plain text. It is one line, so an operator can tell which build a person is looking at without opening a page. See §9.7d.
+
 **Main variants** (`mainVariant.ts`):
 
 | Variant | When | Behaviour |
@@ -720,6 +722,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
 | Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
+| Platform | About | Which commit of the source code is deployed here. | `InfoOutlined` | `/admin/settings/about` | `system_settings:read` |
 
 Why LLM providers needs admin **and** `llm_providers:read`: every role can read the enabled providers (the chat's model picker), so the admin page also needs the admin role, as its edits need `llm_providers:write`. Why Users needs `adminOnly` too: keep the card list and the API in agreement (`GET /api/users` enforces `users:read`).
 
@@ -1225,6 +1228,28 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
+### 9.7d About (admin card page)
+
+The git commit is the version: Knecta has no product or semantic version. The About card answers one question for an administrator, "which source-code commit is deployed here?", and shows whether the web bundle and the API are the same commit, because they ship as two images and a half-finished rollout is the usual cause of odd behaviour.
+
+Contract:
+
+- **Route and gate:** `/admin/settings/about`, card "About" in the Platform group, permission `system_settings:read` (what the API enforces). Page: `pages/admin/AboutPage.tsx`, a `PageContainer` with `PageHeader` and outlined sections.
+- **API:** `GET /api/admin/about` (`apps/api/src/about/`). Response `data`: `api { commit, commitShort, ref, builtAt, startedAt, uptimeSeconds, nodeVersion, environment }`, `database { status: 'up' | 'down', latestMigration, appliedMigrations }`, `repository { url, commitUrl }`. `commit`, `commitShort`, `ref`, `builtAt`, `latestMigration` and `commitUrl` can be `null`. It contains no secrets, host names or connection strings.
+- **Web build facts:** `buildInfo` (`config/buildInfo.ts`) holds `commit`, `commitShort`, `ref`, `builtAt`, baked in by Vite as `__KNECTA_COMMIT__`, `__KNECTA_REF__` and `__KNECTA_BUILT_AT__` (`apps/web/buildDefines.ts`). Any may be `null`.
+- **Content:** a section for the web bundle and one for the API (commit with a copy button for the full sha and a link to the commit on GitHub, branch, built at, and for the API also started at, uptime, Node version and environment), and a database section (an `Up` or `Down` `StatusChip`, latest migration, number of applied migrations).
+- **Unknown values:** any value that is `null` or empty shows the muted text "Not recorded". Never show a blank, a dash or the word "unknown".
+- **Mismatch check:** when both commits are known the page compares them (a short sha matches the full sha it starts). If they differ it shows a warning `Alert` above the sections: "The page and the API come from different commits. Reload the page; if it persists, the web or API image was not rebuilt." If they match it shows a `succeeded` `StatusChip` "Web and API match". If either is unknown it shows neither.
+- **Phone:** the sections stack in one column; the copy button grows to a 44 px target below `sm`; long values wrap (`overflowWrap: anywhere`).
+- **Build args (how the commit gets there):** both Dockerfiles take `ARG GIT_SHA`, `ARG GIT_REF` and `ARG BUILD_TIME` (all default to empty). The API image turns them into the environment variables `KNECTA_GIT_SHA`, `KNECTA_GIT_REF` and `KNECTA_BUILD_TIME`; the web image into `VITE_GIT_SHA`, `VITE_GIT_REF` and `VITE_BUILD_TIME` for the Vite build. Both images also set the OCI labels `org.opencontainers.image.revision`, `.ref.name`, `.created` and `.source`. `infra/compose/base.compose.yml` passes `${GIT_SHA:-}`, `${GIT_REF:-}` and `${BUILD_TIME:-}` as build args; CI (`.github/workflows/ci.yml`) and the deploy workflow (`deploy.yml`) pass `github.sha`, the ref and the build time; `infra/deploy/compose.yml` and `update.sh` use the image label or `KNECTA_GIT_SHA` to know what is running. These are build args, not runtime settings: changing them needs a rebuild.
+
+<table>
+<tr>
+<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-admin-about-desktop-light.png" width="420" alt="About, desktop, light"></td>
+<td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-admin-about-phone-dark.png" width="200" alt="About, phone, dark"></td>
+</tr>
+</table>
+
 ### 9.8 Do / Don't (all patterns)
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
@@ -1540,6 +1565,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |
 | `settings-connected-apps` | `/settings/connected-apps` | desktop, phone | light, dark |
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
+| `admin-about` | `/admin/settings/about` | desktop, phone | light, dark |
 | `rail-collapsed` | `/semantic-models` | tablet | light |
 | `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
 | `user-menu` | `/connections` (opens "Account menu") | desktop | light |
@@ -1569,7 +1595,7 @@ Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.pn
 
 ## 14. Implementation plan for another repo
 
-**What and why.** Nine stories, each small enough for one coding-agent run. Do them in order. After each: typecheck and the full test suite must pass. Copy the files named in §16 from the reference repo, or write them from the contracts in this document.
+**What and why.** Ten stories, each small enough for one coding-agent run. Do them in order. After each: typecheck and the full test suite must pass. Copy the files named in §16 from the reference repo, or write them from the contracts in this document.
 
 **Epic: Adopt the Knecta UX Design System (Petrol & Copper).**
 
@@ -1680,6 +1706,14 @@ Output: `cli-help.png`, `cli-menu.png`, `cli-output.png`, `cli-connection-box.pn
 - **Accept:** §15 checklist passes; the screenshot scripts run under `xvfb-run -a` with headful Chromium.
 - **Prompt:**
 > Apply Story 9 of `docs/UX-DESIGN-SYSTEM.md`. Remove every hard-coded colour outside the sanctioned exceptions, then walk the §15 checklist page by page and fix each failure. Add the two screenshot scripts per §13 (headful Chromium only) and regenerate the screenshots. Report any remaining deviation.
+
+### Story 10: About page and commit line
+
+- **Scope:** §6.8 (commit line), §7.2 (About row), §9.7d.
+- **Do:** add `GET /api/admin/about` (`system_settings:read`) returning `api`, `database` and `repository` as in §9.7d; add `ARG GIT_SHA/GIT_REF/BUILD_TIME` to both Dockerfiles (API: `KNECTA_*` env; web: `VITE_*` env for the build; OCI labels on both), pass them from compose and CI; add `config/buildInfo.ts` and `buildDefines.ts` for the web bundle; add the About card to `ADMIN_SECTIONS` (Platform group, `/admin/settings/about`) with its page and route; add the commit line to the user menu.
+- **Accept:** the card appears only with `system_settings:read`; the page shows the web and API commits, branch, build time, API start time, uptime, Node version, environment and database status; unknown values read "Not recorded"; different commits show the mismatch warning and equal commits show the "Web and API match" chip; the user menu shows the short commit (a link to About only for people who may see the card); the endpoint returns no secrets or connection strings; building without the args still works and shows "Not recorded"; API and web tests for the endpoint, the mismatch logic and the menu line pass; the page is checked at 360, 390, 768, 900, 1024 and 1440 px in both modes.
+- **Prompt:**
+> Apply Story 10 of `docs/UX-DESIGN-SYSTEM.md` (§9.7d, §6.8, §7.2). Add `GET /api/admin/about` with the exact response of §9.7d and permission `system_settings:read`, the three build args in both Dockerfiles, compose and CI, the web `buildInfo`, the About card and page (route `/admin/settings/about`) and the commit line in the user menu. Use the page kit and `StatusChip`; show "Not recorded" for unknown values; show the mismatch warning and the "Web and API match" chip exactly as described. Do not add a product version. Typecheck and tests green; report result lines.
 
 ### Reusable prompt template (per story)
 

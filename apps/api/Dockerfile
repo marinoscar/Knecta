@@ -52,5 +52,17 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package*.json ./
 COPY prisma ./prisma/
 COPY scripts ./scripts/
+# Build-time source commit (the git commit is the version). Declared last so a
+# new commit never invalidates the cached npm install layers above.
+ARG GIT_SHA=""
+ARG GIT_REF=""
+ARG BUILD_TIME=""
+ENV KNECTA_GIT_SHA=$GIT_SHA \
+    KNECTA_GIT_REF=$GIT_REF \
+    KNECTA_BUILD_TIME=$BUILD_TIME
+LABEL org.opencontainers.image.revision=$GIT_SHA \
+      org.opencontainers.image.ref.name=$GIT_REF \
+      org.opencontainers.image.created=$BUILD_TIME \
+      org.opencontainers.image.source="https://github.com/marinoscar/Knecta"
 EXPOSE 3000
 CMD ["npm", "run", "start:prod"]

@@ -30,6 +30,14 @@ BRANCH="main"
 
 log() { echo "[knecta] $*"; }
 
+# GET a path on the api container and print the body; non-zero on failure.
+# The api image is node:20-slim, which has no wget/curl, so use Node's fetch.
+api_get() {
+    docker compose exec -T api node -e \
+        "fetch('http://localhost:3000'+process.argv[1]).then(async r=>{process.stdout.write(await r.text());process.exit(r.ok?0:1)}).catch(()=>process.exit(1))" \
+        "$1"
+}
+
 # -----------------------------------------------
 # Step 1: Create directory structure
 # -----------------------------------------------
@@ -89,6 +97,12 @@ set +a
 log ""
 log "[4/7] Building images and starting dependencies..."
 cd "${KNECTA_DIR}"
+# Record the source commit in the images (shown on the admin About page)
+GIT_SHA=$(git -C "${REPO_DIR}" rev-parse HEAD)
+GIT_REF="${BRANCH}"
+BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+export GIT_SHA GIT_REF BUILD_TIME
+log "  Building commit ${GIT_SHA} (${GIT_REF})"
 docker compose build
 docker compose up -d neo4j sandbox
 log "  Waiting for Neo4j and sandbox to be healthy..."
@@ -134,7 +148,7 @@ log "  All containers started."
 log "  Waiting for API to initialize..."
 API_READY=false
 for i in $(seq 1 60); do
-    if docker compose exec -T api wget -qO- http://localhost:3000/api/health/live >/dev/null 2>&1; then
+    if api_get /api/health/live >/dev/null 2>&1; then
         API_READY=true
         break
     fi
@@ -158,9 +172,11 @@ RUNNING=$(docker compose ps --format '{{.Name}}' 2>/dev/null | wc -l)
 log "  Containers running: ${RUNNING}"
 
 # Check API health
-API_STATUS=$(docker compose exec -T api wget -qO- http://localhost:3000/api/health/live 2>/dev/null || echo "FAIL")
-if echo "${API_STATUS}" | grep -qi "ok\|up\|live\|status"; then
+if API_STATUS=$(api_get /api/health/live 2>/dev/null); then
     log "  API health:    OK"
+    # Record the successfully deployed commit; update.sh compares against it.
+    echo "${GIT_SHA}" > "${KNECTA_DIR}/.deployed-commit"
+    log "  Deployed commit recorded in .deployed-commit"
 else
     log "  API health:    WARN (response: ${API_STATUS})"
     log "                 Check: docker compose logs api"
