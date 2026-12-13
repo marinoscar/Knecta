@@ -35,7 +35,7 @@ export function buildSqlBuilderPrompt(
   // Build steps section (only SQL-involving steps)
   const sqlSteps = plan.steps.filter((s) => s.strategy !== 'python');
   const stepsSection = sqlSteps
-    .map((s) => `- Step ${s.id}: ${s.description}\n  Strategy: ${s.strategy}\n  Datasets: ${s.datasets.join(', ')}\n  Expected: ${s.expectedOutput}`)
+    .map((s) => `- Step ${s.id}: ${s.description}\n  Strategy: ${s.strategy}\n  Datasets: ${s.datasets.join(', ')}\n  Expected: ${s.expectedOutput}${s.chartType ? `\n  Chart requested: ${s.chartType}` : ''}`)
     .join('\n');
 
   // Revision context
@@ -77,7 +77,13 @@ ${revisionSection}
 8. Include column aliases that match the expected output description.
 9. CRITICAL: You are FORBIDDEN from guessing or inventing column names not in the YAML schemas above.
 10. CRITICAL: You are FORBIDDEN from fabricating join conditions not listed in the Join Paths section above.
-11. If a needed column or join is not available in the schemas, generate a query using only what IS available and add a note explaining what is missing.${webSearchEnabled ? `
+11. If a needed column or join is not available in the schemas, generate a query using only what IS available and add a note explaining what is missing.
+12. **Charts**: for a step marked "Chart requested", set \`chart\` to name which output columns to plot. The chart is drawn in code from the full result, so do NOT write any data values.
+   - \`type\`: the requested chart type. \`x\`: the category or time column (scatter: a numeric column). \`y\`: one or more numeric measure columns (pie and scatter use the first).
+   - \`series\` (optional): for bar/line, a column whose distinct values become separate series (e.g. region over month); for scatter, a point label column.
+   - \`title\` (max 60 chars), optional \`xAxisLabel\`/\`yAxisLabel\` with units, \`layout: "horizontal"\` for rankings or long bar labels.
+   - Every column named in \`chart\` MUST be one of the query's \`expectedColumns\` (use the exact output aliases). Order the SQL as the chart should read (time ascending for trends, value descending for rankings).
+   - For steps without a requested chart, set \`chart\` to null.${webSearchEnabled ? `
 
 ## Web Search
 Note: Web search is available in other phases of the pipeline (navigator, explainer). This SQL generation phase does not have direct web search access. Use only the YAML schemas and join paths provided above.` : ''}`;

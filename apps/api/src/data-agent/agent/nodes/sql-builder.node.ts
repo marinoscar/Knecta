@@ -7,6 +7,7 @@ import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
 import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { ChartIntentSchema } from '../charts/build-chart-spec';
 
 const QuerySpecSchema = z.object({
   queries: z.array(z.object({
@@ -16,6 +17,8 @@ const QuerySpecSchema = z.object({
     fullSql: z.string().describe('Full query without artificial LIMIT'),
     expectedColumns: z.array(z.string()).describe('Expected column names in the result'),
     notes: z.string().describe('Any notes about the query'),
+    chart: ChartIntentSchema.nullable().optional()
+      .describe('Only for steps with a chartType: which result columns to plot. Column names must be in expectedColumns. Null otherwise.'),
   })),
 });
 

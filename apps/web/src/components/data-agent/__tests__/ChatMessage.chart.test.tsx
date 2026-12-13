@@ -357,4 +357,77 @@ describe('ChatMessage chart rendering', () => {
     // Verification badge should also be present
     expect(screen.getByText('Verified')).toBeInTheDocument();
   });
+  describe('stored messages across the DA2.12 change (charts built in code)', () => {
+    const base = {
+      chatId: 'chat-1',
+      role: 'assistant' as const,
+      content: 'Answer',
+      status: 'complete' as const,
+      createdAt: '2025-06-01T00:00:00.000Z',
+    };
+
+    it('renders a stored pre-DA2.12 message whose chart was written by the LLM', () => {
+      // Shape persisted before DA2.12: LLM-written spec, nullable optionals, no chartCaveats
+      const message = {
+        ...base,
+        id: 'old-1',
+        metadata: {
+          stepResults: [
+            {
+              stepId: 1,
+              description: 'Revenue by region',
+              strategy: 'sql_then_python',
+              sqlResult: { rowCount: 2, columns: ['region', 'revenue'], data: 'region | revenue' },
+              chartSpec: {
+                type: 'bar',
+                title: 'Q4 Revenue by Region',
+                xAxisLabel: null,
+                yAxisLabel: 'Revenue ($M)',
+                categories: ['North', 'South'],
+                series: [{ label: 'Revenue', data: [1.25, 0.8] }],
+                slices: null,
+                points: null,
+                layout: 'horizontal',
+              },
+            },
+          ],
+        },
+      } as unknown as DataChatMessage;
+
+      render(<ChatMessage message={message} />);
+
+      expect(screen.getByText('Q4 Revenue by Region')).toBeInTheDocument();
+      expect(screen.getByTestId('bar-chart')).toBeInTheDocument();
+    });
+
+    it('renders a message with a code-built chart and chartCaveats the same way', () => {
+      const message = {
+        ...base,
+        id: 'new-1',
+        metadata: {
+          stepResults: [
+            {
+              stepId: 1,
+              description: 'Share by region',
+              strategy: 'sql',
+              chartSpec: {
+                type: 'pie',
+                title: 'Share by region',
+                slices: [
+                  { label: 'North', value: 70 },
+                  { label: 'Other', value: 30 },
+                ],
+              },
+              chartCaveats: ['3 smallest slices grouped as "Other"'],
+            },
+          ],
+        },
+      } as unknown as DataChatMessage;
+
+      render(<ChatMessage message={message} />);
+
+      expect(screen.getByText('Share by region')).toBeInTheDocument();
+      expect(screen.getByTestId('pie-chart')).toBeInTheDocument();
+    });
+  });
 });

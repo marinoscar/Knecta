@@ -188,6 +188,9 @@ export function createExplainerNode(
         if (result.error) {
           caveats.push(`Step ${result.stepId} error: ${result.error}`);
         }
+        for (const note of result.chartCaveats ?? []) {
+          caveats.push(note);
+        }
       }
 
       const explainerOutput: ExplainerOutput = {
