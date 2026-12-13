@@ -1979,6 +1979,47 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Ontologies
+
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action.
+
+#### POST /ontologies/:id/rebuild
+Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (200):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "name": "Sales Analytics Ontology",
+    "description": null,
+    "semanticModelId": "uuid",
+    "semanticModel": { "name": "Sales Model", "status": "ready" },
+    "status": "ready",
+    "nodeCount": 152,
+    "relationshipCount": 171,
+    "errorMessage": null,
+    "createdByUserId": "uuid",
+    "createdAt": "2026-02-09T00:00:00.000Z",
+    "updatedAt": "2026-12-13T00:00:00.000Z"
+  }
+}
+```
+
+A rebuild whose graph load failed still answers 200, with `status: "failed"` and `errorMessage`.
+
+**Error Cases:**
+- 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+- 409 Conflict - The ontology's graph is already being built (create or another rebuild)
+
+---
+
 ### Data Agent
 
 #### POST /data-agent/chats/:id/share
