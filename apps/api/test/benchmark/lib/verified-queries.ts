@@ -4,10 +4,11 @@
  * `--verified-queries [file]` loads the file's pairs into the benchmark
  * ontology before the run; without the flag every verified query of the
  * benchmark ontology is removed, so the two runs compare the agent with and
- * without verified examples. Writes go through `VerifiedQueriesController`,
- * as the benchmark user (who holds ontologies:write), the same path a
- * signed-in person's request takes: no other code path creates a verified
- * query.
+ * without verified examples. Writes call `VerifiedQueriesController`'s
+ * methods directly as the benchmark user (a measurement harness, so the HTTP
+ * guards are not in the path), which runs the same validation, embedding and
+ * audit as a signed-in person's request: no other code path creates a
+ * verified query.
  */
 import * as fs from 'fs';
 import * as path from 'path';
