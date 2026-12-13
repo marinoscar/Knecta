@@ -86,6 +86,7 @@ export function createSqlBuilderNode(
         dialectType,
         state.revisionDiagnosis,
         !!webSearchTool,
+        state.semanticContext,
       );
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
