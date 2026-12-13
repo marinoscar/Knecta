@@ -3,8 +3,8 @@ import { NotFoundException } from '@nestjs/common';
 import { DataAgentAgentService } from './agent.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
-import { EmbeddingService } from '../../embedding/embedding.service';
-import { NeoVectorService } from '../../neo-graph/neo-vector.service';
+import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
@@ -26,8 +26,7 @@ describe('DataAgentAgentService', () => {
   let service: DataAgentAgentService;
   let mockPrisma: MockPrismaService;
   let mockLlmService: jest.Mocked<LlmService>;
-  let mockEmbeddingService: jest.Mocked<EmbeddingService>;
-  let mockNeoVectorService: jest.Mocked<NeoVectorService>;
+  let mockGroundingService: { buildContextPack: jest.Mock };
   let mockNeoOntologyService: jest.Mocked<NeoOntologyService>;
   let mockDiscoveryService: jest.Mocked<DiscoveryService>;
   let mockSandboxService: jest.Mocked<SandboxService>;
@@ -92,6 +91,53 @@ describe('DataAgentAgentService', () => {
     },
   ];
 
+  /** A context pack with Dataset1 and Dataset2 (graph version 1: no model). */
+  function makePack(overrides: Partial<ContextPack> = {}): ContextPack {
+    return {
+      ontologyId: mockOntologyId,
+      datasets: [
+        {
+          name: 'Dataset1',
+          source: 'public.dataset1',
+          description: 'First dataset',
+          yaml: 'name: Dataset1\nfields:\n  - name: id\n    type: integer',
+          role: 'candidate',
+          matchedFields: ['id'],
+          score: 0.03,
+          reasons: ['retrieved'],
+          trimmed: false,
+        },
+        {
+          name: 'Dataset2',
+          source: 'public.dataset2',
+          description: 'Second dataset',
+          yaml: 'name: Dataset2\nfields:\n  - name: id\n    type: integer',
+          role: 'bridge',
+          matchedFields: [],
+          score: 0,
+          reasons: ['bridge'],
+          trimmed: false,
+        },
+      ],
+      joins: { status: 'ok', tree: { datasets: ['Dataset1', 'Dataset2'], bridgeDatasets: [], edges: [] } },
+      relationships: [],
+      metrics: [],
+      modelContext: null,
+      model: null,
+      graphVersion: 1,
+      valueMatches: [],
+      verifiedExamples: [],
+      preferences: [],
+      timings: { embeddingMs: 5, retrievalMs: 12, resolveMs: 1, yamlFetchMs: 4, totalMs: 18 },
+      retrieval: [{ node: 'Dataset1', type: 'dataset', score: 0.0328, source: 'both' }],
+      retrievalMode: 'datasets',
+      trimming: { applied: false, budgetTokens: 30000, estimatedTokensBefore: 20, estimatedTokensAfter: 20, trimmedDatasets: [] },
+      ontologyDatasetCount: 3,
+      warnings: ['field_embeddings_missing'],
+      ...overrides,
+    };
+  }
+
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
 
@@ -111,18 +157,9 @@ describe('DataAgentAgentService', () => {
       resolveModelName: jest.fn().mockResolvedValue('mock-model'),
     } as any;
 
-    mockEmbeddingService = {
-      getProvider: jest.fn().mockReturnValue({
-        generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2, 0.3]),
-      }),
-    } as any;
-
-    mockNeoVectorService = {
-      searchSimilar: jest.fn().mockResolvedValue([
-        { name: 'Dataset1', score: 0.9 },
-        { name: 'Dataset2', score: 0.8 },
-      ]),
-    } as any;
+    mockGroundingService = {
+      buildContextPack: jest.fn().mockImplementation(async () => makePack()),
+    };
 
     mockNeoOntologyService = {
       listDatasets: jest.fn().mockResolvedValue([
@@ -159,8 +196,7 @@ describe('DataAgentAgentService', () => {
         DataAgentAgentService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: LlmService, useValue: mockLlmService },
-        { provide: EmbeddingService, useValue: mockEmbeddingService },
-        { provide: NeoVectorService, useValue: mockNeoVectorService },
+        { provide: GroundingService, useValue: mockGroundingService },
         { provide: NeoOntologyService, useValue: mockNeoOntologyService },
         { provide: DiscoveryService, useValue: mockDiscoveryService },
         { provide: SandboxService, useValue: mockSandboxService },
@@ -459,41 +495,49 @@ describe('DataAgentAgentService', () => {
       );
     });
 
-    it('should generate embedding and search for relevant datasets', async () => {
-      const onEvent = jest.fn();
+    it('should build the context pack with the question, history, preferences and dialect', async () => {
+      const prefs = [{ key: 'currency', value: 'USD', source: 'manual' }];
+      mockDataAgentService.getEffectivePreferences.mockResolvedValue(prefs as any);
 
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
-      );
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
 
-      expect(mockEmbeddingService.getProvider).toHaveBeenCalled();
-      expect(mockNeoVectorService.searchSimilar).toHaveBeenCalledWith(
-        'dataset_embedding',
+      expect(mockGroundingService.buildContextPack).toHaveBeenCalledWith(
         mockOntologyId,
-        [0.1, 0.2, 0.3],
-        10,
+        'What is the count?',
+        // findMany returns newest first; the service reverses to oldest first
+        [
+          expect.objectContaining({ role: 'assistant', content: 'Previous answer' }),
+          expect.objectContaining({ role: 'user', content: 'Previous question' }),
+        ],
+        prefs,
+        { databaseType: 'postgresql' },
       );
     });
 
-    it('should pre-fetch YAML schemas for vector-matched datasets', async () => {
+    it('should emit discovery_complete with the existing fields plus the pack timings and retrieval', async () => {
       const onEvent = jest.fn();
 
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
-      );
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
 
-      expect(mockNeoOntologyService.getDatasetsByNames).toHaveBeenCalledWith(
-        mockOntologyId,
-        ['Dataset1', 'Dataset2'],
-      );
+      expect(onEvent).toHaveBeenCalledWith({
+        type: 'discovery_complete',
+        embeddingDurationMs: 5,
+        vectorSearchDurationMs: 8,
+        yamlFetchDurationMs: 4,
+        matchedDatasets: [{ name: 'Dataset1', score: 0.03 }],
+        datasetsWithYaml: 2,
+        preferencesLoaded: 0,
+        timings: { embeddingMs: 5, retrievalMs: 12, resolveMs: 1, yamlFetchMs: 4, totalMs: 18 },
+        retrieval: [{ node: 'Dataset1', type: 'dataset', score: 0.0328, source: 'both' }],
+        retrievalMode: 'datasets',
+        packDatasets: [
+          { name: 'Dataset1', source: 'public.dataset1', role: 'candidate', trimmed: false },
+          { name: 'Dataset2', source: 'public.dataset2', role: 'bridge', trimmed: false },
+        ],
+        joinStatus: 'ok',
+        trimmed: false,
+        warnings: ['field_embeddings_missing'],
+      });
     });
 
     it('should load conversation history and format context', async () => {
@@ -577,18 +621,30 @@ describe('DataAgentAgentService', () => {
           }),
         ]),
         semanticContext: null,
+        contextPack: expect.objectContaining({ ontologyId: mockOntologyId }),
         userPreferences: expect.any(Array),
         clarificationRound: 0,
       });
     });
 
-    it('should pass metrics and model context for a version 2 ontology', async () => {
+    it('should pass the pack metrics and model context for a version 2 ontology', async () => {
       const modelContext = { name: 'Sales', description: '', aiContext: 'Fiscal year starts in April.', graphVersion: 2 };
       const metrics = [
-        { name: 'total_revenue', description: '', expressions: { ANSI_SQL: 'SUM(x)' }, synonyms: [], aiContext: '', datasets: ['Dataset1'], unresolved: false },
+        {
+          name: 'total_revenue',
+          description: '',
+          expressions: { ANSI_SQL: 'SUM(x)' },
+          expression: 'SUM(x)',
+          synonyms: [],
+          aiContext: '',
+          datasets: ['Dataset1'],
+          unresolved: false,
+          matched: true,
+        },
       ];
-      (mockNeoOntologyService as any).getModelContext = jest.fn().mockResolvedValue(modelContext);
-      (mockNeoOntologyService as any).listMetrics = jest.fn().mockResolvedValue(metrics);
+      mockGroundingService.buildContextPack.mockResolvedValue(
+        makePack({ model: modelContext, modelContext: 'Fiscal year starts in April.', graphVersion: 2, metrics }),
+      );
 
       await service.executeAgent(mockChatId, mockMessageId, 'What is total revenue?', mockUserId, jest.fn());
 
@@ -598,12 +654,8 @@ describe('DataAgentAgentService', () => {
     });
 
     it('should treat metrics as absent for a version 1 ontology (no OntologyMeta)', async () => {
-      (mockNeoOntologyService as any).getModelContext = jest.fn().mockResolvedValue(null);
-      (mockNeoOntologyService as any).listMetrics = jest.fn();
-
       await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
 
-      expect((mockNeoOntologyService as any).listMetrics).not.toHaveBeenCalled();
       expect(mockGraph.invoke).toHaveBeenCalledWith(expect.objectContaining({ semanticContext: null }));
     });
 
@@ -807,33 +859,19 @@ describe('DataAgentAgentService', () => {
       );
     });
 
-    it('should handle no vector search results and check ontology datasets', async () => {
-      mockNeoVectorService.searchSimilar.mockResolvedValue([]);
 
-      const onEvent = jest.fn();
+    it('should proceed with the graph when the pack is empty but the ontology has datasets', async () => {
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 3 }));
 
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ relevantDatasets: [], relevantDatasetDetails: [] }),
       );
-
-      expect(mockNeoOntologyService.listDatasets).toHaveBeenCalledWith(
-        mockOntologyId,
-      );
-
-      // When no vector results, getDatasetsByNames should not be called
-      expect(mockNeoOntologyService.getDatasetsByNames).not.toHaveBeenCalled();
-
-      // Should still proceed with graph execution
-      expect(mockGraph.invoke).toHaveBeenCalled();
     });
 
     it('should handle no datasets found error', async () => {
-      mockNeoVectorService.searchSimilar.mockResolvedValue([]);
-      mockNeoOntologyService.listDatasets.mockResolvedValue([]);
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 0 }));
 
       const onEvent = jest.fn();
 

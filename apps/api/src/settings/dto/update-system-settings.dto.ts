@@ -3,6 +3,8 @@ import { z } from 'zod';
 import {
   mcpSettingsSchema,
   mcpSettingsPatchSchema,
+  dataAgentSettingsSchema,
+  dataAgentSettingsPatchSchema,
   agentPhasesSchema,
 } from '../../common/schemas/settings.schema';
 
@@ -39,6 +41,7 @@ export const updateSystemSettingsSchema = z.object({
     })
     .optional(),
   mcp: mcpSettingsSchema.optional(),
+  dataAgent: dataAgentSettingsSchema.optional(),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -66,6 +69,7 @@ export const patchSystemSettingsSchema = z.object({
     })
     .optional(),
   mcp: mcpSettingsPatchSchema.optional(),
+  dataAgent: dataAgentSettingsPatchSchema.optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(

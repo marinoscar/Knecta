@@ -12,6 +12,7 @@ import {
   DataAgentPhase,
 } from './types';
 import type { SemanticContext } from './prompts/metrics.prompt';
+import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 
 export const DataAgentState = Annotation.Root({
   // ─── Inputs (set once at invocation) ───
@@ -40,6 +41,12 @@ export const DataAgentState = Annotation.Root({
 
   // ─── Ontology metrics and model context (graph v2; null for v1 graphs) ───
   semanticContext: Annotation<SemanticContext | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Context pack from GroundingService (DA2.6); null when not built ───
+  contextPack: Annotation<ContextPack | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),

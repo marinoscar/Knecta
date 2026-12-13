@@ -17,6 +17,7 @@ import { loadQuestions, selectQuestions } from './lib/questions';
 import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } from './lib/report';
 import { computeRunMetrics } from './lib/metrics';
 import { gradeRun } from './lib/grade';
+import { extractReferenceTables, retrievalRecall } from './lib/retrieval';
 import { BenchmarkQuestion, BenchmarkReport, QuestionResult, ResultSet, RunResult, TimedEvent, TraceRow } from './lib/types';
 
 function readReport(file: string): BenchmarkReport {
@@ -159,6 +160,7 @@ async function main(): Promise<number> {
         }
 
         const metrics = computeRunMetrics({ events, startedAt, endedAt, traces });
+        metrics.retrievalRecall = retrievalRecall(extractReferenceTables(q.referenceSql), metrics.retrievedTables ?? []);
 
         const ref = references.get(q.id);
         let actual: ResultSet | null = null;

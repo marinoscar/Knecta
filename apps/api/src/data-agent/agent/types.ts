@@ -5,6 +5,12 @@
  * Planner → Navigator → SQL Builder → Executor → Verifier → Explainer
  */
 
+import type {
+  ContextPackJoins,
+  ContextPackTimings,
+  RetrievalHit,
+  RetrievalMode,
+} from '../../ontologies/grounding/grounding.types';
 import type { ChartIntent } from './charts/build-chart-spec';
 
 // ─── Planner Artifacts ───
@@ -241,11 +247,23 @@ export type DataAgentEventType =
 
 export interface DiscoveryResult {
   embeddingDurationMs: number;
+  /** Retrieval time (scoped vector search, lexical match, fusion; DA2.6). */
   vectorSearchDurationMs: number;
   yamlFetchDurationMs: number;
+  /** Candidate datasets with their rolled-up retrieval score. */
   matchedDatasets: Array<{ name: string; score: number }>;
+  /** Datasets in the context pack (candidates and bridges). */
   datasetsWithYaml: number;
   preferencesLoaded: number;
+  // ─── Context pack (DA2.6); optional so older messages still parse ───
+  timings?: ContextPackTimings;
+  retrieval?: RetrievalHit[];
+  retrievalMode?: RetrievalMode;
+  /** Pack datasets with their table and role (the benchmark's retrieval recall reads `source`). */
+  packDatasets?: Array<{ name: string; source: string; role: 'candidate' | 'bridge'; trimmed: boolean }>;
+  joinStatus?: ContextPackJoins['status'];
+  trimmed?: boolean;
+  warnings?: string[];
 }
 
 // ─── Message Metadata ───

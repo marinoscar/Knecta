@@ -1,8 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
-import { EmbeddingService } from '../../embedding/embedding.service';
-import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
@@ -12,7 +10,8 @@ import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
-import { ONTOLOGY_GRAPH_VERSION } from '../../ontologies/utils/graph-v2.util';
+import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 
 export interface AgentStreamEvent {
   type: string;
@@ -26,8 +25,7 @@ export class DataAgentAgentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
-    private readonly embeddingService: EmbeddingService,
-    private readonly neoVectorService: NeoVectorService,
+    private readonly groundingService: GroundingService,
     private readonly neoOntologyService: NeoOntologyService,
     private readonly discoveryService: DiscoveryService,
     private readonly sandboxService: SandboxService,
@@ -90,73 +88,7 @@ export class DataAgentAgentService {
     onEvent({ type: 'message_start', startedAt });
     onEvent({ type: 'discovery_start' });
 
-    // ── Step 2: Generate embedding for user question ──
-    this.logger.log('Generating embedding for user question');
-    const embeddingStart = Date.now();
-    const embeddingProvider = this.embeddingService.getProvider();
-    const queryEmbedding = await embeddingProvider.generateEmbedding(userQuestion);
-    const embeddingDurationMs = Date.now() - embeddingStart;
-
-    // ── Step 3: Vector search for relevant datasets ──
-    this.logger.log('Searching for relevant datasets');
-    const vectorSearchStart = Date.now();
-    const relevantDatasets = await this.neoVectorService.searchSimilar(
-      'dataset_embedding',
-      ontology.id,
-      queryEmbedding,
-      10,
-    );
-    const vectorSearchDurationMs = Date.now() - vectorSearchStart;
-
-    if (relevantDatasets.length === 0) {
-      this.logger.warn('No vector search results, checking if ontology has datasets');
-      const allDatasets = await this.neoOntologyService.listDatasets(ontology.id);
-      if (allDatasets.length === 0) {
-        const errorMsg = 'No datasets found in the ontology. Please check that the ontology has been created correctly.';
-        await this.dataAgentService.updateAssistantMessage(
-          messageId,
-          errorMsg,
-          { error: 'no_datasets' },
-          'complete',
-        );
-        onEvent({ type: 'text', content: errorMsg });
-        onEvent({ type: 'message_complete', content: errorMsg, metadata: { error: 'no_datasets' } });
-        return;
-      }
-      this.logger.log(`No vector matches but ontology has ${allDatasets.length} datasets, proceeding with discovery tools`);
-    } else {
-      this.logger.log(`Found ${relevantDatasets.length} relevant datasets`);
-    }
-
-    // ── Step 3b: Pre-fetch YAML schemas for vector-matched datasets ──
-    const datasetNames = relevantDatasets.map((ds) => ds.name);
-    const yamlFetchStart = Date.now();
-    const relevantDatasetDetails = datasetNames.length > 0
-      ? await this.neoOntologyService.getDatasetsByNames(ontology.id, datasetNames)
-      : [];
-    const yamlFetchDurationMs = Date.now() - yamlFetchStart;
-
-    // ── Step 3c: Load metrics and model context (graph v2; absent for v1 graphs) ──
-    const semanticContext = await this.loadSemanticContext(ontology.id);
-
-    // ── Step 4b: Load user preferences for this ontology ──
-    const effectivePreferences = await this.dataAgentService.getEffectivePreferences(
-      userId,
-      ontology.id,
-    );
-    this.logger.log(`Loaded ${effectivePreferences.length} user preferences`);
-
-    const discoveryResult: DiscoveryResult = {
-      embeddingDurationMs,
-      vectorSearchDurationMs,
-      yamlFetchDurationMs,
-      matchedDatasets: relevantDatasets.map((ds) => ({ name: ds.name, score: ds.score })),
-      datasetsWithYaml: relevantDatasetDetails.length,
-      preferencesLoaded: effectivePreferences.length,
-    };
-    onEvent({ type: 'discovery_complete', ...discoveryResult });
-
-    // ── Step 4: Load conversation history (last 10 messages) ──
+    // ── Step 2: Load conversation history (last 10 messages) ──
     const previousMessages = await this.prisma.dataChatMessage.findMany({
       where: { chatId, status: { in: ['complete', 'clarification_needed'] } },
       orderBy: { createdAt: 'desc' },
@@ -190,6 +122,56 @@ export class DataAgentAgentService {
         return `${role}: ${contentPreview}${toolSummary}`;
       })
       .join('\n\n');
+
+    // ── Step 3: Load user preferences for this ontology ──
+    const effectivePreferences = await this.dataAgentService.getEffectivePreferences(
+      userId,
+      ontology.id,
+    );
+    this.logger.log(`Loaded ${effectivePreferences.length} user preferences`);
+
+    // ── Step 4: Ground the question: the context pack (DA2.6) ──
+    // Scoped retrieval of fields, metrics and datasets, join resolution with
+    // bridge datasets, metrics and model context, all without an LLM call.
+    const contextPack = await this.groundingService.buildContextPack(
+      ontology.id,
+      userQuestion,
+      previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
+      effectivePreferences,
+      { databaseType },
+    );
+
+    if (contextPack.ontologyDatasetCount === 0) {
+      const errorMsg = 'No datasets found in the ontology. Please check that the ontology has been created correctly.';
+      await this.dataAgentService.updateAssistantMessage(
+        messageId,
+        errorMsg,
+        { error: 'no_datasets' },
+        'complete',
+      );
+      onEvent({ type: 'text', content: errorMsg });
+      onEvent({ type: 'message_complete', content: errorMsg, metadata: { error: 'no_datasets' } });
+      return;
+    }
+    if (contextPack.datasets.length === 0) {
+      this.logger.log(
+        `No retrieval matches but ontology has ${contextPack.ontologyDatasetCount} datasets, proceeding with discovery tools`,
+      );
+    } else {
+      this.logger.log(`Context pack has ${contextPack.datasets.length} datasets`);
+    }
+
+    const datasetNames = contextPack.datasets.map((ds) => ds.name);
+    const relevantDatasetDetails = contextPack.datasets.map((ds) => ({
+      name: ds.name,
+      description: ds.description,
+      source: ds.source,
+      yaml: ds.yaml,
+    }));
+    const semanticContext = this.semanticContextFromPack(contextPack);
+
+    const discoveryResult = this.discoveryResultFromPack(contextPack, effectivePreferences.length);
+    onEvent({ type: 'discovery_complete', ...discoveryResult });
 
     // ── Step 5: Build and invoke multi-phase graph ──
     // One model per phase (DA2.9): each phase gets its own model and reasoning
@@ -238,6 +220,7 @@ export class DataAgentAgentService {
         relevantDatasets: datasetNames,
         relevantDatasetDetails,
         semanticContext,
+        contextPack,
         userPreferences: effectivePreferences,
         clarificationRound,
       });
@@ -445,22 +428,41 @@ export class DataAgentAgentService {
   }
 
   /**
-   * Load the ontology's metrics and model context. Only a version 2 graph
-   * (OntologyMeta with graphVersion >= 2) has them; for an older graph, or if
-   * reading fails, the agent treats metrics as absent and returns null.
+   * Metrics and model context for the Planner and SQL Builder prompts, from
+   * the context pack. Only a version 2 graph has them; null otherwise, so the
+   * prompts stay as they were for older ontologies.
    */
-  private async loadSemanticContext(ontologyId: string): Promise<SemanticContext | null> {
-    try {
-      const modelContext = await this.neoOntologyService.getModelContext(ontologyId);
-      if (!modelContext || modelContext.graphVersion < ONTOLOGY_GRAPH_VERSION) {
-        return null;
-      }
-      const metrics = await this.neoOntologyService.listMetrics(ontologyId);
-      return { metrics, modelContext };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`Could not load metrics for ontology ${ontologyId}, continuing without: ${message}`);
-      return null;
-    }
+  private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
+    if (!pack.model) return null;
+    return { metrics: pack.metrics, modelContext: pack.model };
+  }
+
+  /**
+   * The `discovery_complete` payload. The original fields are kept for the
+   * web panel; the pack's timings, retrieval list and datasets are added.
+   */
+  private discoveryResultFromPack(pack: ContextPack, preferencesLoaded: number): DiscoveryResult {
+    return {
+      embeddingDurationMs: pack.timings.embeddingMs,
+      vectorSearchDurationMs: pack.timings.retrievalMs - pack.timings.yamlFetchMs,
+      yamlFetchDurationMs: pack.timings.yamlFetchMs,
+      matchedDatasets: pack.datasets
+        .filter((d) => d.role === 'candidate')
+        .map((d) => ({ name: d.name, score: d.score })),
+      datasetsWithYaml: pack.datasets.length,
+      preferencesLoaded,
+      timings: pack.timings,
+      retrieval: pack.retrieval,
+      retrievalMode: pack.retrievalMode,
+      packDatasets: pack.datasets.map((d) => ({
+        name: d.name,
+        source: d.source,
+        role: d.role,
+        trimmed: d.trimmed,
+      })),
+      joinStatus: pack.joins.status,
+      trimmed: pack.trimming.applied,
+      warnings: pack.warnings,
+    };
   }
 }

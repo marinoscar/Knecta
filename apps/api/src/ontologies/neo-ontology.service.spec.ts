@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NeoOntologyService } from './neo-ontology.service';
+import { EMBEDDING_BATCH_SIZE, NeoOntologyService } from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
@@ -854,6 +854,165 @@ describe('NeoOntologyService', () => {
       expect(findRun('CREATE (mt:Metric')).toBeUndefined();
       expect(findRun('CREATE (:OntologyMeta')).toBeDefined();
       expect(result.nodeCount).toBe(9);
+    });
+  });
+
+  describe('embeddings (DA2.6)', () => {
+    let provider: { generateEmbeddings: jest.Mock; getDimensions: jest.Mock };
+    let vector: { updateNodeEmbeddings: jest.Mock; updateFieldEmbeddings: jest.Mock; ensureVectorIndex: jest.Mock };
+    let embedded: NeoOntologyService;
+
+    beforeEach(() => {
+      mockNeoGraphService.writeTransaction.mockImplementation(async (work: any) =>
+        work({ run: jest.fn().mockResolvedValue({ records: [] }) }),
+      );
+      provider = {
+        generateEmbeddings: jest.fn(async (texts: string[]) => texts.map((_, i) => [i, 0.5])),
+        getDimensions: jest.fn().mockReturnValue(2),
+      };
+      vector = {
+        updateNodeEmbeddings: jest.fn().mockResolvedValue(undefined),
+        updateFieldEmbeddings: jest.fn().mockResolvedValue(undefined),
+        ensureVectorIndex: jest.fn().mockResolvedValue(undefined),
+      };
+      embedded = new NeoOntologyService(
+        mockNeoGraphService,
+        { getProvider: () => provider } as any,
+        vector as any,
+      );
+    });
+
+    const allTexts = () => provider.generateEmbeddings.mock.calls.flatMap((c: any[]) => c[0] as string[]);
+
+    it('writes Dataset, Field and Metric embeddings on create, from short texts (not the YAML)', async () => {
+      await embedded.createGraph('ont-1', v2Model);
+
+      const texts = allTexts();
+      expect(texts).toContain('orders. Synonyms: purchases.');
+      expect(texts).toContain('orders . ordered_at. Synonyms: order date.');
+      expect(texts).toContain('customers . region.');
+      expect(texts).toContain('total_revenue: Net revenue. Synonyms: revenue, sales.');
+      expect(texts.some((t) => t.includes('expression:'))).toBe(false);
+
+      expect(vector.updateNodeEmbeddings).toHaveBeenCalledWith('ont-1', 'Dataset', [
+        { name: 'orders', embedding: expect.any(Array) },
+        { name: 'customers', embedding: expect.any(Array) },
+      ]);
+      const fieldUpdates = vector.updateFieldEmbeddings.mock.calls.flatMap((c: any[]) => c[1]);
+      expect(fieldUpdates.map((f: any) => `${f.datasetName}.${f.name}`)).toEqual([
+        'orders.id',
+        'orders.amount',
+        'orders.ordered_at',
+        'orders.customer_id',
+        'customers.id',
+        'customers.region',
+      ]);
+      expect(vector.updateNodeEmbeddings).toHaveBeenCalledWith(
+        'ont-1',
+        'Metric',
+        expect.arrayContaining([{ name: 'total_revenue', embedding: expect.any(Array) }]),
+      );
+    });
+
+    it('batches embedding requests', async () => {
+      const wide = JSON.parse(JSON.stringify(v2Model));
+      wide.semantic_model[0].datasets[1].fields = Array.from({ length: EMBEDDING_BATCH_SIZE + 10 }, (_, i) => ({
+        name: `c${i}`,
+        expression: { dialects: [{ dialect: 'ANSI_SQL', expression: `c${i}` }] },
+      }));
+      await embedded.createGraph('ont-1', wide);
+
+      for (const call of provider.generateEmbeddings.mock.calls) {
+        expect(call[0].length).toBeLessThanOrEqual(EMBEDDING_BATCH_SIZE);
+      }
+      expect(vector.updateFieldEmbeddings).toHaveBeenCalledTimes(2);
+      const fieldCount = vector.updateFieldEmbeddings.mock.calls.reduce((n: number, c: any[]) => n + c[1].length, 0);
+      expect(fieldCount).toBe(4 + EMBEDDING_BATCH_SIZE + 10);
+    });
+
+    it('does not fail graph creation when embedding fails', async () => {
+      provider.generateEmbeddings.mockRejectedValue(new Error('rate limited'));
+      await expect(embedded.createGraph('ont-1', v2Model)).resolves.toEqual({ nodeCount: 12, relationshipCount: 10 });
+      expect(vector.updateFieldEmbeddings).not.toHaveBeenCalled();
+    });
+
+    it('backfills all three node types from the stored graph', async () => {
+      mockNeoGraphService.readTransaction
+        .mockImplementationOnce(async (work: any) =>
+          work({
+            run: jest.fn().mockResolvedValue({
+              records: [
+                mockRecord({ id: '1', labels: ['Dataset'], props: { name: 'orders', label: 'Orders', description: 'All orders', synonyms: ['sales'] } }),
+                mockRecord({ id: '2', labels: ['Field'], props: { name: 'amount', datasetName: 'orders', label: '', description: 'Order total' } }),
+                mockRecord({ id: '3', labels: ['Metric'], props: { name: 'revenue', description: 'Sum of amount', synonyms: [] } }),
+              ],
+            }),
+          }),
+        )
+        .mockImplementationOnce(async (work: any) => work({ run: jest.fn().mockResolvedValue({ records: [] }) }));
+
+      await embedded.backfillEmbeddings('ont-1');
+
+      expect(allTexts()).toEqual([
+        'orders: All orders. Synonyms: sales.',
+        'Orders . amount: Order total.',
+        'revenue: Sum of amount.',
+      ]);
+      expect(vector.updateFieldEmbeddings).toHaveBeenCalledWith('ont-1', [
+        { datasetName: 'orders', name: 'amount', embedding: expect.any(Array) },
+      ]);
+    });
+  });
+
+  describe('getGroundingCatalog', () => {
+    it('returns datasets with fields, keys, synonyms and embedding counts', async () => {
+      let query = '';
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) =>
+        work({
+          run: jest.fn(async (q: string) => {
+            query = q;
+            return {
+              records: [
+                mockRecord({
+                  name: 'orders',
+                  label: 'Orders',
+                  source: 'public.orders',
+                  description: 'All orders',
+                  synonyms: ['purchases'],
+                  primaryKey: ['id'],
+                  embedded: true,
+                  fields: [
+                    { name: 'id', label: '', synonyms: null, isTime: false, embedded: true },
+                    { name: 'ordered_at', label: 'Order date', synonyms: ['date'], isTime: true, embedded: false },
+                  ],
+                }),
+                mockRecord({ name: 'empty', label: null, source: null, description: null, synonyms: null, primaryKey: null, embedded: false, fields: [null] }),
+              ],
+            };
+          }),
+        }),
+      );
+
+      const catalog = await service.getGroundingCatalog('ont-1');
+
+      expect(query).toContain('MATCH (d:Dataset {ontologyId: $ontologyId})');
+      expect(query).not.toContain('yaml');
+      expect(catalog.fieldCount).toBe(2);
+      expect(catalog.embeddedFieldCount).toBe(1);
+      expect(catalog.datasets[0]).toEqual({
+        name: 'orders',
+        label: 'Orders',
+        source: 'public.orders',
+        description: 'All orders',
+        synonyms: ['purchases'],
+        primaryKey: ['id'],
+        embedded: true,
+        fields: [
+          { name: 'id', label: '', synonyms: [], isTime: false },
+          { name: 'ordered_at', label: 'Order date', synonyms: ['date'], isTime: true },
+        ],
+      });
+      expect(catalog.datasets[1]).toMatchObject({ name: 'empty', label: '', synonyms: [], primaryKey: [], fields: [] });
     });
   });
 
