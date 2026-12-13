@@ -85,10 +85,12 @@ export function createExecutorNode(
   emit: EmitFn,
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
+  repairLlm: any = llm, // DA2.9: the `repair` phase's model
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
+  const repairInvoker = repairLlm === llm ? invoker : (webSearchTool ? repairLlm.bindTools([webSearchTool]) : repairLlm);
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' });
@@ -155,7 +157,7 @@ export function createExecutorNode(
                 const { response: repairResponse } = await tracer.trace<any>(
                   { phase: 'executor', stepId: step.id, purpose: `sql_repair_step_${step.id}`, structuredOutput: false },
                   repairMessages,
-                  () => invoker.invoke(repairMessages),
+                  () => repairInvoker.invoke(repairMessages),
                 );
                 nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(repairResponse));
                 const repairedSql = stripAddedLimit(

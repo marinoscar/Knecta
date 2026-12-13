@@ -369,6 +369,8 @@ export interface LiveLlmTrace {
   purpose: string;
   provider: string;
   model: string;
+  /** Effort the call was sent with (DA2.9) */
+  reasoningEffort?: string;
   structuredOutput: boolean;
   promptSummary?: { messageCount: number; totalChars: number };
   status: 'running' | 'complete' | 'error';
@@ -398,6 +400,7 @@ export function extractLiveLlmTraces(
         purpose: event.purpose || '',
         provider: event.provider || '',
         model: event.model || '',
+        reasoningEffort: event.reasoningEffort,
         structuredOutput: event.structuredOutput || false,
         promptSummary: event.promptSummary,
         status: 'running',

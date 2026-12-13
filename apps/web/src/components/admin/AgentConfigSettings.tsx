@@ -15,6 +15,7 @@ import { useState, useEffect } from 'react';
 import { getLlmProviders } from '../../services/api';
 import type { SystemSettings, LLMProviderInfo, AgentProviderConfig } from '../../types';
 import { ErrorBanner } from '../../ui';
+import { DataAgentPhaseSettings } from './DataAgentPhaseSettings';
 
 interface AgentConfigSettingsProps {
   agentKey: 'dataAgent' | 'semanticModel';
@@ -223,6 +224,15 @@ export function AgentConfigSettings({
         </Box>
 
         {renderReasoningLevelControl(provider, providerType)}
+
+        {agentKey === 'dataAgent' && (
+          <DataAgentPhaseSettings
+            providerType={providerType}
+            phases={config.phases}
+            onChange={(phases) => updateProviderConfig(providerType, { phases })}
+            disabled={disabled}
+          />
+        )}
       </Paper>
     );
   };

@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  DATA_AGENT_PHASES,
+  DataAgentModelPhase,
+} from '../types/agent-phases';
 
 // =============================================================================
 // User Settings Schema
@@ -34,10 +38,25 @@ const notificationChannelConfigSchema = z.object({
   enabled: z.boolean(),
 });
 
-const agentProviderConfigSchema = z.object({
+/** Per-phase model and effort override (Data Agent, DA2.9). */
+export const agentPhaseConfigSchema = z.object({
+  model: z.string().max(100).optional(),
+  reasoningLevel: z.string().max(50).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+});
+
+/** One optional entry per phase; a phase without an entry uses the provider-level values. */
+export const agentPhasesSchema = z.object(
+  Object.fromEntries(
+    DATA_AGENT_PHASES.map((phase) => [phase, agentPhaseConfigSchema.optional()]),
+  ) as Record<DataAgentModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
+);
+
+export const agentProviderConfigSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
   reasoningLevel: z.string().max(50).optional(),
+  phases: agentPhasesSchema.optional(),
 });
 
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());

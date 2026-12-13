@@ -1,0 +1,61 @@
+import type { PhaseModelInfo, PhaseModelKey } from '../../llm/llm.service';
+import type { LlmTraceInput } from './types';
+
+/**
+ * Models per Data Agent phase (DA2.9, #117), built by
+ * `LlmService.getPhaseModels` and passed into the graph. `default` is the
+ * provider-level model, used by nodes that have no phase entry (Navigator).
+ */
+export type PhaseModelMap = Record<PhaseModelKey, any>;
+export type PhaseModelInfoMap = Partial<Record<PhaseModelKey, PhaseModelInfo>>;
+
+/**
+ * Which phase's model made a traced call. Graph nodes and phases are not one
+ * to one: the Executor makes repair calls (`repair`), chart calls (`chart`)
+ * and analysis-Python calls (`sql`, the code-generation phase).
+ */
+export function phaseForTrace(input: Pick<LlmTraceInput, 'phase' | 'purpose'>): PhaseModelKey {
+  switch (input.phase as string) {
+    case 'router':
+      return 'router';
+    case 'planner':
+      return 'planner';
+    case 'sql_builder':
+      return 'sql';
+    case 'verifier':
+      return 'verifier';
+    case 'explainer':
+      return 'explainer';
+    case 'executor':
+      if (input.purpose.startsWith('sql_repair')) return 'repair';
+      if (input.purpose.includes('chart')) return 'chart';
+      return 'sql';
+    default:
+      return 'default';
+  }
+}
+
+/**
+ * The models each node receives. Without a phase map (older callers, tests),
+ * every node keeps the previous `llm` / `structuredLlm` wiring.
+ */
+export function resolveGraphModels(deps: {
+  llm?: any;
+  structuredLlm?: any;
+  phaseModels?: Partial<PhaseModelMap> | null;
+}) {
+  const p = deps.phaseModels ?? {};
+  const llm = p.default ?? deps.llm;
+  const structuredLlm = deps.structuredLlm ?? llm;
+  return {
+    planner: p.planner ?? structuredLlm,
+    navigator: llm,
+    sql: p.sql ?? structuredLlm,
+    executorCode: p.sql ?? llm,
+    chart: p.chart ?? structuredLlm,
+    repair: p.repair ?? llm,
+    verifier: p.verifier ?? llm,
+    explainer: p.explainer ?? llm,
+    router: p.router ?? structuredLlm,
+  };
+}

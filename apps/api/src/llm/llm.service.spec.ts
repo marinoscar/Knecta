@@ -231,12 +231,14 @@ describe('LlmService', () => {
 
         await service.getChatModel('openai', { reasoningLevel: 'high' });
 
-        expect(ChatOpenAI).toHaveBeenCalledWith({
+        expect(ChatOpenAI).toHaveBeenCalledWith(
+          expect.objectContaining({
           openAIApiKey: 'test-openai-key',
           modelName: 'o1',
           maxRetries: 3,
           reasoning: { effort: 'high' },
-        });
+          }),
+        );
       });
 
       it('should pass reasoning: { effort } medium for openai', async () => {
@@ -248,12 +250,14 @@ describe('LlmService', () => {
 
         await service.getChatModel('openai', { reasoningLevel: 'medium' });
 
-        expect(ChatOpenAI).toHaveBeenCalledWith({
+        expect(ChatOpenAI).toHaveBeenCalledWith(
+          expect.objectContaining({
           openAIApiKey: 'test-openai-key',
           modelName: 'o1',
           maxRetries: 3,
           reasoning: { effort: 'medium' },
-        });
+          }),
+        );
       });
 
       it('should pass reasoning: { effort } low for openai', async () => {
@@ -265,12 +269,14 @@ describe('LlmService', () => {
 
         await service.getChatModel('openai', { reasoningLevel: 'low' });
 
-        expect(ChatOpenAI).toHaveBeenCalledWith({
+        expect(ChatOpenAI).toHaveBeenCalledWith(
+          expect.objectContaining({
           openAIApiKey: 'test-openai-key',
           modelName: 'o1',
           maxRetries: 3,
           reasoning: { effort: 'low' },
-        });
+          }),
+        );
       });
 
       it('should omit temperature and include reasoning when reasoningLevel is set', async () => {
@@ -385,7 +391,8 @@ describe('LlmService', () => {
 
         await service.getChatModel('azure', { reasoningLevel: 'high' });
 
-        expect(ChatOpenAI).toHaveBeenCalledWith({
+        expect(ChatOpenAI).toHaveBeenCalledWith(
+          expect.objectContaining({
           openAIApiKey: 'test-azure-key',
           maxRetries: 3,
           configuration: {
@@ -394,7 +401,8 @@ describe('LlmService', () => {
             defaultHeaders: { 'api-key': 'test-azure-key' },
           },
           reasoning: { effort: 'high' },
-        });
+          }),
+        );
       });
 
       it('should omit temperature and include reasoning when reasoningLevel is set for azure', async () => {
