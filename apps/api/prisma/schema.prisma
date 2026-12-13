@@ -43,6 +43,7 @@ model User {
   ontologies                Ontology[]       @relation("UserOntologies")
   dataChats                 DataChat[]       @relation("UserDataChats")
   dataAgentPreferences      DataAgentPreference[] @relation("UserDataAgentPreferences")
+  verifiedQueriesCreated    DataAgentVerifiedQuery[] @relation("UserVerifiedQueries")
   dataChatShares            DataChatShare[]  @relation("UserDataChatShares")
   oauthCodes                OAuthAuthorizationCode[] @relation("UserOAuthCodes")
   dataImports               DataImport[]             @relation("UserDataImports")
@@ -596,6 +597,7 @@ model Ontology {
   semanticModel SemanticModel @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Cascade)
   dataChats            DataChat[]            @relation("OntologyDataChats")
   dataAgentPreferences DataAgentPreference[] @relation("OntologyDataAgentPreferences")
+  verifiedQueries      DataAgentVerifiedQuery[] @relation("OntologyVerifiedQueries")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -699,6 +701,39 @@ model DataAgentPreference {
   @@index([userId])
   @@index([ontologyId])
   @@map("data_agent_preferences")
+}
+
+// =============================================================================
+// Data Agent Verified Queries (DA2.15)
+// =============================================================================
+
+/// A question and its SQL marked as verified for an ontology by a signed-in
+/// user with ontologies:write. Retrieved by similarity as examples for the
+/// Data Agent. Only the controller's user actions create or change one.
+model DataAgentVerifiedQuery {
+  id                  String    @id @default(uuid()) @db.Uuid
+  ontologyId          String    @map("ontology_id") @db.Uuid
+  question            String    @db.Text
+  sql                 String    @db.Text
+  notes               String?   @db.Text
+  /// Embedding of the question (same provider as the ontology's node embeddings)
+  embedding           Float[]   @default([])
+  sourceMessageId     String?   @map("source_message_id") @db.Uuid
+  createdByUserId     String?   @map("created_by_user_id") @db.Uuid
+  /// active | disabled
+  status              String    @default("active") @db.VarChar(20)
+  lastValidatedAt     DateTime? @map("last_validated_at") @db.Timestamptz
+  lastValidationError String?   @map("last_validation_error") @db.Text
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  ontology      Ontology @relation("OntologyVerifiedQueries", fields: [ontologyId], references: [id], onDelete: Cascade)
+  createdByUser User?    @relation("UserVerifiedQueries", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([ontologyId, status])
+  @@index([createdByUserId])
+  @@map("data_agent_verified_queries")
 }
 
 // =============================================================================
