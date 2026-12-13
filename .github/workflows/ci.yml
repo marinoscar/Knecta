@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Epic integration branches get the same checks as main (issue PRs target them).
+    branches: [main, 'epic/**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
