@@ -23,7 +23,7 @@ export interface MergedInsights {
   sqlQueries: SqlQueryInfo[];
   // Metadata-only fields (not derivable from traces)
   joinPlan: JoinPlanData | null;
-  verificationReport: { passed: boolean; checks: any[] } | null;
+  verificationReport: { status?: 'passed' | 'failed' | 'skipped' | 'inconclusive'; passed: boolean; checks: any[] } | null;
   dataLineage: any | null;
   hasTraces: boolean;
 }

@@ -5,6 +5,7 @@ import {
   mcpSettingsPatchSchema,
   dataAgentSettingsSchema,
   dataAgentSettingsPatchSchema,
+  agentPhasesSchema,
 } from '../../common/schemas/settings.schema';
 
 const notificationChannelConfigSchema = z.object({
@@ -15,6 +16,8 @@ const agentProviderConfigSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
   reasoningLevel: z.string().max(50).optional(),
+  /** Per-phase model and effort (DA2.9). Replaced as a whole on PATCH. */
+  phases: agentPhasesSchema.optional(),
 });
 
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());

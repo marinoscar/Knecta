@@ -1,4 +1,5 @@
-import { Client } from 'pg';
+import { Client, QueryConfig } from 'pg';
+import { validateReadOnly } from './read-only-sql';
 import {
   DiscoveryDriver,
   ConnectionParams,
@@ -13,6 +14,9 @@ import {
   ColumnValueOverlapResult,
   QueryResult,
 } from './driver.interface';
+
+/** Statement timeout for agent SQL, in milliseconds. */
+export const PG_STATEMENT_TIMEOUT_MS = 30000;
 
 export class PostgreSQLDriver implements DiscoveryDriver {
   async testConnection(params: ConnectionParams): Promise<ConnectionTestResult> {
@@ -375,19 +379,19 @@ export class PostgreSQLDriver implements DiscoveryDriver {
   }
 
   async executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows = 100): Promise<QueryResult> {
-    // Security check: reject any write operations
-    const writeOperationsRegex = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE)\b/i;
-    if (writeOperationsRegex.test(sql)) {
-      throw new Error('Write operations are not allowed in read-only queries');
-    }
+    // Layer 1 (application): exactly one read-only statement.
+    validateReadOnly(sql, { dialect: 'postgresql' });
 
     const client = await this.createClient(params);
     try {
-      // Set statement timeout and read-only transaction
-      await client.query('SET statement_timeout = 30000');
+      // Layer 2 (engine): statement timeout and a read-only transaction.
+      await client.query(`SET statement_timeout = ${PG_STATEMENT_TIMEOUT_MS}`);
       await client.query('BEGIN TRANSACTION READ ONLY');
 
-      const result = await client.query(sql);
+      // The extended query protocol accepts one statement only, so the
+      // server itself refuses a second statement.
+      const query: QueryConfig & { queryMode: 'extended' } = { text: sql, queryMode: 'extended' };
+      const result = await client.query(query);
       await client.query('COMMIT');
 
       const columns = result.fields.map(field => field.name);

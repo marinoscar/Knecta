@@ -45,6 +45,7 @@ import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
 import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
+import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 
 SyntaxHighlighter.registerLanguage('sql', sql);
 
@@ -771,8 +772,8 @@ export function AgentInsightsPanel({
               </Typography>
               <Chip
                 size="small"
-                label={verificationReport.passed ? 'Passed' : 'Failed'}
-                color={verificationReport.passed ? 'success' : 'warning'}
+                label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].panelLabel}
+                color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].color}
               />
             </Box>
             <Box>

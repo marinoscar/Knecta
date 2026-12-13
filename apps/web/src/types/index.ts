@@ -32,11 +32,31 @@ export interface UserSettings {
   version: number;
 }
 
+/** Data Agent phases that can have their own model and effort (DA2.9). */
+export type DataAgentModelPhase =
+  | 'router'
+  | 'planner'
+  | 'sql'
+  | 'repair'
+  | 'verifier'
+  | 'explainer'
+  | 'chart';
+
+export interface AgentPhaseConfig {
+  model?: string;
+  reasoningLevel?: string;
+  temperature?: number;
+}
+
+export type AgentPhasesConfig = Partial<Record<DataAgentModelPhase, AgentPhaseConfig>>;
+
 export interface AgentProviderConfig {
   temperature?: number;
   model?: string;
   reasoningLevel?: string;
   customBudget?: number;  // Frontend-only for Anthropic UI
+  /** Per-phase model and effort (Data Agent only). */
+  phases?: AgentPhasesConfig;
 }
 
 export interface SystemSettings {
@@ -444,6 +464,8 @@ export interface LlmTraceRecord {
   provider: string;
   model: string;
   temperature: number | null;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -493,6 +515,7 @@ export interface DataChatMessage {
       steps: Array<{ id: number; description: string; strategy: string }>;
     };
     verificationReport?: {
+      status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
       checks: Array<{ name: string; passed: boolean; message: string }>;
     };
@@ -566,6 +589,8 @@ export interface SharedLlmTrace {
   provider: string;
   model: string;
   temperature: number | null;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -600,6 +625,7 @@ export interface SharedChatMessage {
       error?: string;
     }>;
     verificationReport?: {
+      status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
       checks: Array<{ name: string; passed: boolean; message: string }>;
     };
@@ -679,6 +705,7 @@ export interface DataAgentStreamEvent {
   purpose?: string;
   provider?: string;
   model?: string;
+  reasoningEffort?: string;
   structuredOutput?: boolean;
   promptSummary?: { messageCount: number; totalChars: number };
   responsePreview?: string;

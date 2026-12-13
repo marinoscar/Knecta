@@ -143,6 +143,16 @@ describe('DataAgentAgentService', () => {
 
     mockLlmService = {
       getChatModel: jest.fn().mockReturnValue({ model: 'mock-llm' }),
+      getPhaseModels: jest.fn().mockImplementation(async () => {
+        const keys = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart'];
+        const models: Record<string, unknown> = {};
+        const info: Record<string, unknown> = {};
+        for (const k of keys) {
+          models[k] = { model: `mock-llm-${k}` };
+          info[k] = { model: `mock-model-${k}`, reasoningEffort: k === 'sql' ? 'medium' : 'low' };
+        }
+        return { models, info };
+      }),
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
       resolveModelName: jest.fn().mockResolvedValue('mock-model'),
     } as any;
@@ -278,6 +288,7 @@ describe('DataAgentAgentService', () => {
       it('should route passed verification to explainer', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'passed',
             passed: true,
             checks: [
               { name: 'row_count', passed: true, message: 'Row count valid' },
@@ -295,6 +306,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions < 3 to recommended target (navigator)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -318,6 +330,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions < 3 to recommended target (sql_builder)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -341,6 +354,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions >= 3 to explainer with caveats', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               { name: 'final_check', passed: false, message: 'Still failing' },
@@ -571,8 +585,9 @@ describe('DataAgentAgentService', () => {
       );
 
       expect(buildDataAgentGraph).toHaveBeenCalledWith({
-        llm: { model: 'mock-llm' },
-        structuredLlm: { model: 'mock-llm' }, // Second LLM instance without reasoning
+        llm: { model: 'mock-llm-default' },
+        structuredLlm: { model: 'mock-llm-default' },
+        phaseModels: expect.objectContaining({ default: { model: 'mock-llm-default' } }),
         neoOntologyService: mockNeoOntologyService,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
@@ -792,6 +807,59 @@ describe('DataAgentAgentService', () => {
       });
     });
 
+    it('should end the run with a clear error when the planner failed (no plan)', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: null,
+        error: 'Planning failed: provider timeout',
+        explainerOutput: null,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        expect.stringContaining('did not return a usable plan'),
+        expect.objectContaining({ error: 'planning_failed' }),
+        'failed',
+      );
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'message_error', code: 'planning_failed' }),
+      );
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
+    });
+
+    it('should store verification status and caveats in the message metadata', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: {
+          narrative: 'Answer',
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+          charts: [],
+        },
+        verificationReport: { status: 'skipped', passed: false, checks: [], diagnosis: '', recommendedTarget: null },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        'Answer',
+        expect.objectContaining({
+          verificationReport: { status: 'skipped', passed: false, checks: [] },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+        }),
+        'complete',
+      );
+    });
+
+
     it('should proceed with the graph when the pack is empty but the ontology has datasets', async () => {
       mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 3 }));
 
@@ -890,8 +958,14 @@ describe('DataAgentAgentService', () => {
       );
     });
 
-    it('should create two LLM instances when provider config has reasoning', async () => {
+    it('builds one model per phase from the provider config (DA2.9)', async () => {
       const onEvent = jest.fn();
+      const providerConfig = {
+        reasoningLevel: 'high',
+        temperature: 0.5,
+        model: 'gpt-5.2',
+        phases: { explainer: { reasoningLevel: 'none' } },
+      };
 
       await service.executeAgent(
         mockChatId,
@@ -899,89 +973,17 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
-        'anthropic',
-        {
-          reasoningLevel: 'adaptive',
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-        },
+        'openai',
+        providerConfig,
       );
 
-      // Should call getChatModel exactly 2 times
-      expect(mockLlmService.getChatModel).toHaveBeenCalledTimes(2);
-
-      // First call: full config with reasoning
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        1,
-        'anthropic',
-        {
-          reasoningLevel: 'adaptive',
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-        },
-      );
-
-      // Second call: WITHOUT reasoningLevel (for withStructuredOutput phases)
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        2,
-        'anthropic',
-        {
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-          // reasoningLevel should be undefined
-        },
-      );
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledTimes(1);
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig);
+      // The old "structuredLlm without reasoning" second model is gone
+      expect(mockLlmService.getChatModel).not.toHaveBeenCalled();
     });
 
-    it('should create two LLM instances even without reasoning config', async () => {
-      const onEvent = jest.fn();
-
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
-        'openai',
-        {
-          temperature: 0.7,
-          model: 'gpt-4o',
-        },
-      );
-
-      // Should call getChatModel exactly 2 times
-      expect(mockLlmService.getChatModel).toHaveBeenCalledTimes(2);
-
-      // First call: full config (no reasoning)
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        1,
-        'openai',
-        {
-          temperature: 0.7,
-          model: 'gpt-4o',
-        },
-      );
-
-      // Second call: same config (no reasoning to strip)
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        2,
-        'openai',
-        {
-          temperature: 0.7,
-          model: 'gpt-4o',
-        },
-      );
-    });
-
-    it('should pass structuredLlm to graph builder for structured output phases', async () => {
-      const mockRegularLlm = { id: 'regular', model: 'mock-llm' };
-      const mockStructuredLlm = { id: 'structured', model: 'mock-llm-no-reasoning' };
-
-      // Mock getChatModel to return distinct instances
-      mockLlmService.getChatModel
-        .mockReturnValueOnce(mockRegularLlm as any)
-        .mockReturnValueOnce(mockStructuredLlm as any);
-
+    it('passes the phase model map into the graph builder', async () => {
       const onEvent = jest.fn();
 
       await service.executeAgent(
@@ -991,18 +993,20 @@ describe('DataAgentAgentService', () => {
         mockUserId,
         onEvent,
         'anthropic',
-        {
-          reasoningLevel: 'adaptive',
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-        },
+        { reasoningLevel: 'adaptive', model: 'claude-sonnet-4-5-20250929' },
       );
 
-      // Verify buildDataAgentGraph was called with both LLM instances
       expect(buildDataAgentGraph).toHaveBeenCalledWith(
         expect.objectContaining({
-          llm: mockRegularLlm,
-          structuredLlm: mockStructuredLlm,
+          llm: { model: 'mock-llm-default' },
+          phaseModels: expect.objectContaining({
+            planner: { model: 'mock-llm-planner' },
+            sql: { model: 'mock-llm-sql' },
+            repair: { model: 'mock-llm-repair' },
+            verifier: { model: 'mock-llm-verifier' },
+            explainer: { model: 'mock-llm-explainer' },
+            chart: { model: 'mock-llm-chart' },
+          }),
         }),
       );
     });

@@ -8,6 +8,17 @@ import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 
+/** A report for checks that could not be evaluated. It does not trigger a revision. */
+function inconclusiveReport(checkName: string, message: string): VerificationReport {
+  return {
+    status: 'inconclusive',
+    passed: false,
+    checks: [{ name: checkName, passed: false, message }],
+    diagnosis: message,
+    recommendedTarget: null,
+  };
+}
+
 export function createVerifierNode(
   llm: any,
   sandboxService: SandboxService,
@@ -33,16 +44,17 @@ export function createVerifierNode(
         && plan.steps.length === 1
         && plan.steps[0].datasets.length <= 2;
       if ((plan.complexity === 'simple' && !hasJoins) || isSingleStepSimple) {
-        const passReport: VerificationReport = {
-          passed: true,
-          checks: [{ name: 'simple_query_bypass', passed: true, message: 'Simple query — verification skipped' }],
+        const skippedReport: VerificationReport = {
+          status: 'skipped',
+          passed: false,
+          checks: [{ name: 'simple_query_bypass', passed: false, message: 'Simple query — verification skipped' }],
           diagnosis: '',
           recommendedTarget: null,
         };
-        emit({ type: 'phase_artifact', phase: 'verifier', artifact: passReport });
+        emit({ type: 'phase_artifact', phase: 'verifier', artifact: skippedReport });
         emit({ type: 'phase_complete', phase: 'verifier' });
         return {
-          verificationReport: passReport,
+          verificationReport: skippedReport,
           currentPhase: 'verifier',
           tokensUsed: { prompt: 0, completion: 0, total: 0 },
         };
@@ -57,6 +69,7 @@ export function createVerifierNode(
           : 'All execution steps failed to produce results. Check SQL syntax and table names.';
         const target: 'navigator' | 'sql_builder' = noSpecs ? 'navigator' : 'sql_builder';
         const failReport: VerificationReport = {
+          status: 'failed',
           passed: false,
           checks: [{ name: 'no_results', passed: false, message: 'No execution results to verify' }],
           diagnosis,
@@ -104,6 +117,9 @@ export function createVerifierNode(
 
         try {
           const parsed = JSON.parse(lastLine);
+          if (!parsed || typeof parsed !== 'object' || !('passed' in parsed)) {
+            throw new Error('Verification output has no "passed" field');
+          }
           const checks: VerificationCheck[] = (parsed.checks || []).map((c: any) => ({
             name: c.name || 'unknown',
             passed: Boolean(c.passed),
@@ -112,28 +128,19 @@ export function createVerifierNode(
 
           const passed = Boolean(parsed.passed);
           report = {
+            status: passed ? 'passed' : 'failed',
             passed,
             checks,
             diagnosis: passed ? '' : checks.filter((c) => !c.passed).map((c) => c.message).join('; '),
             recommendedTarget: passed ? null : 'sql_builder',
           };
         } catch {
-          // JSON parse failed — treat as pass with warning
-          report = {
-            passed: true,
-            checks: [{ name: 'parse_warning', passed: true, message: 'Verification output could not be parsed; assuming pass' }],
-            diagnosis: '',
-            recommendedTarget: null,
-          };
+          // JSON parse failed — the checks were not evaluated (no revision)
+          report = inconclusiveReport('parse_warning', 'Verification output could not be parsed; results were not verified');
         }
       } else {
-        // No code generated — treat as pass
-        report = {
-          passed: true,
-          checks: [{ name: 'no_code', passed: true, message: 'No verification code generated; assuming pass' }],
-          diagnosis: '',
-          recommendedTarget: null,
-        };
+        // No code generated — nothing was checked (no revision)
+        report = inconclusiveReport('no_code', 'No verification code was generated; results were not verified');
       }
 
       emit({ type: 'phase_artifact', phase: 'verifier', artifact: report });
@@ -146,7 +153,7 @@ export function createVerifierNode(
         tokensUsed: nodeTokens,
       };
 
-      if (!report.passed) {
+      if (report.status === 'failed') {
         stateUpdate.revisionCount = state.revisionCount + 1;
         stateUpdate.revisionDiagnosis = report.diagnosis;
         stateUpdate.revisionTarget = report.recommendedTarget;
@@ -155,17 +162,12 @@ export function createVerifierNode(
       return stateUpdate;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      // On error, treat as pass (don't block the answer)
-      const passReport: VerificationReport = {
-        passed: true,
-        checks: [{ name: 'error_bypass', passed: true, message: `Verification error (bypassed): ${msg}` }],
-        diagnosis: '',
-        recommendedTarget: null,
-      };
-      emit({ type: 'phase_artifact', phase: 'verifier', artifact: passReport });
+      // On error the answer is not blocked, but it is not reported as verified either
+      const errorReport = inconclusiveReport('error_bypass', `Verification error; results were not verified: ${msg}`);
+      emit({ type: 'phase_artifact', phase: 'verifier', artifact: errorReport });
       emit({ type: 'phase_complete', phase: 'verifier' });
       return {
-        verificationReport: passReport,
+        verificationReport: errorReport,
         currentPhase: 'verifier',
         tokensUsed: { prompt: 0, completion: 0, total: 0 },
       };

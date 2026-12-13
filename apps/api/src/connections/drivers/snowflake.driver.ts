@@ -14,16 +14,20 @@ import {
   ColumnValueOverlapResult,
   QueryResult,
 } from './driver.interface';
+import { validateReadOnly } from './read-only-sql';
 
 type SnowflakeConnection = {
   connect(callback: (err: Error | null, conn: SnowflakeConnection) => void): void;
-  execute(options: { sqlText: string; binds?: unknown[]; complete: (err: Error | null, stmt: SnowflakeStatement, rows: Record<string, unknown>[] | undefined) => void }): void;
+  execute(options: { sqlText: string; binds?: unknown[]; parameters?: Record<string, unknown>; complete: (err: Error | null, stmt: SnowflakeStatement, rows: Record<string, unknown>[] | undefined) => void }): void;
   destroy(callback: (err: Error | null) => void): void;
 };
 
 type SnowflakeStatement = {
   getColumns(): Array<{ getName(): string }>;
 };
+
+/** Statement timeout for agent SQL, in seconds. */
+export const SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS = 30;
 
 export class SnowflakeDriver implements DiscoveryDriver {
   // ==========================================
@@ -135,11 +139,13 @@ export class SnowflakeDriver implements DiscoveryDriver {
     connection: SnowflakeConnection,
     sqlText: string,
     binds?: unknown[],
+    parameters?: Record<string, unknown>,
   ): Promise<{ columns: string[]; rows: Record<string, unknown>[] }> {
     return new Promise((resolve, reject) => {
       connection.execute({
         sqlText,
         binds,
+        ...(parameters ? { parameters } : {}),
         complete: (err, stmt, rows) => {
           if (err) {
             reject(err);
@@ -548,16 +554,23 @@ export class SnowflakeDriver implements DiscoveryDriver {
     sql: string,
     maxRows = 100,
   ): Promise<QueryResult> {
-    // Security check: reject any write operations
-    const writeOperationsRegex =
-      /\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|GRANT|REVOKE)\b/i;
-    if (writeOperationsRegex.test(sql)) {
-      throw new Error('Write operations are not allowed in read-only queries');
-    }
+    // Layer 1 (application): exactly one read-only statement.
+    // Snowflake has no read-only session or transaction mode, so this and the
+    // connection's role are the boundary (docs/specs/DATABASE-CONNECTIONS.md).
+    validateReadOnly(sql, { dialect: 'snowflake' });
 
     const connection = await this.createConnection(params);
     try {
-      const { columns, rows } = await this.exec(connection, sql);
+      // Layer 2 (engine): statement timeout for this session, and the agent
+      // statement sent with MULTI_STATEMENT_COUNT = 1 so Snowflake itself
+      // refuses a second statement.
+      await this.exec(
+        connection,
+        `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS}`,
+      );
+      const { columns, rows } = await this.exec(connection, sql, undefined, {
+        MULTI_STATEMENT_COUNT: 1,
+      });
 
       const limitedRows = rows.slice(0, maxRows);
       const rowArrays = limitedRows.map((row) => columns.map((col) => row[col]));

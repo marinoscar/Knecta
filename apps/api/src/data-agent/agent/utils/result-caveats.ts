@@ -1,0 +1,64 @@
+import { StepResult, VerificationReport, VerificationStatus } from '../types';
+
+/** Maximum rows fetched by a step's full query */
+export const FULL_QUERY_ROW_CAP = 500;
+/** Rows of a result kept in state (and shown to later phases, including the Explainer) */
+export const STATE_ROW_LIMIT = 100;
+
+/**
+ * The verification status of a report. Reports stored before the status field
+ * existed only carry `passed`, which maps to passed/failed.
+ */
+export function verificationStatusOf(
+  report: Pick<VerificationReport, 'passed'> & { status?: VerificationStatus } | null | undefined,
+): VerificationStatus | null {
+  if (!report) return null;
+  if (report.status) return report.status;
+  return report.passed ? 'passed' : 'failed';
+}
+
+/**
+ * Caveats about what was changed or not checked while producing the results:
+ * an automatic SQL repair, verification that failed, was skipped or was inconclusive,
+ * and results cut at the row cap. They go into the Explainer prompt (so the narrative
+ * does not claim more than was checked), the Explainer's caveats, the message
+ * metadata and the MCP answer.
+ */
+export function buildResultCaveats(
+  stepResults: StepResult[] | null | undefined,
+  verificationReport: VerificationReport | null | undefined,
+): string[] {
+  const caveats: string[] = [];
+
+  for (const r of stepResults || []) {
+    if (r.repaired) {
+      caveats.push(
+        `Step ${r.stepId}: the generated SQL failed and was repaired automatically before it ran; the repaired query may not match the original intent exactly.`,
+      );
+    }
+    if (r.sqlResult?.truncated) {
+      const cap = r.sqlResult.rowCap ?? FULL_QUERY_ROW_CAP;
+      caveats.push(
+        `Step ${r.stepId}: the result was truncated at the ${cap}-row limit; more rows may exist and anything computed from them may be incomplete.`,
+      );
+    }
+    if (r.sqlResult && r.sqlResult.rowCount > STATE_ROW_LIMIT) {
+      caveats.push(
+        `Step ${r.stepId}: only the first ${STATE_ROW_LIMIT} of ${r.sqlResult.rowCount} rows were used to write this answer.`,
+      );
+    }
+  }
+
+  const status = verificationStatusOf(verificationReport);
+  if (status === 'failed') {
+    caveats.push(`Verification found issues: ${verificationReport!.diagnosis || 'see the verification checks'}`);
+  } else if (status === 'skipped') {
+    caveats.push('The results were not verified: verification is skipped for simple queries.');
+  } else if (status === 'inconclusive') {
+    caveats.push(
+      `The results were not verified: verification could not be completed${verificationReport!.diagnosis ? ` (${verificationReport!.diagnosis})` : ''}.`,
+    );
+  }
+
+  return caveats;
+}

@@ -392,6 +392,23 @@ START
 9. **No ReAct Loop in Main Graph**: Only Navigator uses mini-ReAct (max 8 iterations); other phases are single LLM calls with structured output
 10. **Semantic Model YAML as First-Class Data**: The YAML from the semantic model (stored on Neo4j Dataset nodes) is the authoritative schema. It flows through the entire pipeline: pre-fetched for Planner, carried in JoinPlanArtifact for Navigator/SQL Builder, and passed to Executor repair and Python generation prompts. No phase guesses column names.
 11. **Conversational Short-Circuit**: Purely conversational questions (no data needed) route directly from Planner to Explainer, bypassing all data phases. These include schema questions, explanations, and conceptual questions.
+12. **Model and effort per phase (DA2.9)**: `DataAgentAgentService` calls `LlmService.getPhaseModels(provider, providerConfig)` once per message and passes the map into the graph as `phaseModels` (`DataAgentGraphDeps`). Each node takes its phase's model; there is no longer a separate "structured model without reasoning".
+
+### Model per phase
+
+| Graph node / call | Phase key | Default effort (OpenAI) |
+|---|---|---|
+| Router (DA2.13, not yet a node) | `router` | lowest the model accepts |
+| Planner | `planner` | provider-level, else `medium` |
+| Navigator | `default` (provider-level model; no phase entry) | provider-level, else the model's own default, sent explicitly |
+| SQL Builder | `sql` | provider-level, else `medium` |
+| Executor: analysis Python | `sql` | provider-level, else `medium` |
+| Executor: SQL repair | `repair` | lowest |
+| Executor: chart spec | `chart` | lowest |
+| Verifier | `verifier` | `low` |
+| Explainer | `explainer` | lowest |
+
+Settings: `agentConfigs.dataAgent[provider].phases` (`docs/specs/SETTINGS.md`). Effort values, the model capability table and the temperature rules: `docs/specs/LLM-PROVIDERS.md`. On Anthropic, thinking stays off for `router`, `planner`, `sql` and `chart` (forced tool calls). The map and the trace-to-phase mapping live in `apps/api/src/data-agent/agent/phase-models.ts`; without a phase map (older callers, tests) the graph keeps the previous `llm` / `structuredLlm` wiring.
 
 ---
 
@@ -431,6 +448,8 @@ START
 ```
 
 **Tools**: None (pure structured output)
+
+**Failure handling** (DA2.2, #110): if structured output throws or returns no plan, the Planner retries once. If the retry also fails, it returns `plan: null` and `error: 'Planning failed: <reason>'`; `routeAfterPlanner` ends the graph, and the service stores the message with status `failed`, a clear error text and `metadata.error: 'planning_failed'`, and emits `message_error` with `code: 'planning_failed'`. No plan is invented and no data is queried.
 
 **Key Behavior**:
 - ALWAYS produces sub-task list (even for simple questions, may be single step)
@@ -565,6 +584,16 @@ LIMIT 3
 - Validates expected columns match plan requirements
 - Receives full YAML schema via `joinPlan.relevantDatasets[].yaml` — prompts instruct the LLM to use ONLY column names from the semantic model YAML
 - On revision (from Verifier failure), re-fetches dataset details with YAML preserved
+- A plan with no `sql` / `sql_then_python` step needs no query: the node returns `querySpecs: []` without an LLM call
+
+**Failure handling** (DA2.2, #110): there is no fallback query. If structured output throws or returns no queries, the SQL Builder retries once. If the retry also fails, it returns `querySpecs: []`, `cannotAnswer: { reason: 'sql_generation_failed', detail }` and an `error`. `routeAfterSqlBuilder` (in `graph.ts`) sends the run to the Explainer, which answers that no query could be generated and no data was queried. The Executor does not run.
+
+```typescript
+function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explainer' {
+  if (state.cannotAnswer) return 'explainer';
+  return 'executor';
+}
+```
 
 **Example Output**:
 ```typescript
@@ -602,12 +631,17 @@ LIMIT 3
       rowCount: number,
       columns: string[],
       data: string,  // Truncated to first 100 rows for metadata storage
+      truncated?: boolean,  // rowCount reached the 500-row cap; more rows may exist
+      rowCap?: number,      // the cap the full query ran with (500)
     },
     pythonResult?: {
       stdout: string,
       charts: string[],  // base64-encoded PNG images
     },
     error?: string,
+    repaired?: boolean,    // the pilot failed and the full query was repaired
+    originalSql?: string,  // the SQL Builder's fullSql (when repaired)
+    repairedSql?: string,  // the repaired full SQL that ran (when repaired)
   },
 ]
 ```
@@ -622,8 +656,8 @@ LIMIT 3
 - Iterates `plan.steps` in dependency order (respects `dependsOn`)
 - For `strategy: 'sql'`:
   1. Run `pilotSql` via `query_database` (fast validation)
-  2. If pilot succeeds, run `fullSql`
-  3. If pilot fails, attempt ONE repair with executor repair prompt + LLM
+  2. If pilot succeeds, run `fullSql` (500-row cap)
+  3. If pilot fails, attempt ONE repair of the **full** query: the repair prompt gets `fullSql` (never the `LIMIT 10` pilot) and the database error, and is told not to reduce the result set. A trailing `LIMIT` the repair adds is removed. The repaired query runs once; if it fails, the step fails with the database error. If the repair call fails or returns nothing, the step fails with the pilot's database error. The step records `repaired`, `originalSql` and `repairedSql`.
   4. Store result in `stepResults[stepId]`
 - For `strategy: 'python'`:
   1. Build Python script that references prior step results (e.g., `step_1_data`, `step_2_data`)
@@ -641,7 +675,9 @@ LIMIT 3
 ```
 Pilot Query (LIMIT 10) → Success → Full Query
                       ↓ Failure
-                LLM Repair (1 attempt) → Retry Pilot → Full Query
+                LLM Repair of fullSql (1 attempt) → Repaired Full Query (once)
+                                                    ↓ Failure
+                                              Step fails with the database error
 ```
 
 **Emits SSE Events**:
@@ -665,7 +701,8 @@ Pilot Query (LIMIT 10) → Success → Full Query
 **Output**: `VerificationReport`
 ```typescript
 {
-  passed: boolean,
+  status: 'passed' | 'failed' | 'skipped' | 'inconclusive',
+  passed: boolean,  // kept for stored messages: passed === (status === 'passed')
   checks: Array<{
     name: string,
     passed: boolean,
@@ -689,22 +726,30 @@ Pilot Query (LIMIT 10) → Success → Full Query
   - Expected columns present
 - Runs checks via `run_python` sandbox
 - Parses JSON output: `{ checks: [...] }`
-- If `passed: false` and `revisionCount < 3`:
+- Statuses (DA2.2, #110):
+  - `passed`: checks ran and all passed
+  - `failed`: checks ran and at least one failed, or no step produced results; triggers a revision
+  - `skipped`: the simple-query bypass; no checks ran
+  - `inconclusive`: no code was generated, the output could not be parsed (or has no `passed` field), or the node threw; no revision
+- Only `failed` triggers a revision. Skipped and inconclusive reports are never reported as passed; the Explainer states them as caveats.
+- If `status: 'failed'` and `revisionCount < 3`:
   - `recommendedTarget: 'navigator'` if join paths seem wrong
   - `recommendedTarget: 'sql_builder'` if SQL syntax/logic error
   - Graph routes to recommended target (revision loop)
   - Increments `revisionCount` and sets `revisionDiagnosis`
-- If `passed: false` and `revisionCount >= 3`:
+- If `status: 'failed'` and `revisionCount >= 3`:
   - Graph routes to Explainer with caveats mode (stop trying)
 - If Python check execution fails (sandbox error):
-  - Treat as PASS with warning caveat (don't block on verification failure)
+  - Status `inconclusive` (the answer is not blocked, but it is not reported as verified)
 
 **Revision Routing Logic** (in `graph.ts`):
 ```typescript
 function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navigator' | 'sql_builder' {
   const report = state.verificationReport;
 
-  if (!report || report.passed) return 'explainer';
+  // Only failed revises; reports without a status (stored) fall back to the boolean
+  const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
+  if (!failed) return 'explainer';
   if (state.revisionCount >= 3) return 'explainer';  // Max retries, give up with caveats
 
   if (report.recommendedTarget === 'navigator') return 'navigator';
@@ -758,9 +803,12 @@ function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navig
   - Filters applied
   - Final grain level
   - Total row count
-- If `verificationReport.passed === false`:
-  - Adds caveats to narrative (e.g., "Note: grain validation failed, results may contain duplicates")
-  - If `revisionCount >= 3`, adds "Maximum revision attempts reached"
+- Result caveats (`buildResultCaveats`, `utils/result-caveats.ts`, DA2.2 #110) state what was changed or not checked:
+  - a step's SQL was repaired automatically
+  - verification failed, was skipped or was inconclusive
+  - a result reached the 500-row cap, or only the first 100 rows were shown to the Explainer
+  The Explainer prompt receives them under "Limitations (you MUST state these in your answer)" and is told not to call results verified unless verification passed. They lead `caveats`, followed by plan assumptions and step errors. `caveats` is stored in `metadata.caveats`, shown in the shared chat view, and returned by MCP `ask_question`.
+- If `cannotAnswer.reason === 'sql_generation_failed'`, answers without an LLM call that no query could be generated and no data was queried
 - If stepResults contain charts, includes them in output
 - Optionally generates additional summary charts via `run_python`
 
@@ -888,7 +936,8 @@ CREATE TABLE llm_traces (
   purpose VARCHAR(100) NOT NULL, -- e.g., 'plan_generation', 'tool_exploration_1', 'query_generation'
   provider VARCHAR(50) NOT NULL, -- 'openai', 'anthropic', 'azure'
   model VARCHAR(100) NOT NULL,   -- e.g., 'gpt-4o', 'claude-3-7-sonnet-20250219'
-  temperature DECIMAL(3, 2),     -- null when reasoning mode is enabled
+  temperature DECIMAL(3, 2),     -- null when no temperature was sent
+  reasoning_effort VARCHAR(30),  -- effort sent (OpenAI) or thinking setting (Anthropic); null when none (DA2.9)
   structured_output BOOLEAN NOT NULL DEFAULT false,
   prompt_messages JSONB NOT NULL, -- Array of LangChain message objects
   response_content TEXT,         -- Full AI response text
@@ -913,6 +962,7 @@ CREATE INDEX idx_llm_traces_message_phase ON llm_traces(message_id, phase);
 - **call_index**: Unique sequential index per message (0, 1, 2, ...) for ordering
 - **step_id**: Only populated for Executor phase calls (matches sub-task ID)
 - **purpose**: Human-readable label describing why the LLM was called
+- **model**, **temperature**, **reasoning_effort**: what the call was actually sent with, taken from the phase model that made it (DA2.9). The tracer maps a call to its phase with `phaseForTrace` (Executor repair calls → `repair`, chart calls → `chart`, analysis Python → `sql`).
 - **structured_output**: True if `withStructuredOutput()` was used
 - **prompt_messages**: Full array of LangChain message objects (system, human, ai, tool)
 - **response_content**: Complete AI response text (or structured output JSON)
@@ -997,6 +1047,7 @@ The tracer emits two SSE events for real-time monitoring in the frontend:
   purpose: 'plan_generation',
   provider: 'openai',
   model: 'gpt-4o',
+  reasoningEffort?: 'medium', // present when an effort was sent (DA2.9)
   structuredOutput: true,
   promptSummary: {
     messageCount: 2,
@@ -1052,6 +1103,7 @@ interface LlmTrace {
   provider: string;
   model: string;
   temperature?: number;
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: any[];  // LangChain message objects
   responseContent: string;
@@ -1116,7 +1168,7 @@ interface LlmTracesSectionProps {
 Full-screen dialog showing complete trace details when a trace card is clicked.
 
 **Features**:
-- **Metadata section**: Phase, purpose, provider, model, temperature, structured output flag
+- **Metadata section**: Phase, purpose, provider, model, reasoning effort, temperature, structured output flag
 - **Timing section**: Start time, end time, duration (ms)
 - **Token usage**: Prompt tokens, completion tokens, total tokens
 - **Prompt messages**: Syntax-highlighted JSON display of all LangChain messages
@@ -1264,8 +1316,9 @@ After Verifier phase, route based on validation result:
 function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navigator' | 'sql_builder' {
   const report = state.verificationReport;
 
-  // Pass → explainer
-  if (!report || report.passed) {
+  // Only a failed verification revises; passed, skipped and inconclusive go to the explainer
+  const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
+  if (!failed) {
     return 'explainer';
   }
 

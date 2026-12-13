@@ -247,3 +247,64 @@ describe('PatchSystemSettingsDto (PATCH)', () => {
     });
   });
 });
+
+describe('agentConfigs phases (DA2.9)', () => {
+  const base = { ui: { allowUserThemeOverride: true }, features: {} };
+
+  it('accepts per-phase model, effort and temperature on PUT', () => {
+    const result = updateSystemSettingsSchema.parse({
+      ...base,
+      agentConfigs: {
+        dataAgent: {
+          openai: {
+            model: 'gpt-5.2',
+            phases: {
+              router: { reasoningLevel: 'none' },
+              sql: { model: 'gpt-5.5', reasoningLevel: 'high', temperature: 0 },
+            },
+          },
+        },
+      },
+    });
+    expect(result.agentConfigs?.dataAgent?.openai?.phases).toEqual({
+      router: { reasoningLevel: 'none' },
+      sql: { model: 'gpt-5.5', reasoningLevel: 'high', temperature: 0 },
+    });
+  });
+
+  it('accepts phases on PATCH', () => {
+    const result = patchSystemSettingsSchema.parse({
+      agentConfigs: { dataAgent: { anthropic: { phases: { explainer: { reasoningLevel: 'adaptive' } } } } },
+    });
+    expect(result.agentConfigs?.dataAgent?.anthropic?.phases?.explainer?.reasoningLevel).toBe('adaptive');
+  });
+
+  it('drops unknown phase names', () => {
+    const result = patchSystemSettingsSchema.parse({
+      agentConfigs: { dataAgent: { openai: { phases: { navigator: { model: 'x' } } } } },
+    });
+    expect(result.agentConfigs?.dataAgent?.openai?.phases).toEqual({});
+  });
+
+  it('rejects an out-of-range phase temperature and an over-long model name', () => {
+    expect(() =>
+      patchSystemSettingsSchema.parse({
+        agentConfigs: { dataAgent: { openai: { phases: { sql: { temperature: 3 } } } } },
+      }),
+    ).toThrow();
+    expect(() =>
+      patchSystemSettingsSchema.parse({
+        agentConfigs: { dataAgent: { openai: { phases: { sql: { model: 'x'.repeat(101) } } } } },
+      }),
+    ).toThrow();
+  });
+
+  it('keeps settings without phases valid', () => {
+    expect(() =>
+      updateSystemSettingsSchema.parse({
+        ...base,
+        agentConfigs: { dataAgent: { openai: { model: 'gpt-4o', temperature: 0.2 } } },
+      }),
+    ).not.toThrow();
+  });
+});

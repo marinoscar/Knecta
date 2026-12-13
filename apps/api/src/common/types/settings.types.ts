@@ -1,4 +1,5 @@
 import type { DataAgentSettings, McpSettings } from '../schemas/settings.schema';
+import { AgentPhasesConfig } from './agent-phases';
 
 // =============================================================================
 // Settings Type Definitions
@@ -29,6 +30,8 @@ export interface AgentProviderConfig {
   temperature?: number;
   model?: string;
   reasoningLevel?: string;
+  /** Per-phase model and effort (Data Agent, DA2.9) */
+  phases?: AgentPhasesConfig;
 }
 
 /**

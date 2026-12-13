@@ -1,0 +1,553 @@
+/**
+ * Read-only SQL validator shared by every warehouse driver.
+ *
+ * The SQL the Data Agent and the semantic model agent send to a warehouse is
+ * written by an LLM that reads user questions and, with web search on, web
+ * content. It must not be able to change data. This module is the
+ * application layer of that guarantee; each driver adds an engine layer where
+ * the engine offers one (read-only transaction, single-statement protocol,
+ * locked DuckDB configuration). See docs/specs/DATABASE-CONNECTIONS.md,
+ * "Read-only by construction".
+ *
+ * How it works:
+ * 1. A small SQL tokenizer splits the text into words, quoted identifiers,
+ *    string literals (including dollar-quoted strings), comments and
+ *    punctuation. No full parser per dialect is needed.
+ * 2. Comments and literals are dropped before any keyword check, so
+ *    `'DELETE'` in a literal or `updated_at` as a column is allowed.
+ * 3. The token stream must hold exactly one statement (a trailing `;` is
+ *    ignored), starting with SELECT or WITH (or a read-only discovery
+ *    statement where the dialect supports it), with no write keyword in it,
+ *    and a WITH whose main statement is a SELECT.
+ *
+ * Lexical rules that differ between engines (backslash escapes in strings,
+ * `#` and `//` comments, dollar quoting, `[bracket]` and backtick
+ * identifiers) are fixed by the dialect where they are certain, and are not
+ * guessed where they are not: when the text contains one of those characters,
+ * the statement is validated under every combination of the remaining
+ * ambiguous rules and must pass under all of them. Whatever rule the engine
+ * really follows, it is one of the combinations checked. A nested block
+ * comment opener and MySQL executable comments (`/*!`) are always rejected.
+ *
+ * Errors say "read-only: statement type not allowed (<reason>)" and never
+ * echo the SQL, so they are safe to log and to return to the agent.
+ */
+
+export type SqlDialect =
+  | 'postgresql'
+  | 'snowflake'
+  | 'duckdb'
+  | 'mysql'
+  | 'sqlserver'
+  | 'databricks'
+  | 'generic';
+
+export interface ValidateReadOnlyOptions {
+  /** Decides which discovery statements may lead (SHOW, DESCRIBE, EXPLAIN, ...). */
+  dialect?: SqlDialect;
+}
+
+export const READ_ONLY_ERROR_PREFIX = 'read-only: statement type not allowed';
+
+/**
+ * Thrown when a statement is not provably read-only. The message holds a
+ * short reason (a keyword or a category), never the SQL text.
+ */
+export class ReadOnlyViolationError extends Error {
+  readonly code = 'READ_ONLY_VIOLATION';
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`${READ_ONLY_ERROR_PREFIX} (${reason})`);
+    this.name = 'ReadOnlyViolationError';
+    this.reason = reason;
+  }
+}
+
+// ==========================================
+// Tokenizer
+// ==========================================
+
+export type SqlTokenType =
+  | 'word'
+  | 'quoted_identifier'
+  | 'string'
+  | 'number'
+  | 'comment'
+  | 'semicolon'
+  | 'open_paren'
+  | 'close_paren'
+  | 'comma'
+  | 'dot'
+  | 'other';
+
+export interface SqlToken {
+  type: SqlTokenType;
+  /** Raw text. For words this is upper-cased. */
+  value: string;
+}
+
+/** Lexical rules that are not the same on every engine. */
+export interface LexicalRules {
+  /** `\'` escapes a quote inside a quoted string (MySQL, Snowflake, Databricks, PostgreSQL E'..'). */
+  backslashEscapes: boolean;
+  /** `#` starts a line comment (MySQL). */
+  hashComments: boolean;
+  /** `//` starts a line comment (Snowflake). */
+  slashSlashComments: boolean;
+  /** `$tag$ ... $tag$` is a string (PostgreSQL, Snowflake, DuckDB). */
+  dollarQuotes: boolean;
+  /** `[name]` is a quoted identifier (SQL Server). */
+  bracketIdentifiers: boolean;
+  /** `` `name` `` is a quoted identifier (MySQL, Databricks, DuckDB). */
+  backtickIdentifiers: boolean;
+}
+
+export const STANDARD_RULES: LexicalRules = {
+  backslashEscapes: false,
+  hashComments: false,
+  slashSlashComments: false,
+  dollarQuotes: false,
+  bracketIdentifiers: false,
+  backtickIdentifiers: false,
+};
+
+class TokenizeError extends Error {}
+
+const isWordStart = (c: string) => /[A-Za-z_\u0080-￿]/.test(c);
+const isWordPart = (c: string) => /[A-Za-z0-9_$\u0080-￿]/.test(c);
+const isDigit = (c: string) => c >= '0' && c <= '9';
+
+/**
+ * Tokenizes SQL under the given lexical rules. Throws on an unterminated
+ * literal, identifier or comment, on a nested block comment opener and on a
+ * MySQL executable comment.
+ */
+export function tokenizeSql(sql: string, rules: LexicalRules = STANDARD_RULES): SqlToken[] {
+  const tokens: SqlToken[] = [];
+  const n = sql.length;
+  let i = 0;
+
+  /** Reads a quoted run closed by `close`, where a doubled `close` is an escaped one. */
+  const readQuoted = (start: number, close: string, allowBackslash: boolean): number => {
+    let j = start + 1;
+    while (j < n) {
+      const c = sql[j];
+      if (allowBackslash && c === '\\') {
+        j += 2;
+        continue;
+      }
+      if (c === close) {
+        if (sql[j + 1] === close) {
+          j += 2;
+          continue;
+        }
+        return j + 1;
+      }
+      j++;
+    }
+    throw new TokenizeError('unterminated string or identifier');
+  };
+
+  while (i < n) {
+    const c = sql[i];
+    const next = sql[i + 1];
+
+    // Whitespace
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+
+    // Line comments
+    if (
+      (c === '-' && next === '-') ||
+      (rules.hashComments && c === '#') ||
+      (rules.slashSlashComments && c === '/' && next === '/')
+    ) {
+      let j = i;
+      while (j < n && sql[j] !== '\n' && sql[j] !== '\r') j++;
+      tokens.push({ type: 'comment', value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    // Block comments. Nesting differs between engines (PostgreSQL nests,
+    // MySQL does not), so a nested opener is rejected instead of guessed.
+    // MySQL runs the body of `/*! ... */`, so that form is rejected too.
+    if (c === '/' && next === '*') {
+      if (sql[i + 2] === '!') {
+        throw new TokenizeError('executable comment');
+      }
+      const end = sql.indexOf('*/', i + 2);
+      if (end === -1) throw new TokenizeError('unterminated comment');
+      const body = sql.slice(i + 2, end);
+      if (body.includes('/*')) throw new TokenizeError('nested comment');
+      tokens.push({ type: 'comment', value: sql.slice(i, end + 2) });
+      i = end + 2;
+      continue;
+    }
+
+    // String literals
+    if (c === "'") {
+      const end = readQuoted(i, "'", rules.backslashEscapes);
+      tokens.push({ type: 'string', value: sql.slice(i, end) });
+      i = end;
+      continue;
+    }
+
+    // Double-quoted identifiers (strings on MySQL/Databricks; opaque either way)
+    if (c === '"') {
+      const end = readQuoted(i, '"', rules.backslashEscapes);
+      tokens.push({ type: 'quoted_identifier', value: sql.slice(i, end) });
+      i = end;
+      continue;
+    }
+
+    if (rules.backtickIdentifiers && c === '`') {
+      const end = readQuoted(i, '`', false);
+      tokens.push({ type: 'quoted_identifier', value: sql.slice(i, end) });
+      i = end;
+      continue;
+    }
+
+    if (rules.bracketIdentifiers && c === '[') {
+      const end = readQuoted(i, ']', false);
+      tokens.push({ type: 'quoted_identifier', value: sql.slice(i, end) });
+      i = end;
+      continue;
+    }
+
+    // Dollar-quoted strings: $$...$$ or $tag$...$tag$ (tag does not start with a digit)
+    if (rules.dollarQuotes && c === '$') {
+      const tagMatch = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (tagMatch) {
+        const tag = tagMatch[0];
+        const end = sql.indexOf(tag, i + tag.length);
+        if (end === -1) throw new TokenizeError('unterminated dollar-quoted string');
+        tokens.push({ type: 'string', value: sql.slice(i, end + tag.length) });
+        i = end + tag.length;
+        continue;
+      }
+    }
+
+    // Words (keywords and unquoted identifiers)
+    if (isWordStart(c)) {
+      let j = i + 1;
+      while (j < n && isWordPart(sql[j])) j++;
+      tokens.push({ type: 'word', value: sql.slice(i, j).toUpperCase() });
+      i = j;
+      continue;
+    }
+
+    // Numbers
+    if (isDigit(c) || (c === '.' && next !== undefined && isDigit(next))) {
+      let j = i + 1;
+      while (j < n && /[0-9A-Za-z_.]/.test(sql[j])) j++;
+      tokens.push({ type: 'number', value: sql.slice(i, j) });
+      i = j;
+      continue;
+    }
+
+    switch (c) {
+      case ';':
+        tokens.push({ type: 'semicolon', value: c });
+        break;
+      case '(':
+        tokens.push({ type: 'open_paren', value: c });
+        break;
+      case ')':
+        tokens.push({ type: 'close_paren', value: c });
+        break;
+      case ',':
+        tokens.push({ type: 'comma', value: c });
+        break;
+      case '.':
+        tokens.push({ type: 'dot', value: c });
+        break;
+      default:
+        tokens.push({ type: 'other', value: c });
+    }
+    i++;
+  }
+
+  return tokens;
+}
+
+// ==========================================
+// Rules
+// ==========================================
+
+/** Statements every dialect may start with. */
+const BASE_LEADING = ['SELECT', 'WITH'];
+
+/** Read-only discovery statements, per dialect. */
+const DIALECT_LEADING: Record<SqlDialect, string[]> = {
+  postgresql: ['EXPLAIN', 'SHOW'],
+  snowflake: ['EXPLAIN', 'SHOW', 'DESCRIBE', 'DESC'],
+  duckdb: ['FROM', 'DESCRIBE', 'SHOW', 'SUMMARIZE'],
+  mysql: ['EXPLAIN', 'SHOW', 'DESCRIBE', 'DESC'],
+  sqlserver: [],
+  databricks: ['EXPLAIN', 'SHOW', 'DESCRIBE', 'DESC'],
+  generic: [],
+};
+
+/**
+ * Words that change data, schema, privileges, session state or files, or
+ * run code. Matched as whole words outside literals and comments, so a column
+ * such as `updated_at` or a literal such as 'DELETE' never matches. A word
+ * directly followed by `(` is a function call (REPLACE(...), INSERT(...) on
+ * MySQL) and a word directly after `.` is a qualified column (t.update); both
+ * are allowed.
+ */
+const WRITE_KEYWORDS = new Set([
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'MERGE',
+  'UPSERT',
+  'REPLACE',
+  'DROP',
+  'CREATE',
+  'ALTER',
+  'TRUNCATE',
+  'RENAME',
+  'UNDROP',
+  'GRANT',
+  'REVOKE',
+  'COPY',
+  'CALL',
+  'EXEC',
+  'EXECUTE',
+  'PUT',
+  'UNLOAD',
+  'INSTALL',
+  'ATTACH',
+  'DETACH',
+  'PRAGMA',
+  'VACUUM',
+  'REINDEX',
+  'COMMIT',
+  'ROLLBACK',
+  'SAVEPOINT',
+  // SELECT ... INTO creates a table (PostgreSQL, SQL Server) or writes a file (MySQL)
+  'INTO',
+]);
+
+/** Functions with side effects outside the data (sessions, server files, other servers). */
+const DENIED_FUNCTIONS: RegExp[] = [
+  /^PG_(TERMINATE|CANCEL)_BACKEND$/,
+  /^PG_RELOAD_CONF$/,
+  /^PG_ROTATE_LOGFILE$/,
+  /^PG_READ_(BINARY_)?FILE$/,
+  /^PG_LS_DIR$/,
+  /^PG_STAT_FILE$/,
+  /^LO_(IMPORT|EXPORT|UNLINK)$/,
+  /^DBLINK(_EXEC)?$/,
+  /^SET_CONFIG$/,
+  /^SYSTEM\$(CANCEL|ABORT)/,
+  /^LOAD_FILE$/,
+  /^SLEEP$/,
+  /^BENCHMARK$/,
+];
+
+/** Locking reads: SELECT ... FOR UPDATE / FOR SHARE / FOR NO KEY UPDATE / FOR KEY SHARE. */
+const LOCKING_AFTER_FOR = new Set(['UPDATE', 'SHARE', 'NO', 'KEY']);
+
+function checkStatement(tokens: SqlToken[], dialect: SqlDialect): void {
+  // Drop comments: they are not code.
+  const code = tokens.filter((t) => t.type !== 'comment');
+
+  // Exactly one statement: ignore trailing semicolons, reject any other.
+  let end = code.length;
+  while (end > 0 && code[end - 1].type === 'semicolon') end--;
+  const stmt = code.slice(0, end);
+  if (stmt.length === 0) throw new ReadOnlyViolationError('empty statement');
+  if (stmt.some((t) => t.type === 'semicolon')) {
+    throw new ReadOnlyViolationError('multiple statements');
+  }
+
+  // Leading keyword (a SELECT may be wrapped in parentheses).
+  let k = 0;
+  while (k < stmt.length && stmt[k].type === 'open_paren') k++;
+  const lead = stmt[k];
+  const allowedLeading = new Set([...BASE_LEADING, ...DIALECT_LEADING[dialect]]);
+  if (!lead || lead.type !== 'word' || !allowedLeading.has(lead.value)) {
+    const what = lead && lead.type === 'word' ? lead.value : 'unknown';
+    throw new ReadOnlyViolationError(what);
+  }
+  if (k > 0 && lead.value !== 'SELECT' && lead.value !== 'WITH') {
+    throw new ReadOnlyViolationError(lead.value);
+  }
+
+  // Keywords and functions anywhere in the statement.
+  for (let idx = 0; idx < stmt.length; idx++) {
+    const t = stmt[idx];
+    if (t.type !== 'word') continue;
+    const prev = stmt[idx - 1];
+    const nextTok = stmt[idx + 1];
+    const isCall = nextTok?.type === 'open_paren';
+    const isQualified = prev?.type === 'dot';
+
+    if (isCall && DENIED_FUNCTIONS.some((re) => re.test(t.value))) {
+      throw new ReadOnlyViolationError(`function ${t.value}`);
+    }
+    if (WRITE_KEYWORDS.has(t.value) && !isCall && !isQualified) {
+      throw new ReadOnlyViolationError(t.value);
+    }
+    if (t.value === 'FOR' && nextTok?.type === 'word' && LOCKING_AFTER_FOR.has(nextTok.value)) {
+      throw new ReadOnlyViolationError('locking read');
+    }
+  }
+
+  // A WITH statement's main statement must be a SELECT (no data-modifying CTE).
+  // Only a WITH that starts a statement or a subquery opens a CTE list; other
+  // uses (TIMESTAMP WITH TIME ZONE, WITH ORDINALITY, WITH ROLLUP) are not CTEs.
+  for (let idx = 0; idx < stmt.length; idx++) {
+    const startsQuery = idx === 0 || stmt[idx - 1].type === 'open_paren';
+    if (startsQuery && stmt[idx].type === 'word' && stmt[idx].value === 'WITH') {
+      const main = findWithMainStatement(stmt, idx);
+      const allowedMain = dialect === 'duckdb' ? ['SELECT', 'FROM'] : ['SELECT'];
+      if (!main || main.type !== 'word' || !allowedMain.includes(main.value)) {
+        if (main?.type === 'open_paren') continue; // WITH ... (SELECT ...) — checked by the keyword scan
+        throw new ReadOnlyViolationError(
+          `WITH ... ${main && main.type === 'word' ? main.value : 'non-SELECT'}`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Returns the first token of the main statement of the WITH at `withIdx`:
+ * the token after the closing parenthesis of the last CTE body.
+ * `name (cols) AS (body), name2 AS (body2) <main>`.
+ */
+function findWithMainStatement(stmt: SqlToken[], withIdx: number): SqlToken | undefined {
+  let depth = 0;
+  for (let idx = withIdx + 1; idx < stmt.length; idx++) {
+    const t = stmt[idx];
+    if (t.type === 'open_paren') {
+      depth++;
+    } else if (t.type === 'close_paren') {
+      depth--;
+      if (depth < 0) return undefined; // WITH was inside a subquery that just closed
+      if (depth === 0) {
+        const after = stmt[idx + 1];
+        if (after?.type === 'comma') continue; // another CTE follows
+        if (after?.type === 'word' && after.value === 'AS') continue; // that was a column list
+        return after;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Lexical rules that are certain for a dialect. A rule left out stays
+ * ambiguous and is checked both ways (for example backslash escapes on
+ * MySQL depend on the server's NO_BACKSLASH_ESCAPES mode, and on PostgreSQL
+ * on standard_conforming_strings and E'' strings).
+ */
+const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
+  postgresql: {
+    hashComments: false, // # is the XOR operator
+    slashSlashComments: false,
+    dollarQuotes: true,
+    bracketIdentifiers: false, // [ ] are array subscripts
+    backtickIdentifiers: false,
+  },
+  snowflake: {
+    backslashEscapes: true,
+    hashComments: false,
+    slashSlashComments: true,
+    dollarQuotes: true,
+    bracketIdentifiers: false,
+    backtickIdentifiers: false,
+  },
+  duckdb: {
+    hashComments: false,
+    slashSlashComments: false, // // is integer division
+    dollarQuotes: true,
+    bracketIdentifiers: false, // [ ] are list literals and subscripts
+  },
+  mysql: {
+    hashComments: true,
+    slashSlashComments: false,
+    dollarQuotes: false,
+    bracketIdentifiers: false,
+    backtickIdentifiers: true,
+  },
+  sqlserver: {
+    backslashEscapes: false,
+    hashComments: false, // #name is a temp table
+    slashSlashComments: false,
+    dollarQuotes: false,
+    bracketIdentifiers: true,
+    backtickIdentifiers: false,
+  },
+  databricks: {
+    backslashEscapes: true,
+    hashComments: false,
+    slashSlashComments: false,
+    dollarQuotes: false,
+    bracketIdentifiers: false,
+    backtickIdentifiers: true,
+  },
+  generic: {},
+};
+
+/**
+ * Lists every combination of the lexical rules that the text could depend
+ * on. Rules fixed by the dialect are not varied; rules whose trigger
+ * character is absent from the text do not matter and are left off.
+ */
+function ruleVariants(sql: string, dialect: SqlDialect): LexicalRules[] {
+  const fixed = DIALECT_RULES[dialect];
+  const triggers: Array<[keyof LexicalRules, boolean]> = [
+    ['backslashEscapes', sql.includes('\\')],
+    ['hashComments', sql.includes('#')],
+    ['slashSlashComments', sql.includes('//')],
+    ['dollarQuotes', sql.includes('$')],
+    ['bracketIdentifiers', sql.includes('[')],
+    ['backtickIdentifiers', sql.includes('`')],
+  ];
+  const flags = triggers
+    .filter(([flag, present]) => present && fixed[flag] === undefined)
+    .map(([flag]) => flag);
+
+  const variants: LexicalRules[] = [];
+  for (let mask = 0; mask < 1 << flags.length; mask++) {
+    const rules: LexicalRules = { ...STANDARD_RULES, ...fixed };
+    flags.forEach((flag, bit) => {
+      rules[flag] = (mask & (1 << bit)) !== 0;
+    });
+    variants.push(rules);
+  }
+  return variants;
+}
+
+/**
+ * Throws a ReadOnlyViolationError unless `sql` is exactly one read-only
+ * statement. Every driver calls this before it sends agent SQL.
+ */
+export function validateReadOnly(sql: string, options: ValidateReadOnlyOptions = {}): void {
+  const dialect = options.dialect ?? 'generic';
+  if (typeof sql !== 'string' || sql.trim().length === 0) {
+    throw new ReadOnlyViolationError('empty statement');
+  }
+  for (const rules of ruleVariants(sql, dialect)) {
+    let tokens: SqlToken[];
+    try {
+      tokens = tokenizeSql(sql, rules);
+    } catch (err) {
+      if (err instanceof TokenizeError) throw new ReadOnlyViolationError(err.message);
+      throw err;
+    }
+    checkStatement(tokens, dialect);
+  }
+}
+
+export function isReadOnlyViolation(err: unknown): err is ReadOnlyViolationError {
+  return err instanceof ReadOnlyViolationError;
+}

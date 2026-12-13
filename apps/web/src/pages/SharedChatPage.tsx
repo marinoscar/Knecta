@@ -32,6 +32,7 @@ import { ChatMessage } from '../components/data-agent/ChatMessage';
 import { LlmTraceDialog } from '../components/data-agent/LlmTraceDialog';
 import { getSharedChat } from '../services/api';
 import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, LlmTraceRecord } from '../types';
+import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from '../components/data-agent/verificationStatus';
 
 // Helper to format duration in ms
 function formatDuration(ms: number): string {
@@ -69,6 +70,7 @@ function sharedTraceToRecord(trace: SharedLlmTrace, index: number): LlmTraceReco
     provider: trace.provider,
     model: trace.model,
     temperature: trace.temperature,
+    reasoningEffort: trace.reasoningEffort ?? null,
     structuredOutput: trace.structuredOutput,
     promptMessages: trace.promptMessages ?? [],
     responseContent: trace.responseContent ?? '',
@@ -572,8 +574,8 @@ function InsightsPanel({ message, traces, onClose }: InsightsPanelProps) {
               </Typography>
               <Chip
                 size="small"
-                label={verificationReport.passed ? 'Passed' : 'Failed'}
-                color={verificationReport.passed ? 'success' : 'warning'}
+                label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].panelLabel}
+                color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].color}
               />
             </Box>
             <Box>

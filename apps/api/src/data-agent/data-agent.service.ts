@@ -366,6 +366,7 @@ export class DataAgentService {
         provider: trace.provider,
         model: trace.model,
         temperature: trace.temperature ?? null,
+        reasoningEffort: trace.reasoningEffort ?? null,
         structuredOutput: trace.structuredOutput,
         promptMessages: trace.promptMessages,
         responseContent: trace.responseContent,
@@ -740,6 +741,7 @@ export class DataAgentService {
     if (raw.verificationReport !== undefined) safeMetadata.verificationReport = raw.verificationReport;
     if (raw.dataLineage !== undefined) safeMetadata.dataLineage = raw.dataLineage;
     if (raw.cannotAnswer !== undefined) safeMetadata.cannotAnswer = raw.cannotAnswer;
+    if (raw.caveats !== undefined) safeMetadata.caveats = raw.caveats;
     if (raw.durationMs !== undefined) safeMetadata.durationMs = raw.durationMs;
     if (raw.revisionsUsed !== undefined) safeMetadata.revisionsUsed = raw.revisionsUsed;
 

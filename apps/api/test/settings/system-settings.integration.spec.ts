@@ -297,6 +297,100 @@ describe('System Settings Integration', () => {
       });
     });
 
+    it('should store per-phase model and effort and replace phases as a whole (DA2.9)', async () => {
+      const admin = await createMockAdminUser(context);
+
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({
+        id: 'settings-1',
+        key: 'global',
+        value: {
+          ...DEFAULT_SYSTEM_SETTINGS,
+          agentConfigs: {
+            dataAgent: {
+              openai: {
+                model: 'gpt-5.2',
+                reasoningLevel: 'medium',
+                phases: { explainer: { reasoningLevel: 'low' } },
+              },
+            },
+          },
+        } as any,
+        version: 1,
+        updatedAt: new Date(),
+        updatedByUserId: null,
+        updatedByUser: null,
+      });
+      context.prismaMock.systemSettings.update.mockImplementation((async (args: any) => ({
+        id: 'settings-1',
+        key: 'global',
+        value: args.data.value,
+        version: 2,
+        updatedAt: new Date(),
+        updatedByUserId: admin.id,
+        updatedByUser: { id: admin.id, email: admin.email },
+      })) as any);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+
+      const response = await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .send({
+          agentConfigs: {
+            dataAgent: {
+              openai: {
+                phases: {
+                  sql: { model: 'gpt-5.5', reasoningLevel: 'high' },
+                  router: { reasoningLevel: 'none', temperature: 0 },
+                },
+              },
+            },
+          },
+        })
+        .expect(200);
+
+      expect(response.body.data.agentConfigs.dataAgent.openai).toEqual({
+        model: 'gpt-5.2',
+        reasoningLevel: 'medium',
+        phases: {
+          sql: { model: 'gpt-5.5', reasoningLevel: 'high' },
+          router: { reasoningLevel: 'none', temperature: 0 },
+        },
+      });
+    });
+
+    it('should reset phases to defaults with an empty phases object (DA2.9)', async () => {
+      const admin = await createMockAdminUser(context);
+
+      context.prismaMock.systemSettings.update.mockImplementation((async (args: any) => ({
+        id: 'settings-1',
+        key: 'global',
+        value: args.data.value,
+        version: 2,
+        updatedAt: new Date(),
+        updatedByUserId: admin.id,
+        updatedByUser: { id: admin.id, email: admin.email },
+      })) as any);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+
+      const response = await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .send({ agentConfigs: { dataAgent: { openai: { phases: {} } } } })
+        .expect(200);
+
+      expect(response.body.data.agentConfigs.dataAgent.openai.phases).toEqual({});
+    });
+
+    it('should reject an invalid phase temperature (DA2.9)', async () => {
+      const admin = await createMockAdminUser(context);
+
+      await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .send({ agentConfigs: { dataAgent: { openai: { phases: { sql: { temperature: 5 } } } } } })
+        .expect(400);
+    });
+
     it('should return agentConfigs in GET response', async () => {
       const admin = await createMockAdminUser(context);
 
