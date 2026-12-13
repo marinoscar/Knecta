@@ -239,8 +239,12 @@ describe('SystemSettingsService', () => {
       const result = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
 
       const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
-      expect(written.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
-      expect(result.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+      const expected = {
+        grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
+        verifiedQueries: { threshold: 0.75, maxExamples: 3 },
+      };
+      expect(written.dataAgent).toEqual(expected);
+      expect(result.dataAgent).toEqual(expected);
     });
 
     it('should handle features object merge', async () => {

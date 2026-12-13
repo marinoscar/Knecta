@@ -50,12 +50,16 @@ describe('mcp settings schema', () => {
 });
 
 describe('dataAgent settings schema (DA2.6)', () => {
-  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 } };
+  const defaults = {
+    grounding: { maxDatasets: 12, schemaTokenBudget: 30000 },
+    verifiedQueries: { threshold: 0.75, maxExamples: 3 },
+  };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
     expect(resolveDataAgentSettings(undefined)).toEqual(defaults);
     expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } })).toEqual({
       grounding: { maxDatasets: 5, schemaTokenBudget: 30000 },
+      verifiedQueries: defaults.verifiedQueries,
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -71,7 +75,11 @@ describe('dataAgent settings schema (DA2.6)', () => {
       features: {},
       dataAgent: { grounding: { maxDatasets: 20 } },
     });
-    expect(parsed.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+    expect(parsed.dataAgent).toEqual({
+      grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
+      verifiedQueries: defaults.verifiedQueries,
+    });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
+    expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
   });
 });

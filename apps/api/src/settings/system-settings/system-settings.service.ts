@@ -197,6 +197,7 @@ export class SystemSettingsService {
         ...current.dataAgent,
         ...dto.dataAgent,
         grounding: { ...current.dataAgent.grounding, ...(dto.dataAgent.grounding ?? {}) },
+        verifiedQueries: { ...current.dataAgent.verifiedQueries, ...(dto.dataAgent.verifiedQueries ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

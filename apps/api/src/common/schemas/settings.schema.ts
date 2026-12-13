@@ -112,8 +112,18 @@ export const groundingSettingsSchema = z.object({
   schemaTokenBudget: z.number().int().min(1000).max(200000).default(30000),
 });
 
+/**
+ * Verified queries (DA2.15): how many similar verified question and SQL pairs
+ * the context pack carries, and the cosine similarity a pair needs.
+ */
+export const verifiedQuerySettingsSchema = z.object({
+  threshold: z.number().min(0).max(1).default(0.75),
+  maxExamples: z.number().int().min(0).max(10).default(3),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
+  verifiedQueries: verifiedQuerySettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -121,6 +131,7 @@ export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
 /** Partial form used by PATCH /api/system-settings. */
 export const dataAgentSettingsPatchSchema = z.object({
   grounding: groundingSettingsSchema.partial().optional(),
+  verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
 });
 
 /**
