@@ -94,6 +94,8 @@ export interface StepResult {
     charts: string[];
   };
   chartSpec?: ChartSpec;
+  /** Chart notes shown as caveats (cut categories, fallback columns, chart not built) — never a step failure */
+  chartCaveats?: string[];
   error?: string;
 }
 
