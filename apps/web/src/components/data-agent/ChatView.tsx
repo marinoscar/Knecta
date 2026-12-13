@@ -12,6 +12,12 @@ import {
   Button,
   Tooltip,
   Fade,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  ListItemText,
+  Divider,
+  useMediaQuery,
   useTheme,
 } from '@mui/material';
 import {
@@ -23,6 +29,8 @@ import {
   Menu as MenuIcon,
   ChevronLeft as ChevronLeftIcon,
   KeyboardArrowDown as ArrowDownIcon,
+  MoreVert as MoreVertIcon,
+  AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
 import { PhaseIndicator } from './PhaseIndicator';
@@ -73,6 +81,15 @@ export function ChatView({
   const [isEditingName, setIsEditingName] = useState(false);
   const [editNameValue, setEditNameValue] = useState('');
   const confirm = useConfirm();
+  // Below `sm` the header collapses Preferences, Share and Delete into one menu
+  // and drops the ontology chip so the conversation title keeps its room.
+  const isCompact = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  const closeMore = () => setMoreAnchor(null);
+  const runFromMenu = (action: () => void) => () => {
+    closeMore();
+    action();
+  };
 
   // Auto-scroll to bottom on new messages (unless user has scrolled up)
   useEffect(() => {
@@ -136,6 +153,9 @@ export function ChatView({
     );
   }
 
+  // The full title, plus the knowledge graph name (the chip is hidden on phones).
+  const titleTooltip = chat.ontology ? `${chat.name} · ${chat.ontology.name}` : chat.name;
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {/* Header */}
@@ -153,41 +173,58 @@ export function ChatView({
           flexShrink: 0,
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
-          <IconButton size="small" onClick={onToggleSidebar} aria-label={sidebarOpen ? 'Hide conversations' : 'Show conversations'}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, flex: 1, minWidth: 0 }}>
+          <IconButton
+            size="small"
+            onClick={onToggleSidebar}
+            aria-label={sidebarOpen ? 'Hide conversations' : 'Show conversations'}
+            sx={{ flexShrink: 0 }}
+          >
             {sidebarOpen ? <ChevronLeftIcon /> : <MenuIcon />}
           </IconButton>
-          <Typography
-            variant="h6"
-            noWrap
-            sx={{
-              minWidth: 0,
-              cursor: 'pointer',
-              '&:hover': { color: 'primary.main' },
-            }}
-            onClick={handleEditName}
-          >
-            {chat.name}
-          </Typography>
-          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation">
+          <Tooltip title={titleTooltip} enterDelay={500}>
+            <Typography
+              variant="h6"
+              noWrap
+              data-testid="chat-title"
+              sx={{
+                // The title is the most important text: the chip (flexShrink 100)
+                // gives way long before it, then it truncates with an ellipsis.
+                flex: '0 1 auto',
+                minWidth: '3rem',
+                cursor: 'pointer',
+                '&:hover': { color: 'primary.main' },
+              }}
+              onClick={handleEditName}
+            >
+              {chat.name}
+            </Typography>
+          </Tooltip>
+          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation" sx={{ flexShrink: 0 }}>
             <EditIcon fontSize="small" />
           </IconButton>
-          {chat.ontology && (
-            <Chip
-              label={chat.ontology.name}
-              size="small"
-              variant="outlined"
-              sx={{ ml: 1 }}
-            />
+          {chat.ontology && !isCompact && (
+            <Tooltip title={chat.ontology.name}>
+              <Chip
+                label={chat.ontology.name}
+                aria-label={`Knowledge graph: ${chat.ontology.name}`}
+                size="small"
+                variant="outlined"
+                sx={{
+                  ml: 1,
+                  minWidth: 56,
+                  flexShrink: 100,
+                  maxWidth: { sm: 160, md: 220, lg: 280 },
+                  '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' },
+                }}
+              />
+            </Tooltip>
           )}
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-          {onOpenPreferences && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+          {onOpenPreferences && !isCompact && (
             <Tooltip title="Agent Preferences">
-              <IconButton
-                onClick={onOpenPreferences}
-                size="small"
-              >
+              <IconButton onClick={onOpenPreferences} size="small" aria-label="Agent Preferences">
                 <TuneIcon />
               </IconButton>
             </Tooltip>
@@ -196,20 +233,86 @@ export function ChatView({
             onClick={onToggleInsightsPanel}
             color={insightsPanelOpen ? 'primary' : 'default'}
             title={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
+            aria-label={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
             size="small"
           >
             <AnalyticsIcon />
           </IconButton>
-          {onShare && (
-            <Tooltip title="Share">
-              <IconButton onClick={onShare} size="small">
-                <ShareIcon />
+          {isCompact ? (
+            <>
+              <IconButton
+                size="small"
+                aria-label="More actions"
+                aria-haspopup="menu"
+                aria-controls={moreAnchor ? 'chat-more-actions' : undefined}
+                aria-expanded={moreAnchor ? 'true' : undefined}
+                onClick={(e) => setMoreAnchor(e.currentTarget)}
+              >
+                <MoreVertIcon />
               </IconButton>
-            </Tooltip>
+              <Menu
+                id="chat-more-actions"
+                anchorEl={moreAnchor}
+                open={Boolean(moreAnchor)}
+                onClose={closeMore}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+              >
+                {chat.ontology && (
+                  <MenuItem disabled dense sx={{ maxWidth: 280 }}>
+                    <ListItemIcon>
+                      <AccountTreeIcon fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={chat.ontology.name}
+                      secondary="Knowledge graph"
+                      primaryTypographyProps={{ noWrap: true, title: chat.ontology.name }}
+                    />
+                  </MenuItem>
+                )}
+                {chat.ontology && <Divider />}
+                {onOpenPreferences && (
+                  <MenuItem onClick={runFromMenu(onOpenPreferences)} aria-label="Agent Preferences">
+                    <ListItemIcon>
+                      <TuneIcon fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText primary="Agent Preferences" />
+                  </MenuItem>
+                )}
+                {onShare && (
+                  <MenuItem onClick={runFromMenu(onShare)} aria-label="Share">
+                    <ListItemIcon>
+                      <ShareIcon fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText primary="Share" />
+                  </MenuItem>
+                )}
+                <MenuItem
+                  onClick={runFromMenu(() => void handleDeleteClick())}
+                  aria-label="Delete conversation"
+                  sx={{ color: 'error.main' }}
+                >
+                  <ListItemIcon sx={{ color: 'error.main' }}>
+                    <DeleteIcon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary="Delete conversation" />
+                </MenuItem>
+              </Menu>
+            </>
+          ) : (
+            <>
+              {onShare && (
+                <Tooltip title="Share">
+                  <IconButton onClick={onShare} size="small" aria-label="Share">
+                    <ShareIcon />
+                  </IconButton>
+                </Tooltip>
+              )}
+              <IconButton onClick={() => void handleDeleteClick()} color="error" aria-label="Delete conversation">
+                <DeleteIcon />
+              </IconButton>
+            </>
           )}
-          <IconButton onClick={() => void handleDeleteClick()} color="error" aria-label="Delete conversation">
-            <DeleteIcon />
-          </IconButton>
         </Box>
       </Box>
 
