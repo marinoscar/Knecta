@@ -12,7 +12,7 @@ export function buildExplainerPrompt(
   const resultsSection = stepResults.map((r) => {
     let detail = `### Step ${r.stepId}: ${r.description}`;
     if (r.error) detail += `\n**Error**: ${r.error}`;
-    if (r.sqlResult) detail += `\n**Data** (${r.sqlResult.rowCount} rows):\n${r.sqlResult.data}`;
+    if (r.sqlResult) detail += `\n**Data** (${r.sqlResult.rowCount} rows${r.sqlResult.truncated ? `; TRUNCATED: showing the first ${r.sqlResult.rowCount} rows, more rows exist. State this as a caveat ("showing the first ${r.sqlResult.rowCount} rows")` : ''}):\n${r.sqlResult.data}`;
     if (r.pythonResult) {
       detail += `\n**Analysis**:\n${r.pythonResult.stdout}`;
       if (r.pythonResult.charts.length > 0) {

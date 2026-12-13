@@ -65,7 +65,6 @@ export interface JoinPlanArtifact {
 export interface QuerySpec {
   stepId: number;
   description: string;
-  pilotSql: string;
   fullSql: string;
   expectedColumns: string[];
   notes: string;
@@ -81,6 +80,10 @@ export interface StepResult {
     rowCount: number;
     columns: string[];
     data: string;
+    /** Row cap the query ran with (DA2.11). */
+    rowCap?: number;
+    /** More rows existed than the cap; only the first `rowCap` were returned. */
+    truncated?: boolean;
   };
   pythonResult?: {
     stdout: string;

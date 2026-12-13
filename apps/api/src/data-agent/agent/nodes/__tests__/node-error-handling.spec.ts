@@ -86,8 +86,13 @@ describe('createExecutorNode — missing querySpec error recording', () => {
     jest.clearAllMocks();
 
     mockDiscoveryService = {
+      validateQuery: jest.fn().mockResolvedValue({
+        data: { ok: true },
+        timings: { connectMs: 0, elapsedMs: 1, reused: true, pooled: true },
+      }),
       executeQuery: jest.fn().mockResolvedValue({
-        data: { rowCount: 1, columns: ['id', 'name'], rows: [['1', 'Electronics']] },
+        data: { rowCount: 1, columns: ['id', 'name'], rows: [['1', 'Electronics']], truncated: false },
+        timings: { connectMs: 0, elapsedMs: 2, reused: true, pooled: true },
       }),
     };
 
@@ -288,7 +293,6 @@ describe('createExecutorNode — missing querySpec error recording', () => {
       {
         stepId: 1,
         description: 'Fetch product categories',
-        pilotSql: 'SELECT * FROM products LIMIT 10',
         fullSql: 'SELECT * FROM products',
         expectedColumns: ['id', 'name'],
         notes: '',
@@ -311,8 +315,9 @@ describe('createExecutorNode — missing querySpec error recording', () => {
 
     const result = await node(state);
 
-    // executeQuery should have been called (at least for the pilot run)
-    expect(mockDiscoveryService.executeQuery).toHaveBeenCalled();
+    // Dry run first, then the full query exactly once
+    expect(mockDiscoveryService.validateQuery).toHaveBeenCalledTimes(1);
+    expect(mockDiscoveryService.executeQuery).toHaveBeenCalledTimes(1);
     expect(result.stepResults).toBeDefined();
     expect(result.stepResults).toHaveLength(1);
     // sqlResult should be populated (no error)
@@ -498,7 +503,6 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
     const generatedQuery = {
       stepId: 1,
       description: 'Fetch all categories',
-      pilotSql: 'SELECT DISTINCT category FROM products LIMIT 10',
       fullSql: 'SELECT DISTINCT category FROM products ORDER BY category',
       expectedColumns: ['category'],
       notes: 'Fetches all product categories',
@@ -526,7 +530,7 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
     expect(result.querySpecs).toHaveLength(1);
     // Should use the LLM-generated SQL, not the fallback
     expect(result.querySpecs![0].fullSql).toBe(generatedQuery.fullSql);
-    expect(result.querySpecs![0].pilotSql).toBe(generatedQuery.pilotSql);
+    expect(result.querySpecs![0]).not.toHaveProperty('pilotSql');
   });
 
   it('should return fallback querySpecs and set an error field when invoke throws', async () => {
@@ -561,7 +565,7 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
     expect(result.error).toContain('SQL Builder error');
   });
 
-  it('should include the dataset source in fallback pilotSql', async () => {
+  it('should include the dataset source in the fallback query', async () => {
     const mockRaw = { usage: {} };
     const { llm } = buildStructuredLlmMock({ parsed: null, raw: mockRaw });
 
@@ -592,7 +596,8 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
 
     const result = await node(state);
 
-    expect(result.querySpecs![0].pilotSql).toContain('sales.orders');
+    expect(result.querySpecs![0].fullSql).toContain('sales.orders');
+    expect(result.querySpecs![0]).not.toHaveProperty('pilotSql');
   });
 });
 
@@ -823,7 +828,6 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
       {
         stepId: 1,
         description: 'Analytical query',
-        pilotSql: 'SELECT revenue FROM sales LIMIT 10',
         fullSql: 'SELECT revenue FROM sales',
         expectedColumns: ['revenue'],
         notes: '',

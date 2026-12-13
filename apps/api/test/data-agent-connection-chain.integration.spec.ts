@@ -201,11 +201,15 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
   // ==========================================================================
 
   describe('createExecutorNode — databaseName passed to executeQuery', () => {
-    it('should call executeQuery with databaseName as the 4th argument for pilot query', async () => {
+    it('should call executeQuery with databaseName as the 4th argument', async () => {
       const connectionId = 'conn-abc-123';
       const databaseName = 'adventureworks';
 
       const mockDiscoveryService = {
+        validateQuery: jest.fn().mockResolvedValue({
+          data: { ok: true },
+          timings: { connectMs: 0, elapsedMs: 1, reused: true, pooled: true },
+        }),
         executeQuery: jest.fn().mockResolvedValue({
           data: {
             columns: ['id', 'name'],
@@ -238,7 +242,7 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
         mockTracer as any,
       );
 
-      // Minimal valid state — one SQL step with a pilot query
+      // Minimal valid state — one SQL step
       const state: Partial<typeof DataAgentState.State> = {
         plan: {
           complexity: 'simple',
@@ -268,7 +272,6 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           {
             stepId: 1,
             description: 'Count total sales',
-            pilotSql: 'SELECT TOP 10 * FROM sales',
             fullSql: 'SELECT COUNT(*) AS total FROM sales',
             expectedColumns: ['total'],
             notes: '',
@@ -287,7 +290,7 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
 
       await executorFn(state as any);
 
-      // Verify the pilot query was called with databaseName as the 4th argument
+      // Verify the full query was called with databaseName as the 4th argument
       expect(mockDiscoveryService.executeQuery).toHaveBeenCalledWith(
         connectionId,
         expect.any(String),  // SQL string
@@ -296,11 +299,15 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
       );
     });
 
-    it('should call executeQuery with databaseName for both pilot and full queries', async () => {
+    it('should pass databaseName to both the dry run and the full query', async () => {
       const connectionId = 'conn-abc-123';
       const databaseName = 'adventureworks';
 
       const mockDiscoveryService = {
+        validateQuery: jest.fn().mockResolvedValue({
+          data: { ok: true },
+          timings: { connectMs: 0, elapsedMs: 1, reused: true, pooled: true },
+        }),
         executeQuery: jest.fn().mockResolvedValue({
           data: {
             columns: ['total'],
@@ -362,7 +369,6 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           {
             stepId: 1,
             description: 'Sum revenue',
-            pilotSql: 'SELECT TOP 10 total FROM orders',
             fullSql: 'SELECT SUM(total) AS revenue FROM orders',
             expectedColumns: ['revenue'],
             notes: '',
@@ -381,14 +387,17 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
 
       await executorFn(state as any);
 
-      // Both pilot (row limit 10) and full (row limit 500) calls carry databaseName
+      // The dry run and the single full query (row cap 500) both carry databaseName
       const calls = mockDiscoveryService.executeQuery.mock.calls;
-      expect(calls.length).toBeGreaterThanOrEqual(2);
-
-      for (const call of calls) {
-        expect(call[0]).toBe(connectionId);  // 1st arg: connectionId
-        expect(call[3]).toBe(databaseName);  // 4th arg: databaseName
-      }
+      expect(calls).toHaveLength(1);
+      expect(calls[0][0]).toBe(connectionId);  // 1st arg: connectionId
+      expect(calls[0][2]).toBe(500);           // 3rd arg: row cap
+      expect(calls[0][3]).toBe(databaseName);  // 4th arg: databaseName
+      expect(mockDiscoveryService.validateQuery).toHaveBeenCalledWith(
+        connectionId,
+        'SELECT SUM(total) AS revenue FROM orders',
+        databaseName,
+      );
     });
 
     it('should NOT pass the connection databaseName when semantic model has a different databaseName', async () => {
@@ -400,6 +409,10 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
       const semanticModelDatabaseName = 'adventureworks';  // This is the correct value (fix)
 
       const mockDiscoveryService = {
+        validateQuery: jest.fn().mockResolvedValue({
+          data: { ok: true },
+          timings: { connectMs: 0, elapsedMs: 1, reused: true, pooled: true },
+        }),
         executeQuery: jest.fn().mockResolvedValue({
           data: { columns: ['n'], rows: [[1]], rowCount: 1 },
         }),
@@ -440,7 +453,7 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           steps: [{ id: 1, description: 'test', strategy: 'sql', dependsOn: [], datasets: [], expectedOutput: 'rows' }],
         },
         querySpecs: [
-          { stepId: 1, description: 'test', pilotSql: 'SELECT 1', fullSql: 'SELECT 1', expectedColumns: [], notes: '' },
+          { stepId: 1, description: 'test', fullSql: 'SELECT 1', expectedColumns: [], notes: '' },
         ],
         joinPlan: { relevantDatasets: [], joinPaths: [], notes: '' },
         stepResults: null,

@@ -12,7 +12,6 @@ const QuerySpecSchema = z.object({
   queries: z.array(z.object({
     stepId: z.number().describe('The step ID from the plan'),
     description: z.string().describe('What this query does'),
-    pilotSql: z.string().describe('Lightweight probe query with LIMIT 10'),
     fullSql: z.string().describe('Full query without artificial LIMIT'),
     expectedColumns: z.array(z.string()).describe('Expected column names in the result'),
     notes: z.string().describe('Any notes about the query'),
@@ -37,7 +36,6 @@ function generateFallbackSpecs(
     return {
       stepId: step.id,
       description: step.description,
-      pilotSql: `SELECT * FROM ${source} LIMIT 10`,
       fullSql: `SELECT * FROM ${source} LIMIT 100`,
       expectedColumns: [],
       notes: 'Fallback query — structured output produced no queries',
