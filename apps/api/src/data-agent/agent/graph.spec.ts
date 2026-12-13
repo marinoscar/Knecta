@@ -2,6 +2,7 @@ import {
   buildDataAgentGraph,
   routeAfterPlanner,
   routeAfterNavigator,
+  routeAfterSqlBuilder,
   routeAfterVerification,
 } from './graph';
 import {
@@ -379,6 +380,13 @@ describe('buildDataAgentGraph', () => {
       });
     });
 
+    describe('routeAfterPlanner — planning failure', () => {
+      it('should route to __end__ when the planner failed (plan null and error set)', () => {
+        const state = { plan: null, error: 'Planning failed: timeout' } as any;
+        expect(routeAfterPlanner(state)).toBe('__end__');
+      });
+    });
+
     describe('Clarification round-limit backstop', () => {
       it('should document planner node round-override behavior', () => {
         // This test documents the round-override logic in planner.node.ts (lines 88-101)
@@ -471,6 +479,7 @@ describe('buildDataAgentGraph', () => {
       it('should route to explainer when verification passed', () => {
         const state = {
           verificationReport: {
+            status: 'passed',
             passed: true,
             checks: [],
             diagnosis: '',
@@ -492,6 +501,7 @@ describe('buildDataAgentGraph', () => {
       it('should route to explainer when max revisions reached', () => {
         const state = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [],
             diagnosis: 'fail',
@@ -505,6 +515,7 @@ describe('buildDataAgentGraph', () => {
       it('should route to navigator when recommended', () => {
         const state = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [],
             diagnosis: 'join issue',
@@ -518,6 +529,7 @@ describe('buildDataAgentGraph', () => {
       it('should route to sql_builder by default on failure', () => {
         const state = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [],
             diagnosis: 'SQL error',
@@ -526,6 +538,70 @@ describe('buildDataAgentGraph', () => {
           revisionCount: 1,
         } as any;
         expect(routeAfterVerification(state)).toBe('sql_builder');
+      });
+
+      it('should route to explainer (no revision) when verification was skipped', () => {
+        const state = {
+          verificationReport: {
+            status: 'skipped',
+            passed: false,
+            checks: [{ name: 'simple_query_bypass', passed: false, message: 'skipped' }],
+            diagnosis: '',
+            recommendedTarget: null,
+          },
+          revisionCount: 0,
+        } as any;
+        expect(routeAfterVerification(state)).toBe('explainer');
+      });
+
+      it('should route to explainer (no revision) when verification was inconclusive', () => {
+        const state = {
+          verificationReport: {
+            status: 'inconclusive',
+            passed: false,
+            checks: [{ name: 'parse_warning', passed: false, message: 'unparseable' }],
+            diagnosis: 'unparseable',
+            recommendedTarget: null,
+          },
+          revisionCount: 0,
+        } as any;
+        expect(routeAfterVerification(state)).toBe('explainer');
+      });
+
+      it('should fall back to the boolean for stored reports without a status', () => {
+        const failed = {
+          verificationReport: { passed: false, checks: [], diagnosis: 'x', recommendedTarget: 'sql_builder' },
+          revisionCount: 0,
+        } as any;
+        const passed = {
+          verificationReport: { passed: true, checks: [], diagnosis: '', recommendedTarget: null },
+          revisionCount: 0,
+        } as any;
+        expect(routeAfterVerification(failed)).toBe('sql_builder');
+        expect(routeAfterVerification(passed)).toBe('explainer');
+      });
+    });
+
+    describe('routeAfterSqlBuilder', () => {
+      it('should route to explainer when SQL generation failed (no query is executed)', () => {
+        const state = {
+          querySpecs: [],
+          cannotAnswer: { reason: 'sql_generation_failed', detail: 'empty output' },
+        } as any;
+        expect(routeAfterSqlBuilder(state)).toBe('explainer');
+      });
+
+      it('should route to executor when queries were generated', () => {
+        const state = {
+          querySpecs: [{ stepId: 1, description: 'q', pilotSql: 'SELECT 1', fullSql: 'SELECT 1', expectedColumns: [], notes: '' }],
+          cannotAnswer: null,
+        } as any;
+        expect(routeAfterSqlBuilder(state)).toBe('executor');
+      });
+
+      it('should route to executor for a python-only plan with no queries', () => {
+        const state = { querySpecs: [], cannotAnswer: null } as any;
+        expect(routeAfterSqlBuilder(state)).toBe('executor');
       });
     });
   });

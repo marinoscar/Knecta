@@ -1,0 +1,97 @@
+/**
+ * Creates the benchmark user, warehouse connection, semantic model and
+ * ontology through the normal application services, so the benchmark
+ * exercises the real ontology creation path (Prisma + Neo4j + embeddings).
+ */
+import { INestApplicationContext } from '@nestjs/common';
+import { PrismaService } from '../../../src/prisma/prisma.service';
+import { ConnectionsService } from '../../../src/connections/connections.service';
+import { OntologiesService } from '../../../src/ontologies/ontologies.service';
+import { buildOsiModel, osiModelFingerprint } from '../fixture/osi-model';
+import { WarehouseConfig } from './warehouse';
+
+export const BENCH_EMAIL = 'benchmark@knecta.local';
+export const BENCH_CONNECTION_NAME = 'Benchmark Retail Fixture';
+export const BENCH_MODEL_NAME = 'Benchmark Retail Fixture';
+export const BENCH_ONTOLOGY_NAME = 'Benchmark Retail Fixture';
+
+export interface BenchmarkSetup {
+  userId: string;
+  ontologyId: string;
+  fingerprint: string;
+  reused: boolean;
+}
+
+export async function ensureBenchmarkOntology(
+  app: INestApplicationContext,
+  cfg: WarehouseConfig,
+  log: (msg: string) => void,
+): Promise<BenchmarkSetup> {
+  const prisma = app.get(PrismaService, { strict: false });
+  const connections = app.get(ConnectionsService, { strict: false });
+  const ontologies = app.get(OntologiesService, { strict: false });
+
+  const user = await prisma.user.upsert({
+    where: { email: BENCH_EMAIL },
+    update: { isActive: true },
+    create: { email: BENCH_EMAIL, providerDisplayName: 'Benchmark Runner', isActive: true },
+  });
+
+  const fingerprint = `${osiModelFingerprint()}:${cfg.host}:${cfg.port}:${cfg.database}`;
+  const marker = `benchmark-fixture:${fingerprint}`;
+
+  const existing = await prisma.ontology.findMany({ where: { name: BENCH_ONTOLOGY_NAME } });
+  const reusable = existing.find((o) => o.status === 'ready' && o.description === marker);
+  if (reusable) {
+    log(`reusing ontology ${reusable.id}`);
+    return { userId: user.id, ontologyId: reusable.id, fingerprint, reused: true };
+  }
+
+  // Stale or failed benchmark data: remove it (Neo4j graph included) and rebuild.
+  for (const o of existing) await ontologies.delete(o.id, user.id);
+  await prisma.semanticModel.deleteMany({ where: { name: BENCH_MODEL_NAME } });
+  await prisma.dataConnection.deleteMany({ where: { name: BENCH_CONNECTION_NAME } });
+
+  const connection = await connections.create(
+    {
+      name: BENCH_CONNECTION_NAME,
+      description: 'Benchmark fixture warehouse (invented retail data)',
+      dbType: 'postgresql',
+      host: cfg.host,
+      port: cfg.port,
+      databaseName: cfg.database,
+      username: cfg.user,
+      password: cfg.password,
+      useSsl: cfg.ssl,
+    } as any,
+    user.id,
+  );
+
+  const model = buildOsiModel();
+  const def = model.semantic_model[0];
+  const semanticModel = await prisma.semanticModel.create({
+    data: {
+      name: BENCH_MODEL_NAME,
+      description: def.description,
+      connectionId: (connection as any).id,
+      databaseName: cfg.database,
+      status: 'ready',
+      model: model as any,
+      tableCount: def.datasets.length,
+      fieldCount: def.datasets.reduce((n, d) => n + (d.fields?.length ?? 0), 0),
+      relationshipCount: def.relationships?.length ?? 0,
+      metricCount: def.metrics?.length ?? 0,
+      createdByUserId: user.id,
+    },
+  });
+
+  const ontology: any = await ontologies.create(
+    { name: BENCH_ONTOLOGY_NAME, description: marker, semanticModelId: semanticModel.id } as any,
+    user.id,
+  );
+  if (ontology.status !== 'ready') {
+    throw new Error(`Ontology creation failed: ${ontology.errorMessage ?? ontology.status}`);
+  }
+  log(`created ontology ${ontology.id} (${ontology.nodeCount} nodes, ${ontology.relationshipCount} relationships)`);
+  return { userId: user.id, ontologyId: ontology.id, fingerprint, reused: false };
+}

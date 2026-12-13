@@ -393,6 +393,8 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `POST /api/ontologies` - Create ontology from semantic model
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
+- `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
+- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences)
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases

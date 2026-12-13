@@ -1,3 +1,5 @@
+import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
+
 export function buildPlannerPrompt(
   conversationContext: string,
   relevantDatasets: string[],
@@ -5,7 +7,18 @@ export function buildPlannerPrompt(
   userPreferences?: Array<{ key: string; value: string }>,
   clarificationRound?: number,
   webSearchEnabled: boolean = false,
+  semanticContext: SemanticContext | null = null,
+  databaseType: string = '',
 ): string {
+  const semanticSection = buildSemanticContextSection(
+    semanticContext,
+    relevantDatasetDetails && relevantDatasetDetails.length > 0
+      ? relevantDatasetDetails.map((ds) => ds.name)
+      : relevantDatasets,
+    databaseType,
+    'any',
+  );
+
   let datasetsSection: string;
   if (relevantDatasetDetails && relevantDatasetDetails.length > 0) {
     datasetsSection = 'Available datasets and their schemas (from semantic model):\n\n' +
@@ -141,7 +154,7 @@ ${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is 
 ## Available Datasets
 
 ${datasetsSection}
-
+${semanticSection}
 ## Previous Conversation
 ${conversationContext || 'This is the start of the conversation.'}`;
 }

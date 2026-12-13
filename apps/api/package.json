@@ -16,6 +16,8 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand --config ./test/jest.config.js --testPathIgnorePatterns='e2e'",
     "test:e2e": "jest --config ./test/jest.config.js --testRegex '.e2e.spec.ts$'",
     "test:unit": "jest --config ./test/jest.config.js --testPathIgnorePatterns='e2e'",
+    "benchmark:fixture": "ts-node --transpile-only --project tsconfig.json test/benchmark/fixture/load.ts",
+    "benchmark:data-agent": "ts-node --transpile-only --project tsconfig.json test/benchmark/run.ts",
     "test:ci": "jest --config ./test/jest.config.js --coverage --ci --reporters=default --reporters=jest-junit --testPathIgnorePatterns='e2e'",
     "prisma": "node scripts/prisma-env.js",
     "prisma:generate": "node scripts/prisma-env.js generate",

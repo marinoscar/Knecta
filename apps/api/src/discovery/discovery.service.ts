@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { getDiscoveryDriver, ConnectionParams } from '../connections/drivers';
+import { isReadOnlyViolation } from '../connections/drivers/read-only-sql';
 
 @Injectable()
 export class DiscoveryService {
@@ -168,7 +169,18 @@ export class DiscoveryService {
       params.databaseName = databaseName;
     }
     const driver = getDiscoveryDriver(dbType);
-    const result = await driver.executeReadOnlyQuery(params, sql, maxRows);
+    let result;
+    try {
+      result = await driver.executeReadOnlyQuery(params, sql, maxRows);
+    } catch (error) {
+      if (isReadOnlyViolation(error)) {
+        // Reason only: the SQL text is never logged here.
+        this.logger.warn(
+          `Rejected non-read-only statement for connection ${connectionId}: ${error.reason}`,
+        );
+      }
+      throw error;
+    }
 
     this.logger.log(`Executed query returning ${result.rowCount} rows for connection ${connectionId}`);
 

@@ -5,7 +5,7 @@ import { QuerySpec } from '../types';
 import { EmitFn } from '../graph';
 import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
 import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
-import { extractTokenUsage } from '../utils/token-tracker';
+import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 
 const QuerySpecSchema = z.object({
@@ -19,31 +19,11 @@ const QuerySpecSchema = z.object({
   })),
 });
 
-/**
- * Generate trivial SELECT queries as fallback when structured output fails.
- * Uses the plan's dataset list and joinPlan's source info to build safe queries.
- */
-function generateFallbackSpecs(
-  plan: { steps: Array<{ id: number; description: string; datasets: string[] }> },
-  joinPlan: { relevantDatasets: Array<{ name: string; source: string; yaml: string }> } | null | undefined,
-  dialectType: string,
-): QuerySpec[] {
-  return plan.steps.map((step) => {
-    const primaryDataset = step.datasets[0];
-    const ds = joinPlan?.relevantDatasets?.find(
-      (d) => d.name === primaryDataset,
-    );
-    const source = ds?.source || primaryDataset;
-    return {
-      stepId: step.id,
-      description: step.description,
-      pilotSql: `SELECT * FROM ${source} LIMIT 10`,
-      fullSql: `SELECT * FROM ${source} LIMIT 100`,
-      expectedColumns: [],
-      notes: 'Fallback query — structured output produced no queries',
-    };
-  });
-}
+/** Reason code set on `cannotAnswer` when no query could be generated */
+export const SQL_GENERATION_FAILED = 'sql_generation_failed';
+
+/** Number of structured-output attempts before giving up (first call + one retry) */
+const MAX_SQL_BUILDER_ATTEMPTS = 2;
 
 export function createSqlBuilderNode(
   llm: any,
@@ -54,12 +34,42 @@ export function createSqlBuilderNode(
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
 ) {
+  const sqlGenerationFailed = (
+    detail: string,
+    tokensUsed: { prompt: number; completion: number; total: number },
+  ): Partial<DataAgentStateType> => {
+    const cannotAnswer = { reason: SQL_GENERATION_FAILED, detail };
+    emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: [] });
+    emit({ type: 'token_update', phase: 'sql_builder', tokensUsed });
+    emit({ type: 'phase_complete', phase: 'sql_builder' });
+    return {
+      querySpecs: [],
+      cannotAnswer,
+      currentPhase: 'sql_builder',
+      error: `SQL Builder error: ${detail}`,
+      tokensUsed,
+    };
+  };
+
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'sql_builder', description: 'Generating SQL queries for each step' });
 
     try {
       const plan = state.plan!;
       const joinPlan = state.joinPlan!;
+
+      // A plan with no SQL step needs no query (python-only analysis)
+      const needsSql = plan.steps.some((s) => s.strategy === 'sql' || s.strategy === 'sql_then_python');
+      if (!needsSql) {
+        emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: [] });
+        emit({ type: 'phase_complete', phase: 'sql_builder' });
+        return {
+          querySpecs: [],
+          currentPhase: 'sql_builder',
+          error: null,
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
 
       // If joinPlan has no dataset details yet (e.g. on revision), fetch them
       let enrichedJoinPlan = joinPlan;
@@ -86,11 +96,12 @@ export function createSqlBuilderNode(
         dialectType,
         state.revisionDiagnosis,
         !!webSearchTool,
+        state.semanticContext,
       );
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
-      // triggering fallback queries. Web search is available in other phases (navigator,
+      // returning no queries. Web search is available in other phases (navigator,
       // executor, explainer) that use llm.invoke() instead of withStructuredOutput.
       const structuredLlm = llm.withStructuredOutput(QuerySpecSchema, {
         name: 'generate_queries',
@@ -104,20 +115,36 @@ export function createSqlBuilderNode(
         ),
       ];
 
-      const { response } = await tracer.trace<any>(
-        { phase: 'sql_builder', purpose: 'query_generation', structuredOutput: true },
-        messages,
-        () => structuredLlm.invoke(messages),
-      );
+      // Call structured output; on an empty result or an exception retry once.
+      // There is no fallback query: a guessed query would be executed and explained
+      // as if it answered the question.
+      let nodeTokens = { prompt: 0, completion: 0, total: 0 };
+      let querySpecs: QuerySpec[] = [];
+      let lastFailure = 'structured output produced no queries';
+      for (let attempt = 1; attempt <= MAX_SQL_BUILDER_ATTEMPTS && querySpecs.length === 0; attempt++) {
+        try {
+          const { response } = await tracer.trace<any>(
+            {
+              phase: 'sql_builder',
+              purpose: attempt === 1 ? 'query_generation' : 'query_generation_retry',
+              structuredOutput: true,
+            },
+            messages,
+            () => structuredLlm.invoke(messages),
+          );
+          nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
+          // Null-safe access: response.parsed can be null when structured output fails
+          querySpecs = response.parsed?.queries ?? [];
+          if (querySpecs.length === 0) {
+            lastFailure = 'structured output produced no queries';
+          }
+        } catch (invokeError) {
+          lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+        }
+      }
 
-      const nodeTokens = extractTokenUsage(response.raw);
-
-      // Null-safe access: response.parsed can be null when structured output fails
-      let querySpecs: QuerySpec[] = response.parsed?.queries ?? [];
-
-      // If structured output produced no queries, generate fallback from plan datasets
       if (querySpecs.length === 0) {
-        querySpecs = generateFallbackSpecs(plan, enrichedJoinPlan, dialectType);
+        return sqlGenerationFailed(lastFailure, nodeTokens);
       }
 
       // ── Column validation against YAML schemas (defense-in-depth) ──
@@ -153,17 +180,7 @@ export function createSqlBuilderNode(
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      const plan = state.plan!;
-      const joinPlan = state.joinPlan;
-      const dialectType = (databaseType === 's3' || databaseType === 'azure_blob') ? 'DuckDB' : databaseType;
-      const fallbackSpecs = generateFallbackSpecs(plan, joinPlan, dialectType);
-      emit({ type: 'phase_complete', phase: 'sql_builder' });
-      return {
-        querySpecs: fallbackSpecs,
-        currentPhase: 'sql_builder',
-        error: `SQL Builder error: ${msg}`,
-        tokensUsed: { prompt: 0, completion: 0, total: 0 },
-      };
+      return sqlGenerationFailed(msg, { prompt: 0, completion: 0, total: 0 });
     }
   };
 }
