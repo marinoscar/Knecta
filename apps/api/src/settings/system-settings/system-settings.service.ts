@@ -11,7 +11,10 @@ import {
   DEFAULT_SYSTEM_SETTINGS,
   SystemSettingsValue,
 } from '../../common/types/settings.types';
-import { systemSettingsSchema } from '../../common/schemas/settings.schema';
+import {
+  systemSettingsSchema,
+  resolveMcpSettings,
+} from '../../common/schemas/settings.schema';
 
 const SETTINGS_KEY = 'global';
 
@@ -58,6 +61,7 @@ export class SystemSettingsService {
       features: value.features,
       agentConfigs: value.agentConfigs,
       notifications: value.notifications,
+      mcp: resolveMcpSettings(value.mcp),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -104,6 +108,7 @@ export class SystemSettingsService {
       features: value.features,
       agentConfigs: value.agentConfigs,
       notifications: value.notifications,
+      mcp: resolveMcpSettings(value.mcp),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -176,6 +181,13 @@ export class SystemSettingsService {
       };
     }
 
+    // MCP block: shallow merge over the current (resolved) values
+    if (dto.mcp) {
+      merged.mcp = { ...current.mcp, ...dto.mcp };
+    } else if (current.mcp) {
+      merged.mcp = current.mcp;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -208,6 +220,7 @@ export class SystemSettingsService {
       features: value.features,
       agentConfigs: value.agentConfigs,
       notifications: value.notifications,
+      mcp: resolveMcpSettings(value.mcp),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,

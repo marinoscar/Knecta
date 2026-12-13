@@ -58,5 +58,17 @@ describe('JwtStrategy', () => {
 
       await expect(strategy.validate(payload)).rejects.toThrow(UnauthorizedException);
     });
+
+    it('rejects an MCP access token (token_use: mcp) without loading the user', async () => {
+      const payload = { sub: 'user-1', email: 'x', roles: [], token_use: 'mcp' } as any;
+      await expect(strategy.validate(payload)).rejects.toThrow(UnauthorizedException);
+      expect(mockAuthService.validateJwtPayload).not.toHaveBeenCalled();
+    });
+
+    it('rejects any token that carries an audience', async () => {
+      const payload = { sub: 'user-1', email: 'x', roles: [], aud: 'https://x/api/data-agent/mcp' } as any;
+      await expect(strategy.validate(payload)).rejects.toThrow(UnauthorizedException);
+      expect(mockAuthService.validateJwtPayload).not.toHaveBeenCalled();
+    });
   });
 });

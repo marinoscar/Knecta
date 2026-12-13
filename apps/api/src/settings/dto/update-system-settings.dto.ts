@@ -1,5 +1,9 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import {
+  mcpSettingsSchema,
+  mcpSettingsPatchSchema,
+} from '../../common/schemas/settings.schema';
 
 const notificationChannelConfigSchema = z.object({
   enabled: z.boolean(),
@@ -31,6 +35,7 @@ export const updateSystemSettingsSchema = z.object({
       sms: notificationChannelConfigSchema.optional(),
     })
     .optional(),
+  mcp: mcpSettingsSchema.optional(),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -57,6 +62,7 @@ export const patchSystemSettingsSchema = z.object({
       sms: notificationChannelConfigSchema.optional(),
     })
     .optional(),
+  mcp: mcpSettingsPatchSchema.optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(
