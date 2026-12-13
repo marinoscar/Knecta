@@ -254,6 +254,11 @@ export class OAuthService {
       pending.client.clientId,
     );
 
+    // The code carries the grant's full scope set after the upsert (the union of
+    // earlier and newly approved scopes), so a step-up approving only the extra
+    // scope does not drop scopes granted before. The refresh path issues the same.
+    const codeScopes = sortScopes(grant.scopes);
+
     const code = randomBytes(32).toString('base64url');
     await this.prisma.oAuthAuthorizationCode.create({
       data: {
@@ -261,7 +266,7 @@ export class OAuthService {
         userId,
         clientId: pending.client.clientId,
         redirectUri: pending.redirectUri,
-        scope: scopes.join(' '),
+        scope: codeScopes.join(' '),
         codeChallenge: pending.codeChallenge,
         codeChallengeMethod: pending.codeChallengeMethod,
         resource: pending.resource,

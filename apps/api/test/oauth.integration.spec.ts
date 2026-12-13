@@ -459,6 +459,28 @@ describe('OAuth 2.1 Integration', () => {
       expect(claims.scope).toBe('ontologies:read');
     });
 
+    it('a step-up approving only the extra scope issues a token with the full grant scopes', async () => {
+      const user = await createMockTestUser(context, { roleName: 'contributor' });
+      const first = await connect(user, 'ontologies:read');
+      expect(first.scope).toBe('ontologies:read');
+
+      // The client asks again for everything it needs; the person approves only the new scope.
+      const stepped = await connect(user, 'ontologies:read data_agent:write', ['data_agent:write']);
+      expect(stepped.scope).toBe('ontologies:read data_agent:write');
+      const claims = context.module.get(JwtService).decode(stepped.access_token) as any;
+      expect(claims.scope).toBe(stepped.scope);
+      const [grant] = [...store.grants.values()];
+      expect(grant.scopes).toEqual(['ontologies:read', 'data_agent:write']);
+
+      // The refresh path issues the same scopes as the code exchange.
+      const refreshed = await http()
+        .post('/api/oauth/token')
+        .type('form')
+        .send({ grant_type: 'refresh_token', refresh_token: stepped.refresh_token, client_id: CLIENT_ID })
+        .expect(200);
+      expect(refreshed.body.scope).toBe(stepped.scope);
+    });
+
     it('approved scopes must be a non-empty subset of the requested ones', async () => {
       const user = await createMockTestUser(context);
       const { codeChallenge } = pkce();

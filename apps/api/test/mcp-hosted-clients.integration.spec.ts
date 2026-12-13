@@ -186,8 +186,8 @@ describe('Hosted MCP clients (MCP.10)', () => {
       expect(view.scopes.find((s) => s.scope === 'ontologies:read')!.previouslyGranted).toBe(true);
       expect(view.scopes.find((s) => s.scope === 'data_agent:write')!.previouslyGranted).toBe(false);
       expect(view.coveredByExistingGrant).toBe(false);
-      // The access token carries what was approved now; the grant holds the union
-      expect(tokens.scope.split(' ')).toContain('data_agent:write');
+      // The grant holds the union, and the new access token carries all of it
+      expect(tokens.scope.split(' ').sort()).toEqual(['data_agent:write', 'ontologies:read']);
       expect([...store.grants.values()][0].scopes.sort()).toEqual(['data_agent:write', 'ontologies:read']);
 
       // One grant per user and client, widened
