@@ -10,6 +10,8 @@ export interface CliOptions {
   /** with --compare: an existing report to compare against, instead of running */
   current: string | null;
   skipFixture: boolean;
+  /** DA2.15: a verified queries file to load into the benchmark ontology; null removes them all. */
+  verifiedQueries: string | null;
   help: boolean;
 }
 
@@ -23,6 +25,9 @@ export const USAGE = `Usage: npm run benchmark:data-agent -- [options]
   --compare FILE      print the difference against an earlier benchmark-report.json
   --current FILE      with --compare: compare two existing reports, run nothing
   --skip-fixture      do not reload the fixture warehouse before running
+  --verified-queries [FILE]
+                      load verified queries (default test/benchmark/verified-queries.yaml)
+                      into the benchmark ontology; without it they are removed
   -h, --help          show this help
 `;
 
@@ -36,6 +41,7 @@ export function parseArgs(argv: string[]): CliOptions {
     compare: null,
     current: null,
     skipFixture: false,
+    verifiedQueries: null,
     help: false,
   };
 
@@ -78,6 +84,16 @@ export function parseArgs(argv: string[]): CliOptions {
       case '--skip-fixture':
         opts.skipFixture = true;
         break;
+      case '--verified-queries': {
+        const next = inline !== undefined ? inline : argv[i + 1];
+        if (next !== undefined && !next.startsWith('-')) {
+          opts.verifiedQueries = next;
+          if (inline === undefined) i++;
+        } else {
+          opts.verifiedQueries = 'default';
+        }
+        break;
+      }
       case '-h':
       case '--help':
         opts.help = true;

@@ -100,6 +100,22 @@ async function main(): Promise<number> {
     const agent = app.get(DataAgentAgentService, { strict: false });
     const setup = await ensureBenchmarkOntology(app, cfg, log);
 
+    // DA2.15: with --verified-queries the benchmark ontology holds the file's
+    // verified queries; without it, none (the with/without comparison).
+    const { VerifiedQueriesController } = await import('../../src/ontologies/verified-queries/verified-queries.controller');
+    const { loadVerifiedQueries, syncVerifiedQueries, VERIFIED_QUERIES_PATH } = await import('./lib/verified-queries');
+    const verifiedEntries =
+      opts.verifiedQueries === null
+        ? []
+        : loadVerifiedQueries(opts.verifiedQueries === 'default' ? VERIFIED_QUERIES_PATH : opts.verifiedQueries);
+    const verifiedCount = await syncVerifiedQueries(
+      app.get(VerifiedQueriesController, { strict: false }),
+      setup.ontologyId,
+      setup.userId,
+      verifiedEntries,
+      log,
+    );
+
     const provider = benchmarkProvider(process.env);
     const temperature = process.env.BENCHMARK_LLM_TEMPERATURE !== undefined ? Number(process.env.BENCHMARK_LLM_TEMPERATURE) : 0;
     const providerConfig = { model: process.env.BENCHMARK_LLM_MODEL || undefined, temperature };
@@ -200,6 +216,7 @@ async function main(): Promise<number> {
         filter: filterText || null,
         fixtureFingerprint: setup.fingerprint,
         gitSha: gitSha(),
+        verifiedQueries: verifiedCount,
       },
       results,
     );
