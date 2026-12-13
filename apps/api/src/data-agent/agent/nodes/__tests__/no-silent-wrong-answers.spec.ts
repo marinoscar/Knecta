@@ -1,8 +1,9 @@
 /**
  * DA2.2 (#110) — no silent wrong answers.
  *
- *  A. Executor — a failing pilot repairs the FULL query (no added LIMIT), runs it once,
- *     and a second failure fails the step with the database error.
+ *  A. Executor — a failing dry run repairs the FULL query (no added LIMIT), validates and
+ *     runs it once, and a second failure fails the step with the database error (DA2.11:
+ *     the dry run replaced the pilot query).
  *  B. SQL Builder → routing → Explainer — empty output executes no query and yields a
  *     "could not generate a query" answer.
  *  C. Planner — failure after one retry ends the run with an error and no plan.
@@ -95,29 +96,34 @@ function buildPlan(overrides: Partial<PlanArtifact> = {}): PlanArtifact {
 }
 
 const FULL_SQL = 'SELECT region, SUM(amount) AS revenue FROM orders GROUP BY regin';
-const PILOT_SQL = `${FULL_SQL} LIMIT 10`;
 const REPAIRED_SQL = 'SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region';
 
 const querySpecs = [
   {
     stepId: 1,
     description: 'Revenue by region',
-    pilotSql: PILOT_SQL,
     fullSql: FULL_SQL,
     expectedColumns: ['region', 'revenue'],
     notes: '',
   },
 ];
 
-function okResult(rowCount = 2) {
+const timings = { connectMs: 0, elapsedMs: 1, reused: true, pooled: true };
+
+function okResult(rowCount = 2, truncated = false) {
   return {
     data: {
       rowCount,
       columns: ['region', 'revenue'],
       rows: Array.from({ length: rowCount }, (_, i) => [`r${i}`, i]),
+      truncated,
     },
+    timings,
   };
 }
+
+const dryRunOk = { data: { ok: true }, timings };
+const dryRunFails = (error: string) => ({ data: { ok: false, error }, timings });
 
 function buildExecutor(llm: any, discoveryService: any) {
   return createExecutorNode(
@@ -136,12 +142,13 @@ function buildExecutor(llm: any, discoveryService: any) {
 // ─── A. Executor repair ───
 
 describe('Executor — SQL repair of the full query', () => {
-  it('repairs the full query (not the pilot) and the repaired query has no added LIMIT', async () => {
+  it('repairs the full query after a failed dry run and the repaired query has no added LIMIT', async () => {
     const discoveryService = {
-      executeQuery: jest
+      validateQuery: jest
         .fn()
-        .mockRejectedValueOnce(new Error('column "regin" does not exist'))
-        .mockResolvedValueOnce(okResult()),
+        .mockResolvedValueOnce(dryRunFails('column "regin" does not exist'))
+        .mockResolvedValueOnce(dryRunOk),
+      executeQuery: jest.fn().mockResolvedValueOnce(okResult()),
     };
     // The model adds a LIMIT anyway; it must be removed
     const llm = { invoke: jest.fn().mockResolvedValue({ content: `\`\`\`sql\n${REPAIRED_SQL} LIMIT 10;\n\`\`\`` }) };
@@ -149,15 +156,15 @@ describe('Executor — SQL repair of the full query', () => {
     const node = buildExecutor(llm, discoveryService);
     const result = await node(buildBaseState({ plan: buildPlan(), querySpecs }));
 
-    // The repair prompt was built from the full SQL, not the pilot
+    // The repair prompt was built from the full SQL
     const repairPrompt: string = llm.invoke.mock.calls[0][0][1].content;
     expect(repairPrompt).toContain(FULL_SQL);
-    expect(repairPrompt).not.toContain(PILOT_SQL);
     expect(repairPrompt).toContain('Do NOT reduce the size of the result set');
 
-    // Pilot, then the repaired full query — exactly once, with the full row cap
-    expect(discoveryService.executeQuery).toHaveBeenCalledTimes(2);
-    const [, executedSql, maxRows] = discoveryService.executeQuery.mock.calls[1];
+    // The repaired SQL is dry-run, then run exactly once with the full row cap
+    expect(discoveryService.validateQuery).toHaveBeenNthCalledWith(2, 'conn-1', REPAIRED_SQL, 'testdb');
+    expect(discoveryService.executeQuery).toHaveBeenCalledTimes(1);
+    const [, executedSql, maxRows] = discoveryService.executeQuery.mock.calls[0];
     expect(executedSql).toBe(REPAIRED_SQL);
     expect(executedSql).not.toMatch(/LIMIT/i);
     expect(maxRows).toBe(500);
@@ -170,21 +177,22 @@ describe('Executor — SQL repair of the full query', () => {
     expect(step.sqlResult?.rowCount).toBe(2);
   });
 
-  it('fails the step with the database error when the repaired query fails again', async () => {
+  it('fails the step with the database error when the repaired query fails its dry run again', async () => {
     const discoveryService = {
-      executeQuery: jest
+      validateQuery: jest
         .fn()
-        .mockRejectedValueOnce(new Error('column "regin" does not exist'))
-        .mockRejectedValueOnce(new Error('relation "orders" does not exist')),
+        .mockResolvedValueOnce(dryRunFails('column "regin" does not exist'))
+        .mockResolvedValueOnce(dryRunFails('relation "orders" does not exist')),
+      executeQuery: jest.fn(),
     };
     const llm = { invoke: jest.fn().mockResolvedValue({ content: REPAIRED_SQL }) };
 
     const node = buildExecutor(llm, discoveryService);
     const result = await node(buildBaseState({ plan: buildPlan(), querySpecs }));
 
-    // One repair per step: one LLM call, no further attempts
+    // One repair per step: one LLM call, and nothing runs unvalidated
     expect(llm.invoke).toHaveBeenCalledTimes(1);
-    expect(discoveryService.executeQuery).toHaveBeenCalledTimes(2);
+    expect(discoveryService.executeQuery).not.toHaveBeenCalled();
     const step = result.stepResults![0];
     expect(step.error).toBe('SQL Error: relation "orders" does not exist');
     expect(step.sqlResult).toBeUndefined();
@@ -192,30 +200,38 @@ describe('Executor — SQL repair of the full query', () => {
     expect(step.repairedSql).toBe(REPAIRED_SQL);
   });
 
-  it('fails the step with the pilot error when the repair call itself fails', async () => {
+  it('fails the step with the dry-run error when the repair call itself fails', async () => {
     const discoveryService = {
-      executeQuery: jest.fn().mockRejectedValueOnce(new Error('column "regin" does not exist')),
+      validateQuery: jest.fn().mockResolvedValueOnce(dryRunFails('column "regin" does not exist')),
+      executeQuery: jest.fn(),
     };
     const llm = { invoke: jest.fn().mockRejectedValue(new Error('LLM down')) };
 
     const node = buildExecutor(llm, discoveryService);
     const result = await node(buildBaseState({ plan: buildPlan(), querySpecs }));
 
-    expect(discoveryService.executeQuery).toHaveBeenCalledTimes(1);
+    expect(discoveryService.executeQuery).not.toHaveBeenCalled();
     expect(result.stepResults![0].error).toBe('SQL Error: column "regin" does not exist');
     expect(result.stepResults![0].repaired).toBeUndefined();
   });
 
-  it('marks a result that reached the row cap as truncated', async () => {
-    const discoveryService = {
-      executeQuery: jest.fn().mockResolvedValueOnce(okResult(10)).mockResolvedValueOnce(okResult(500)),
+  it('takes truncation from the driver (more rows existed than the cap)', async () => {
+    const truncated = {
+      validateQuery: jest.fn().mockResolvedValue(dryRunOk),
+      executeQuery: jest.fn().mockResolvedValueOnce(okResult(500, true)),
     };
-    const node = buildExecutor({ invoke: jest.fn() }, discoveryService);
-    const result = await node(buildBaseState({ plan: buildPlan(), querySpecs }));
-
+    const result = await buildExecutor({ invoke: jest.fn() }, truncated)(buildBaseState({ plan: buildPlan(), querySpecs }));
     expect(result.stepResults![0].sqlResult).toEqual(
       expect.objectContaining({ rowCount: 500, truncated: true, rowCap: 500 }),
     );
+
+    // Exactly 500 rows and nothing more: not truncated
+    const exact = {
+      validateQuery: jest.fn().mockResolvedValue(dryRunOk),
+      executeQuery: jest.fn().mockResolvedValueOnce(okResult(500, false)),
+    };
+    const exactResult = await buildExecutor({ invoke: jest.fn() }, exact)(buildBaseState({ plan: buildPlan(), querySpecs }));
+    expect(exactResult.stepResults![0].sqlResult).toEqual(expect.objectContaining({ rowCount: 500, truncated: false }));
   });
 
   describe('stripAddedLimit / stripSqlFences', () => {
@@ -453,7 +469,7 @@ describe('Caveats — repair, verification status and truncation', () => {
       report('passed'),
     );
     expect(caveats.join('\n')).toMatch(/Step 1: the generated SQL failed and was repaired/);
-    expect(caveats.join('\n')).toMatch(/truncated at the 500-row limit/);
+    expect(caveats.join('\n')).toMatch(/showing the first 500 rows/);
     expect(caveats.join('\n')).toMatch(/first 100 of 500 rows/);
   });
 

@@ -130,9 +130,7 @@ ${planWarnings}${revisionSection}
 
 1. Use ONLY the column names from the semantic model YAML above and the joins listed for each step. Do NOT guess column names or join keys.
 2. Use schema-qualified table names from the dataset 'source' field.
-3. For each step, generate TWO queries:
-   - **Pilot SQL**: A lightweight probe (LIMIT 10) to verify the query structure works
-   - **Full SQL**: The complete query without artificial LIMIT (unless the step requires one)
+3. For each step, generate ONE query (\`fullSql\`): the complete query without an artificial LIMIT (unless the step requires one). It is checked with a dry run before it runs, and the row cap is applied by the system.
 4. Use appropriate SQL dialect for ${databaseType}.
 5. Dialect notes:
    - PostgreSQL: Use double-quoted identifiers, \`::type\` for casts, \`ILIKE\` for case-insensitive matching.

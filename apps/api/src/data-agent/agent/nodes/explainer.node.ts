@@ -1,4 +1,4 @@
-import { SystemMessage, HumanMessage } from '@langchain/core/messages';
+import { SystemMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
 import { ExplainerOutput, DataLineage } from '../types';
 import { EmitFn } from '../graph';
@@ -19,6 +19,35 @@ export function createExplainerNode(
 ) {
   // Bind web search (server-side) once at node creation time.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
+
+  // Write the narrative token by token: each text delta is sent as a
+  // `message_chunk` event. If the model has no stream interface, or the stream
+  // fails mid-way, fall back to one `invoke`; the caller then emits the full
+  // `text` event, which replaces any partial text on the client.
+  const writeNarrative = async (
+    purpose: string,
+    messages: BaseMessage[],
+  ): Promise<{ narrative: string; tokens: { prompt: number; completion: number; total: number } }> => {
+    if (typeof invoker.stream === 'function') {
+      try {
+        const { response, text } = await tracer.traceStream(
+          { phase: 'explainer', purpose, structuredOutput: false },
+          messages,
+          () => invoker.stream(messages),
+          (delta) => emit({ type: 'message_chunk', content: delta }),
+        );
+        return { narrative: text, tokens: extractTokenUsage(response) };
+      } catch {
+        // Recorded as an error trace by the tracer; fall through to invoke.
+      }
+    }
+    const { response } = await tracer.trace<any>(
+      { phase: 'explainer', purpose, structuredOutput: false },
+      messages,
+      () => invoker.invoke(messages),
+    );
+    return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response) };
+  };
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' });
@@ -82,13 +111,7 @@ export function createExplainerNode(
           new SystemMessage(conversationalPrompt),
           new HumanMessage('Provide the answer.'),
         ];
-        const { response } = await tracer.trace<any>(
-          { phase: 'explainer', purpose: 'conversational_narrative', structuredOutput: false },
-          messages,
-          () => invoker.invoke(messages),
-        );
-        const nodeTokens = extractTokenUsage(response);
-        const narrative = extractTextContent(response.content);
+        const { narrative, tokens: nodeTokens } = await writeNarrative('conversational_narrative', messages);
         const output: ExplainerOutput = {
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
@@ -130,14 +153,7 @@ export function createExplainerNode(
         new SystemMessage(prompt),
         new HumanMessage('Provide the answer.'),
       ];
-      const { response } = await tracer.trace<any>(
-        { phase: 'explainer', purpose: 'narrative', structuredOutput: false },
-        messages,
-        () => invoker.invoke(messages),
-      );
-      const nodeTokens = extractTokenUsage(response);
-
-      const narrative = extractTextContent(response.content);
+      const { narrative, tokens: nodeTokens } = await writeNarrative('narrative', messages);
 
       // Collect charts from all step results
       const charts: string[] = [];

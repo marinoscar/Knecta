@@ -163,7 +163,6 @@ function query(overrides: Partial<QuerySpec> = {}): QuerySpec {
   return {
     stepId: 1,
     description: 'Units by segment and category',
-    pilotSql: `${FOUR_TABLE_SQL} LIMIT 10`,
     fullSql: FOUR_TABLE_SQL,
     expectedColumns: ['segment', 'category', 'units'],
     notes: '',

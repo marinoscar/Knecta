@@ -2,18 +2,59 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { decrypt, getEncryptionKey } from '../common/utils/encryption.util';
-import { getDiscoveryDriver, ConnectionParams } from '../connections/drivers';
-import { isReadOnlyViolation } from '../connections/drivers/read-only-sql';
+import {
+  getDiscoveryDriver,
+  ConnectionParams,
+  QueryResult,
+  QueryValidationResult,
+  WarehouseSession,
+} from '../connections/drivers';
+import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
+import { WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
+
+/**
+ * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
+ * pooled session was reused, and null when the driver opened and closed its
+ * own connection (no pool) so connect time is inside `executeMs`.
+ */
+export interface WarehouseCallTimings {
+  connectMs: number | null;
+  /** Time of the statement itself (execute or dry run). */
+  elapsedMs: number;
+  reused: boolean;
+  pooled: boolean;
+}
+
+/** Read-only validator dialect per connection type. */
+export function sqlDialectFor(dbType: string): SqlDialect {
+  switch (dbType) {
+    case 'postgresql':
+    case 'snowflake':
+    case 'mysql':
+    case 'sqlserver':
+    case 'databricks':
+      return dbType;
+    case 's3':
+    case 'azure_blob':
+      return 'duckdb';
+    default:
+      return 'generic';
+  }
+}
 
 @Injectable()
 export class DiscoveryService {
   private readonly logger = new Logger(DiscoveryService.name);
   private encryptionKey: Buffer;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly warehousePool?: WarehouseConnectionPool,
+  ) {
     this.encryptionKey = getEncryptionKey();
   }
 
@@ -161,17 +202,96 @@ export class DiscoveryService {
   }
 
   /**
-   * Execute a read-only SQL query
+   * Execute a read-only SQL query on a pooled session (when the pool is
+   * available). The warehouse sends at most `maxRows + 1` rows; `truncated`
+   * says more existed.
    */
-  async executeQuery(connectionId: string, sql: string, maxRows: number = 100, databaseName?: string) {
+  async executeQuery(
+    connectionId: string,
+    sql: string,
+    maxRows: number = 100,
+    databaseName?: string,
+  ): Promise<{ data: QueryResult; timings: WarehouseCallTimings }> {
     const { params, dbType } = await this.getConnectionParams(connectionId);
     if (databaseName) {
       params.databaseName = databaseName;
     }
-    const driver = getDiscoveryDriver(dbType);
-    let result;
+    const { value: result, timings } = await this.runOnWarehouse(connectionId, dbType, params, sql, {
+      pooled: (session) => session.query(sql, maxRows),
+      direct: () => getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows),
+    });
+
+    this.logger.log(
+      `Executed query returning ${result.rowCount} rows${result.truncated ? ' (truncated)' : ''} ` +
+        `for connection ${connectionId} (connect ${timings.connectMs ?? '-'} ms, execute ${timings.elapsedMs} ms)`,
+    );
+
+    return { data: result, timings };
+  }
+
+  /**
+   * Dry-run a read-only SQL query: the warehouse parses and plans it without
+   * running it (EXPLAIN). Returns `{ ok: false, error }` with the warehouse's
+   * message for a SQL error; throws for a statement that is not read-only and
+   * for a connection failure.
+   */
+  async validateQuery(
+    connectionId: string,
+    sql: string,
+    databaseName?: string,
+  ): Promise<{ data: QueryValidationResult; timings: WarehouseCallTimings }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    if (databaseName) {
+      params.databaseName = databaseName;
+    }
+    const { value, timings } = await this.runOnWarehouse(connectionId, dbType, params, sql, {
+      pooled: (session) => session.validate(sql),
+      direct: () => getDiscoveryDriver(dbType).validateQuery(params, sql),
+    });
+
+    this.logger.log(
+      `Dry run ${value.ok ? (value.skipped ? 'skipped' : 'passed') : 'failed'} for connection ${connectionId} ` +
+        `(connect ${timings.connectMs ?? '-'} ms, validate ${timings.elapsedMs} ms)`,
+    );
+
+    return { data: value, timings };
+  }
+
+  /**
+   * Runs agent SQL on the warehouse: the read-only validator first (before any
+   * connection is opened or taken from the pool), then the statement on a
+   * pooled session, or on the driver's own short-lived connection when no
+   * pool is available.
+   */
+  private async runOnWarehouse<T>(
+    connectionId: string,
+    dbType: string,
+    params: ConnectionParams,
+    sql: string,
+    run: { pooled: (session: WarehouseSession) => Promise<T>; direct: () => Promise<T> },
+  ): Promise<{ value: T; timings: WarehouseCallTimings }> {
     try {
-      result = await driver.executeReadOnlyQuery(params, sql, maxRows);
+      validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
+
+      if (this.warehousePool) {
+        let elapsedMs = 0;
+        const lease = await this.warehousePool.withSession({ connectionId, dbType, params }, async (session) => {
+          const start = Date.now();
+          try {
+            return await run.pooled(session);
+          } finally {
+            elapsedMs = Date.now() - start;
+          }
+        });
+        return {
+          value: lease.value,
+          timings: { connectMs: lease.connectMs, elapsedMs, reused: lease.reused, pooled: true },
+        };
+      }
+
+      const start = Date.now();
+      const value = await run.direct();
+      return { value, timings: { connectMs: null, elapsedMs: Date.now() - start, reused: false, pooled: false } };
     } catch (error) {
       if (isReadOnlyViolation(error)) {
         // Reason only: the SQL text is never logged here.
@@ -181,10 +301,6 @@ export class DiscoveryService {
       }
       throw error;
     }
-
-    this.logger.log(`Executed query returning ${result.rowCount} rows for connection ${connectionId}`);
-
-    return { data: result };
   }
 
   /**
