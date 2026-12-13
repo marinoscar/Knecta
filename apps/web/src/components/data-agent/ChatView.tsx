@@ -17,6 +17,8 @@ import {
   ListItemIcon,
   ListItemText,
   Divider,
+  Snackbar,
+  Alert,
   useMediaQuery,
   useTheme,
 } from '@mui/material';
@@ -36,6 +38,10 @@ import { ChatMessage } from './ChatMessage';
 import { PhaseIndicator } from './PhaseIndicator';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
+import { usePermissions } from '../../hooks/usePermissions';
+import { createVerifiedQuery } from '../../services/api';
+import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
+import { executedSqlOf, questionFor } from './verifiedQuery';
 
 interface ChatViewProps {
   chat: DataChat | null;
@@ -75,6 +81,11 @@ export function ChatView({
   onToggleSidebar,
 }: ChatViewProps) {
   const theme = useTheme();
+  const { hasPermission } = usePermissions();
+  // Verified queries change answers for everyone on the ontology: ontologies:write only (DA2.15)
+  const canVerify = hasPermission('ontologies:write');
+  const [verifyTarget, setVerifyTarget] = useState<{ messageId: string; initial: VerifiedQueryFormValues } | null>(null);
+  const [verifiedNotice, setVerifiedNotice] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolled, setUserScrolled] = useState(false);
@@ -371,6 +382,16 @@ export function ChatView({
                     <ChatMessage
                       message={message}
                       isStreaming={isStreaming}
+                      onMarkVerified={(() => {
+                        if (!canVerify || !chat || message.role !== 'assistant' || message.status !== 'complete') return undefined;
+                        const sql = executedSqlOf(message);
+                        if (!sql) return undefined;
+                        return () =>
+                          setVerifyTarget({
+                            messageId: message.id,
+                            initial: { question: questionFor(messages, index), sql, notes: '' },
+                          });
+                      })()}
                       onClarificationAnswer={(response) => {
                         const prevUserMsg = index > 0 ? messages[index - 1] : null;
                         const originalQuestion =
@@ -487,6 +508,31 @@ export function ChatView({
         </DialogActions>
       </Dialog>
 
+      {chat && (
+        <VerifiedQueryDialog
+          open={verifyTarget !== null}
+          title="Mark as verified"
+          submitLabel="Save as verified"
+          initial={verifyTarget?.initial ?? { question: '', sql: '', notes: '' }}
+          onClose={() => setVerifyTarget(null)}
+          onSubmit={async (values) => {
+            await createVerifiedQuery(chat.ontologyId, {
+              question: values.question,
+              sql: values.sql,
+              notes: values.notes || null,
+              sourceMessageId: verifyTarget?.messageId ?? null,
+            });
+            setVerifyTarget(null);
+            setVerifiedNotice(true);
+          }}
+        />
+      )}
+
+      <Snackbar open={verifiedNotice} autoHideDuration={4000} onClose={() => setVerifiedNotice(false)}>
+        <Alert severity="success" variant="filled" onClose={() => setVerifiedNotice(false)} sx={{ width: '100%' }}>
+          Saved as a verified query for this ontology
+        </Alert>
+      </Snackbar>
     </Box>
   );
 }

@@ -11,6 +11,8 @@ import {
   Stack,
   Switch,
   Snackbar,
+  Tab,
+  Tabs,
   useTheme,
 } from '@mui/material';
 import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon } from '@mui/icons-material';
@@ -18,6 +20,7 @@ import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebui
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { OntologyGraph as OntologyGraphComponent } from '../components/ontologies/OntologyGraph';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
+import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { usePermissions } from '../hooks/usePermissions';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
@@ -51,6 +54,8 @@ export default function OntologyDetailPage() {
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [tab, setTab] = useState<'graph' | 'verified'>('graph');
+  const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -167,12 +172,20 @@ export default function OntologyDetailPage() {
     setRebuilding(true);
     setSelectedNode(null);
     try {
-      const result = await rebuildOntology(ontology.id);
+      const { verifiedQueries, ...result } = await rebuildOntology(ontology.id);
       setOntology(result);
+      const disabled = verifiedQueries?.disabled.length ?? 0;
+      if (verifiedQueries) setVerifiedReloadKey((k) => k + 1);
       setSnackbar(
-        result.status === 'ready'
-          ? { open: true, message: 'Ontology graph rebuilt', severity: 'success' }
-          : { open: true, message: result.errorMessage || 'Rebuild failed', severity: 'error' },
+        result.status !== 'ready'
+          ? { open: true, message: result.errorMessage || 'Rebuild failed', severity: 'error' }
+          : disabled > 0
+            ? {
+                open: true,
+                message: `Ontology graph rebuilt. ${disabled} verified ${disabled === 1 ? 'query no longer runs and was' : 'queries no longer run and were'} disabled: see Verified queries.`,
+                severity: 'error',
+              }
+            : { open: true, message: 'Ontology graph rebuilt', severity: 'success' },
       );
     } catch (err) {
       setSnackbar({
@@ -262,7 +275,28 @@ export default function OntologyDetailPage() {
         </Alert>
       )}
 
-      {ontology.status === 'ready' && (
+      {ontology.status !== 'creating' && (
+        <Tabs
+          value={tab}
+          onChange={(_e, value: 'graph' | 'verified') => setTab(value)}
+          aria-label="Ontology sections"
+          sx={{ flex: 'none', mb: 1, borderBottom: 1, borderColor: 'divider' }}
+        >
+          <Tab value="graph" label="Graph" />
+          <Tab value="verified" label="Verified queries" />
+        </Tabs>
+      )}
+
+      {tab === 'verified' && ontology.status !== 'creating' && (
+        <VerifiedQueriesPanel
+          ontologyId={ontology.id}
+          canWrite={canWrite}
+          reloadKey={verifiedReloadKey}
+          onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
+        />
+      )}
+
+      {tab === 'graph' && ontology.status === 'ready' && (
         <>
           <Box sx={{ flex: 'none', mb: 1 }}>
             <FormControlLabel

@@ -384,6 +384,50 @@ export interface Ontology {
   updatedAt: string;
 }
 
+// Verified queries (DA2.15)
+export type VerifiedQueryStatus = 'active' | 'disabled';
+
+export interface VerifiedQuery {
+  id: string;
+  ontologyId: string;
+  question: string;
+  sql: string;
+  notes: string | null;
+  sourceMessageId: string | null;
+  createdByUserId: string | null;
+  createdByUser?: { id: string; email: string; displayName: string | null } | null;
+  status: VerifiedQueryStatus;
+  lastValidatedAt: string | null;
+  lastValidationError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VerifiedQueriesResponse {
+  items: VerifiedQuery[];
+  total: number;
+}
+
+export interface VerifiedQueryPayload {
+  question: string;
+  sql: string;
+  notes?: string | null;
+  sourceMessageId?: string | null;
+  status?: VerifiedQueryStatus;
+}
+
+export type VerifiedQueryValidation =
+  | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' | 'execute' }
+  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
+
+/** The rebuild response: the ontology plus the verified queries re-validated after it. */
+export interface OntologyRebuildResult extends Ontology {
+  verifiedQueries?: {
+    checked: number;
+    disabled: Array<{ id: string; question: string; error: string }>;
+  };
+}
+
 export interface OntologiesResponse {
   items: Ontology[];
   total: number;
@@ -533,6 +577,8 @@ export interface DataChatMessage {
     stepResults?: Array<{ stepId: number; description: string; strategy: string; sqlResult?: { rowCount: number; columns: string[]; data: string }; pythonResult?: { stdout: string; charts: string[] }; chartSpec?: ChartSpec; error?: string }>;
     joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string };
     clarificationQuestions?: Array<{ question: string; assumption: string }>;
+    /** The answer's SQL matched this verified query of the ontology (DA2.15). */
+    verifiedQueryUsed?: { id: string; question: string };
     cannotAnswer?: {
       reason: string;
       missingDatasets?: string[];
