@@ -5,6 +5,8 @@
  * Planner → Navigator → SQL Builder → Executor → Verifier → Explainer
  */
 
+import type { ChartIntent } from './charts/build-chart-spec';
+
 // ─── Planner Artifacts ───
 
 export interface PlanStep {
@@ -69,6 +71,11 @@ export interface QuerySpec {
   fullSql: string;
   expectedColumns: string[];
   notes: string;
+  /**
+   * Chart intent for steps with a chartType (DA2.12): which result columns to
+   * plot. The chart itself is built in code by `buildChartSpec`.
+   */
+  chart?: ChartIntent | null;
 }
 
 // ─── Executor Artifacts ───
