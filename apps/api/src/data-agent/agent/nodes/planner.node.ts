@@ -71,6 +71,8 @@ export function createPlannerNode(
         state.userPreferences,
         state.clarificationRound,
         !!webSearchTool,
+        state.semanticContext,
+        state.databaseType,
       );
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)

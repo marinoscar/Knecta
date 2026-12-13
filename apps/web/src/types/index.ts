@@ -380,7 +380,7 @@ export interface CreateOntologyPayload {
 
 export interface GraphNode {
   id: string;
-  label: 'Dataset' | 'Field';
+  label: 'Dataset' | 'Field' | 'Metric';
   name: string;
   properties: Record<string, unknown>;
 }

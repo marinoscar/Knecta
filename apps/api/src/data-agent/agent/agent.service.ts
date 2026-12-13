@@ -11,6 +11,8 @@ import { buildDataAgentGraph } from './graph';
 import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
+import type { SemanticContext } from './prompts/metrics.prompt';
+import { ONTOLOGY_GRAPH_VERSION } from '../../ontologies/utils/graph-v2.util';
 
 export interface AgentStreamEvent {
   type: string;
@@ -134,6 +136,9 @@ export class DataAgentAgentService {
       : [];
     const yamlFetchDurationMs = Date.now() - yamlFetchStart;
 
+    // ── Step 3c: Load metrics and model context (graph v2; absent for v1 graphs) ──
+    const semanticContext = await this.loadSemanticContext(ontology.id);
+
     // ── Step 4b: Load user preferences for this ontology ──
     const effectivePreferences = await this.dataAgentService.getEffectivePreferences(
       userId,
@@ -234,6 +239,7 @@ export class DataAgentAgentService {
         conversationContext,
         relevantDatasets: datasetNames,
         relevantDatasetDetails,
+        semanticContext,
         userPreferences: effectivePreferences,
         clarificationRound,
       });
@@ -402,6 +408,26 @@ export class DataAgentAgentService {
         type: 'message_error',
         message: errorMessage,
       });
+    }
+  }
+
+  /**
+   * Load the ontology's metrics and model context. Only a version 2 graph
+   * (OntologyMeta with graphVersion >= 2) has them; for an older graph, or if
+   * reading fails, the agent treats metrics as absent and returns null.
+   */
+  private async loadSemanticContext(ontologyId: string): Promise<SemanticContext | null> {
+    try {
+      const modelContext = await this.neoOntologyService.getModelContext(ontologyId);
+      if (!modelContext || modelContext.graphVersion < ONTOLOGY_GRAPH_VERSION) {
+        return null;
+      }
+      const metrics = await this.neoOntologyService.listMetrics(ontologyId);
+      return { metrics, modelContext };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Could not load metrics for ontology ${ontologyId}, continuing without: ${message}`);
+      return null;
     }
   }
 }

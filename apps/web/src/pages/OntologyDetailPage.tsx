@@ -13,8 +13,8 @@ import {
   Snackbar,
   useTheme,
 } from '@mui/material';
-import { Delete as DeleteIcon, Download as DownloadIcon } from '@mui/icons-material';
-import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../services/api';
+import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon } from '@mui/icons-material';
+import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { OntologyGraph as OntologyGraphComponent } from '../components/ontologies/OntologyGraph';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
@@ -38,6 +38,7 @@ export default function OntologyDetailPage() {
   const confirm = useConfirm();
   const { hasPermission } = usePermissions();
   const canDelete = hasPermission('ontologies:delete');
+  const canWrite = hasPermission('ontologies:write');
 
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const [graph, setGraph] = useState<OntologyGraph | null>(null);
@@ -46,6 +47,8 @@ export default function OntologyDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [showFields, setShowFields] = useState(false);
+  const [showMetrics, setShowMetrics] = useState(true);
+  const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [snackbar, setSnackbar] = useState<{
@@ -153,6 +156,35 @@ export default function OntologyDetailPage() {
     }
   };
 
+  const handleRebuild = async () => {
+    if (!ontology) return;
+    const ok = await confirm({
+      title: 'Rebuild ontology graph?',
+      body: `The graph of "${ontology.name}" is deleted and loaded again from the semantic model "${ontology.semanticModel?.name ?? 'Unknown'}", with its metrics and model context. Chats and preferences are kept. Questions asked while it rebuilds may fail.`,
+      confirmLabel: 'Rebuild',
+    });
+    if (!ok) return;
+    setRebuilding(true);
+    setSelectedNode(null);
+    try {
+      const result = await rebuildOntology(ontology.id);
+      setOntology(result);
+      setSnackbar(
+        result.status === 'ready'
+          ? { open: true, message: 'Ontology graph rebuilt', severity: 'success' }
+          : { open: true, message: result.errorMessage || 'Rebuild failed', severity: 'error' },
+      );
+    } catch (err) {
+      setSnackbar({
+        open: true,
+        message: err instanceof Error ? err.message : 'Failed to rebuild ontology',
+        severity: 'error',
+      });
+    } finally {
+      setRebuilding(false);
+    }
+  };
+
   // The window's height less what sits around the page: the top bar (its toolbar
   // plus a 1 px border on a phone; `APP_BAR_HEIGHT` includes it from `sm` up)
   // and <main>'s padding (its bottom padding on a phone also clears the bottom bar).
@@ -188,6 +220,14 @@ export default function OntologyDetailPage() {
       onClick: () => void handleExportRdf(),
       disabled: exporting,
       hidden: ontology.status !== 'ready',
+    },
+    {
+      key: 'rebuild',
+      label: rebuilding ? 'Rebuilding...' : 'Rebuild',
+      Icon: RebuildIcon,
+      onClick: () => void handleRebuild(),
+      disabled: rebuilding,
+      hidden: !canWrite || ontology.status === 'creating',
     },
     {
       key: 'delete',
@@ -229,6 +269,10 @@ export default function OntologyDetailPage() {
               control={<Switch checked={showFields} onChange={(e) => setShowFields(e.target.checked)} />}
               label="Show Fields"
             />
+            <FormControlLabel
+              control={<Switch checked={showMetrics} onChange={(e) => setShowMetrics(e.target.checked)} />}
+              label="Show Metrics"
+            />
           </Box>
 
           {/* Takes the height the header leaves, never less than the floor. */}
@@ -243,7 +287,7 @@ export default function OntologyDetailPage() {
                 </Box>
               ) : graph ? (
                 <Box sx={{ position: 'absolute', inset: 0 }}>
-                  <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} />
+                  <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} showMetrics={showMetrics} />
                 </Box>
               ) : (
                 <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>

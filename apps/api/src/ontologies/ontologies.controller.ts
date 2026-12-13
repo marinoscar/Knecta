@@ -81,6 +81,27 @@ export class OntologiesController {
     await this.service.delete(id, userId);
   }
 
+  @Post(':id/rebuild')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Rebuild the ontology graph from its semantic model',
+    description:
+      'Deletes the Neo4j graph and reloads it from the linked semantic model (datasets, fields, relationships, metrics and model context), then regenerates embeddings. Chats and preferences are kept. Requires ontologies:write. Audited as ontology.rebuilt.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Rebuild finished; status is ready or failed' })
+  @ApiResponse({ status: 400, description: 'Linked semantic model missing, not ready or empty' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'Ontology graph is already being built' })
+  async rebuild(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.rebuild(id, userId);
+  }
+
   @Get(':id/graph')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
   @ApiOperation({ summary: 'Get graph representation for visualization' })
