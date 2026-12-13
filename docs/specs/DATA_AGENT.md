@@ -331,6 +331,23 @@ START
 9. **No ReAct Loop in Main Graph**: Only Navigator uses mini-ReAct (max 8 iterations); other phases are single LLM calls with structured output
 10. **Semantic Model YAML as First-Class Data**: The YAML from the semantic model (stored on Neo4j Dataset nodes) is the authoritative schema. It flows through the entire pipeline: pre-fetched for Planner, carried in JoinPlanArtifact for Navigator/SQL Builder, and passed to Executor repair and Python generation prompts. No phase guesses column names.
 11. **Conversational Short-Circuit**: Purely conversational questions (no data needed) route directly from Planner to Explainer, bypassing all data phases. These include schema questions, explanations, and conceptual questions.
+12. **Model and effort per phase (DA2.9)**: `DataAgentAgentService` calls `LlmService.getPhaseModels(provider, providerConfig)` once per message and passes the map into the graph as `phaseModels` (`DataAgentGraphDeps`). Each node takes its phase's model; there is no longer a separate "structured model without reasoning".
+
+### Model per phase
+
+| Graph node / call | Phase key | Default effort (OpenAI) |
+|---|---|---|
+| Router (DA2.13, not yet a node) | `router` | lowest the model accepts |
+| Planner | `planner` | provider-level, else `medium` |
+| Navigator | `default` (provider-level model; no phase entry) | provider-level, else the model's own default, sent explicitly |
+| SQL Builder | `sql` | provider-level, else `medium` |
+| Executor: analysis Python | `sql` | provider-level, else `medium` |
+| Executor: SQL repair | `repair` | lowest |
+| Executor: chart spec | `chart` | lowest |
+| Verifier | `verifier` | `low` |
+| Explainer | `explainer` | lowest |
+
+Settings: `agentConfigs.dataAgent[provider].phases` (`docs/specs/SETTINGS.md`). Effort values, the model capability table and the temperature rules: `docs/specs/LLM-PROVIDERS.md`. On Anthropic, thinking stays off for `router`, `planner`, `sql` and `chart` (forced tool calls). The map and the trace-to-phase mapping live in `apps/api/src/data-agent/agent/phase-models.ts`; without a phase map (older callers, tests) the graph keeps the previous `llm` / `structuredLlm` wiring.
 
 ---
 
@@ -827,7 +844,8 @@ CREATE TABLE llm_traces (
   purpose VARCHAR(100) NOT NULL, -- e.g., 'plan_generation', 'tool_exploration_1', 'query_generation'
   provider VARCHAR(50) NOT NULL, -- 'openai', 'anthropic', 'azure'
   model VARCHAR(100) NOT NULL,   -- e.g., 'gpt-4o', 'claude-3-7-sonnet-20250219'
-  temperature DECIMAL(3, 2),     -- null when reasoning mode is enabled
+  temperature DECIMAL(3, 2),     -- null when no temperature was sent
+  reasoning_effort VARCHAR(30),  -- effort sent (OpenAI) or thinking setting (Anthropic); null when none (DA2.9)
   structured_output BOOLEAN NOT NULL DEFAULT false,
   prompt_messages JSONB NOT NULL, -- Array of LangChain message objects
   response_content TEXT,         -- Full AI response text
@@ -852,6 +870,7 @@ CREATE INDEX idx_llm_traces_message_phase ON llm_traces(message_id, phase);
 - **call_index**: Unique sequential index per message (0, 1, 2, ...) for ordering
 - **step_id**: Only populated for Executor phase calls (matches sub-task ID)
 - **purpose**: Human-readable label describing why the LLM was called
+- **model**, **temperature**, **reasoning_effort**: what the call was actually sent with, taken from the phase model that made it (DA2.9). The tracer maps a call to its phase with `phaseForTrace` (Executor repair calls → `repair`, chart calls → `chart`, analysis Python → `sql`).
 - **structured_output**: True if `withStructuredOutput()` was used
 - **prompt_messages**: Full array of LangChain message objects (system, human, ai, tool)
 - **response_content**: Complete AI response text (or structured output JSON)
@@ -936,6 +955,7 @@ The tracer emits two SSE events for real-time monitoring in the frontend:
   purpose: 'plan_generation',
   provider: 'openai',
   model: 'gpt-4o',
+  reasoningEffort?: 'medium', // present when an effort was sent (DA2.9)
   structuredOutput: true,
   promptSummary: {
     messageCount: 2,
@@ -991,6 +1011,7 @@ interface LlmTrace {
   provider: string;
   model: string;
   temperature?: number;
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: any[];  // LangChain message objects
   responseContent: string;
@@ -1055,7 +1076,7 @@ interface LlmTracesSectionProps {
 Full-screen dialog showing complete trace details when a trace card is clicked.
 
 **Features**:
-- **Metadata section**: Phase, purpose, provider, model, temperature, structured output flag
+- **Metadata section**: Phase, purpose, provider, model, reasoning effort, temperature, structured output flag
 - **Timing section**: Start time, end time, duration (ms)
 - **Token usage**: Prompt tokens, completion tokens, total tokens
 - **Prompt messages**: Syntax-highlighted JSON display of all LangChain messages

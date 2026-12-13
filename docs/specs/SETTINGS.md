@@ -307,8 +307,8 @@ Admins can configure LLM provider settings per provider. These settings override
 The `reasoningLevel` field maps to provider-specific parameters:
 
 **OpenAI and Azure OpenAI**:
-- Uses `reasoning_effort` parameter (o1 and o3 models)
-- Values: `'low'`, `'medium'`, `'high'`
+- Uses `reasoning_effort` / `reasoning.effort`, always sent explicitly to reasoning models (DA2.9)
+- Values: `'none'`, `'minimal'`, `'low'`, `'medium'`, `'high'`, `'xhigh'`, `'max'`; a value the model does not accept is mapped to the nearest accepted one (capability table in `docs/specs/LLM-PROVIDERS.md`)
 - Lower values = faster, less thorough reasoning
 - Higher values = slower, more thorough reasoning
 
@@ -337,6 +337,39 @@ The `reasoningLevel` field maps to provider-specific parameters:
       "model": "gpt-4o-deployment",
       "temperature": 0.4,
       "reasoningLevel": "high"
+    }
+  }
+}
+```
+
+#### Per-phase model and effort (`phases`, DA2.9)
+
+Each Data Agent provider entry (`agentConfigs.dataAgent[provider]`) may carry a `phases` object that sets the model, effort and temperature of one phase. Validated by `agentPhasesSchema` in `apps/api/src/common/schemas/settings.schema.ts` (used by the stored-settings schema, the PUT and PATCH DTOs and the response DTO):
+
+```typescript
+phases?: Partial<Record<
+  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart',
+  { model?: string /* max 100 */; reasoningLevel?: string /* max 50 */; temperature?: number /* 0–2 */ }
+>>
+```
+
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner` and `sql`; `low` for `verifier`). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
+- Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
+- **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
+- The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
+
+```json
+{
+  "agentConfigs": {
+    "dataAgent": {
+      "openai": {
+        "model": "gpt-5.2",
+        "reasoningLevel": "medium",
+        "phases": {
+          "sql": { "model": "gpt-5.5", "reasoningLevel": "high" },
+          "explainer": { "reasoningLevel": "none" }
+        }
+      }
     }
   }
 }
