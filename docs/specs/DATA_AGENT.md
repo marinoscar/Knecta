@@ -48,7 +48,7 @@ The Data Agent feature enables natural language querying and analysis of data th
 - **Intelligent Dataset Discovery**: Vector similarity search + graph relationship navigation for join path discovery
 - **Semantic Model as Source of Truth**: Full YAML schemas from the semantic model are injected into every phase, ensuring column names, types, and expressions match the authoritative model
 - **Mandatory Verification Gate**: Python-based validation of SQL results with automatic revision loops
-- **Progressive SQL Execution**: Pilot queries (10 rows) followed by full queries to catch errors early
+- **Validate then execute**: each query is checked with a warehouse dry run (`EXPLAIN`), repaired once if it fails, then run once on a pooled connection with the row cap pushed to the warehouse (DA2.11)
 - **Python Analysis Sandbox**: Isolated Docker environment for data analysis and chart generation
 - **Conversational History**: Persistent chat threads with full context retrieval and metadata
 - **Real-Time Phase Progress**: SSE streaming of phase transitions, sub-task execution, and tool calls
@@ -387,7 +387,7 @@ START
 4. **Clarification Early Exit**: When the Planner detects critical unresolvable ambiguity, it returns `__end__` before running any expensive phases; conversation resumes with context on the next invocation
 5. **User Preferences Injection**: Global and ontology-scoped preferences are loaded before graph execution and injected into Planner and Explainer prompts; ontology-scoped overrides global for the same key
 6. **Mandatory Verification**: All analytical queries require Python validation; failures trigger Navigator or SQL Builder revision
-7. **Progressive Execution**: SQL steps run pilot query (10 rows) before full query to catch errors early
+7. **Validate then execute**: SQL steps are dry-run (`EXPLAIN`) before the single full execution; a failed dry run gets one repair
 8. **Join Path Discovery**: Navigator uses Neo4j `shortestPath` algorithm to find RELATES_TO paths between datasets
 9. **No ReAct Loop in Main Graph**: Only Navigator uses mini-ReAct (max 8 iterations); other phases are single LLM calls with structured output
 10. **Semantic Model YAML as First-Class Data**: The YAML from the semantic model (stored on Neo4j Dataset nodes) is the authoritative schema. It flows through the entire pipeline: pre-fetched for Planner, carried in JoinPlanArtifact for Navigator/SQL Builder, and passed to Executor repair and Python generation prompts. No phase guesses column names.
@@ -551,7 +551,7 @@ LIMIT 3
 
 ### Phase 3: SQL Builder
 
-**Purpose**: Generate pilot + full SQL for each SQL-involving sub-task.
+**Purpose**: Generate the SQL for each SQL-involving sub-task (one query per step; `pilotSql` was removed in DA2.11).
 
 **Inputs**:
 - `plan.steps`: Sub-task list (filters for `strategy: 'sql'` or `'sql_then_python'`)
@@ -564,8 +564,7 @@ LIMIT 3
   {
     stepId: number,
     description: string,
-    pilotSql: string,  // LIMIT 10
-    fullSql: string,   // Full query
+    fullSql: string,   // Full query (no artificial LIMIT)
     expectedColumns: string[],
     notes: string,
   },
@@ -579,8 +578,7 @@ LIMIT 3
 **Key Behavior**:
 - Generates SQL per sub-task in `plan.steps` order
 - Uses `joinPlan.joinPaths` to build correct JOIN clauses
-- Pilot SQL always includes `LIMIT 10` for fast validation
-- Full SQL has no LIMIT (executor will add row limit dynamically)
+- Full SQL has no artificial LIMIT: the executor dry-runs it and the driver caps the rows at the warehouse (500 rows, `truncated` when more exist)
 - Validates expected columns match plan requirements
 - Receives full YAML schema via `joinPlan.relevantDatasets[].yaml` — prompts instruct the LLM to use ONLY column names from the semantic model YAML
 - On revision (from Verifier failure), re-fetches dataset details with YAML preserved
@@ -601,7 +599,6 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
   {
     stepId: 1,
     description: "Get monthly revenue per store",
-    pilotSql: "SELECT s.store_id, s.city, DATE_TRUNC('month', o.order_date) AS month, SUM(o.total_amount) AS revenue FROM stores s JOIN orders o ON s.store_id = o.store_id WHERE o.order_date >= CURRENT_DATE - INTERVAL '6 months' GROUP BY s.store_id, s.city, month LIMIT 10",
     fullSql: "SELECT s.store_id, s.city, DATE_TRUNC('month', o.order_date) AS month, SUM(o.total_amount) AS revenue FROM stores s JOIN orders o ON s.store_id = o.store_id WHERE o.order_date >= CURRENT_DATE - INTERVAL '6 months' GROUP BY s.store_id, s.city, month",
     expectedColumns: ["store_id", "city", "month", "revenue"],
     notes: "Join stores → orders via store_id FK",
@@ -631,7 +628,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
       rowCount: number,
       columns: string[],
       data: string,  // Truncated to first 100 rows for metadata storage
-      truncated?: boolean,  // rowCount reached the 500-row cap; more rows may exist
+      truncated?: boolean,  // more rows existed than the 500-row cap (reported by the driver, DA2.11)
       rowCap?: number,      // the cap the full query ran with (500)
     },
     pythonResult?: {
@@ -639,7 +636,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
       charts: string[],  // base64-encoded PNG images
     },
     error?: string,
-    repaired?: boolean,    // the pilot failed and the full query was repaired
+    repaired?: boolean,    // the dry run failed and the full query was repaired
     originalSql?: string,  // the SQL Builder's fullSql (when repaired)
     repairedSql?: string,  // the repaired full SQL that ran (when repaired)
   },
@@ -647,7 +644,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 ```
 
 **Tools**:
-- `query_database`: Execute SQL queries (pilot → full)
+- `query_database`: Dry-run, then execute SQL queries
 - `run_python`: Execute Python analysis code with prior step results as data
 - `get_sample_data`: Inspect schemas if SQL errors occur
 - `get_dataset_details`: Schema lookup for error recovery
@@ -655,36 +652,37 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 **Key Behavior**:
 - Iterates `plan.steps` in dependency order (respects `dependsOn`)
 - For `strategy: 'sql'`:
-  1. Run `pilotSql` via `query_database` (fast validation)
-  2. If pilot succeeds, run `fullSql` (500-row cap)
-  3. If pilot fails, attempt ONE repair of the **full** query: the repair prompt gets `fullSql` (never the `LIMIT 10` pilot) and the database error, and is told not to reduce the result set. A trailing `LIMIT` the repair adds is removed. The repaired query runs once; if it fails, the step fails with the database error. If the repair call fails or returns nothing, the step fails with the pilot's database error. The step records `repaired`, `originalSql` and `repairedSql`.
-  4. Store result in `stepResults[stepId]`
+  1. Dry-run `fullSql` (`DiscoveryService.validateQuery`: `EXPLAIN`, `EXPLAIN USING TEXT` on Snowflake; the read-only validator runs first)
+  2. If the dry run fails, attempt ONE repair of the full query (DA2.2 rules): the repair prompt gets `fullSql` and the warehouse error and is told not to reduce the result set; a trailing `LIMIT` the repair adds is removed. The repaired SQL is dry-run again; if that fails too (or the repair call fails or returns nothing), the step fails with the warehouse error and nothing runs unvalidated. The step records `repaired`, `originalSql` and `repairedSql`.
+  3. Run the SQL once (`DiscoveryService.executeQuery`, 500-row cap pushed to the warehouse, pooled connection)
+  4. Store result in `stepResults[stepId]`; `sqlResult.truncated` (from the driver) becomes a caveat ("showing the first 500 rows")
+  The flow lives in `runValidatedQuery` (`apps/api/src/data-agent/agent/utils/validated-query.ts`).
 - For `strategy: 'python'`:
   1. Build Python script that references prior step results (e.g., `step_1_data`, `step_2_data`)
   2. Run via `run_python` sandbox
   3. Store stdout + charts
 - For `strategy: 'sql_then_python'`:
-  1. Run SQL first (pilot → full)
+  1. Run SQL first (dry run → full)
   2. Pass SQL result to Python as `current_data`
   3. Run Python analysis
 - Each step result is available to subsequent steps with `dependsOn` dependency
 - SQL repair prompt receives dataset YAML schemas so the LLM can fix column name/type errors using authoritative schema
 - Python generation prompt receives dataset YAML schemas for reference when generating analysis code
 
-**Progressive SQL Execution**:
+**Validate then full** (DA2.11):
 ```
-Pilot Query (LIMIT 10) → Success → Full Query
-                      ↓ Failure
-                LLM Repair of fullSql (1 attempt) → Repaired Full Query (once)
-                                                    ↓ Failure
-                                              Step fails with the database error
+Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
+                  ↓ Failure
+            LLM Repair (1 attempt) → Dry run → OK → Full query, once
+                                             ↓ Failure
+                                       step fails with the warehouse error
 ```
 
 **Emits SSE Events**:
 - `step_start`: `{ stepId, description, strategy }`
 - `step_complete`: `{ stepId }`
 - `tool_start`: `{ phase: 'executor', stepId, name, args }`
-- `tool_end`: `{ phase: 'executor', stepId, name, result }`
+- `tool_end`: `{ phase: 'executor', stepId, name, result, warehouse? }`. For `query_database`, `warehouse` is `{ validateMs, connectMs, executeMs, rows, truncated, reused, validateSkipped, repaired }`: dry-run time, time opening sessions (0 when pooled sessions were reused, null without a pool), execution time, rows returned and truncation. `tool_error` carries it too when a step fails. The benchmark reports it as the `warehouse` pseudo-phase, apart from LLM time
 
 ---
 
@@ -873,7 +871,7 @@ Each phase node captures tokens from every `llm.invoke()` call:
 
 4. **Executor**:
    - Accumulates tokens from:
-     - SQL repair LLM calls (when pilot query fails)
+     - SQL repair LLM calls (when the dry run fails)
      - Python code generation calls (for python/sql_then_python strategies)
    - Emits `token_update` with phase='executor'
 
@@ -2102,7 +2100,7 @@ All tools rebuilt from scratch for multi-phase architecture. Each tool is alloca
 
 **Phase**: Executor
 
-**Purpose**: Execute SQL query (pilot or full) with 30s timeout and SELECT-only enforcement.
+**Purpose**: Execute SQL query with 30s timeout and SELECT-only enforcement (read-only by construction).
 
 **Arguments**:
 ```typescript
@@ -4183,7 +4181,7 @@ The `maxUses: 5` limit on Anthropic prevents runaway search costs per request.
 - Graph-based join path discovery
 - Mandatory Python verification with revision loops
 - Rich observability (phase/step/tool events + metadata)
-- Progressive SQL execution (pilot → full)
+- Validate then execute (dry run → full, row cap at the warehouse, pooled connections)
 - Data lineage tracking
 
 ### Migration Impact

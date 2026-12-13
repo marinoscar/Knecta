@@ -147,7 +147,7 @@ describe('nodes pass the metrics to the LLM (mocked)', () => {
   it('SQL builder: a question naming a metric gets its expression in the prompt', async () => {
     const sql = 'SELECT SUM(public.orders.amount) AS total_revenue FROM public.orders';
     const { llm, invoke } = mockLlm({
-      queries: [{ stepId: 1, description: 'x', pilotSql: `${sql} LIMIT 10`, fullSql: sql, expectedColumns: [], notes: '' }],
+      queries: [{ stepId: 1, description: 'x', fullSql: sql, expectedColumns: [], notes: '' }],
     });
     const state = {
       ...baseState,
