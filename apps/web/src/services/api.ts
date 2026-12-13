@@ -221,6 +221,7 @@ import type {
   Ontology,
   CreateOntologyPayload,
   OntologyGraph,
+  OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
   LlmTraceRecord,
@@ -537,6 +538,14 @@ export async function deleteOntology(id: string): Promise<void> {
 
 export async function rebuildOntology(id: string): Promise<Ontology> {
   return api.post<Ontology>(`/ontologies/${id}/rebuild`);
+}
+
+export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
+  return api.get<OntologyValueIndexStatus>(`/ontologies/${id}/values`);
+}
+
+export async function refreshOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
+  return api.post<OntologyValueIndexStatus>(`/ontologies/${id}/values/refresh`);
 }
 
 export async function getOntologyGraph(id: string): Promise<OntologyGraph> {
