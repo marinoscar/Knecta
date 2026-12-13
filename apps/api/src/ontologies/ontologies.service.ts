@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
+import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
@@ -18,6 +19,7 @@ export class OntologiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly neoOntologyService: NeoOntologyService,
+    private readonly joinPathResolver: JoinPathResolverService,
   ) {}
 
   /**
@@ -230,6 +232,9 @@ export class OntologiesService {
         error,
       );
     }
+
+    // The graph is gone: drop the cached join topology
+    this.joinPathResolver.invalidate(id);
 
     // Delete PG record
     await this.prisma.ontology.delete({

@@ -5,6 +5,7 @@
 1. [Feature Overview](#feature-overview)
 2. [Architecture](#architecture)
 3. [Neo4j Graph Schema](#neo4j-graph-schema)
+   - [Join Path Resolution](#join-path-resolution)
 4. [Database Schema](#database-schema)
 5. [API Endpoints](#api-endpoints)
 6. [Security](#security)
@@ -42,7 +43,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 - **PostgreSQL Only**: Ontologies can only be created from semantic models built on PostgreSQL connections
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
-- **No Graph Algorithms**: Future enhancement for path finding, centrality analysis, etc.
+- **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
 ---
 
@@ -235,6 +236,59 @@ RETURN d, f, r, d2
 MATCH (n {ontologyId: $ontologyId})
 DETACH DELETE n
 ```
+
+---
+
+### Join Path Resolution
+
+`JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question deterministically, without an LLM: *which declared relationships connect these datasets?* The Data Agent uses it to give the model a join tree that comes from the ontology instead of letting the model guess joins (epic #108, section 6.4).
+
+**Topology and cache.** `getTopology(ontologyId)` loads every `Dataset` name and every `RELATES_TO` edge (`name`, from, to, `fromColumns`, `toColumns`, and `aiContext` when present) in one Cypher query. The result is kept in memory per ontology, bounded to 50 ontologies (least recently used evicted). An ontology does not change until it is rebuilt or deleted, so `invalidate(ontologyId)` is called on both (`OntologiesService.delete`, and the rebuild). An empty topology or a failed load is not cached.
+
+**`resolve(ontologyId, requiredDatasets, { maxDepth = 6, maxAlternatives = 5 })`** returns:
+
+| `status` | Meaning | Payload |
+|---|---|---|
+| `ok` | One smallest join tree | `tree` |
+| `ambiguous` | Several trees of the same minimum size | `alternatives` (ordered by relationship name, at most 5; `alternativesTruncated` when there were more) |
+| `not_connected` | A required pair has no path within `maxDepth` hops | `disconnected: [a, b][]` |
+| `unknown_dataset` | A required name is not in the ontology | `unknown` |
+
+A `JoinTree` holds `datasets` (required, in request order, then bridges sorted), `bridgeDatasets` and `edges` (`relationshipName`, `fromDataset`, `toDataset`, `fromColumns`, `toColumns`, `aiContext?`), ordered breadth-first from the first required dataset.
+
+**Algorithm** (pure function `resolveJoinTree` in `join-path-resolver.ts`):
+
+1. Unknown names: return `unknown_dataset`. One required dataset: a tree with no edges.
+2. Treat relationships as undirected. Breadth-first search from each required dataset, up to `maxDepth` hops, keeping every shortest-path predecessor.
+3. Any required pair not reached: return `not_connected` with those pairs.
+4. Minimum spanning tree over the shortest-path distances between required datasets (ties broken by name).
+5. Expand each spanning-tree pair into its shortest paths (every combination, bounded), union them, break any cycle with a deterministic spanning tree, and prune leaves that are not required. Keep the distinct trees of minimum size.
+6. Expand each tree into concrete relationships: parallel relationships between the same two datasets (for example `order_date` and `ship_date`) multiply the candidates.
+7. One candidate: `ok`. Several: `ambiguous`, every candidate ordered by relationship names.
+
+Bridge datasets are tree members that were not required; they need their schema in the prompt too. A self-relationship (a dataset related to itself, such as employee → manager) is returned only when that dataset is listed twice (a self-join by alias); otherwise it is ignored, and it never connects two datasets.
+
+**Direction labels.** `labelDirections(tree, measureDataset)` walks the tree outward from the dataset whose columns are aggregated. `fromDataset` is the many side, so a step from `fromDataset` to `toDataset` is `many_to_one` and the reverse is `one_to_many`. `fanOutRisk` is true when any step is `one_to_many`: the measure's rows can be multiplied, and the SQL must aggregate before joining (the fan-out guard, DA2.8).
+
+**Example.** Relationships `orders → customers` (`orders_customer`), `returns → customers` (`returns_customer`), `customers → regions` (`customer_region`). Resolving `["orders", "returns"]`:
+
+```json
+{
+  "status": "ok",
+  "tree": {
+    "datasets": ["orders", "returns", "customers"],
+    "bridgeDatasets": ["customers"],
+    "edges": [
+      { "relationshipName": "orders_customer", "fromDataset": "orders", "toDataset": "customers", "fromColumns": ["customer_id"], "toColumns": ["id"] },
+      { "relationshipName": "returns_customer", "fromDataset": "returns", "toDataset": "customers", "fromColumns": ["customer_id"], "toColumns": ["id"] }
+    ]
+  }
+}
+```
+
+`regions` is pruned (not required). `labelDirections(tree, "orders")` gives `orders → customers` `many_to_one` and `customers → returns` `one_to_many`, so `fanOutRisk` is true: two facts meet through a shared dimension.
+
+**Performance.** Resolving 5 datasets in a generated 200-dataset, 400-relationship topology takes a few milliseconds (unit test asserts under 20 ms). `findJoinPaths` (Cypher `shortestPath`, two datasets) remains, and a unit test cross-checks path lengths against it.
 
 ---
 
@@ -1297,6 +1351,9 @@ apps/api/
 │   │   ├── ontologies.controller.ts            # REST API endpoints
 │   │   ├── ontologies.service.ts               # Business logic, PG operations
 │   │   ├── neo-ontology.service.ts             # Neo4j graph operations
+│   │   ├── join-paths/
+│   │   │   ├── join-path-resolver.ts           # Pure join tree algorithm + direction labels
+│   │   │   └── join-path-resolver.service.ts   # Topology cache (LRU 50) + resolve()
 │   │   └── dto/
 │   │       ├── create-ontology.dto.ts          # Create validation (Zod)
 │   │       └── ontology-query.dto.ts           # List query validation (Zod)
