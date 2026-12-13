@@ -291,6 +291,36 @@ export class DataAgentAgentService {
         return;  // Early exit — don't process explainer output
       }
 
+      // ── Planner failed (after its retry): end the run with a clear error, no invented plan ──
+      if (!finalState.plan && finalState.error) {
+        const planningError =
+          'I could not work out how to answer this question: the language model did not return a usable plan, even after a retry. ' +
+          'No data was queried. Please try again, or rephrase the question.';
+        this.logger.warn(`Data Agent planning failed for message ${messageId}: ${finalState.error}`);
+
+        const failedTraces = tracer.getTraces();
+        if (failedTraces.length > 0) {
+          this.dataAgentService.persistTraces(messageId, failedTraces)
+            .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
+        }
+
+        await this.dataAgentService.updateAssistantMessage(
+          messageId,
+          planningError,
+          {
+            error: 'planning_failed',
+            tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
+            durationMs: Date.now() - startedAt,
+            startedAt,
+            llmCallCount: failedTraces.length,
+          },
+          'failed',
+        );
+
+        onEvent({ type: 'message_error', message: planningError, code: 'planning_failed' });
+        return;
+      }
+
       // ── Step 6: Persist final response ──
       const explainerOutput = finalState.explainerOutput;
       const finalContent = explainerOutput?.narrative || 'I was unable to generate a response. Please try again.';
@@ -310,8 +340,13 @@ export class DataAgentAgentService {
         joinPlan: finalState.joinPlan || undefined,
         stepResults: finalState.stepResults || undefined,
         verificationReport: finalState.verificationReport
-          ? { passed: finalState.verificationReport.passed, checks: finalState.verificationReport.checks }
+          ? {
+              status: finalState.verificationReport.status,
+              passed: finalState.verificationReport.passed,
+              checks: finalState.verificationReport.checks,
+            }
           : undefined,
+        caveats: explainerOutput?.caveats?.length ? explainerOutput.caveats : undefined,
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
         revisionsUsed: finalState.revisionCount || 0,

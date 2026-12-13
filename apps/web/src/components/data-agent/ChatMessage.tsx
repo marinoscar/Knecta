@@ -8,6 +8,7 @@ import type { DataChatMessage } from '../../types';
 import { getDataTableComponents } from './DataTable';
 import { ClarificationCard } from './ClarificationCard';
 import { ChartRenderer } from './ChartRenderer';
+import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 
 interface ChatMessageProps {
   message: DataChatMessage;
@@ -281,8 +282,8 @@ export function ChatMessage({
         {message.status === 'complete' && message.metadata?.verificationReport && (
           <Box sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: 'divider' }}>
             <Chip
-              label={message.metadata.verificationReport.passed ? 'Verified' : 'Unverified'}
-              color={message.metadata.verificationReport.passed ? 'success' : 'warning'}
+              label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].messageLabel}
+              color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].color}
               size="small"
               variant="outlined"
               sx={{ mr: 1 }}
