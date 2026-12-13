@@ -74,6 +74,10 @@ export interface RunMetrics {
   /** SQL the agent ran for its final answer, if any */
   finalSql: string | null;
   errorMessage: string | null;
+  /** Tables the grounding step put in the context pack (DA2.6); absent in older reports. */
+  retrievedTables?: string[];
+  /** Share of the reference SQL's tables among `retrievedTables`; null without reference SQL. */
+  retrievalRecall?: number | null;
 }
 
 export interface RunResult {
@@ -112,6 +116,8 @@ export interface CategoryStats {
   verifierBypassRate: number;
   /** median wall-clock ms per phase */
   phaseMedianMs: Record<string, number>;
+  /** Mean retrieval recall over runs that have one (DA2.6); null when none. */
+  retrievalRecall?: number | null;
 }
 
 export interface ReportSettings {

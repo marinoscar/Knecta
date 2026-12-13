@@ -61,7 +61,14 @@ export function aggregate(questions: QuestionResult[]): CategoryStats {
     fallbackRate: runs.length === 0 ? 0 : runs.filter((r) => r.metrics.fallbackOccurred).length / runs.length,
     verifierBypassRate: runs.length === 0 ? 0 : runs.filter((r) => r.metrics.verifierBypass).length / runs.length,
     phaseMedianMs,
+    retrievalRecall: meanOrNull(
+      runs.map((r) => r.metrics.retrievalRecall).filter((v): v is number => typeof v === 'number'),
+    ),
   };
+}
+
+function meanOrNull(values: number[]): number | null {
+  return values.length === 0 ? null : mean(values);
 }
 
 export function buildQuestionResult(
@@ -137,10 +144,10 @@ export function renderMarkdown(report: BenchmarkReport): string {
   lines.push('');
   lines.push('## Cost and reliability');
   lines.push('');
-  lines.push('| Category | Tokens p50 | Tokens p90 | Mean revisions | Fallback rate | Verifier bypass rate |');
-  lines.push('|---|---|---|---|---|---|');
+  lines.push('| Category | Tokens p50 | Tokens p90 | Mean revisions | Fallback rate | Verifier bypass rate | Retrieval recall |');
+  lines.push('|---|---|---|---|---|---|---|');
   const rel = (label: string, st: CategoryStats): string =>
-    `| ${label} | ${num(st.totalTokens.median, 0)} | ${num(st.totalTokens.p90, 0)} | ${st.meanRevisions.toFixed(2)} | ${pct(st.fallbackRate)} | ${pct(st.verifierBypassRate)} |`;
+    `| ${label} | ${num(st.totalTokens.median, 0)} | ${num(st.totalTokens.p90, 0)} | ${st.meanRevisions.toFixed(2)} | ${pct(st.fallbackRate)} | ${pct(st.verifierBypassRate)} | ${st.retrievalRecall == null ? '-' : pct(st.retrievalRecall)} |`;
   for (const category of CATEGORIES) {
     const stats = report.categories[category];
     if (stats) lines.push(rel(category, stats));
@@ -203,6 +210,7 @@ export interface CategoryDelta {
   durationP90Ms: MetricDelta;
   firstTextMedianMs: MetricDelta;
   llmCallsMedian: MetricDelta;
+  retrievalRecall: MetricDelta;
 }
 
 export interface ReportComparison {
@@ -227,6 +235,7 @@ function categoryDelta(category: Category | 'overall', base?: CategoryStats, cur
     durationP90Ms: delta(base?.durationMs.p90, cur?.durationMs.p90),
     firstTextMedianMs: delta(base?.timeToFirstTextMs.median, cur?.timeToFirstTextMs.median),
     llmCallsMedian: delta(base?.llmCalls.median, cur?.llmCalls.median),
+    retrievalRecall: delta(base?.retrievalRecall, cur?.retrievalRecall),
   };
 }
 
@@ -277,14 +286,14 @@ export function renderComparison(base: BenchmarkReport, current: BenchmarkReport
   lines.push(`- Base: ${base.generatedAt} (${base.settings.provider} / ${base.settings.model || 'default'})`);
   lines.push(`- Current: ${current.generatedAt} (${current.settings.provider} / ${current.settings.model || 'default'})`);
   lines.push('');
-  lines.push('| Category | Accuracy | Duration p50 | Duration p90 | First text p50 | LLM calls p50 |');
-  lines.push('|---|---|---|---|---|---|');
+  lines.push('| Category | Accuracy | Duration p50 | Duration p90 | First text p50 | LLM calls p50 | Retrieval recall |');
+  lines.push('|---|---|---|---|---|---|---|');
   const pp = (n: number) => `${(n * 100).toFixed(1)}%`;
   const sec = (n: number) => `${(n / 1000).toFixed(1)}s`;
   const cnt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   for (const d of cmp.categories) {
     lines.push(
-      `| ${d.category} | ${cell(d.accuracy, pp)} | ${cell(d.durationMedianMs, sec)} | ${cell(d.durationP90Ms, sec)} | ${cell(d.firstTextMedianMs, sec)} | ${cell(d.llmCallsMedian, cnt)} |`,
+      `| ${d.category} | ${cell(d.accuracy, pp)} | ${cell(d.durationMedianMs, sec)} | ${cell(d.durationP90Ms, sec)} | ${cell(d.firstTextMedianMs, sec)} | ${cell(d.llmCallsMedian, cnt)} | ${cell(d.retrievalRecall, pp)} |`,
     );
   }
   lines.push('');

@@ -1,4 +1,5 @@
 import { OutcomeType, RunMetrics, TimedEvent, TraceRow } from './types';
+import { retrievedTablesFromEvents } from './retrieval';
 
 /** Phases whose events the agent emits as `phase_start` / `phase_complete`. */
 const FIRST_TEXT_EVENTS = new Set(['text', 'message_chunk']);
@@ -171,5 +172,7 @@ export function computeRunMetrics(input: MetricsInput): RunMetrics {
     outcome: classifyOutcome(events),
     finalSql: extractFinalSql(events),
     errorMessage,
+    retrievedTables: retrievedTablesFromEvents(events),
+    retrievalRecall: null,
   };
 }

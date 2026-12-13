@@ -14,6 +14,8 @@ export const BENCH_EMAIL = 'benchmark@knecta.local';
 export const BENCH_CONNECTION_NAME = 'Benchmark Retail Fixture';
 export const BENCH_MODEL_NAME = 'Benchmark Retail Fixture';
 export const BENCH_ONTOLOGY_NAME = 'Benchmark Retail Fixture';
+/** Version of the graph and embedding layout the benchmark ontology was built with. */
+export const GRAPH_SCHEME = 'graph-v2-emb-fields';
 
 export interface BenchmarkSetup {
   userId: string;
@@ -38,7 +40,9 @@ export async function ensureBenchmarkOntology(
   });
 
   const fingerprint = `${osiModelFingerprint()}:${cfg.host}:${cfg.port}:${cfg.database}`;
-  const marker = `benchmark-fixture:${fingerprint}`;
+  // The suffix changes when the graph or its embeddings change shape, so an
+  // older benchmark ontology is rebuilt (DA2.6: field and metric embeddings).
+  const marker = `benchmark-fixture:${fingerprint}:${GRAPH_SCHEME}`;
 
   const existing = await prisma.ontology.findMany({ where: { name: BENCH_ONTOLOGY_NAME } });
   const reusable = existing.find((o) => o.status === 'ready' && o.description === marker);
