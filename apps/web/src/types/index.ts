@@ -549,6 +549,8 @@ export interface DataChatMessage {
     };
   };
   status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
+  /** Client only: the person pressed Stop while the answer was being written. */
+  interrupted?: boolean;
   createdAt: string;
 }
 
@@ -664,6 +666,8 @@ export interface SharedChatMessage {
 export interface DataAgentStreamEvent {
   type:
     | 'message_start'
+    | 'message_chunk'
+    | 'step_result'
     | 'tool_call'
     | 'tool_result'
     | 'text'
@@ -719,6 +723,14 @@ export interface DataAgentStreamEvent {
   suggestions?: Array<{ key: string; value: string; question: string }>;
   preferences?: Array<{ key: string; value: string }>;
   status?: string;
+  // Early result fields (step_result): first rows of a SQL step, max 50
+  columns?: string[];
+  rows?: Array<Array<string | number | boolean | null>>;
+  rowCount?: number;
+  truncated?: boolean;
+  // Streaming LLM call fields
+  streaming?: boolean;
+  timeToFirstTokenMs?: number;
   // Discovery fields
   embeddingDurationMs?: number;
   vectorSearchDurationMs?: number;

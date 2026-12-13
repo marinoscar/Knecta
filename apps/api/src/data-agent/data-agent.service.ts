@@ -377,6 +377,7 @@ export class DataAgentService {
         startedAt: new Date(trace.startedAt),
         completedAt: new Date(trace.completedAt),
         durationMs: trace.durationMs,
+        timeToFirstTokenMs: trace.timeToFirstTokenMs ?? null,
         error: trace.error ?? null,
       })),
     });

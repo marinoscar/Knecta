@@ -683,6 +683,7 @@ Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
 - `step_complete`: `{ stepId }`
 - `tool_start`: `{ phase: 'executor', stepId, name, args }`
 - `tool_end`: `{ phase: 'executor', stepId, name, result, warehouse? }`. For `query_database`, `warehouse` is `{ validateMs, connectMs, executeMs, rows, truncated, reused, validateSkipped, repaired }`: dry-run time, time opening sessions (0 when pooled sessions were reused, null without a pool), execution time, rows returned and truncation. `tool_error` carries it too when a step fails. The benchmark reports it as the `warehouse` pseudo-phase, apart from LLM time
+- `step_result`: `{ stepId, columns, rows (first 50), rowCount, truncated }` right after a successful SQL query (DA2.10)
 
 ---
 
@@ -946,6 +947,7 @@ CREATE TABLE llm_traces (
   started_at TIMESTAMP NOT NULL,
   completed_at TIMESTAMP NOT NULL,
   duration_ms INTEGER NOT NULL,
+  time_to_first_token_ms INTEGER, -- Streamed calls only (the Explainer): ms to the first text delta
   error TEXT,                    -- Error message if call failed
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -2176,7 +2178,9 @@ The agent streams execution progress via Server-Sent Events (SSE) using the same
 | `message_start` | `{ messageId, chatId }` | Stream controller | Message generation started |
 | `discovery_start` | `{}` | Agent service | Dataset discovery pipeline started |
 | `discovery_complete` | `{ embeddingDurationMs, vectorSearchDurationMs, yamlFetchDurationMs, matchedDatasets, datasetsWithYaml, preferencesLoaded, timings, retrieval, retrievalMode, packDatasets, joinStatus, trimmed, warnings }` | Agent service | Grounding (context pack) complete with timing and results |
-| `message_chunk` | `{ chunk: string }` | Explainer | Streaming narrative chunks (if streaming enabled) |
+| `message_chunk` | `{ content: string }` | Explainer | A text delta of the answer (data narrative and conversational answer). Only text blocks are forwarded (no reasoning or web search blocks). Concatenated in order, the deltas equal the `text` event that follows. |
+| `text` | `{ content: string }` | Explainer | The full answer, always sent after the deltas. If the stream fails mid-way the Explainer falls back to one non-streaming call and this event carries its answer; clients replace any partial text with it. |
+| `step_result` | `{ stepId, columns, rows, rowCount, truncated }` | Executor | Early result: sent as soon as a SQL step's full query returns. `rows` is the first 50 rows (JSON-safe values), `rowCount` the full count. The web client shows it as a table under the phase indicator until `message_complete`. |
 | `message_complete` | `{ messageId, metadata }` | Stream controller | Message generation complete |
 | `message_error` | `{ error: string, code: string }` | Stream controller | Fatal error occurred |
 | `phase_start` | `{ phase: string, description: string }` | All phase nodes | Phase execution started |
@@ -2188,8 +2192,8 @@ The agent streams execution progress via Server-Sent Events (SSE) using the same
 | `tool_end` | `{ phase: string, stepId?: number, name: string, result: string }` | All phases | Tool call complete |
 | `tool_error` | `{ phase: string, stepId?: number, name: string, error: string }` | All phases | Tool call failed |
 | `token_update` | `{ phase: string, tokensUsed: { prompt: number, completion: number, total: number } }` | All phase nodes | Per-phase token usage report |
-| `llm_call_start` | `{ phase, callIndex, stepId?, purpose, provider, model, structuredOutput, promptSummary }` | All phase nodes | LLM call started |
-| `llm_call_end` | `{ phase, callIndex, stepId?, purpose, durationMs, promptTokens, completionTokens, totalTokens, responsePreview, toolCallCount }` | All phase nodes | LLM call completed |
+| `llm_call_start` | `{ phase, callIndex, stepId?, purpose, provider, model, structuredOutput, promptSummary, streaming? }` | All phase nodes | LLM call started (`streaming: true` for the Explainer's streamed call) |
+| `llm_call_end` | `{ phase, callIndex, stepId?, purpose, durationMs, timeToFirstTokenMs?, promptTokens, completionTokens, totalTokens, responsePreview, toolCallCount }` | All phase nodes | LLM call completed (`timeToFirstTokenMs` on streamed calls) |
 | `clarification_requested` | `{ questions: Array<{ question: string, assumption: string }> }` | Planner (via agent service) | Agent needs user clarification before proceeding |
 | `preference_suggested` | `{ suggestions: Array<{ key: string, value: string, question: string }> }` | Agent service (ask mode) | Preferences suggested for user to save |
 | `preference_auto_saved` | `{ preferences: Array<{ key: string, value: string }> }` | Agent service (auto mode) | Preferences automatically saved from clarification |
@@ -2220,9 +2224,17 @@ data: {"phase":"executor","stepId":1,"name":"query_database","args":{"sql":"SELE
 event: tool_end
 data: {"phase":"executor","stepId":1,"name":"query_database","result":"100 rows returned"}
 
+// Early result (first 50 rows), right after the query returns
+data: {"type":"step_result","stepId":1,"columns":["store","revenue"],"rows":[["S1",1200.5]],"rowCount":100,"truncated":true}
+
 // Step complete
 event: step_complete
 data: {"stepId":1}
+
+// Answer text, streamed by the Explainer, then the full text
+data: {"type":"message_chunk","content":"Store S1 "}
+data: {"type":"message_chunk","content":"led revenue."}
+data: {"type":"text","content":"Store S1 led revenue."}
 
 // Verification event
 event: phase_artifact
@@ -2232,6 +2244,12 @@ data: {"phase":"verifier","artifact":{"passed":true,"checks":[{"name":"Grain val
 event: message_complete
 data: {"messageId":"uuid","metadata":{"toolCalls":[...],"tokensUsed":{...},"plan":{...},"verificationReport":{...},"dataLineage":{...}}}
 ```
+
+### Streaming the answer (DA2.10)
+
+- **Server.** The Explainer calls the model's `stream()` through `DataAgentTracer.traceStream`, which forwards each text delta as `message_chunk`, aggregates the chunks into the final message, and records token usage (from the stream's `usage_metadata`; `@langchain/openai` requests it by default with `streamUsage`) and `timeToFirstTokenMs` in the trace. A stream error is recorded as an error trace and the Explainer falls back to one `invoke`. A model without `stream()` uses `invoke` directly.
+- **Client.** `useDataChat` buffers `message_chunk` deltas and appends them every 50 ms (one state update per batch; chunks are not added to `streamEvents`). The `text` and `message_complete` events replace the streamed text. `step_result` tables render under the phase indicator (`StepResultPreview`) until `message_complete`. While streaming, the thread jumps to the bottom instead of smooth-scrolling, unless the person scrolled up. The composer's send button becomes Stop; Stop keeps the partial text and marks it "Stopped. This answer is incomplete." (client-side only).
+- **Unchanged.** The stored message, shared chats, reloads and MCP `ask_question` use the final content only.
 
 ### Frontend SSE Parsing
 

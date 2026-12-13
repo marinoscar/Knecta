@@ -34,6 +34,7 @@ import {
 } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
 import { PhaseIndicator } from './PhaseIndicator';
+import { StepResultPreview } from './StepResultPreview';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
 
@@ -91,12 +92,14 @@ export function ChatView({
     action();
   };
 
-  // Auto-scroll to bottom on new messages (unless user has scrolled up)
+  // Auto-scroll to bottom on new messages (unless user has scrolled up).
+  // While the answer streams in, jump instead of animating: a smooth scroll
+  // restarted on every batch of text lags behind and reads as a manual scroll-up.
   useEffect(() => {
     if (!userScrolled && messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+      messagesEndRef.current.scrollIntoView({ behavior: isStreaming ? 'auto' : 'smooth' });
     }
-  }, [messages, streamEvents, userScrolled]);
+  }, [messages, streamEvents, userScrolled, isStreaming]);
 
   // Track user scrolling
   const handleScroll = () => {
@@ -393,7 +396,11 @@ export function ChatView({
                       message.status === 'generating' &&
                       index === messages.length - 1 &&
                       streamEvents.length > 0 && (
-                        <PhaseIndicator events={streamEvents} isStreaming={isStreaming} />
+                        <>
+                          <PhaseIndicator events={streamEvents} isStreaming={isStreaming} />
+                          {/* Early result tables; the final message replaces them */}
+                          <StepResultPreview events={streamEvents} />
+                        </>
                       )}
                   </Box>
                 );
