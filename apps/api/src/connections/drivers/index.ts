@@ -58,4 +58,6 @@ export {
   ColumnStatsResult,
   ColumnValueOverlapResult,
   QueryResult,
+  QueryValidationResult,
+  WarehouseSession,
 } from './driver.interface';

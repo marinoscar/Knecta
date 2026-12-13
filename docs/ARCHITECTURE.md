@@ -464,6 +464,33 @@ apps/api/src/storage/
         └── base-processor.interface.ts
 ```
 
+### 5.5 Warehouse Access (Data Agent)
+
+The Data Agent and the semantic model agent reach customer warehouses (PostgreSQL, Snowflake, Parquet on S3 or Azure Blob through DuckDB) only through `DiscoveryService` and the drivers in `apps/api/src/connections/drivers/`. Agent SQL is read-only by construction: the shared validator (`read-only-sql.ts`) runs before any connection is used, and each driver adds an engine layer (read-only transaction, single-statement protocol, locked DuckDB configuration).
+
+```
+Executor step ──► runValidatedQuery (data-agent/agent/utils/validated-query.ts)
+                    1. DiscoveryService.validateQuery ──► dry run (EXPLAIN)
+                    2. on failure: one LLM repair, dry run again (else the step fails)
+                    3. DiscoveryService.executeQuery ──► run once, row cap at the warehouse
+                                │
+                                ▼
+                    WarehouseConnectionPool (connections/pool/)
+                      key = connection id + hash(type, resolved params, database)
+                      ≤ 4 sessions per key, 5 min idle expiry, ping before reuse,
+                      evicted on connection update/delete, closed on shutdown
+                                │
+                                ▼
+                    WarehouseSession (driver.openSession): read-only setup + timeout
+```
+
+- **Dry run instead of a pilot query.** The warehouse compiles and plans the statement without running it (`EXPLAIN`; `EXPLAIN USING TEXT` on Snowflake), so a SQL error costs one planning round trip, not a second execution.
+- **Row cap at the warehouse.** No driver reads more than `maxRows + 1` rows (PostgreSQL cursor fetch, Snowflake streamed rows, DuckDB result stream). `truncated` reports that more rows existed, and the Explainer states it as a caveat.
+- **Connection reuse.** Session setup (TCP, TLS, authentication, session settings; for DuckDB, the cloud extension and credentials) is paid once per pooled session instead of twice per step.
+- **Timings.** Each query step emits `validateMs`, `connectMs` (0 when reused), `executeMs`, rows and truncation in its `tool_end` event; the benchmark reports warehouse time separately from LLM time.
+
+Details: `docs/specs/DATABASE-CONNECTIONS.md` ("Read-only by construction", "Agent queries: dry run, row cap and connection pool") and `docs/specs/DATA_AGENT.md` (Executor).
+
 ---
 
 ## 6. Data Architecture

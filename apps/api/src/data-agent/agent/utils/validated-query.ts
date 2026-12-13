@@ -1,0 +1,168 @@
+import type { DiscoveryService } from '../../../discovery/discovery.service';
+import type { QueryResult } from '../../../connections/drivers';
+import { FULL_QUERY_ROW_CAP } from './result-caveats';
+
+/** Rows a step's full query may return; the warehouse sends at most one more. */
+export const EXECUTOR_ROW_CAP = FULL_QUERY_ROW_CAP;
+
+/**
+ * Warehouse time of one step (DA2.11), emitted in the executor's `tool_end`
+ * event so the Insights panel and the benchmark can show warehouse time apart
+ * from LLM time. Times are summed over the dry runs and the execution.
+ */
+export interface WarehouseQueryMetrics {
+  /** Dry run time (both dry runs when a repair happened). */
+  validateMs: number;
+  /** Time opening warehouse sessions; 0 when pooled sessions were reused. Null when unknown (no pool). */
+  connectMs: number | null;
+  /** Execution time of the full query; 0 when it never ran. */
+  executeMs: number;
+  /** Rows returned. */
+  rows: number;
+  /** More rows existed than the cap. */
+  truncated: boolean;
+  /** Every session used was reused from the pool. */
+  reused: boolean;
+  /** The dry run was skipped (statement cannot be dry-run, e.g. SHOW). */
+  validateSkipped: boolean;
+  /** The SQL was repaired once after a failed dry run. */
+  repaired: boolean;
+}
+
+export type ValidatedQueryOutcome =
+  | {
+      ok: true;
+      /** The SQL that ran (the repaired one, if a repair happened). */
+      sql: string;
+      result: QueryResult;
+      repaired: boolean;
+      metrics: WarehouseQueryMetrics;
+    }
+  | {
+      ok: false;
+      /** The last SQL tried. */
+      sql: string;
+      error: string;
+      /** Where it stopped: a dry run that still failed (after the one repair), or the execution. */
+      stage: 'validate' | 'execute';
+      repaired: boolean;
+      metrics: WarehouseQueryMetrics;
+    };
+
+export interface RunValidatedQueryOptions {
+  discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>;
+  connectionId: string;
+  databaseName?: string;
+  sql: string;
+  maxRows?: number;
+  /**
+   * One repair attempt (DA2.2 rules): receives the failed SQL and the
+   * warehouse error, returns corrected SQL or null. Called at most once.
+   */
+  repair: (sql: string, error: string) => Promise<string | null>;
+  /** Called when a dry run fails, before the repair (for a `tool_error` event). */
+  onValidationError?: (error: string, sql: string) => void;
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * "Validate then full" (DA2.11): replaces the executor's "pilot then full".
+ *
+ * 1. Dry run (EXPLAIN) of the full SQL. The read-only validator runs first.
+ * 2. On failure, one repair call, then a dry run of the repaired SQL. If that
+ *    fails too, stop with the error: the query is never run unvalidated.
+ * 3. Execute once, with the row cap pushed to the warehouse.
+ *
+ * A read-only violation counts as a failed dry run: the repaired SQL goes
+ * through the same validator, so a repair can never get a write through.
+ * A connection failure during a dry run is an execution-stage error (no
+ * repair: the SQL is not at fault).
+ */
+export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise<ValidatedQueryOutcome> {
+  const maxRows = opts.maxRows ?? EXECUTOR_ROW_CAP;
+  const metrics: WarehouseQueryMetrics = {
+    validateMs: 0,
+    connectMs: 0,
+    executeMs: 0,
+    rows: 0,
+    truncated: false,
+    reused: true,
+    validateSkipped: false,
+    repaired: false,
+  };
+  const addConnect = (timings: { connectMs: number | null; reused: boolean } | undefined) => {
+    if (!timings) return;
+    metrics.connectMs = metrics.connectMs === null || timings.connectMs === null ? null : metrics.connectMs + timings.connectMs;
+    metrics.reused = metrics.reused && timings.reused;
+  };
+
+  /** Dry run; returns the error text or null. Throws on a connection failure. */
+  const dryRun = async (sql: string): Promise<string | null> => {
+    const started = Date.now();
+    try {
+      const { data, timings } = await opts.discoveryService.validateQuery(opts.connectionId, sql, opts.databaseName);
+      metrics.validateMs += timings?.elapsedMs ?? Date.now() - started;
+      addConnect(timings);
+      if (data.ok) {
+        metrics.validateSkipped = data.skipped === true;
+        return null;
+      }
+      return data.error;
+    } catch (err) {
+      metrics.validateMs += Date.now() - started;
+      if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') return messageOf(err);
+      throw err;
+    }
+  };
+
+  let sql = opts.sql;
+  let repaired = false;
+  try {
+    const firstError = await dryRun(sql);
+    if (firstError !== null) {
+      opts.onValidationError?.(firstError, sql);
+      let fixed: string | null = null;
+      try {
+        fixed = await opts.repair(sql, firstError);
+      } catch {
+        fixed = null;
+      }
+      if (!fixed || !fixed.trim()) {
+        return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics };
+      }
+      sql = fixed.trim();
+      repaired = true;
+      metrics.repaired = true;
+      const secondError = await dryRun(sql);
+      if (secondError !== null) {
+        return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics };
+      }
+    }
+  } catch (err) {
+    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
+  }
+
+  const started = Date.now();
+  try {
+    const { data, timings } = await opts.discoveryService.executeQuery(opts.connectionId, sql, maxRows, opts.databaseName);
+    metrics.executeMs = timings?.elapsedMs ?? Date.now() - started;
+    addConnect(timings);
+    metrics.rows = data.rowCount;
+    metrics.truncated = data.truncated === true;
+    return { ok: true, sql, result: data, repaired, metrics };
+  } catch (err) {
+    metrics.executeMs = Date.now() - started;
+    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
+  }
+}
+
+/** One-line summary of the warehouse metrics for logs and tool results. */
+export function formatWarehouseMetrics(m: WarehouseQueryMetrics): string {
+  return (
+    `validate ${m.validateMs} ms, connect ${m.connectMs ?? '-'} ms${m.reused ? ' (reused)' : ''}, ` +
+    `execute ${m.executeMs} ms, ${m.rows} rows${m.truncated ? ' (truncated)' : ''}`
+  );
+}
