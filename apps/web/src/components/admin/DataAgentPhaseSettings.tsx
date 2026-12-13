@@ -1,0 +1,166 @@
+import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
+  Box,
+  Button,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
+  TextField,
+  Typography,
+} from '@mui/material';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import type { AgentPhaseConfig, AgentPhasesConfig, DataAgentModelPhase } from '../../types';
+
+/** Phases in pipeline order, with what each does and its default effort (DA2.9). */
+export const DATA_AGENT_PHASES: Array<{
+  key: DataAgentModelPhase;
+  label: string;
+  defaultEffort: string;
+}> = [
+  { key: 'router', label: 'Router', defaultEffort: 'lowest' },
+  { key: 'planner', label: 'Planner', defaultEffort: 'provider setting' },
+  { key: 'sql', label: 'SQL and analysis code', defaultEffort: 'provider setting' },
+  { key: 'repair', label: 'SQL repair', defaultEffort: 'lowest' },
+  { key: 'verifier', label: 'Verifier', defaultEffort: 'low' },
+  { key: 'explainer', label: 'Explainer', defaultEffort: 'lowest' },
+  { key: 'chart', label: 'Chart', defaultEffort: 'lowest' },
+];
+
+function effortOptions(providerType: string): { value: string; label: string }[] | null {
+  if (providerType === 'openai' || providerType === 'azure_openai') {
+    return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((v) => ({
+      value: v,
+      label: v === 'xhigh' ? 'Extra high' : v.charAt(0).toUpperCase() + v.slice(1),
+    }));
+  }
+  if (providerType === 'anthropic') {
+    return [
+      { value: 'adaptive', label: 'Adaptive thinking' },
+      { value: '4096', label: 'Thinking, 4,096 tokens' },
+      { value: '16000', label: 'Thinking, 16,000 tokens' },
+    ];
+  }
+  // Snowflake Cortex, Databricks: no effort control is sent.
+  return null;
+}
+
+interface DataAgentPhaseSettingsProps {
+  providerType: string;
+  phases: AgentPhasesConfig | undefined;
+  onChange: (phases: AgentPhasesConfig) => void;
+  disabled?: boolean;
+}
+
+/**
+ * "Advanced: per phase" for one provider of the Data Agent: model and effort
+ * per phase. An empty field uses the provider-level value or the default.
+ */
+export function DataAgentPhaseSettings({
+  providerType,
+  phases,
+  onChange,
+  disabled,
+}: DataAgentPhaseSettingsProps) {
+  const options = effortOptions(providerType);
+  const current = phases ?? {};
+  const overrides = Object.keys(current).filter((k) => {
+    const entry = current[k as DataAgentModelPhase];
+    return entry && Object.keys(entry).length > 0;
+  }).length;
+
+  const updatePhase = (phase: DataAgentModelPhase, updates: Partial<AgentPhaseConfig>) => {
+    const entry: AgentPhaseConfig = { ...current[phase], ...updates };
+    (Object.keys(entry) as (keyof AgentPhaseConfig)[]).forEach((k) => {
+      if (entry[k] === '' || entry[k] === undefined) delete entry[k];
+    });
+    const next: AgentPhasesConfig = { ...current };
+    if (Object.keys(entry).length > 0) next[phase] = entry;
+    else delete next[phase];
+    onChange(next);
+  };
+
+  return (
+    <Accordion variant="outlined" disableGutters sx={{ mt: 1 }}>
+      <AccordionSummary expandIcon={<ExpandMoreIcon />} aria-controls={`${providerType}-phases`}>
+        <Box>
+          <Typography variant="subtitle2">Advanced: per phase</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {overrides === 0 ? 'Using defaults' : `${overrides} phase${overrides === 1 ? '' : 's'} customised`}
+          </Typography>
+        </Box>
+      </AccordionSummary>
+      <AccordionDetails id={`${providerType}-phases`}>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Leave a field empty to use the provider setting above or the default.
+          {options && providerType !== 'anthropic' &&
+            ' An effort the model does not accept is sent as the nearest value it accepts.'}
+          {providerType === 'anthropic' &&
+            ' Thinking stays off for the router, planner, SQL and chart phases, which need forced tool calls.'}
+        </Typography>
+
+        {DATA_AGENT_PHASES.map((phase) => {
+          const entry = current[phase.key] ?? {};
+          return (
+            <Box
+              key={phase.key}
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: '10rem 1fr 1fr' },
+                gap: 2,
+                alignItems: 'center',
+                mb: 2,
+              }}
+            >
+              <Typography variant="body2" fontWeight={500}>
+                {phase.label}
+              </Typography>
+              <TextField
+                size="small"
+                label={`${phase.label} model`}
+                value={entry.model ?? ''}
+                placeholder="Provider model"
+                onChange={(e) => updatePhase(phase.key, { model: e.target.value })}
+                disabled={disabled}
+                inputProps={{ maxLength: 100 }}
+              />
+              {options ? (
+                <FormControl size="small">
+                  <InputLabel id={`${providerType}-${phase.key}-effort`}>{`${phase.label} effort`}</InputLabel>
+                  <Select
+                    labelId={`${providerType}-${phase.key}-effort`}
+                    label={`${phase.label} effort`}
+                    value={entry.reasoningLevel ?? ''}
+                    onChange={(e) => updatePhase(phase.key, { reasoningLevel: e.target.value })}
+                    disabled={disabled}
+                  >
+                    <MenuItem value="">{`Default (${phase.defaultEffort})`}</MenuItem>
+                    {options.map((opt) => (
+                      <MenuItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  No effort setting for this provider
+                </Typography>
+              )}
+            </Box>
+          );
+        })}
+
+        <Button
+          variant="text"
+          onClick={() => onChange({})}
+          disabled={disabled || overrides === 0}
+        >
+          Reset to defaults
+        </Button>
+      </AccordionDetails>
+    </Accordion>
+  );
+}

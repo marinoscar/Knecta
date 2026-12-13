@@ -192,28 +192,26 @@ export class DataAgentAgentService {
       .join('\n\n');
 
     // ── Step 5: Build and invoke multi-phase graph ──
-    const llm = await this.llmService.getChatModel(provider, providerConfig);
-
-    // Create a version without reasoning for structured output phases
-    // (Anthropic thinking mode is incompatible with withStructuredOutput/forced tool calling)
-    const structuredLlm = await this.llmService.getChatModel(provider, {
-      temperature: providerConfig?.temperature,
-      model: providerConfig?.model,
-      // Explicitly no reasoningLevel
-    });
+    // One model per phase (DA2.9): each phase gets its own model and reasoning
+    // effort from agentConfigs.dataAgent[provider].phases, else the code defaults.
+    const { models: phaseModels, info: phaseInfo } = await this.llmService.getPhaseModels(
+      provider,
+      providerConfig,
+    );
 
     // Create tracer for LLM interaction diagnostics
     const providerName = provider || 'default';
-    const modelName = await this.llmService.resolveModelName(provider, providerConfig);
-    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent);
+    const modelName = phaseInfo.default?.model || await this.llmService.resolveModelName(provider, providerConfig);
+    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo);
 
     // Create web search tool when enabled; resolve the effective provider name for tool config
     const resolvedProvider = provider || await this.llmService.getDefaultProvider();
     const webSearchTool = webSearchEnabled ? createWebSearchTool(resolvedProvider) : null;
 
     const graph = buildDataAgentGraph({
-      llm,
-      structuredLlm,
+      llm: phaseModels.default,
+      structuredLlm: phaseModels.default,
+      phaseModels,
       neoOntologyService: this.neoOntologyService,
       discoveryService: this.discoveryService,
       sandboxService: this.sandboxService,
