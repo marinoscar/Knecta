@@ -32,6 +32,43 @@ describe('ConnectionDialog', () => {
     mockOnTestNew.mockResolvedValue({ success: true, message: 'Connection successful', latencyMs: 42 });
   });
 
+  describe('read-only role guidance', () => {
+    it('recommends a read-only role and says why', () => {
+      render(
+        <ConnectionDialog
+          open={true}
+          onClose={mockOnClose}
+          onSave={mockOnSave}
+          onTestNew={mockOnTestNew}
+        />,
+      );
+
+      const hint = screen.getByTestId('read-only-role-hint');
+      expect(hint).toHaveTextContent(/connect with a read-only role/i);
+      expect(hint).toHaveTextContent(/single read-only statement/i);
+      expect(hint).toHaveTextContent(/not a superuser/i);
+    });
+
+    it('explains that Snowflake has no read-only session mode', async () => {
+      const user = userEvent.setup();
+      render(
+        <ConnectionDialog
+          open={true}
+          onClose={mockOnClose}
+          onSave={mockOnSave}
+          onTestNew={mockOnTestNew}
+        />,
+      );
+
+      await user.click(getSelectByLabel('Database Type'));
+      await user.click(await screen.findByRole('option', { name: /snowflake/i }));
+
+      expect(screen.getByTestId('read-only-role-hint')).toHaveTextContent(
+        /no read-only session mode/i,
+      );
+    });
+  });
+
   describe('Snowflake-specific form fields', () => {
     it('shows Account, Warehouse, Role, and Schema fields when Snowflake type is selected', async () => {
       const user = userEvent.setup();
