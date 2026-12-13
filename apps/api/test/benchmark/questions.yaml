@@ -1,0 +1,724 @@
+# Benchmark question set for the Data Agent (epic #108, DA2.1).
+#
+# Fields
+#   id           unique, lowercase letters, digits and underscores
+#   question     what the user types
+#   category     single_table | join_2 | join_3_4 | metric | filter_literal |
+#                time | fan_out | ambiguous_join | follow_up | cannot_answer
+#   referenceSql PostgreSQL (and DuckDB) query over the fixture warehouse
+#                (schema knecta_bench). Required unless `expect` is set.
+#   orderMatters optional, true when row order is part of the answer
+#   followUpOf   optional, id of an earlier question asked first in the same chat
+#   expect       optional, cannot_answer | clarification: the outcome type is
+#                checked instead of rows
+#   tolerance    optional numeric tolerance (default 1e-6)
+#
+# Reference SQL is written to run unchanged on PostgreSQL and on DuckDB, which
+# the unit tests use to check every query against the fixture data.
+
+questions:
+  # ───────────────────────── single_table ─────────────────────────
+  - id: st_customer_count
+    question: How many customers do we have?
+    category: single_table
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers
+
+  - id: st_active_products
+    question: How many products are currently active, not discontinued?
+    category: single_table
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.products WHERE is_active = TRUE
+
+  - id: st_avg_list_price
+    question: What is the average product list price, rounded to 2 decimals?
+    category: single_table
+    referenceSql: |
+      SELECT ROUND(AVG(unit_price), 2) FROM knecta_bench.products
+
+  - id: st_orders_by_status
+    question: How many orders are there for each order status?
+    category: single_table
+    referenceSql: |
+      SELECT status, COUNT(*) FROM knecta_bench.orders GROUP BY status
+
+  - id: st_top_priced_products
+    question: What are the 5 most expensive products by list price? Show the product name and price, highest first.
+    category: single_table
+    orderMatters: true
+    referenceSql: |
+      SELECT product_name, unit_price FROM knecta_bench.products
+      ORDER BY unit_price DESC, product_name LIMIT 5
+
+  - id: st_employees_by_title
+    question: How many employees hold each job title?
+    category: single_table
+    referenceSql: |
+      SELECT job_title, COUNT(*) FROM knecta_bench.employees GROUP BY job_title
+
+  - id: st_customers_by_segment
+    question: How many customers are in each customer segment?
+    category: single_table
+    referenceSql: |
+      SELECT segment, COUNT(*) FROM knecta_bench.customers GROUP BY segment
+
+  - id: st_total_shipping
+    question: What is the total shipping cost across all orders?
+    category: single_table
+    referenceSql: |
+      SELECT SUM(shipping_cost) FROM knecta_bench.orders
+
+  # ───────────────────────── join_2 ─────────────────────────
+  - id: j2_products_per_category
+    question: How many products are in each product category? Show the category name.
+    category: join_2
+    referenceSql: |
+      SELECT c.category_name, COUNT(*)
+      FROM knecta_bench.products p
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      GROUP BY c.category_name
+
+  - id: j2_customers_per_state
+    question: How many customers live in each state? Show the full state name.
+    category: join_2
+    referenceSql: |
+      SELECT s.state_name, COUNT(*)
+      FROM knecta_bench.customers c
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      GROUP BY s.state_name
+
+  - id: j2_orders_per_store
+    question: How many orders did each store sell? Show the store name.
+    category: join_2
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      GROUP BY s.store_name
+
+  - id: j2_units_per_product
+    question: What are the top 5 products by units sold? Show the product name and total units, highest first.
+    category: join_2
+    orderMatters: true
+    referenceSql: |
+      SELECT p.product_name, SUM(oi.quantity) AS units
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      GROUP BY p.product_name
+      ORDER BY units DESC, p.product_name LIMIT 5
+
+  - id: j2_stores_per_state
+    question: How many stores are in each state? Show the full state name.
+    category: join_2
+    referenceSql: |
+      SELECT st.state_name, COUNT(*)
+      FROM knecta_bench.stores s
+      JOIN knecta_bench.states st ON st.state_code = s.state_code
+      GROUP BY st.state_name
+
+  - id: j2_employees_per_store
+    question: How many employees work at each store? Show the store name.
+    category: join_2
+    referenceSql: |
+      SELECT s.store_name, COUNT(*)
+      FROM knecta_bench.employees e
+      JOIN knecta_bench.stores s ON s.store_id = e.store_id
+      GROUP BY s.store_name
+
+  - id: j2_revenue_by_status
+    question: What is the gross revenue for each order status?
+    category: join_2
+    referenceSql: |
+      SELECT o.status, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      GROUP BY o.status
+
+  # ───────────────────────── join_3_4 ─────────────────────────
+  - id: j3_revenue_by_category
+    question: What is the gross revenue for each product category?
+    category: join_3_4
+    referenceSql: |
+      SELECT c.category_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      GROUP BY c.category_name
+
+  - id: j3_customers_per_region
+    question: How many customers do we have in each region?
+    category: join_3_4
+    referenceSql: |
+      SELECT r.region_name, COUNT(*)
+      FROM knecta_bench.customers c
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      JOIN knecta_bench.regions r ON r.region_id = s.region_id
+      GROUP BY r.region_name
+
+  - id: j4_net_revenue_by_customer_state
+    question: What is the net revenue by customer state? Show the full state name. Net revenue excludes cancelled orders.
+    category: join_3_4
+    referenceSql: |
+      SELECT s.state_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      WHERE o.status <> 'Cancelled'
+      GROUP BY s.state_name
+
+  - id: j4_revenue_by_store_state
+    question: What is the gross revenue by the state where the selling store is located? Show the full state name.
+    category: join_3_4
+    referenceSql: |
+      SELECT s.state_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.stores st ON st.store_id = o.store_id
+      JOIN knecta_bench.states s ON s.state_code = st.state_code
+      GROUP BY s.state_name
+
+  - id: j4_orders_per_customer_region
+    question: How many orders were placed by customers in each region?
+    category: join_3_4
+    referenceSql: |
+      SELECT r.region_name, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      JOIN knecta_bench.regions r ON r.region_id = s.region_id
+      GROUP BY r.region_name
+
+  - id: j4_units_by_category_completed
+    question: How many units were sold in each product category on completed orders?
+    category: join_3_4
+    referenceSql: |
+      SELECT c.category_name, SUM(oi.quantity)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE o.status = 'Completed'
+      GROUP BY c.category_name
+
+  - id: j4_revenue_by_promotion
+    question: What is the gross revenue of the products in each promotion? A product that is in two promotions counts for both.
+    category: join_3_4
+    referenceSql: |
+      SELECT pr.promotion_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.product_promotions pp ON pp.product_id = p.product_id
+      JOIN knecta_bench.promotions pr ON pr.promotion_id = pp.promotion_id
+      GROUP BY pr.promotion_name
+
+  - id: j4_employees_per_region
+    question: How many employees work in each region?
+    category: join_3_4
+    referenceSql: |
+      SELECT r.region_name, COUNT(*)
+      FROM knecta_bench.employees e
+      JOIN knecta_bench.stores st ON st.store_id = e.store_id
+      JOIN knecta_bench.states s ON s.state_code = st.state_code
+      JOIN knecta_bench.regions r ON r.region_id = s.region_id
+      GROUP BY r.region_name
+
+  # ───────────────────────── metric ─────────────────────────
+  - id: m_gross_revenue
+    question: What is our total gross revenue?
+    category: metric
+    referenceSql: |
+      SELECT SUM(line_total) FROM knecta_bench.order_items
+
+  - id: m_net_revenue_2024
+    question: What was our net revenue in 2024, based on the order date?
+    category: metric
+    referenceSql: |
+      SELECT SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      WHERE o.status <> 'Cancelled'
+        AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+
+  - id: m_average_order_value
+    question: What is the average order value, rounded to 2 decimals?
+    category: metric
+    tolerance: 0.01
+    referenceSql: |
+      SELECT ROUND(SUM(oi.line_total) / COUNT(DISTINCT o.order_id), 2)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      WHERE o.status <> 'Cancelled'
+
+  - id: m_gross_margin
+    question: What is our gross margin in dollars, rounded to 2 decimals?
+    category: metric
+    tolerance: 0.01
+    referenceSql: |
+      SELECT ROUND(SUM(oi.line_total - oi.quantity * p.unit_cost), 2)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      WHERE o.status <> 'Cancelled'
+
+  - id: m_order_count
+    question: How many orders have been placed in total?
+    category: metric
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.orders
+
+  - id: m_units_on_hand_year_end
+    question: How many units were on hand across all stores and products on 2024-12-31?
+    category: metric
+    referenceSql: |
+      SELECT SUM(units_on_hand) FROM knecta_bench.inventory
+      WHERE snapshot_date = DATE '2024-12-31'
+
+  - id: m_aov_by_segment
+    question: What is the average order value for each customer segment, rounded to 2 decimals?
+    category: metric
+    tolerance: 0.01
+    referenceSql: |
+      SELECT c.segment, ROUND(SUM(oi.line_total) / COUNT(DISTINCT o.order_id), 2)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE o.status <> 'Cancelled'
+      GROUP BY c.segment
+
+  - id: m_margin_by_category
+    question: What is the gross margin for each product category, rounded to 2 decimals?
+    category: metric
+    tolerance: 0.01
+    referenceSql: |
+      SELECT c.category_name, ROUND(SUM(oi.line_total - oi.quantity * p.unit_cost), 2)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE o.status <> 'Cancelled'
+      GROUP BY c.category_name
+
+  # ───────────────────────── filter_literal ─────────────────────────
+  - id: fl_customers_california
+    question: How many customers live in California?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers WHERE state_code = 'CA'
+
+  - id: fl_home_office_customers
+    question: How many customers are in the Home Office segment?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers WHERE segment = 'Home Office'
+
+  - id: fl_canceled_orders
+    question: How many canceled orders are there?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.orders WHERE status = 'Cancelled'
+
+  - id: fl_home_kitchen_products
+    question: List the products in the Home & Kitchen category.
+    category: filter_literal
+    referenceSql: |
+      SELECT p.product_name
+      FROM knecta_bench.products p
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE c.category_name = 'Home & Kitchen'
+
+  - id: fl_stores_new_york
+    question: How many stores are in New York state?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.stores WHERE state_code = 'NY'
+
+  - id: fl_revenue_texas_customers
+    question: What is the gross revenue from customers in Texas?
+    category: filter_literal
+    referenceSql: |
+      SELECT SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE c.state_code = 'TX'
+
+  - id: fl_seattle_employees
+    question: Which employees work at the Seattle Flagship store?
+    category: filter_literal
+    referenceSql: |
+      SELECT e.employee_name
+      FROM knecta_bench.employees e
+      JOIN knecta_bench.stores s ON s.store_id = e.store_id
+      WHERE s.store_name = 'Seattle Flagship'
+
+  - id: fl_customers_west_region
+    question: How many customers live in the West region?
+    category: filter_literal
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.customers c
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      JOIN knecta_bench.regions r ON r.region_id = s.region_id
+      WHERE r.region_name = 'West'
+
+  # ───────────────────────── time ─────────────────────────
+  - id: t_net_revenue_by_year
+    question: What is the net revenue for each calendar year, by order date?
+    category: time
+    referenceSql: |
+      SELECT d.calendar_year, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE o.status <> 'Cancelled'
+      GROUP BY d.calendar_year
+
+  - id: t_orders_per_quarter_2024
+    question: How many orders were placed in each quarter of 2024?
+    category: time
+    referenceSql: |
+      SELECT d.calendar_quarter, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.calendar_year = 2024
+      GROUP BY d.calendar_quarter
+
+  - id: t_revenue_by_month_2023
+    question: What is the gross revenue for each month of 2023 by order date? Show the month number and list the months in order.
+    category: time
+    orderMatters: true
+    referenceSql: |
+      SELECT d.month_number, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.calendar_year = 2023
+      GROUP BY d.month_number
+      ORDER BY d.month_number
+
+  - id: t_weekend_orders
+    question: How many orders were placed on a weekend?
+    category: time
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.is_weekend = TRUE
+
+  - id: t_signups_2023
+    question: How many customers signed up in 2023?
+    category: time
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers
+      WHERE signup_date >= DATE '2023-01-01' AND signup_date < DATE '2024-01-01'
+
+  - id: t_busiest_month_2024
+    question: Which month of 2024 had the most orders placed? Show the month name and the order count.
+    category: time
+    referenceSql: |
+      SELECT d.month_name, COUNT(*) AS orders_placed
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.calendar_year = 2024
+      GROUP BY d.month_name, d.month_number
+      ORDER BY orders_placed DESC, d.month_number LIMIT 1
+
+  - id: t_hired_since_2022
+    question: How many employees were hired on or after 2022-01-01?
+    category: time
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.employees WHERE hire_date >= DATE '2022-01-01'
+
+  - id: t_orders_q4_2024
+    question: How many orders were placed between October 1 and December 31, 2024?
+    category: time
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.orders
+      WHERE order_date >= DATE '2024-10-01' AND order_date <= DATE '2024-12-31'
+
+  # ───────────────────────── fan_out ─────────────────────────
+  - id: fo_shipping_and_revenue_by_store
+    question: For each store, what is the total shipping cost and the gross revenue? Show the store name.
+    category: fan_out
+    referenceSql: |
+      WITH ship AS (
+        SELECT store_id, SUM(shipping_cost) AS shipping_total
+        FROM knecta_bench.orders GROUP BY store_id
+      ), rev AS (
+        SELECT o.store_id, SUM(oi.line_total) AS revenue_total
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        GROUP BY o.store_id
+      )
+      SELECT s.store_name, ship.shipping_total, rev.revenue_total
+      FROM knecta_bench.stores s
+      JOIN ship ON ship.store_id = s.store_id
+      JOIN rev ON rev.store_id = s.store_id
+
+  - id: fo_shipping_electronics_orders
+    question: What is the total shipping cost of orders that contain at least one Electronics product?
+    category: fan_out
+    referenceSql: |
+      SELECT SUM(o.shipping_cost)
+      FROM knecta_bench.orders o
+      WHERE EXISTS (
+        SELECT 1
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        JOIN knecta_bench.categories c ON c.category_id = p.category_id
+        WHERE oi.order_id = o.order_id AND c.category_name = 'Electronics'
+      )
+
+  - id: fo_revenue_and_stock_by_category
+    question: For each product category, what is the gross revenue and the units on hand on 2024-12-31?
+    category: fan_out
+    referenceSql: |
+      WITH rev AS (
+        SELECT p.category_id, SUM(oi.line_total) AS revenue_total
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        GROUP BY p.category_id
+      ), stock AS (
+        SELECT p.category_id, SUM(i.units_on_hand) AS units_total
+        FROM knecta_bench.inventory i
+        JOIN knecta_bench.products p ON p.product_id = i.product_id
+        WHERE i.snapshot_date = DATE '2024-12-31'
+        GROUP BY p.category_id
+      )
+      SELECT c.category_name, rev.revenue_total, stock.units_total
+      FROM knecta_bench.categories c
+      JOIN rev ON rev.category_id = c.category_id
+      JOIN stock ON stock.category_id = c.category_id
+
+  - id: fo_orders_and_units_by_segment
+    question: For each customer segment, how many orders were placed and how many units were sold?
+    category: fan_out
+    referenceSql: |
+      SELECT c.segment, COUNT(DISTINCT o.order_id), SUM(oi.quantity)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      GROUP BY c.segment
+
+  - id: fo_shipping_and_revenue_2024
+    question: What is the total shipping cost and the total gross revenue of orders placed in 2024?
+    category: fan_out
+    referenceSql: |
+      SELECT
+        (SELECT SUM(shipping_cost) FROM knecta_bench.orders
+          WHERE order_date >= DATE '2024-01-01' AND order_date < DATE '2025-01-01') AS shipping_total,
+        (SELECT SUM(oi.line_total) FROM knecta_bench.order_items oi
+          JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+          WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01') AS revenue_total
+
+  - id: fo_avg_shipping_and_items_by_store
+    question: For each store, what is the average shipping cost per order and the average number of items per order, rounded to 2 decimals?
+    category: fan_out
+    tolerance: 0.01
+    referenceSql: |
+      WITH per_order AS (
+        SELECT o.order_id, o.store_id, o.shipping_cost, SUM(oi.quantity) AS item_count
+        FROM knecta_bench.orders o
+        JOIN knecta_bench.order_items oi ON oi.order_id = o.order_id
+        GROUP BY o.order_id, o.store_id, o.shipping_cost
+      )
+      SELECT s.store_name, ROUND(AVG(po.shipping_cost), 2), ROUND(AVG(po.item_count), 2)
+      FROM per_order po
+      JOIN knecta_bench.stores s ON s.store_id = po.store_id
+      GROUP BY s.store_name
+
+  - id: fo_stock_and_units_sold_by_store
+    question: For each store, how many units are on hand on 2024-12-31 and how many units have been sold in total?
+    category: fan_out
+    referenceSql: |
+      WITH stock AS (
+        SELECT store_id, SUM(units_on_hand) AS units_total
+        FROM knecta_bench.inventory
+        WHERE snapshot_date = DATE '2024-12-31'
+        GROUP BY store_id
+      ), sold AS (
+        SELECT o.store_id, SUM(oi.quantity) AS sold_total
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        GROUP BY o.store_id
+      )
+      SELECT s.store_name, stock.units_total, sold.sold_total
+      FROM knecta_bench.stores s
+      JOIN stock ON stock.store_id = s.store_id
+      JOIN sold ON sold.store_id = s.store_id
+
+  # ───────────────────────── ambiguous_join ─────────────────────────
+  - id: aj_revenue_by_order_month_2024
+    question: What is the gross revenue for each month of 2024, using the date the order was placed? Show the month number.
+    category: ambiguous_join
+    referenceSql: |
+      SELECT d.month_number, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.calendar_year = 2024
+      GROUP BY d.month_number
+
+  - id: aj_orders_shipped_by_month_2024
+    question: How many orders were shipped in each month of 2024, by ship date? Show the month number.
+    category: ambiguous_join
+    referenceSql: |
+      SELECT d.month_number, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.ship_date
+      WHERE d.calendar_year = 2024
+      GROUP BY d.month_number
+
+  - id: aj_avg_days_to_ship_by_store
+    question: What is the average number of days between the order date and the ship date for each store, rounded to 2 decimals? Show the store name.
+    category: ambiguous_join
+    tolerance: 0.01
+    referenceSql: |
+      SELECT s.store_name, ROUND(AVG(o.ship_date - o.order_date), 2)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.stores s ON s.store_id = o.store_id
+      WHERE o.ship_date IS NOT NULL
+      GROUP BY s.store_name
+
+  - id: aj_store_managers
+    question: Who manages each store? Show the store name and the manager's name.
+    category: ambiguous_join
+    referenceSql: |
+      SELECT s.store_name, e.employee_name
+      FROM knecta_bench.stores s
+      JOIN knecta_bench.employees e ON e.employee_id = s.manager_id
+
+  - id: aj_employees_in_washington
+    question: Which employees work at stores in Washington state?
+    category: ambiguous_join
+    referenceSql: |
+      SELECT e.employee_name
+      FROM knecta_bench.employees e
+      JOIN knecta_bench.stores s ON s.store_id = e.store_id
+      WHERE s.state_code = 'WA'
+
+  - id: aj_manager_and_headcount
+    question: For each store, show the store name, the name of its manager and the number of employees who work there.
+    category: ambiguous_join
+    referenceSql: |
+      SELECT s.store_name, m.employee_name, COUNT(e.employee_id)
+      FROM knecta_bench.stores s
+      JOIN knecta_bench.employees m ON m.employee_id = s.manager_id
+      JOIN knecta_bench.employees e ON e.store_id = s.store_id
+      GROUP BY s.store_name, m.employee_name
+
+  - id: aj_orders_per_month_unspecified
+    question: Show me the number of orders per month.
+    category: ambiguous_join
+    expect: clarification
+
+  - id: aj_revenue_by_weekday_unspecified
+    question: Which weekday has the highest sales?
+    category: ambiguous_join
+    expect: clarification
+
+  # ───────────────────────── follow_up ─────────────────────────
+  - id: fu_corporate_share
+    question: And how many of them are in the Corporate segment?
+    category: follow_up
+    followUpOf: st_customer_count
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers WHERE segment = 'Corporate'
+
+  - id: fu_completed_only
+    question: Now show that again, but only for completed orders.
+    category: follow_up
+    followUpOf: j3_revenue_by_category
+    referenceSql: |
+      SELECT c.category_name, SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE o.status = 'Completed'
+      GROUP BY c.category_name
+
+  - id: fu_new_york
+    question: What about New York?
+    category: follow_up
+    followUpOf: fl_customers_california
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers WHERE state_code = 'NY'
+
+  - id: fu_same_for_2023
+    question: Show the same thing for 2023.
+    category: follow_up
+    followUpOf: t_orders_per_quarter_2024
+    referenceSql: |
+      SELECT d.calendar_quarter, COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE d.calendar_year = 2023
+      GROUP BY d.calendar_quarter
+
+  - id: fu_without_cancelled
+    question: Show that again without the cancelled orders.
+    category: follow_up
+    followUpOf: st_orders_by_status
+    referenceSql: |
+      SELECT status, COUNT(*) FROM knecta_bench.orders
+      WHERE status <> 'Cancelled' GROUP BY status
+
+  - id: fu_state_with_most
+    question: Which state has the most customers? Show the state name and the count.
+    category: follow_up
+    followUpOf: j2_customers_per_state
+    referenceSql: |
+      SELECT s.state_name, COUNT(*) AS customer_count
+      FROM knecta_bench.customers c
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      GROUP BY s.state_name
+      ORDER BY customer_count DESC, s.state_name LIMIT 1
+
+  - id: fu_net_revenue_2023
+    question: And for 2023?
+    category: follow_up
+    followUpOf: m_net_revenue_2024
+    referenceSql: |
+      SELECT SUM(oi.line_total)
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      WHERE o.status <> 'Cancelled'
+        AND o.order_date >= DATE '2023-01-01' AND o.order_date < DATE '2024-01-01'
+
+  # ───────────────────────── cannot_answer ─────────────────────────
+  - id: ca_satisfaction
+    question: What is the average customer satisfaction score for each store?
+    category: cannot_answer
+    expect: cannot_answer
+
+  - id: ca_website_traffic
+    question: How many website visitors did we have last month?
+    category: cannot_answer
+    expect: cannot_answer
+
+  - id: ca_returns
+    question: How many items were returned by customers in 2024?
+    category: cannot_answer
+    expect: cannot_answer
+
+  - id: ca_supplier_margin
+    question: What is the profit margin for each supplier?
+    category: cannot_answer
+    expect: cannot_answer
+
+  - id: ca_salaries
+    question: What is the total employee salary cost for each store?
+    category: cannot_answer
+    expect: cannot_answer
+
+  - id: ca_loyalty
+    question: How many customers are enrolled in our loyalty program?
+    category: cannot_answer
+    expect: cannot_answer
+
+  - id: ca_payment_method
+    question: Which payment method do customers use most often?
+    category: cannot_answer
+    expect: cannot_answer
