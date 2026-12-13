@@ -1,0 +1,774 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import * as yaml from 'js-yaml';
+import { PrismaService } from '../prisma/prisma.service';
+import { NeoOntologyService } from '../ontologies/neo-ontology.service';
+import { DataAgentService } from '../data-agent/data-agent.service';
+import {
+  AgentStreamEvent,
+  DataAgentAgentService,
+} from '../data-agent/agent/agent.service';
+import { DataAgentMessageMetadata } from '../data-agent/agent/types';
+import { UserSettingsService } from '../settings/user-settings/user-settings.service';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { McpAuthContext } from './mcp-auth.types';
+import { McpMetricsService, McpToolOutcome } from './mcp-metrics.service';
+import { McpSettingsService } from './mcp-settings.service';
+import { insufficientScopeChallenge, McpScope } from './mcp-scopes';
+import {
+  capText,
+  errorResult,
+  fitArray,
+  MCP_TEXT_LIMIT,
+  McpToolResult,
+  okResult,
+} from './mcp-tool-results';
+
+/** The parts of the SDK's RequestHandlerExtra the tools use */
+export interface McpToolExtra {
+  _meta?: { progressToken?: string | number };
+  signal?: AbortSignal;
+  sendNotification?: (notification: {
+    method: 'notifications/progress';
+    params: {
+      progressToken: string | number;
+      progress: number;
+      total?: number;
+      message?: string;
+    };
+  }) => Promise<void>;
+}
+
+/** Tool descriptors, exported so tests can assert on them */
+export const MCP_TOOL_DEFINITIONS = {
+  list_ontologies: {
+    scope: 'ontologies:read' as McpScope,
+    title: 'List ontologies',
+    readOnly: true,
+    description:
+      'List the Knecta ontologies (business data models) the user can ask questions about. ' +
+      'Use this first to find the ontology id for get_ontology, get_dataset_schema or ask_question. ' +
+      'Returns ready ontologies unless includeAll is true.',
+  },
+  get_ontology: {
+    scope: 'ontologies:read' as McpScope,
+    title: 'Get ontology',
+    readOnly: true,
+    description:
+      'Describe one ontology: its datasets (tables) with descriptions and column counts, and the relationships between them. ' +
+      'Use it to see what an ontology covers before asking a question. Returns metadata only, never data rows.',
+  },
+  get_dataset_schema: {
+    scope: 'ontologies:read' as McpScope,
+    title: 'Get dataset schema',
+    readOnly: true,
+    description:
+      'Describe the columns of one dataset in an ontology: names, types and descriptions. ' +
+      'Use it when you need column-level detail. Returns metadata only, never sample values or data rows.',
+  },
+  ask_question: {
+    scope: 'data_agent:write' as McpScope,
+    title: 'Ask the Data Agent',
+    readOnly: false,
+    description:
+      'Ask a natural-language question about the data in an ontology. The Knecta Data Agent plans and runs the queries ' +
+      'and returns a narrative answer, chart specifications and data lineage. Creates a chat the user can open in Knecta. ' +
+      'Long questions may return status "partial" with the chat id; the answer then appears in that chat.',
+  },
+} as const;
+
+export type McpToolName = keyof typeof MCP_TOOL_DEFINITIONS;
+
+const ontologySummary = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  status: z.string(),
+  datasetCount: z.number(),
+  relationshipCount: z.number(),
+});
+
+const listOntologiesOutput = {
+  ontologies: z.array(ontologySummary),
+  truncated: z.boolean().optional(),
+};
+
+const getOntologyOutput = {
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  status: z.string(),
+  datasets: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      columnCount: z.number(),
+    }),
+  ),
+  relationships: z.array(
+    z.object({ from: z.string(), to: z.string(), name: z.string() }),
+  ),
+  truncated: z.boolean().optional(),
+};
+
+const getDatasetSchemaOutput = {
+  ontologyId: z.string(),
+  dataset: z.string(),
+  description: z.string(),
+  columns: z.array(
+    z.object({
+      name: z.string(),
+      type: z.string(),
+      description: z.string(),
+      nullable: z.boolean().nullable(),
+    }),
+  ),
+  truncated: z.boolean().optional(),
+};
+
+const askQuestionOutput = {
+  chatId: z.string(),
+  answer: z.string(),
+  status: z.enum(['complete', 'partial', 'clarification_needed']),
+  charts: z.array(z.record(z.unknown())).optional(),
+  lineage: z.record(z.unknown()).optional(),
+  caveats: z.array(z.string()).optional(),
+  clarificationQuestions: z
+    .array(z.object({ question: z.string(), assumption: z.string() }))
+    .optional(),
+  truncated: z.boolean().optional(),
+};
+
+/** Raised inside a tool to return a short error code */
+class McpToolFailure extends Error {
+  constructor(
+    readonly code: string,
+    readonly detail: string,
+    readonly outcome: McpToolOutcome = 'error',
+  ) {
+    super(code);
+  }
+}
+
+interface ParsedField {
+  name?: unknown;
+  description?: unknown;
+  label?: unknown;
+  dimension?: { is_time?: unknown };
+  ai_context?: unknown;
+}
+
+/**
+ * The MCP tools (MCP.7): list_ontologies, get_ontology, get_dataset_schema
+ * and ask_question. Each checks its scope against the effective permissions,
+ * returns structuredContent plus a text summary, audits `mcp.tool_called`
+ * and counts `mcp.tool.calls`.
+ */
+@Injectable()
+export class McpToolsService {
+  private readonly logger = new Logger(McpToolsService.name);
+
+  /** Interval of keep-alive progress notifications while ask_question runs */
+  static progressHeartbeatMs = 15_000;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly neoOntologyService: NeoOntologyService,
+    private readonly dataAgentService: DataAgentService,
+    private readonly agentService: DataAgentAgentService,
+    private readonly userSettingsService: UserSettingsService,
+    private readonly systemSettingsService: SystemSettingsService,
+    private readonly mcpSettings: McpSettingsService,
+    private readonly metrics: McpMetricsService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  /** Registers the four tools on a server bound to one caller */
+  register(server: McpServer, auth: McpAuthContext): void {
+    const reg = server.registerTool.bind(server) as (
+      name: string,
+      config: Record<string, unknown>,
+      cb: (args: any, extra: any) => Promise<McpToolResult>,
+    ) => unknown;
+
+    const config = (
+      name: McpToolName,
+      inputSchema: Record<string, z.ZodTypeAny>,
+      outputSchema: Record<string, z.ZodTypeAny>,
+    ) => {
+      const def = MCP_TOOL_DEFINITIONS[name];
+      return {
+        title: def.title,
+        description: def.description,
+        inputSchema,
+        outputSchema,
+        annotations: {
+          title: def.title,
+          readOnlyHint: def.readOnly,
+          destructiveHint: false,
+          openWorldHint: false,
+          idempotentHint: def.readOnly,
+        },
+        _meta: {
+          securitySchemes: [{ type: 'oauth2', scopes: [def.scope] }],
+        },
+      };
+    };
+
+    reg(
+      'list_ontologies',
+      config(
+        'list_ontologies',
+        {
+          includeAll: z
+            .boolean()
+            .optional()
+            .describe(
+              'Also list ontologies that are not ready (still building or failed). Default false.',
+            ),
+        },
+        listOntologiesOutput,
+      ),
+      (args) =>
+        this.run('list_ontologies', auth, () => this.listOntologies(args)),
+    );
+
+    reg(
+      'get_ontology',
+      config(
+        'get_ontology',
+        {
+          ontologyId: z
+            .string()
+            .uuid()
+            .describe('Ontology id, from list_ontologies.'),
+        },
+        getOntologyOutput,
+      ),
+      (args) => this.run('get_ontology', auth, () => this.getOntology(args)),
+    );
+
+    reg(
+      'get_dataset_schema',
+      config(
+        'get_dataset_schema',
+        {
+          ontologyId: z
+            .string()
+            .uuid()
+            .describe('Ontology id, from list_ontologies.'),
+          dataset: z
+            .string()
+            .min(1)
+            .max(512)
+            .describe('Dataset name, from get_ontology.'),
+        },
+        getDatasetSchemaOutput,
+      ),
+      (args) =>
+        this.run('get_dataset_schema', auth, () => this.getDatasetSchema(args)),
+    );
+
+    reg(
+      'ask_question',
+      config(
+        'ask_question',
+        {
+          ontologyId: z
+            .string()
+            .uuid()
+            .describe('Ontology to query, from list_ontologies.'),
+          question: z
+            .string()
+            .min(1)
+            .max(2000)
+            .describe('The question about the data, in plain language.'),
+        },
+        askQuestionOutput,
+      ),
+      (args, extra) =>
+        this.run('ask_question', auth, () =>
+          this.askQuestion(args, auth, extra as McpToolExtra),
+        ),
+    );
+  }
+
+  /**
+   * Checks the caller's scope, runs the tool and records the outcome.
+   * Never lets an exception (or its stack) reach the client.
+   */
+  async run(
+    tool: McpToolName,
+    auth: McpAuthContext,
+    fn: () => Promise<{ result: McpToolResult; outcome?: McpToolOutcome }>,
+  ): Promise<McpToolResult> {
+    const scope = MCP_TOOL_DEFINITIONS[tool].scope;
+    let outcome: McpToolOutcome = 'success';
+    let result: McpToolResult;
+
+    const scopeError = this.checkScope(auth, scope);
+    if (scopeError) {
+      outcome = scopeError.outcome;
+      result = scopeError.result;
+    } else {
+      try {
+        const out = await fn();
+        result = out.result;
+        outcome = out.outcome ?? (result.isError ? 'error' : 'success');
+      } catch (error) {
+        if (error instanceof McpToolFailure) {
+          outcome = error.outcome;
+          result = errorResult(error.code, error.detail);
+        } else if (error instanceof NotFoundException) {
+          outcome = 'not_found';
+          result = errorResult('not_found', 'The requested item does not exist.');
+        } else {
+          outcome = 'error';
+          this.logger.error(
+            `MCP tool ${tool} failed: ${error instanceof Error ? error.name : 'unknown error'}`,
+          );
+          result = errorResult('internal_error', 'The tool failed. Try again later.');
+        }
+      }
+    }
+
+    this.metrics.toolCalled(tool, outcome);
+    await this.audit(auth, tool, outcome);
+    return result;
+  }
+
+  /** Returns a tool error when the caller lacks the tool's scope */
+  checkScope(
+    auth: McpAuthContext,
+    scope: McpScope,
+  ): { result: McpToolResult; outcome: McpToolOutcome } | null {
+    if (auth.permissions.includes(scope)) return null;
+
+    if (auth.scopes.includes(scope)) {
+      // The token carries the scope but the user's role does not allow it:
+      // re-authorising cannot help, so no step-up challenge.
+      return {
+        outcome: 'forbidden',
+        result: errorResult(
+          'forbidden',
+          `your Knecta role does not allow ${scope}`,
+        ),
+      };
+    }
+
+    const appUrl =
+      this.configService.get<string>('appUrl') || 'http://localhost:8319';
+    const challenge = insufficientScopeChallenge(appUrl, auth.scopes, [scope]);
+    return {
+      outcome: 'insufficient_scope',
+      result: errorResult('insufficient_scope', `needs ${scope}`, {
+        'mcp/www_authenticate': [challenge],
+      }),
+    };
+  }
+
+  // ─── list_ontologies ───
+
+  private async listOntologies(args: { includeAll?: boolean }) {
+    const rows = await this.prisma.ontology.findMany({
+      where: args.includeAll ? {} : { status: 'ready' },
+      orderBy: { name: 'asc' },
+      take: 500,
+      include: {
+        semanticModel: {
+          select: { tableCount: true, relationshipCount: true },
+        },
+      },
+    });
+
+    const ontologies = (rows ?? []).map((o: any) => ({
+      id: o.id,
+      name: o.name,
+      description: o.description || '',
+      status: String(o.status),
+      datasetCount: o.semanticModel?.tableCount ?? 0,
+      relationshipCount: o.semanticModel?.relationshipCount ?? 0,
+    }));
+
+    const structured = fitArray({ ontologies }, 'ontologies');
+    const summary =
+      ontologies.length === 0
+        ? 'No ontologies are available.'
+        : `${ontologies.length} ontolog${ontologies.length === 1 ? 'y' : 'ies'}: ` +
+          ontologies
+            .slice(0, 20)
+            .map((o) => `${o.name} (${o.id})`)
+            .join(', ') +
+          (ontologies.length > 20 ? ', …' : '');
+    return { result: okResult(summary, structured) };
+  }
+
+  // ─── get_ontology ───
+
+  private async loadReadyOntology(ontologyId: string) {
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: ontologyId },
+    });
+    if (!ontology) {
+      throw new McpToolFailure(
+        'not_found',
+        'No ontology has this id. Use list_ontologies.',
+        'not_found',
+      );
+    }
+    if (ontology.status !== 'ready') {
+      throw new McpToolFailure(
+        'ontology_not_ready',
+        `The ontology is ${ontology.status}, not ready.`,
+      );
+    }
+    return ontology;
+  }
+
+  private async getOntology(args: { ontologyId: string }) {
+    const ontology = await this.loadReadyOntology(args.ontologyId);
+    const datasets = await this.neoOntologyService.listDatasets(ontology.id);
+    const withYaml = datasets.length
+      ? await this.neoOntologyService.getDatasetsByNames(
+          ontology.id,
+          datasets.map((d) => d.name),
+        )
+      : [];
+    const columnCounts = new Map<string, number>();
+    for (const d of withYaml) {
+      columnCounts.set(d.name, this.parseFields(d.yaml).length);
+    }
+    const relationships = await this.neoOntologyService.getAllRelationships(
+      ontology.id,
+    );
+
+    let structured: Record<string, unknown> = {
+      id: ontology.id,
+      name: ontology.name,
+      description: ontology.description || '',
+      status: String(ontology.status),
+      datasets: datasets.map((d) => ({
+        name: d.name,
+        description: d.description || '',
+        columnCount: columnCounts.get(d.name) ?? 0,
+      })),
+      relationships: relationships.map((r) => ({
+        from: r.fromDataset,
+        to: r.toDataset,
+        name: r.name || '',
+      })),
+    };
+    structured = fitArray(structured, 'relationships');
+    structured = fitArray(structured, 'datasets');
+
+    const summary = `Ontology ${ontology.name}: ${datasets.length} dataset(s), ${relationships.length} relationship(s).`;
+    return { result: okResult(summary, structured) };
+  }
+
+  // ─── get_dataset_schema ───
+
+  private async getDatasetSchema(args: { ontologyId: string; dataset: string }) {
+    const ontology = await this.loadReadyOntology(args.ontologyId);
+    const [dataset] = await this.neoOntologyService.getDatasetsByNames(
+      ontology.id,
+      [args.dataset],
+    );
+    if (!dataset) {
+      throw new McpToolFailure(
+        'not_found',
+        'No dataset has this name in the ontology. Use get_ontology.',
+        'not_found',
+      );
+    }
+
+    // Built field by field from the model: sample values and expressions are
+    // never copied out.
+    const columns = this.parseFields(dataset.yaml).map((field) => {
+      const ctx =
+        field.ai_context && typeof field.ai_context === 'object'
+          ? (field.ai_context as Record<string, unknown>)
+          : {};
+      const type =
+        typeof ctx.data_type === 'string' && ctx.data_type
+          ? ctx.data_type
+          : field.dimension?.is_time === true
+            ? 'time'
+            : 'unknown';
+      const nullable =
+        typeof ctx.is_nullable === 'boolean'
+          ? ctx.is_nullable
+          : typeof ctx.nullable === 'boolean'
+            ? ctx.nullable
+            : null;
+      const description =
+        typeof field.description === 'string' && field.description
+          ? field.description
+          : typeof field.label === 'string'
+            ? field.label
+            : '';
+      return { name: String(field.name ?? ''), type, description, nullable };
+    });
+
+    const structured = fitArray(
+      {
+        ontologyId: ontology.id,
+        dataset: dataset.name,
+        description: dataset.description || '',
+        columns,
+      },
+      'columns',
+    );
+    const summary = `Dataset ${dataset.name}: ${columns.length} column(s).`;
+    return { result: okResult(summary, structured) };
+  }
+
+  private parseFields(datasetYaml: string): ParsedField[] {
+    if (!datasetYaml) return [];
+    try {
+      const parsed = yaml.load(datasetYaml) as { fields?: unknown } | null;
+      return Array.isArray(parsed?.fields)
+        ? (parsed!.fields as ParsedField[]).filter(
+            (f) => f && typeof f === 'object',
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // ─── ask_question ───
+
+  private async askQuestion(
+    args: { ontologyId: string; question: string },
+    auth: McpAuthContext,
+    extra: McpToolExtra = {},
+  ): Promise<{ result: McpToolResult; outcome?: McpToolOutcome }> {
+    const { ontologyId, question } = args;
+    const userId = auth.userId;
+    const { askQuestionTimeoutSeconds } = await this.mcpSettings.get();
+
+    await this.loadReadyOntology(ontologyId);
+
+    const userSettings = await this.userSettingsService.getSettings(userId);
+    const provider = userSettings.defaultProvider || undefined;
+    const systemSettings = await this.systemSettingsService.getSettings();
+    const providerConfig = provider
+      ? systemSettings.agentConfigs?.dataAgent?.[provider]
+      : undefined;
+
+    // The chat records the client it came from (no column: a name prefix)
+    const clientLabel = (auth.clientName || 'MCP client').slice(0, 60);
+    const chatName = `[${clientLabel}] ${question}`.slice(0, 255);
+
+    const chat = await this.dataAgentService.createChat(
+      { name: chatName, ontologyId, llmProvider: provider } as any,
+      userId,
+    );
+    const { assistantMessage } = await this.dataAgentService.createMessagePair(
+      chat.id,
+      question,
+      userId,
+    );
+    const claimed = await this.dataAgentService.claimMessage(assistantMessage.id);
+    if (!claimed) {
+      throw new McpToolFailure('busy', 'The question could not be started. Try again.');
+    }
+
+    // ── Progress notifications ──
+    const progressToken = extra._meta?.progressToken;
+    let progress = 0;
+    let lastMessage = 'Starting the Data Agent';
+    let finished = false;
+    const sendProgress = (message: string) => {
+      if (finished || progressToken === undefined || !extra.sendNotification) {
+        return;
+      }
+      progress += 1;
+      lastMessage = message;
+      extra
+        .sendNotification({
+          method: 'notifications/progress',
+          params: { progressToken, progress, message: message.slice(0, 200) },
+        })
+        .catch(() => undefined);
+    };
+    sendProgress(lastMessage);
+    const heartbeat = setInterval(
+      () => sendProgress(lastMessage),
+      McpToolsService.progressHeartbeatMs,
+    );
+
+    // ── Run the agent; it keeps running after a timeout and finishes the chat ──
+    const events: AgentStreamEvent[] = [];
+    const agentRun = this.agentService
+      .executeAgent(
+        chat.id,
+        assistantMessage.id,
+        question,
+        userId,
+        (event) => {
+          events.push(event);
+          if (event.type === 'phase_start') {
+            sendProgress(
+              typeof event.description === 'string' && event.description
+                ? event.description
+                : `Working: ${String(event.phase ?? 'agent')}`,
+            );
+          }
+        },
+        provider,
+        providerConfig,
+      )
+      .then(() => 'done' as const)
+      .catch((error: unknown) => {
+        this.logger.error(
+          `Data Agent run for MCP chat ${chat.id} failed: ${error instanceof Error ? error.name : 'unknown'}`,
+        );
+        return 'failed' as const;
+      });
+
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), askQuestionTimeoutSeconds * 1000);
+    });
+
+    let outcome: 'done' | 'failed' | 'timeout';
+    try {
+      outcome = await Promise.race([agentRun, timeout]);
+    } finally {
+      finished = true;
+      clearInterval(heartbeat);
+      if (timer) clearTimeout(timer);
+    }
+
+    if (outcome === 'timeout') {
+      const structured = {
+        chatId: chat.id,
+        answer:
+          `The Data Agent is still working on this question. The answer will appear in the Knecta chat "${chatName}" ` +
+          `(id ${chat.id}). Tell the user to open it in Knecta, or ask again later.`,
+        status: 'partial' as const,
+      };
+      return {
+        result: okResult('Partial result: the question is still running.', structured),
+        outcome: 'partial',
+      };
+    }
+
+    return { result: this.buildAnswer(chat.id, events, outcome) };
+  }
+
+  private buildAnswer(
+    chatId: string,
+    events: AgentStreamEvent[],
+    outcome: 'done' | 'failed',
+  ): McpToolResult {
+    const completeEvent = events.find((e) => e.type === 'message_complete');
+    const errorEvent = events.find((e) => e.type === 'message_error');
+
+    if (outcome === 'failed' || errorEvent) {
+      return errorResult(
+        'agent_error',
+        `The Data Agent could not answer. See chat ${chatId} in Knecta.`,
+      );
+    }
+    if (!completeEvent) {
+      return errorResult('no_answer', `The Data Agent gave no answer (chat ${chatId}).`);
+    }
+
+    const metadata = (completeEvent.metadata || {}) as Partial<DataAgentMessageMetadata>;
+
+    if (completeEvent.status === 'clarification_needed') {
+      const questions = (metadata.clarificationQuestions || []).map((q) => ({
+        question: String(q.question ?? ''),
+        assumption: String(q.assumption ?? ''),
+      }));
+      const answer =
+        'The Data Agent needs clarification before answering:\n\n' +
+        questions
+          .map((q, i) => `${i + 1}. ${q.question}\n   Default assumption: ${q.assumption}`)
+          .join('\n\n') +
+        '\n\nAnswer these and ask again with the clarifications.';
+      return okResult(answer, {
+        chatId,
+        answer,
+        status: 'clarification_needed',
+        clarificationQuestions: questions,
+      });
+    }
+
+    const charts = (metadata.stepResults || [])
+      .filter((r: any) => r && r.chartSpec)
+      .map((r: any) => r.chartSpec as Record<string, unknown>);
+    const caveats =
+      metadata.verificationReport && !metadata.verificationReport.passed
+        ? metadata.verificationReport.checks
+            .filter((c: any) => !c.passed)
+            .map((c: any) => String(c.message))
+        : [];
+
+    const structured: Record<string, unknown> = {
+      chatId,
+      answer: String(completeEvent.content || ''),
+      status: 'complete',
+    };
+    if (charts.length) structured.charts = charts;
+    if (metadata.dataLineage) {
+      structured.lineage = metadata.dataLineage as unknown as Record<string, unknown>;
+    }
+    if (caveats.length) structured.caveats = caveats;
+
+    this.fitAnswer(structured);
+
+    const text = [
+      structured.answer as string,
+      caveats.length ? `Caveats: ${caveats.join('; ')}` : '',
+      structured.charts ? JSON.stringify({ charts: structured.charts }) : '',
+      structured.lineage ? JSON.stringify({ lineage: structured.lineage }) : '',
+      `Chat id: ${chatId}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    return {
+      content: [{ type: 'text', text: capText(text) }],
+      structuredContent: structured,
+    };
+  }
+
+  /** Keeps the structured answer under the size cap */
+  private fitAnswer(structured: Record<string, unknown>): void {
+    const size = () => JSON.stringify(structured).length;
+    if (size() <= MCP_TEXT_LIMIT) return;
+    structured.truncated = true;
+    delete structured.charts;
+    if (size() <= MCP_TEXT_LIMIT) return;
+    delete structured.lineage;
+    if (size() <= MCP_TEXT_LIMIT) return;
+    const answer = structured.answer as string;
+    const overflow = size() - MCP_TEXT_LIMIT;
+    structured.answer = capText(answer, Math.max(0, answer.length - overflow - 200));
+  }
+
+  private async audit(
+    auth: McpAuthContext,
+    tool: string,
+    outcome: McpToolOutcome,
+  ): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({
+        data: {
+          actorUserId: auth.userId,
+          action: 'mcp.tool_called',
+          targetType: 'mcp_tool',
+          targetId: tool,
+          meta: { tool, clientId: auth.clientId, outcome },
+        },
+      });
+    } catch {
+      this.logger.warn(`Could not write the audit event for MCP tool ${tool}`);
+    }
+  }
+}
