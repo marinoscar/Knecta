@@ -76,6 +76,7 @@ export class SystemSettingsService {
   async replaceSettings(dto: UpdateSystemSettingsDto, userId: string) {
     // Validate against schema
     const validated = systemSettingsSchema.parse(dto);
+    const wasValueIndexEnabled = await this.isValueIndexEnabled();
 
     const settings = await this.prisma.systemSettings.upsert({
       where: { key: SETTINGS_KEY },
@@ -102,6 +103,7 @@ export class SystemSettingsService {
     });
 
     this.logger.log(`System settings replaced by user: ${userId}`);
+    await this.purgeValueIndexIfSwitchedOff(wasValueIndexEnabled, validated.dataAgent);
 
     const value = settings.value as unknown as SystemSettingsValue;
 
@@ -197,6 +199,7 @@ export class SystemSettingsService {
         ...current.dataAgent,
         ...dto.dataAgent,
         grounding: { ...current.dataAgent.grounding, ...(dto.dataAgent.grounding ?? {}) },
+        valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;
@@ -226,6 +229,7 @@ export class SystemSettingsService {
     });
 
     this.logger.log(`System settings patched by user: ${userId}`);
+    await this.purgeValueIndexIfSwitchedOff(current.dataAgent.valueIndex.enabled, validated.dataAgent);
 
     const value = settings.value as unknown as SystemSettingsValue;
 
@@ -240,6 +244,28 @@ export class SystemSettingsService {
       updatedBy: settings.updatedByUser,
       version: settings.version,
     };
+  }
+
+  /** Whether the value index (DA2.14) is on in the stored settings. */
+  private async isValueIndexEnabled(): Promise<boolean> {
+    const stored = await this.prisma.systemSettings.findUnique({ where: { key: SETTINGS_KEY } });
+    const value = stored?.value as unknown as SystemSettingsValue | undefined;
+    return resolveDataAgentSettings(value?.dataAgent).valueIndex.enabled;
+  }
+
+  /**
+   * Turning the value index off deletes every stored value and field
+   * statistic (DA2.14): values are warehouse data copied into Knecta.
+   */
+  private async purgeValueIndexIfSwitchedOff(wasEnabled: boolean, dataAgent: unknown): Promise<void> {
+    if (!wasEnabled || resolveDataAgentSettings(dataAgent).valueIndex.enabled) return;
+    const [values, stats] = await this.prisma.$transaction([
+      this.prisma.ontologyFieldValue.deleteMany({}),
+      this.prisma.ontologyFieldValueStat.deleteMany({}),
+    ]);
+    this.logger.log(
+      `Value index switched off: deleted ${values.count} stored values and ${stats.count} field statistics`,
+    );
   }
 
   /**
