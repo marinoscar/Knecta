@@ -13,17 +13,32 @@ import {
   ColumnStatsResult,
   ColumnValueOverlapResult,
   QueryResult,
+  QueryValidationResult,
+  WarehouseSession,
 } from './driver.interface';
 import { validateReadOnly } from './read-only-sql';
+import { errorMessage, isDryRunnable } from './query-helpers';
 
-type SnowflakeConnection = {
+export type SnowflakeConnection = {
   connect(callback: (err: Error | null, conn: SnowflakeConnection) => void): void;
-  execute(options: { sqlText: string; binds?: unknown[]; parameters?: Record<string, unknown>; complete: (err: Error | null, stmt: SnowflakeStatement, rows: Record<string, unknown>[] | undefined) => void }): void;
+  execute(options: {
+    sqlText: string;
+    binds?: unknown[];
+    parameters?: Record<string, unknown>;
+    streamResult?: boolean;
+    complete: (err: Error | null, stmt: SnowflakeStatement, rows: Record<string, unknown>[] | undefined) => void;
+  }): void;
   destroy(callback: (err: Error | null) => void): void;
+  isUp?(): boolean;
+  isValidAsync?(): Promise<boolean>;
 };
 
-type SnowflakeStatement = {
+export type SnowflakeStatement = {
   getColumns(): Array<{ getName(): string }>;
+  getNumRows?(): number;
+  streamRows?(options?: { start?: number; end?: number }): NodeJS.ReadableStream & {
+    destroy?(error?: Error): void;
+  };
 };
 
 /** Statement timeout for agent SQL, in seconds. */
@@ -554,34 +569,170 @@ export class SnowflakeDriver implements DiscoveryDriver {
     sql: string,
     maxRows = 100,
   ): Promise<QueryResult> {
-    // Layer 1 (application): exactly one read-only statement.
+    // Layer 1 (application): exactly one read-only statement, before connecting.
     // Snowflake has no read-only session or transaction mode, so this and the
     // connection's role are the boundary (docs/specs/DATABASE-CONNECTIONS.md).
     validateReadOnly(sql, { dialect: 'snowflake' });
-
-    const connection = await this.createConnection(params);
+    const session = await this.openSession(params);
     try {
-      // Layer 2 (engine): statement timeout for this session, and the agent
-      // statement sent with MULTI_STATEMENT_COUNT = 1 so Snowflake itself
-      // refuses a second statement.
-      await this.exec(
-        connection,
-        `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS}`,
-      );
-      const { columns, rows } = await this.exec(connection, sql, undefined, {
-        MULTI_STATEMENT_COUNT: 1,
-      });
-
-      const limitedRows = rows.slice(0, maxRows);
-      const rowArrays = limitedRows.map((row) => columns.map((col) => row[col]));
-
-      return {
-        columns,
-        rows: rowArrays,
-        rowCount: rows.length,
-      };
+      return await session.query(sql, maxRows);
     } finally {
-      this.destroyConnection(connection);
+      await session.close();
     }
   }
+
+  async validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult> {
+    validateReadOnly(sql, { dialect: 'snowflake' });
+    const session = await this.openSession(params);
+    try {
+      return await session.validate(sql);
+    } finally {
+      await session.close();
+    }
+  }
+
+  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
+    const connection = await this.createConnection(params);
+    const session = new SnowflakeSession(connection);
+    try {
+      await session.setUp();
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+    return session;
+  }
+}
+
+/**
+ * A reusable Snowflake session for agent SQL.
+ *
+ * The statement timeout is set once for the session (the read-only validator
+ * rejects ALTER, so a statement cannot change it), and every agent statement
+ * is sent with MULTI_STATEMENT_COUNT = 1 so Snowflake itself refuses a second
+ * statement (DA2.3).
+ *
+ * Row cap (DA2.11): the result is consumed as a stream (`streamResult`) and
+ * only rows 0..maxRows are read, so the driver never downloads more than
+ * `maxRows + 1` rows of the result. The statement is not rewritten, so the
+ * user's ORDER BY and LIMIT keep their meaning.
+ */
+export class SnowflakeSession implements WarehouseSession {
+  private closed = false;
+
+  constructor(private readonly connection: SnowflakeConnection) {}
+
+  async setUp(): Promise<void> {
+    await this.run(`ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS}`);
+  }
+
+  async query(sql: string, maxRows: number): Promise<QueryResult> {
+    validateReadOnly(sql, { dialect: 'snowflake' });
+    const cap = Math.max(0, Math.floor(maxRows));
+
+    const stmt = await new Promise<SnowflakeStatement>((resolve, reject) => {
+      this.connection.execute({
+        sqlText: sql,
+        parameters: { MULTI_STATEMENT_COUNT: 1 },
+        streamResult: true,
+        complete: (err, statement) => (err ? reject(err) : resolve(statement)),
+      });
+    });
+
+    const columns = stmt.getColumns().map((col) => col.getName());
+    const total = typeof stmt.getNumRows === 'function' ? stmt.getNumRows() : undefined;
+    const rawRows = total === 0 ? [] : await readCappedRows(stmt, cap + 1, total);
+
+    const truncated = rawRows.length > cap || (total !== undefined && total > cap);
+    const rows = rawRows.slice(0, cap).map((row) => columns.map((col) => row[col]));
+    return { columns, rows, rowCount: rows.length, truncated };
+  }
+
+  async validate(sql: string): Promise<QueryValidationResult> {
+    validateReadOnly(sql, { dialect: 'snowflake' });
+    if (!isDryRunnable(sql)) return { ok: true, skipped: true };
+    try {
+      // EXPLAIN compiles the statement and returns its plan without running it.
+      await this.run(`EXPLAIN USING TEXT\n${sql}\n`, { MULTI_STATEMENT_COUNT: 1 });
+      return { ok: true };
+    } catch (error) {
+      if (this.closed) throw error;
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  async isAlive(): Promise<boolean> {
+    if (this.closed) return false;
+    try {
+      if (typeof this.connection.isValidAsync === 'function') {
+        return await this.connection.isValidAsync();
+      }
+      if (typeof this.connection.isUp === 'function') return this.connection.isUp();
+      await this.run('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await new Promise<void>((resolve) => {
+      try {
+        this.connection.destroy(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  private run(sqlText: string, parameters?: Record<string, unknown>): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.connection.execute({
+        sqlText,
+        ...(parameters ? { parameters } : {}),
+        complete: (err) => (err ? reject(err) : resolve()),
+      });
+    });
+  }
+}
+
+/**
+ * Reads at most `limit` rows from a streamed Snowflake result and stops the
+ * stream as soon as the limit is reached.
+ */
+function readCappedRows(
+  stmt: SnowflakeStatement,
+  limit: number,
+  total: number | undefined,
+): Promise<Record<string, unknown>[]> {
+  if (typeof stmt.streamRows !== 'function' || limit <= 0) return Promise.resolve([]);
+  const end = (total !== undefined ? Math.min(limit, total) : limit) - 1; // inclusive
+  const stream = stmt.streamRows({ start: 0, end });
+  const rows: Record<string, unknown>[] = [];
+
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve(rows);
+    };
+    stream.on('data', (row: Record<string, unknown>) => {
+      if (done) return;
+      rows.push(row);
+      if (rows.length >= limit) {
+        finish();
+        stream.destroy?.();
+      }
+    });
+    stream.on('end', finish);
+    stream.on('close', finish);
+    stream.on('error', (err: Error) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
 }

@@ -260,6 +260,26 @@ export class DuckDBSession {
     return { columns, rows };
   }
 
+  /**
+   * Executes a query and reads at most `limit` rows from its result stream,
+   * then stops reading (DA2.11 row cap). The statement is not rewritten, so
+   * its own ORDER BY and LIMIT keep their meaning. Returns the columns of the
+   * first row (none for an empty result), as `query` does.
+   */
+  async queryCapped(sql: string, limit: number): Promise<{ columns: string[]; rows: unknown[][] }> {
+    const rawRows: Record<string, unknown>[] = [];
+    if (limit > 0) {
+      const stream = this.conn.stream(sql) as AsyncIterable<Record<string, unknown>>;
+      for await (const row of stream) {
+        rawRows.push(row);
+        if (rawRows.length >= limit) break;
+      }
+    }
+    if (rawRows.length === 0) return { columns: [], rows: [] };
+    const columns = Object.keys(rawRows[0]);
+    return { columns, rows: rawRows.map((row) => columns.map((col) => row[col])) };
+  }
+
   // ----------------------------------------
   // Internal helpers
   // ----------------------------------------
