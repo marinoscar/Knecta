@@ -86,6 +86,14 @@ done
 
 log() { echo "[knecta] $*"; }
 
+# GET a path on the api container and print the body; non-zero on failure.
+# The api image is node:20-slim, which has no wget/curl, so use Node's fetch.
+api_get() {
+    docker compose exec -T api node -e \
+        "fetch('http://localhost:3000'+process.argv[1]).then(async r=>{process.stdout.write(await r.text());process.exit(r.ok?0:1)}).catch(()=>process.exit(1))" \
+        "$1"
+}
+
 confirm() {
     if [ "${FORCE}" = "true" ]; then
         return 0
@@ -346,6 +354,11 @@ log "  Code reset to ${ROLLBACK_TO}."
 log ""
 log "[5/7] Rebuilding Docker images..."
 cd "${KNECTA_DIR}"
+# Record the source commit in the images (shown on the admin About page)
+GIT_SHA=$(git -C "${REPO_DIR}" rev-parse HEAD)
+GIT_REF="rollback"
+BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+export GIT_SHA GIT_REF BUILD_TIME
 docker compose build
 log "  Images rebuilt."
 
@@ -361,7 +374,7 @@ log "  Services restarted."
 log "  Waiting for API to initialize..."
 API_READY=false
 for i in $(seq 1 60); do
-    if docker compose exec -T api wget -qO- http://localhost:3000/api/health/live >/dev/null 2>&1; then
+    if api_get /api/health/live >/dev/null 2>&1; then
         API_READY=true
         break
     fi
@@ -426,9 +439,11 @@ sleep 3
 RUNNING=$(docker compose ps --format '{{.Name}}' 2>/dev/null | wc -l)
 log "  Containers running: ${RUNNING}"
 
-API_STATUS=$(docker compose exec -T api wget -qO- http://localhost:3000/api/health/ready 2>/dev/null || echo "FAIL")
-if echo "${API_STATUS}" | grep -qi "ok\|up\|status"; then
+if API_STATUS=$(api_get /api/health/ready 2>/dev/null); then
     log "  API health:    OK"
+    # The rolled-back commit is now the deployed one (update.sh compares against it)
+    echo "${ROLLBACK_TO_FULL}" > "${KNECTA_DIR}/.deployed-commit"
+    log "  Deployed commit recorded in .deployed-commit"
 else
     log "  API health:    WARN (response: ${API_STATUS})"
     log "                 Check: docker compose logs api"
