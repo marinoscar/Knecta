@@ -30,7 +30,7 @@ export function datasetEmbeddingText(d: {
   const label = clean(d.label);
   const head = label && label.toLowerCase() !== name.toLowerCase() ? `${name} (${label})` : name;
   const description = withPeriod(clean(d.description));
-  return `${head}${description ? `: ${description}` : ''}${synonymsPart(d.synonyms)}`.trim();
+  return `${head}${description ? `: ${description}` : '.'}${synonymsPart(d.synonyms)}`;
 }
 
 /** `<dataset label or name> . <field label or name>: <description>. Synonyms: …` */
@@ -45,7 +45,7 @@ export function fieldEmbeddingText(f: {
   const dataset = clean(f.datasetLabel) || clean(f.datasetName);
   const field = clean(f.label) || clean(f.name);
   const description = withPeriod(clean(f.description));
-  return `${dataset} . ${field}${description ? `: ${description}` : ''}${synonymsPart(f.synonyms)}`.trim();
+  return `${dataset} . ${field}${description ? `: ${description}` : '.'}${synonymsPart(f.synonyms)}`;
 }
 
 /** `<name>: <description>. Synonyms: …` */
@@ -55,5 +55,5 @@ export function metricEmbeddingText(m: {
   synonyms?: string[] | null;
 }): string {
   const description = withPeriod(clean(m.description));
-  return `${clean(m.name)}${description ? `: ${description}` : ''}${synonymsPart(m.synonyms)}`.trim();
+  return `${clean(m.name)}${description ? `: ${description}` : '.'}${synonymsPart(m.synonyms)}`;
 }
