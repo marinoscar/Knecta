@@ -10,6 +10,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
 import { User, AuthProvider as AuthProviderType } from '../types';
+import { AUTH_RETURN_URL_KEY, peekReturnPath, safeReturnPath } from '../utils/returnUrl';
 
 interface AuthContextValue {
   user: User | null;
@@ -91,11 +92,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const login = useCallback((provider: string) => {
     // Store return URL for redirect after login (including query params)
+    // (only a same-origin path: `safeReturnPath`). Without router state, keep
+    // the path `ProtectedRoute` already stored.
     const fromLocation = location.state?.from;
-    const returnUrl = fromLocation
-      ? `${fromLocation.pathname}${fromLocation.search || ''}`
-      : '/';
-    sessionStorage.setItem('auth_return_url', returnUrl);
+    const fromState = fromLocation
+      ? safeReturnPath(`${fromLocation.pathname}${fromLocation.search || ''}`)
+      : null;
+    const returnUrl = fromState ?? peekReturnPath() ?? '/';
+    sessionStorage.setItem(AUTH_RETURN_URL_KEY, returnUrl);
 
     // Redirect to OAuth provider
     window.location.href = `/api/auth/${provider}`;
