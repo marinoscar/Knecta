@@ -75,6 +75,12 @@ async function main(): Promise<number> {
     return 2;
   }
 
+  // The application context registers the Google OAuth strategy, which refuses to
+  // construct without a client id. The benchmark never signs anyone in.
+  process.env.GOOGLE_CLIENT_ID ||= 'benchmark-unused';
+  process.env.GOOGLE_CLIENT_SECRET ||= 'benchmark-unused';
+  process.env.GOOGLE_CALLBACK_URL ||= 'http://localhost/api/auth/google/callback';
+
   // Loaded late: these modules need the application and its configuration.
   const { NestFactory } = await import('@nestjs/core');
   const { AppModule } = await import('../../src/app.module');
