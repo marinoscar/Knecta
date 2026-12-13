@@ -41,7 +41,7 @@ The Data Agent feature enables natural language querying and analysis of data th
 
 ### Core Capabilities
 
-- **Multi-Phase Analytical Pipeline**: 6 specialized phases (Planner, Navigator, SQL Builder, Executor, Verifier, Explainer) with structured artifacts
+- **Multi-Phase Analytical Pipeline**: 6 specialized phases (Planner, Grounding, SQL Builder, Executor, Verifier, Explainer); Grounding makes no LLM call with structured artifacts
 - **Sub-Task Decomposition**: Complex questions automatically broken into ordered execution steps with dependencies
 - **Clarifying Questions**: Planner detects critical ambiguities and requests user clarification before running the expensive pipeline, saving compute and improving accuracy
 - **User Preferences / Memory**: Persistent per-user preferences (global and ontology-scoped) injected into prompts, reducing repeated clarifications and tailoring responses over time
@@ -115,7 +115,7 @@ The Data Agent uses a multi-service architecture combining NestJS backend, Neo4j
 │  ┌───────────────────────────────────────────────────────────────┐  │
 │  │ Multi-Phase StateGraph (LangGraph)                            │  │
 │  │                                                                │  │
-│  │  START → [Planner] ──────────→ [Navigator] ──→ [SQL Builder] │  │
+│  │  START → [Planner] ──────────→ [Grounding] ──→ [SQL Builder] │  │
 │  │              │                       │              │         │  │
 │  │              │ (simple)              │              │         │  │
 │  │              ↓                       │              │         │  │
@@ -126,13 +126,12 @@ The Data Agent uses a multi-service architecture combining NestJS backend, Neo4j
 │  │              │                                                 │  │
 │  │              │ (fail, revisions < 3)                          │  │
 │  │              ↓                                                 │  │
-│  │          [Navigator/SQL Builder] (revision loop)              │  │
+│  │          [SQL Builder] (revision loop)                        │  │
 │  │                                                                │  │
 │  │  Tools per Phase:                                             │  │
 │  │  - Planner: none (structured output)                          │  │
-│  │  - Navigator: list_datasets, get_dataset_details,            │  │
-│  │               get_relationships (mini-ReAct)                  │  │
-│  │  - SQL Builder: get_dataset_details, get_sample_data         │  │
+│  │  - Grounding: none (no LLM; join path resolver)               │  │
+│  │  - SQL Builder: none (structured output + join check)         │  │
 │  │  - Executor: query_database, run_python                      │  │
 │  │  - Verifier: run_python (validation checks)                  │  │
 │  │  - Explainer: run_python (charts)                            │  │
@@ -273,8 +272,8 @@ Types: `apps/api/src/ontologies/grounding/grounding.types.ts`.
 - **Bridges.** The resolver adds intermediate datasets needed to join the candidates; they enter the pack with `role: 'bridge'` and their YAML. Candidates that cannot be joined stay in the pack; `joins.status` is `not_connected` and `joins.groups` gives each connected group's own resolution.
 - **Fallback for version 1 graphs.** An ontology without field embeddings (graph version 1, or not embedded) uses dataset-level scoped search and logs a hint to rebuild the ontology (`POST /api/ontologies/:id/rebuild`).
 - **Caching.** The name catalog (datasets, fields, metrics, model context; no YAML) and the join topology are cached per ontology and dropped on rebuild and delete.
-- **Wiring.** The Planner receives the pack's datasets (`relevantDatasets`, `relevantDatasetDetails`), metrics and model context (`semanticContext`). The whole pack is in the graph state as `contextPack` for later phases (DA2.7 replaces the Navigator with it).
-- If the ontology has no datasets the agent answers with the `no_datasets` error. If it has datasets but nothing matched, the graph still runs and the Navigator's tools discover tables.
+- **Wiring.** The Planner receives the pack's datasets (`relevantDatasets`, `relevantDatasetDetails`), metrics and model context (`semanticContext`). The Planner also gets the declared relationships among the pack's datasets (`contextPack.relationships`) and, by name only, the other datasets of the ontology (`ontologyDatasetNames`, from the resolver's cached topology). The whole pack is in the graph state as `contextPack`; the Grounding phase validates the Planner's dataset names against the ontology and resolves each step's join tree (DA2.7).
+- If the ontology has no datasets the agent answers with the `no_datasets` error. If it has datasets but nothing matched, the graph still runs; the Planner sees the other datasets by name.
 - **Preferences** include both global and ontology-scoped user preferences, resolved via override logic (ontology-scoped overrides global for same key).
 
 ### Settings
@@ -359,9 +358,11 @@ START
   |                                    [END]               [Explainer] ──> END
   |                               clarification_needed     (direct answer)
   v
-[Navigator] ────────────────────────────────────────┐
+[Grounding] (no LLM) ───────────────────────────────┐
   |                                                  |
-  | (cannotAnswer=null)                            | (cannotAnswer set)
+  | (cannotAnswer=null)                            | (cannotAnswer set:
+  |                                                  |  missing dataset or
+  |                                                  |  no declared join path)
   v                                                  v
 [SQL Builder] ───> [Executor]                   [Explainer] ──> END
                        |                        (helpful refusal)
@@ -375,22 +376,22 @@ START
       v                |                    |
  [Explainer] ──> END   |                    |
                        v                    v
-          [Navigator/SQL Builder]     [Explainer]
-             (revision loop)       (with caveats)
+            [SQL Builder]           [Explainer]
+           (revision loop)       (with caveats)
 ```
 
 ### Key Architectural Decisions
 
 1. **Structured Artifacts**: Each phase emits a typed artifact (PlanArtifact, JoinPlanArtifact, QuerySpec[], etc.) stored in state
 2. **Sub-Task Decomposition**: Planner ALWAYS decomposes questions into ordered steps with strategies (sql, python, sql_then_python)
-3. **Navigator is the Sole Ontology Gatekeeper**: ALL data-touching queries go through Navigator, which queries Neo4j to validate dataset availability. Only Navigator can determine that the ontology cannot answer a query (via `cannotAnswer` state). The Planner NEVER makes this determination.
+3. **Grounding is the Ontology Gatekeeper, in code**: ALL data-touching queries go through the Grounding phase, which validates every dataset the Planner named against the ontology's topology and resolves each SQL step's join tree with `JoinPathResolverService`. Only Grounding (and the SQL Builder's join check) can determine that the ontology cannot answer a query (via `cannotAnswer`). No LLM call navigates the ontology.
 4. **Clarification Early Exit**: When the Planner detects critical unresolvable ambiguity, it returns `__end__` before running any expensive phases; conversation resumes with context on the next invocation
 5. **User Preferences Injection**: Global and ontology-scoped preferences are loaded before graph execution and injected into Planner and Explainer prompts; ontology-scoped overrides global for the same key
-6. **Mandatory Verification**: All analytical queries require Python validation; failures trigger Navigator or SQL Builder revision
+6. **Mandatory Verification**: All analytical queries require Python validation; failures trigger a SQL Builder revision
 7. **Progressive Execution**: SQL steps run pilot query (10 rows) before full query to catch errors early
-8. **Join Path Discovery**: Navigator uses Neo4j `shortestPath` algorithm to find RELATES_TO paths between datasets
-9. **No ReAct Loop in Main Graph**: Only Navigator uses mini-ReAct (max 8 iterations); other phases are single LLM calls with structured output
-10. **Semantic Model YAML as First-Class Data**: The YAML from the semantic model (stored on Neo4j Dataset nodes) is the authoritative schema. It flows through the entire pipeline: pre-fetched for Planner, carried in JoinPlanArtifact for Navigator/SQL Builder, and passed to Executor repair and Python generation prompts. No phase guesses column names.
+8. **Join Path Resolution**: Grounding resolves the join tree per plan step, over that step's datasets only (not over all context pack candidates, which are often ambiguous together), with bridge datasets, alternatives when ambiguous, and "not connected" when no declared path exists (`docs/specs/ONTOLOGIES.md`, join path resolver)
+9. **No ReAct Loop**: Every LLM phase is a single call (structured output where needed); the Navigator's tool loop was removed in DA2.7
+10. **Semantic Model YAML as First-Class Data**: The YAML from the semantic model (stored on Neo4j Dataset nodes) is the authoritative schema. It flows through the entire pipeline: in the context pack for the Planner, carried in JoinPlanArtifact (step datasets and bridge tables) for the SQL Builder, and passed to Executor repair and Python generation prompts. No phase guesses column names.
 11. **Conversational Short-Circuit**: Purely conversational questions (no data needed) route directly from Planner to Explainer, bypassing all data phases. These include schema questions, explanations, and conceptual questions.
 12. **Model and effort per phase (DA2.9)**: `DataAgentAgentService` calls `LlmService.getPhaseModels(provider, providerConfig)` once per message and passes the map into the graph as `phaseModels` (`DataAgentGraphDeps`). Each node takes its phase's model; there is no longer a separate "structured model without reasoning".
 
@@ -400,7 +401,7 @@ START
 |---|---|---|
 | Router (DA2.13, not yet a node) | `router` | lowest the model accepts |
 | Planner | `planner` | provider-level, else `medium` |
-| Navigator | `default` (provider-level model; no phase entry) | provider-level, else the model's own default, sent explicitly |
+| Grounding | none (no LLM call) | n/a |
 | SQL Builder | `sql` | provider-level, else `medium` |
 | Executor: analysis Python | `sql` | provider-level, else `medium` |
 | Executor: SQL repair | `repair` | lowest |
@@ -484,68 +485,58 @@ Question: "Why is Houston underperforming?"
 
 ---
 
-### Phase 2: Navigator
+### Phase 2: Grounding
 
-**Purpose**: Find ontology subgraph and join paths for ALL SQL-involving sub-tasks.
+**Purpose**: Decide, without any LLM call, which datasets each SQL step reads and how they join (DA2.7, #115). Replaces the Navigator, whose LLM tool loop (up to 8 calls) wrote findings that no later prompt read.
+
+**Code**: `apps/api/src/data-agent/agent/nodes/grounding.node.ts` (uses `JoinPathResolverService`, `apps/api/src/ontologies/join-paths/`).
 
 **Inputs**:
-- `plan.steps`: All sub-tasks from planner
-- `plan.metrics`, `plan.dimensions`: Required data elements
-- `ontologyId`: Graph to search
+- `plan.steps[].datasets`: the datasets the Planner chose per step
+- `contextPack`: datasets with YAML (candidates and bridges)
+- the ontology topology (dataset names and RELATES_TO edges, cached per ontology)
 
-**Output**: `JoinPlanArtifact`
+**Behaviour**:
+1. Each step's dataset names are validated against the ontology: exact name, then case-insensitive, then the dataset's `source` table. A name that is not in the ontology is dropped and recorded (`droppedDatasets` and a warning). The plan's step datasets become the canonical names.
+2. For each SQL step (`sql`, `sql_then_python`), `JoinPathResolverService.resolve` runs on that step's datasets only:
+   - one dataset: status `single` (no join allowed);
+   - `ok`: the join tree is stored and its bridge datasets are added to the step, with their YAML;
+   - `ambiguous`: every alternative is stored with relationship names and `aiContext`; the SQL Builder chooses;
+   - `not_connected`, or no valid dataset: `cannotAnswer` is set with the pairs (`missingJoins`) or names (`missingDatasets`) and the available datasets; the run goes to the Explainer and nothing is queried.
+3. Python-only steps are validated but not resolved (status `not_resolved`).
+4. A failure to load the topology sets `cannotAnswer` (no silent fallback).
+
+Resolving per step, not over all context pack candidates, matters: retrieval usually returns about 12 candidates, and a join tree over all of them is often ambiguous or disconnected even when each step's own datasets join cleanly.
+
+**Events**: `phase_start`, `phase_artifact` (the join plan, or `{ cannotAnswer }`), `phase_complete`, all with phase `grounding`. Stored messages and the web still accept `navigator`.
+
+**Output**: `JoinPlanArtifact` version 2
 ```typescript
 {
-  relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string }>,
-  joinPaths: Array<{
-    datasets: string[],
-    edges: Array<{
-      fromDataset: string,
-      toDataset: string,
-      fromColumns: string[],
-      toColumns: string[],
-      relationshipName: string,
-    }>,
-  }>,
+  version: 2,
+  relevantDatasets: Array<{ name; description; source; yaml }>, // step datasets and bridge tables
+  joinPaths: JoinPath[],     // version 1 field: trees and alternatives; after the SQL Builder, the edges actually used
   notes: string,
+  steps: Array<{
+    stepId: number,
+    strategy: 'sql' | 'python' | 'sql_then_python',
+    datasets: string[],           // validated Planner datasets
+    bridgeDatasets: string[],
+    status: 'ok' | 'ambiguous' | 'single' | 'not_connected' | 'no_datasets' | 'not_resolved',
+    tree: { datasets, bridgeDatasets, edges: JoinTreeEdge[] } | null, // edges in join order; fromDataset = many side
+    alternatives: Array<{ datasets, bridgeDatasets, edges }>,
+    alternativesTruncated?: boolean,
+    disconnected?: Array<[string, string]>,
+    droppedDatasets: string[],
+    warnings: string[],
+    relationshipsUsed?: string[],  // set by the SQL Builder's join check
+  }>,
+  warnings: string[],
+  timings: { resolveMs: number, totalMs: number },
 }
 ```
 
-**Tools**:
-- `list_datasets`: Discover available datasets in ontology
-- `get_dataset_details`: Get schema (fields, descriptions) for specific datasets
-- `get_relationships`: Get ALL RELATES_TO edges in ontology (NEW tool)
-
-**Key Behavior**:
-- Mini-ReAct loop (max 8 iterations) with ontology tools
-- Calls `get_relationships` to get all available join edges
-- Uses `findJoinPaths` Neo4j service method (shortestPath algorithm) to discover FK paths between datasets
-- Validates join paths cover all required datasets from plan.steps
-- Emits `tool_start`, `tool_end`, `text` events during mini-ReAct loop
-- Includes full YAML schema for each dataset in `JoinPlanArtifact.relevantDatasets.yaml` — this is the authoritative field-level schema from the semantic model, passed downstream to SQL Builder and Executor
-- Navigator prompt emphasizes YAML from `get_dataset_details` as the authoritative schema — "defines exactly which columns exist and what types they are"
-
-**Neo4j Integration**:
-```typescript
-// NEW NeoOntologyService methods
-getAllRelationships(ontologyId: string): Promise<RelationshipEdge[]>
-findJoinPaths(ontologyId: string, fromDataset: string, toDataset: string): Promise<JoinPath[]>
-```
-
-Cypher queries:
-```cypher
--- getAllRelationships
-MATCH (from:Dataset {ontologyId: $ontologyId})-[r:RELATES_TO]->(to:Dataset {ontologyId: $ontologyId})
-RETURN from.name, to.name, r.name, r.fromColumns, r.toColumns
-
--- findJoinPaths (uses shortestPath)
-MATCH (start:Dataset {ontologyId: $ontologyId, name: $fromDataset}),
-      (end:Dataset {ontologyId: $ontologyId, name: $toDataset}),
-      path = shortestPath((start)-[:RELATES_TO*..5]-(end))
-RETURN [n IN nodes(path) | n.name] AS pathNames,
-       [r IN relationships(path) | {...}] AS rels
-LIMIT 3
-```
+The version 1 fields stay populated for `JoinGraphDialog`, the Executor's repair and Python prompts (schemas) and the Explainer's lineage (edges).
 
 ---
 
@@ -568,22 +559,26 @@ LIMIT 3
     fullSql: string,   // Full query
     expectedColumns: string[],
     notes: string,
+    relationshipsUsed: string[], // relationship names joined through (DA2.7)
+    datasetsUsed: string[],      // every dataset read, bridge tables included (DA2.7)
   },
 ]
 ```
 
-**Tools**:
-- `get_dataset_details`: Confirm schema and field names
-- `get_sample_data`: Inspect data types and value formats
+**Tools**: none (one structured-output call; web search is not bound).
+
+**Prompt (DA2.7)**: per step, the datasets, the bridge tables, the join tree as ordered edges (`a JOIN b ON a.x = b.y [relationship "name"; a many → b one]`, with `aiContext`), or the alternatives with the instruction to choose one by relationship name and context and to state the choice in `notes`, and the step's warnings (dropped datasets, bridges, one-dataset steps). Bridge table schemas are in the schema section, marked `(bridge table)`. Older join plans (no `steps`) keep the "Join Paths" section.
+
+**Join check (DA2.7)**: after generation, each query's `relationshipsUsed` must be names from its step's tree or alternatives (from one alternative only), `datasetsUsed` must be in the step's datasets and bridges, and the relationships used must connect all datasets used. On a violation the SQL Builder regenerates once, stating the violations (trace purpose `query_generation_join_check_retry`, event `join_check_failed`). A second violation fails the run with `cannotAnswer` (detail `join_check_failed: ...`): no query runs and no free-form join is executed. On success the join plan records `relationshipsUsed` per step and its `joinPaths` become the edges actually used.
 
 **Key Behavior**:
 - Generates SQL per sub-task in `plan.steps` order
-- Uses `joinPlan.joinPaths` to build correct JOIN clauses
+- Joins only through the relationships listed for each step
 - Pilot SQL always includes `LIMIT 10` for fast validation
 - Full SQL has no LIMIT (executor will add row limit dynamically)
 - Validates expected columns match plan requirements
 - Receives full YAML schema via `joinPlan.relevantDatasets[].yaml` — prompts instruct the LLM to use ONLY column names from the semantic model YAML
-- On revision (from Verifier failure), re-fetches dataset details with YAML preserved
+- On revision (from Verifier failure) the same grounded steps are used; the diagnosis is added to the prompt
 - A plan with no `sql` / `sql_then_python` step needs no query: the node returns `querySpecs: []` without an LLM call
 
 **Failure handling** (DA2.2, #110): there is no fallback query. If structured output throws or returns no queries, the SQL Builder retries once. If the retry also fails, it returns `querySpecs: []`, `cannotAnswer: { reason: 'sql_generation_failed', detail }` and an `error`. `routeAfterSqlBuilder` (in `graph.ts`) sends the run to the Explainer, which answers that no query could be generated and no data was queried. The Executor does not run.
@@ -709,7 +704,7 @@ Pilot Query (LIMIT 10) → Success → Full Query
     message: string,
   }>,
   diagnosis: string,
-  recommendedTarget: 'navigator' | 'sql_builder' | null,
+  recommendedTarget: 'sql_builder' | null, // stored reports may still say 'navigator'; it is ignored
 }
 ```
 
@@ -733,9 +728,8 @@ Pilot Query (LIMIT 10) → Success → Full Query
   - `inconclusive`: no code was generated, the output could not be parsed (or has no `passed` field), or the node threw; no revision
 - Only `failed` triggers a revision. Skipped and inconclusive reports are never reported as passed; the Explainer states them as caveats.
 - If `status: 'failed'` and `revisionCount < 3`:
-  - `recommendedTarget: 'navigator'` if join paths seem wrong
-  - `recommendedTarget: 'sql_builder'` if SQL syntax/logic error
-  - Graph routes to recommended target (revision loop)
+  - `recommendedTarget: 'sql_builder'` (grounding is deterministic, so re-running it would give the same join trees)
+  - Graph routes to the SQL Builder (revision loop) with the diagnosis
   - Increments `revisionCount` and sets `revisionDiagnosis`
 - If `status: 'failed'` and `revisionCount >= 3`:
   - Graph routes to Explainer with caveats mode (stop trying)
@@ -744,15 +738,13 @@ Pilot Query (LIMIT 10) → Success → Full Query
 
 **Revision Routing Logic** (in `graph.ts`):
 ```typescript
-function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navigator' | 'sql_builder' {
+function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'sql_builder' {
   const report = state.verificationReport;
 
   // Only failed revises; reports without a status (stored) fall back to the boolean
   const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
   if (!failed) return 'explainer';
   if (state.revisionCount >= 3) return 'explainer';  // Max retries, give up with caveats
-
-  if (report.recommendedTarget === 'navigator') return 'navigator';
   return 'sql_builder';
 }
 ```
@@ -1027,8 +1019,9 @@ Each phase uses descriptive purpose labels to identify why the LLM was called:
 | Phase | Purpose Labels | Description |
 |-------|---------------|-------------|
 | **Planner** | `plan_generation` | Structured sub-task decomposition |
-| **Navigator** | `tool_exploration_1`, `tool_exploration_2`, ... | ReAct loop iterations (up to 8) |
-| **SQL Builder** | `query_generation` | Structured SQL generation for all steps |
+| **Navigator** (removed in DA2.7; stored traces only) | `tool_exploration_1`, `tool_exploration_2`, ... | ReAct loop iterations (up to 8) |
+| **Grounding** | none | No LLM call (DA2.7) |
+| **SQL Builder** | `query_generation`, `query_generation_retry`, `query_generation_join_check_retry` | Structured SQL generation for all steps; retry on empty output; one regeneration after a join check violation |
 | **Executor** | `sql_repair_step_{id}`, `python_gen_step_{id}` | SQL repair or Python code generation per step |
 | **Verifier** | `verification_code` | Python validation code generation |
 | **Explainer** | `narrative` | Final narrative synthesis |
@@ -1267,24 +1260,22 @@ step_2_data = pd.read_json(json.loads('''<step 2 result JSON>'''))
 
 ## Conditional Routing
 
-The graph has three conditional routing points:
+The graph has four conditional routing points:
 
 ### 1. Planner Routing
 
 After Planner phase, route based on question type:
 
 ```typescript
-function routeAfterPlanner(state: DataAgentStateType): 'navigator' | 'explainer' | '__end__' {
+function routeAfterPlanner(state: DataAgentStateType): 'grounding' | 'explainer' | '__end__' {
+  // Planner failed (after its retry) — end the run
+  if (!state.plan && state.error) return '__end__';
   // Clarification needed — terminate graph early
-  if (state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
-    return '__end__';
-  }
+  if (state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) return '__end__';
   // Conversational — no data needed, answer directly
-  if (state.plan?.complexity === 'conversational') {
-    return 'explainer';
-  }
-  // ALL data queries go through Navigator (both simple and analytical)
-  return 'navigator';
+  if (state.plan?.complexity === 'conversational') return 'explainer';
+  // Every data question is grounded (no LLM call) before SQL is generated
+  return 'grounding';
 }
 ```
 
@@ -1293,64 +1284,57 @@ function routeAfterPlanner(state: DataAgentStateType): 'navigator' | 'explainer'
 - "Explain your last answer"
 - "How should I interpret this metric?"
 
-### 2. Navigator Gatekeeper
+### 2. Grounding Gatekeeper
 
-After Navigator phase, validate ontology coverage:
+After the Grounding phase, validate ontology coverage:
 
 ```typescript
-function routeAfterNavigator(state: DataAgentStateType): 'sql_builder' | 'explainer' {
-  if (state.cannotAnswer) {
-    return 'explainer';  // Ontology can't support this query
-  }
+function routeAfterGrounding(state: DataAgentStateType): 'sql_builder' | 'explainer' {
+  if (state.cannotAnswer) return 'explainer';  // missing dataset or no declared join path
   return 'sql_builder';
 }
 ```
 
-Navigator sets `cannotAnswer` when ALL referenced datasets are missing from the ontology. Partial matches proceed with warnings.
+Grounding sets `cannotAnswer` when a SQL step has no dataset of the ontology, when a step's datasets are not connected by declared relationships (within 6 joins), or when the topology cannot be loaded. Unknown dataset names next to valid ones are dropped with a warning.
 
-### 3. Verifier Revision Loop
+### 3. SQL Builder Routing
+
+`routeAfterSqlBuilder` sends the run to the Explainer when no query could be generated (`sql_generation_failed`) or the join check failed twice (`join_check_failed`); otherwise to the Executor.
+
+### 4. Verifier Revision Loop
 
 After Verifier phase, route based on validation result:
 
 ```typescript
-function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navigator' | 'sql_builder' {
+function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'sql_builder' {
   const report = state.verificationReport;
 
   // Only a failed verification revises; passed, skipped and inconclusive go to the explainer
   const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
-  if (!failed) {
-    return 'explainer';
-  }
+  if (!failed) return 'explainer';
 
   // Fail but max revisions reached → explainer with caveats
-  if (state.revisionCount >= 3) {
-    return 'explainer';
-  }
+  if (state.revisionCount >= 3) return 'explainer';
 
-  // Fail → route to recommended target
-  if (report.recommendedTarget === 'navigator') {
-    return 'navigator';  // Join path issue, re-discover
-  }
-  return 'sql_builder';  // SQL logic issue, regenerate SQL
+  // Fail → regenerate the SQL (grounding is deterministic)
+  return 'sql_builder';
 }
 ```
 
-**Revision scenarios**:
+**Revision scenarios** (all regenerate SQL with the diagnosis, over the same grounded join trees):
 
-| Issue Detected | Recommended Target | Action |
-|----------------|-------------------|--------|
-| Grain validation failed (duplicates) | `sql_builder` | Regenerate SQL with corrected GROUP BY |
-| Join cardinality explosion | `navigator` | Re-discover join paths, avoid many-to-many |
-| NULL critical fields | `sql_builder` | Add COALESCE or adjust WHERE clause |
-| Empty result set | `navigator` | Broaden dataset selection |
-| Row count suspiciously high | `sql_builder` | Add DISTINCT or adjust aggregation |
+| Issue Detected | Action |
+|----------------|--------|
+| Grain validation failed (duplicates) | Regenerate SQL with corrected GROUP BY |
+| Join cardinality explosion | Regenerate SQL (aggregate before joining); DA2.8 adds the fan-out guard |
+| NULL critical fields | Add COALESCE or adjust WHERE clause |
+| Empty result set | Revisit filters |
+| Row count suspiciously high | Add DISTINCT or adjust aggregation |
 
 **Revision state tracking**:
-- `revisionCount`: Incremented each time Verifier routes to Navigator or SQL Builder
+- `revisionCount`: Incremented each time the Verifier routes to the SQL Builder
 - `revisionDiagnosis`: Human-readable explanation of what failed
-- `revisionTarget`: Which phase to retry ('navigator' or 'sql_builder')
-
-These fields are passed to the retried phase via state, allowing it to adjust behavior based on diagnosis.
+- `revisionTarget`: Always `'sql_builder'`
 
 ---
 
@@ -1360,17 +1344,18 @@ The Data Agent enforces the ontology as the absolute source of truth for all dat
 
 ### Core Principle
 
-The Navigator is the **sole ontology gatekeeper**. Only the Navigator queries Neo4j and can authoritatively determine whether the ontology supports a query. The Planner sees only the context pack, which may be incomplete.
+No LLM call navigates the ontology. Datasets and joins reach a prompt only through the context pack and the Grounding phase, both built in code from Neo4j. A join in generated SQL must be a declared relationship returned by the join path resolver; missing means "cannot answer", with the reason.
 
 ### Guardrail Chain
 
 | Phase | Guardrail | Type | Blocks? |
 |-------|-----------|------|---------|
-| **Navigator** | Post-validation: zero datasets found → `cannotAnswer` | Programmatic | **YES** — routes to Explainer |
-| **Navigator** | Post-validation: missing join paths | Programmatic | No — warning in notes |
-| **Navigator** | Prompt: "FORBIDDEN from inventing columns/joins" | Prompt-level | No |
-| **Planner** | Prompt: "only reference listed datasets" | Prompt-level | No |
-| **SQL Builder** | Prompt: "use ONLY YAML column names, ONLY ontology joins" | Prompt-level | No |
+| **Grounding** | A SQL step with no dataset of the ontology → `cannotAnswer` | Programmatic | **YES** — routes to Explainer |
+| **Grounding** | A step's datasets not connected by declared relationships → `cannotAnswer` with the pairs | Programmatic | **YES** — routes to Explainer |
+| **Grounding** | Unknown dataset names dropped and recorded | Programmatic | No — warning in the prompt and metadata |
+| **Planner** | Prompt: name datasets exactly as listed; no join is ever invented | Prompt-level | No |
+| **SQL Builder** | Prompt: use ONLY YAML column names and the step's listed joins | Prompt-level | No |
+| **SQL Builder** | Join check: `relationshipsUsed` from the step's tree or one alternative, connecting `datasetsUsed`; one regeneration, then `cannotAnswer` | Programmatic | **YES** — routes to Explainer |
 | **SQL Builder** | Column validation: `expectedColumns` vs YAML | Programmatic | No — warning in notes |
 | **Executor** | Repair prompt: "use ONLY schema columns" | Prompt-level | No |
 
@@ -1379,13 +1364,14 @@ The Navigator is the **sole ontology gatekeeper**. Only the Navigator queries Ne
 ```typescript
 interface CannotAnswerArtifact {
   reason: string;
+  detail?: string;
   missingDatasets?: string[];
   missingJoins?: string[];
   availableDatasets?: string[];
 }
 ```
 
-When Navigator sets `cannotAnswer`, the graph routes to Explainer which generates a helpful refusal:
+When Grounding or the SQL Builder sets `cannotAnswer`, the graph routes to Explainer which generates a helpful refusal:
 - Explains why the question can't be answered
 - Lists available datasets in the ontology
 - Suggests adding more tables to the semantic model
@@ -1393,9 +1379,13 @@ When Navigator sets `cannotAnswer`, the graph routes to Explainer which generate
 ### Prompt Guardrails
 
 Every phase prompt includes a mandatory "Ontology as Source of Truth" section:
-- Navigator: FORBIDDEN from guessing column names, fabricating joins, using general SQL knowledge
-- SQL Builder: Must use ONLY YAML column names and ontology join paths
+- Planner: name datasets exactly as listed; the grounding phase resolves joins and drops unknown names
+- SQL Builder: Must use ONLY YAML column names and the step's listed joins, and report `relationshipsUsed` and `datasetsUsed`
 - Executor: SQL repair must use ONLY columns from the schemas
+
+### Web search
+
+Web search is bound only to calls that use plain `invoke`: the Executor's Python generation, the Verifier and the Explainer. The Planner and SQL Builder (structured output) never have it; the Navigator, which had it, is gone.
 
 ---
 
@@ -1944,7 +1934,7 @@ export const DataAgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => null,
   }),
-  revisionTarget: Annotation<'navigator' | 'sql_builder' | null>({
+  revisionTarget: Annotation<'sql_builder' | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),
@@ -1991,7 +1981,7 @@ export type DataAgentStateType = typeof DataAgentState.State;
 | `explainerOutput` | `ExplainerOutput` | Explainer output: narrative + lineage |
 | `revisionCount` | `number` | Tracks revision loop iterations |
 | `revisionDiagnosis` | `string` | Why verification failed |
-| `revisionTarget` | `'navigator' \| 'sql_builder'` | Which phase to retry |
+| `revisionTarget` | `'sql_builder'` | Which phase to retry |
 | `toolCalls` | `TrackedToolCall[]` | Accumulator: all tool calls with phase + stepId |
 | `messages` | `BaseMessage[]` | Accumulator: Navigator mini-ReAct messages |
 
@@ -3733,14 +3723,14 @@ CONVERSATION_HISTORY_LIMIT=10  # Last N messages for context
 | `apps/api/src/data-agent/agent/state.ts` | LangGraph state definition with Annotation |
 | `apps/api/src/data-agent/agent/graph.ts` | StateGraph builder with 6 nodes + conditional routing |
 | `apps/api/src/data-agent/agent/nodes/planner.node.ts` | Planner phase: sub-task decomposition |
-| `apps/api/src/data-agent/agent/nodes/navigator.node.ts` | Navigator phase: dataset + join path discovery |
+| `apps/api/src/data-agent/agent/nodes/grounding.node.ts` | Grounding phase: dataset validation and join tree per step (no LLM) |
+| `apps/api/src/data-agent/agent/utils/join-check.ts` | SQL Builder join check (`relationshipsUsed`, `datasetsUsed`) |
 | `apps/api/src/data-agent/agent/nodes/sql-builder.node.ts` | SQL Builder phase: per-step SQL generation |
 | `apps/api/src/data-agent/agent/nodes/executor.node.ts` | Executor phase: progressive SQL + Python execution |
 | `apps/api/src/data-agent/agent/nodes/verifier.node.ts` | Verifier phase: Python validation + revision routing |
 | `apps/api/src/data-agent/agent/nodes/explainer.node.ts` | Explainer phase: narrative + lineage synthesis |
 | `apps/api/src/data-agent/agent/nodes/index.ts` | Barrel export for nodes |
 | `apps/api/src/data-agent/agent/prompts/planner.prompt.ts` | Planner system prompt |
-| `apps/api/src/data-agent/agent/prompts/navigator.prompt.ts` | Navigator system prompt |
 | `apps/api/src/data-agent/agent/prompts/sql-builder.prompt.ts` | SQL Builder system prompt |
 | `apps/api/src/data-agent/agent/prompts/executor.prompt.ts` | Executor repair prompt |
 | `apps/api/src/data-agent/agent/prompts/verifier.prompt.ts` | Verifier system prompt |
