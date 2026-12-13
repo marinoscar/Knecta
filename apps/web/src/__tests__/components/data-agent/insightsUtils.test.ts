@@ -324,10 +324,11 @@ describe('insightsUtils', () => {
 
       const result = extractPhaseDetails(events, null, true);
 
+      // The legacy navigator phase is hidden in live mode while pending.
       expect(result).toHaveLength(6);
       expect(result.map((p) => p.phase)).toEqual([
         'planner',
-        'navigator',
+        'grounding',
         'sql_builder',
         'executor',
         'verifier',
@@ -465,7 +466,8 @@ describe('insightsUtils', () => {
 
       const result = extractPhaseDetails([], metadata, false);
 
-      expect(result).toHaveLength(6);
+      // History mode keeps the legacy navigator phase for older messages.
+      expect(result).toHaveLength(7);
       expect(result.every((p) => p.status === 'pending')).toBe(true);
       expect(result.every((p) => p.toolCalls.length === 0)).toBe(true);
     });
