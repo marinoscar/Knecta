@@ -8,6 +8,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { z } from 'zod';
 import { ChartSpec } from '../types';
 
@@ -51,11 +52,6 @@ export const ChartSpecSchema = z.object({
   layout: z.enum(['vertical', 'horizontal']).nullable().optional()
     .describe('Chart orientation (bar charts only, default: vertical)'),
 });
-
-/** Maximum rows fetched by a step's full query */
-export const FULL_QUERY_ROW_CAP = 500;
-/** Rows of a result kept in state (and shown to later phases) */
-export const STATE_ROW_LIMIT = 100;
 
 /** Removes markdown code fences the model may wrap around SQL */
 export function stripSqlFences(text: string): string {
