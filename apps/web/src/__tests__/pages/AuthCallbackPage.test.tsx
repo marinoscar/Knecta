@@ -461,3 +461,27 @@ describe('AuthCallbackPage', () => {
     });
   });
 });
+
+// Issue #95: only a same-origin return path is followed after sign-in.
+describe('AuthCallbackPage return path hardening', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    mockSearchParams.delete('error');
+    mockSearchParams.set('token', 't');
+    mockRefreshUser.mockResolvedValue(undefined);
+  });
+
+  it('returns to the stored consent page with its query', async () => {
+    sessionStorage.setItem('auth_return_url', '/oauth/consent?request=req-9');
+    render(<AuthCallbackPage />, { wrapperOptions: { authenticated: false } });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/oauth/consent?request=req-9', { replace: true }));
+  });
+
+  it.each(['//evil.example/', '/\\evil.example', 'https://evil.example/', 'javascript:alert(1)'])('goes home instead of %s', async (bad) => {
+    sessionStorage.setItem('auth_return_url', bad);
+    render(<AuthCallbackPage />, { wrapperOptions: { authenticated: false } });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true }));
+    expect(sessionStorage.getItem('auth_return_url')).toBeNull();
+  });
+});

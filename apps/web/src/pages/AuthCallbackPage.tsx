@@ -4,6 +4,7 @@ import { Box, Typography, CircularProgress, Alert, Button } from '@mui/material'
 import { api } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { AuthCard } from '../components/auth/AuthCard';
+import { takeReturnPath } from '../utils/returnUrl';
 
 export default function AuthCallbackPage() {
   const [searchParams] = useSearchParams();
@@ -33,9 +34,9 @@ export default function AuthCallbackPage() {
         // Fetch user data
         await refreshUser();
 
-        // Get return URL and clear it
-        const returnUrl = sessionStorage.getItem('auth_return_url') || '/';
-        sessionStorage.removeItem('auth_return_url');
+        // Get the return path and clear it: only a same-origin path (one
+        // leading `/`, never `//` or `/\`) is followed, anything else goes home.
+        const returnUrl = takeReturnPath();
 
         // Navigate to return URL
         navigate(returnUrl, { replace: true });

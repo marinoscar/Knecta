@@ -113,7 +113,7 @@ describe('the app registries', () => {
   it('declare the per-user groups and cards', () => {
     expect(titles(USER_SETTINGS_SECTIONS)).toEqual([
       ['Account', ['Profile', 'Appearance']],
-      ['AI', ['Default AI provider']],
+      ['AI', ['Default AI provider', 'Connected apps']],
     ]);
     expect(USER_SETTINGS_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/settings/'))).toBe(true);
   });
@@ -121,7 +121,7 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist']],
-      ['AI', ['LLM providers', 'Agent configuration']],
+      ['AI', ['LLM providers', 'Agent configuration', 'AI clients (MCP)']],
       ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
@@ -129,7 +129,7 @@ describe('the app registries', () => {
 
   it('show a plain viewer every user card and no admin card', () => {
     const plain = viewer(['user_settings:read', 'user_settings:write', 'llm_providers:read']);
-    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(3);
+    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(4);
     expect(visibleSettingsSections(ADMIN_SECTIONS, plain)).toEqual([]);
   });
 
@@ -138,8 +138,32 @@ describe('the app registries', () => {
     expect(byTitle('Users')).toMatchObject({ permission: 'users:read', adminOnly: true });
     expect(byTitle('Allowlist')).toMatchObject({ permission: 'allowlist:read' });
     expect(byTitle('LLM providers')).toMatchObject({ permission: 'llm_providers:read', adminOnly: true });
+    // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
+    expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
     for (const title of ['Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {
       expect(byTitle(title).permission).toBe('system_settings:read');
     }
+  });
+});
+
+describe('the MCP hosted-clients cards (#101)', () => {
+  const cards = (sections: SettingsSectionDef[]) => sections.flatMap((s) => s.cards);
+
+  it('show Connected apps to every viewer, ungated, at /settings/connected-apps', () => {
+    const card = cards(USER_SETTINGS_SECTIONS).find((c) => c.title === 'Connected apps')!;
+    expect(card).toMatchObject({ path: '/settings/connected-apps' });
+    expect(card.permission).toBeUndefined();
+    expect(card.adminOnly).toBeUndefined();
+    expect(viewer()(card)).toBe(true);
+    expect(settingsCardForPath(USER_SETTINGS_SECTIONS, '/settings/connected-apps')).toBe(card);
+    expect(settingsPageTitle(USER_SETTINGS_SECTIONS, '/settings', 'Settings', '/settings/connected-apps')).toBe('Connected apps');
+  });
+
+  it('show AI clients (MCP) only with oauth_clients:read, and find it by search', () => {
+    const card = cards(ADMIN_SECTIONS).find((c) => c.title === 'AI clients (MCP)')!;
+    expect(viewer(['system_settings:read'], true)(card)).toBe(false);
+    expect(viewer(['oauth_clients:read'], true)(card)).toBe(true);
+    expect(titles(visibleSettingsSections(ADMIN_SECTIONS, viewer(['oauth_clients:read']), 'mcp'))).toEqual([['AI', ['AI clients (MCP)']]]);
+    expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/ai-clients')).toBe('AI clients (MCP)');
   });
 });
