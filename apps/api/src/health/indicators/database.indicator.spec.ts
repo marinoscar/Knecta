@@ -144,18 +144,21 @@ describe('DatabaseHealthIndicator', () => {
     });
 
     it('should measure response time accurately', async () => {
-      // Simulate a slow query
-      mockPrismaService.$queryRaw.mockImplementation(
-        (() =>
-          new Promise((resolve) => {
-            setTimeout(() => resolve([{ '?column?': 1 }]), 50);
-          })) as any,
-      );
+      // Control the clock: the mocked query advances Date.now() by exactly 50ms
+      let now = 1_000_000;
+      const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+      mockPrismaService.$queryRaw.mockImplementation((async () => {
+        now += 50;
+        return [{ '?column?': 1 }];
+      }) as any);
 
-      const result = await indicator.isHealthy('database');
+      try {
+        const result = await indicator.isHealthy('database');
 
-      const ms = parseInt(result.database.responseTime.replace('ms', ''));
-      expect(ms).toBeGreaterThanOrEqual(50);
+        expect(result.database.responseTime).toBe('50ms');
+      } finally {
+        dateSpy.mockRestore();
+      }
     });
   });
 });
