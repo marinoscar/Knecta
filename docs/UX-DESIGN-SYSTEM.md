@@ -1170,6 +1170,15 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
+**While an answer is written** (DA2.10): the phase strip stays under the message, the narrative appears as it streams in, and the first result table (up to 50 rows, with the full row count) shows under the phases until the answer is complete. The thread follows the text unless the person scrolled up. While streaming, the composer's send button becomes **Stop**; a stopped answer keeps its text and says "Stopped. This answer is incomplete." Screenshots at every width of §1: `docs/ux/screenshots/web-agent-streaming-{w360,phone,tablet,w900,w1024,desktop}-light.png`, plus desktop and phone in dark.
+
+<table>
+<tr>
+<td align="center"><b>Streaming, desktop</b><br><img src="ux/screenshots/web-agent-streaming-desktop-light.png" width="420" alt="Data Agent writing an answer, with the early result table, desktop"></td>
+<td align="center"><b>Streaming, 360 px</b><br><img src="ux/screenshots/web-agent-streaming-w360-light.png" width="180" alt="Data Agent writing an answer, 360 px"></td>
+</tr>
+</table>
+
 ### 9.6 Home
 
 `PageContainer wide`; `PageHeader` title = greeting by time of day + first name ("Good afternoon, Maria"), subtitle one line. Sections in a `Stack spacing={{ xs: 2, sm: 3 }}`; all cards outlined with `h6`-as-`h2` titles. Content: an optional info banner (notifications), the hero ("Ask anything about your data": an input and ontology chips; the one sanctioned wash), a strip of four counters, then Recent conversations and Platform summary. The pipeline steps (Connect → Model → Ontology → Ask) are 2 columns below `md`, 4 from `md`. Screenshots: §2.

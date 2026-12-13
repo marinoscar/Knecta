@@ -10,6 +10,7 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
+import { buildStepResultEvent } from '../utils/step-result-event';
 import { z } from 'zod';
 import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
 
@@ -198,6 +199,8 @@ export function createExecutorNode(
               structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
 
               emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: outcome.metrics });
+              // Early result: the client can render the table before the narrative starts
+              emit(buildStepResultEvent(step.id, data));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: outcome.sql }, result: `${data.rowCount} rows` });
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;

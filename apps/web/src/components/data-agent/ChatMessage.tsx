@@ -262,6 +262,20 @@ export function ChatMessage({
           </ReactMarkdown>
         )}
 
+        {/* Stopped by the person while the answer was being written */}
+        {message.interrupted && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            role="status"
+            data-testid="message-interrupted"
+            sx={{ mt: message.content ? 1 : 0, fontStyle: 'italic' }}
+          >
+            {message.content ? 'Stopped. This answer is incomplete.' : 'Stopped before an answer was written.'}
+          </Typography>
+        )}
+
         {/* Interactive Charts from Step Results */}
         {message.metadata?.stepResults?.map((step) =>
           step.chartSpec ? (
