@@ -429,12 +429,18 @@ export class DataAgentAgentService {
 
   /**
    * Metrics and model context for the Planner and SQL Builder prompts, from
-   * the context pack. Only a version 2 graph has them; null otherwise, so the
-   * prompts stay as they were for older ontologies.
+   * the context pack. Only a version 2 graph has them; null otherwise (unless
+   * the value index has values for the pack), so the prompts stay as they
+   * were for older ontologies.
    */
   private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
-    if (!pack.model) return null;
-    return { metrics: pack.metrics, modelContext: pack.model };
+    // Stored column values (value index, DA2.14) apply to any graph version
+    const values =
+      pack.valueMatches.length > 0 || (pack.fieldValues?.length ?? 0) > 0
+        ? { matches: pack.valueMatches, fieldValues: pack.fieldValues ?? [] }
+        : undefined;
+    if (!pack.model) return values ? { metrics: [], modelContext: null, values } : null;
+    return { metrics: pack.metrics, modelContext: pack.model, ...(values ? { values } : {}) };
   }
 
   /**
