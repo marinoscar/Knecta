@@ -113,7 +113,8 @@ export function OAuthClientsSection({ canWrite }: OAuthClientsSectionProps) {
 
   const actions = (c: OAuthClient, stacked = false) =>
     canWrite ? (
-      <Stack direction={stacked ? 'column' : 'row'} spacing={1} sx={{ justifyContent: 'flex-end' }}>
+      // In the table the buttons wrap: two to a line from 1400 px, one to a line on narrower rows.
+      <Stack direction={stacked ? 'column' : 'row'} spacing={1} useFlexGap sx={stacked ? { justifyContent: 'flex-end' } : { justifyContent: 'flex-end', flexWrap: 'wrap', '@media (min-width: 1400px)': { minWidth: 260 } }}>
         <Button size="small" variant="outlined" disabled={busy === c.id} onClick={() => setEditing(c)} aria-label={`Edit redirect URIs of ${c.name}`} sx={{ minHeight: { xs: 44, md: 'auto' } }}>
           Edit redirect URIs
         </Button>
@@ -143,21 +144,36 @@ export function OAuthClientsSection({ canWrite }: OAuthClientsSectionProps) {
       key: 'name',
       header: 'Client',
       render: (c) => (
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        // A floor for the growing column, so the wrapping client id never squeezes it to a letter a line.
+        <Box sx={{ minWidth: 128 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'break-word' }}>
             {c.name}
           </Typography>
+          {/* Below lg the Status column is hidden and the chip shows here. */}
+          <Box sx={{ display: { xs: 'block', lg: 'none' }, my: 0.5 }}>{status(c)}</Box>
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
             {c.clientId}
           </Typography>
         </Box>
       ),
     },
-    { key: 'source', header: 'Source', render: (c) => <Chip size="small" variant="outlined" label={SOURCE_LABELS[c.source] ?? c.source} /> },
-    { key: 'type', header: 'Type', render: (c) => TYPE_LABELS[c.type] ?? c.type, hideBelow: 'lg' },
+    // Below xl the Type column is hidden and the type shows under the source chip, so the row fits from 900 px.
+    {
+      key: 'source',
+      header: 'Source',
+      render: (c) => (
+        <Box>
+          <Chip size="small" variant="outlined" label={SOURCE_LABELS[c.source] ?? c.source} />
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ display: { xl: 'none' }, mt: 0.5 }}>
+            {TYPE_LABELS[c.type] ?? c.type}
+          </Typography>
+        </Box>
+      ),
+    },
+    { key: 'type', header: 'Type', render: (c) => TYPE_LABELS[c.type] ?? c.type, hideBelow: 'xl' },
     { key: 'used', header: 'Last used', render: lastUsed },
     { key: 'grants', header: 'Active grants', align: 'right', render: (c) => c.activeGrantCount },
-    { key: 'status', header: 'Status', render: status },
+    { key: 'status', header: 'Status', render: status, hideBelow: 'lg' },
     ...(canWrite ? [{ key: 'actions', header: 'Actions', align: 'right' as const, render: (c: OAuthClient) => actions(c) }] : []),
   ];
 

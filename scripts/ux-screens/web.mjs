@@ -25,7 +25,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
 const outDir = join(root, 'docs/ux/screenshots');
 mkdirSync(outDir, { recursive: true });
-const PORT = 4319;
+// Another checkout may already be previewing on the default port: set UX_SCREENS_PORT.
+const PORT = Number(process.env.UX_SCREENS_PORT ?? 4319);
 const BASE = `http://localhost:${PORT}`;
 
 // ---------------------------------------------------------------------------
@@ -238,6 +239,13 @@ async function waitForServer(url, ms = 30_000) {
 }
 
 const only = process.argv.slice(2);
+// Never photograph someone else's build: refuse a port that already answers.
+try {
+  await fetch(BASE);
+  throw new Error(`port ${PORT} is already serving; set UX_SCREENS_PORT to a free port`);
+} catch (err) {
+  if (err instanceof Error && err.message.startsWith('port ')) throw err;
+}
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore' });
 try {
   await waitForServer(BASE);

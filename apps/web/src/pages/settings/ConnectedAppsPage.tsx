@@ -2,7 +2,7 @@
 // account over MCP, the address to connect a new one, and Disconnect.
 import LinkOffOutlinedIcon from '@mui/icons-material/LinkOffOutlined';
 import { Box, Button, Paper, Stack, Typography } from '@mui/material';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import { CopyField } from '../../components/oauth/CopyField';
 import { ScopeChips } from '../../components/oauth/ScopeChips';
@@ -23,6 +23,21 @@ function SectionTitle({ children }: { children: string }) {
       {children}
     </Typography>
   );
+}
+
+/** A host name that may wrap after each dot ("global.consent.azure-apim.net"). */
+function breakAtDots(host: string): ReactNode {
+  const parts = host.split('.');
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {part}
+      {i < parts.length - 1 && (
+        <>
+          .<wbr />
+        </>
+      )}
+    </Fragment>
+  ));
 }
 
 function lastUsed(grant: OAuthGrant): string {
@@ -96,18 +111,29 @@ export default function ConnectedAppsPage() {
     </Button>
   );
 
+  // The table fits the narrow settings page without scrolling: the scope chips
+  // take the spare width and wrap in rows, the app name and return host wrap
+  // (the host at its dots), and the dates stay on one line.
   const columns: Column<OAuthGrant>[] = [
     {
       key: 'app',
       header: 'App',
       render: (g) => (
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+        <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 120, whiteSpace: 'normal', overflowWrap: 'break-word' }}>
           {g.client.name}
         </Typography>
       ),
     },
-    { key: 'host', header: 'Returns to', render: (g) => g.client.redirectHost },
-    { key: 'scopes', header: 'Access', render: (g) => <ScopeChips scopes={g.scopes} /> },
+    {
+      key: 'host',
+      header: 'Returns to',
+      render: (g) => (
+        <Box sx={{ minWidth: 120, whiteSpace: 'normal', overflowWrap: 'break-word' }}>
+          {breakAtDots(g.client.redirectHost)}
+        </Box>
+      ),
+    },
+    { key: 'scopes', header: 'Access', grow: true, render: (g) => <ScopeChips scopes={g.scopes} /> },
     { key: 'connected', header: 'Connected', render: (g) => formatRelativeTime(g.createdAt) },
     { key: 'used', header: 'Last used', render: lastUsed },
     { key: 'actions', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, align: 'right', render: (g) => disconnectButton(g) },
@@ -178,14 +204,16 @@ export default function ConnectedAppsPage() {
   );
 }
 
+// Lengths are strings: in `sx` a number up to 1 is a fraction, so `width: 1`
+// would be 100% of the header and push the table sideways.
 const visuallyHidden = {
   border: 0,
   clip: 'rect(0 0 0 0)',
-  height: 1,
-  margin: -1,
+  height: '1px',
+  margin: '-1px',
   overflow: 'hidden',
   padding: 0,
   position: 'absolute',
   whiteSpace: 'nowrap',
-  width: 1,
+  width: '1px',
 } as const;
