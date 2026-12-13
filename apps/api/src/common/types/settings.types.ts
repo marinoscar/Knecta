@@ -1,4 +1,4 @@
-import type { McpSettings } from '../schemas/settings.schema';
+import type { DataAgentSettings, McpSettings } from '../schemas/settings.schema';
 
 // =============================================================================
 // Settings Type Definitions
@@ -56,6 +56,7 @@ export interface SystemSettingsValue {
     sms?: { enabled: boolean };
   };
   mcp?: McpSettings;
+  dataAgent?: DataAgentSettings;
 }
 
 /**

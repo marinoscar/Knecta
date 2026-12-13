@@ -14,6 +14,7 @@ import {
 import {
   systemSettingsSchema,
   resolveMcpSettings,
+  resolveDataAgentSettings,
 } from '../../common/schemas/settings.schema';
 
 const SETTINGS_KEY = 'global';
@@ -62,6 +63,7 @@ export class SystemSettingsService {
       agentConfigs: value.agentConfigs,
       notifications: value.notifications,
       mcp: resolveMcpSettings(value.mcp),
+      dataAgent: resolveDataAgentSettings(value.dataAgent),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -109,6 +111,7 @@ export class SystemSettingsService {
       agentConfigs: value.agentConfigs,
       notifications: value.notifications,
       mcp: resolveMcpSettings(value.mcp),
+      dataAgent: resolveDataAgentSettings(value.dataAgent),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -188,6 +191,17 @@ export class SystemSettingsService {
       merged.mcp = current.mcp;
     }
 
+    // Data Agent block: merge grounding over the current (resolved) values
+    if (dto.dataAgent) {
+      merged.dataAgent = {
+        ...current.dataAgent,
+        ...dto.dataAgent,
+        grounding: { ...current.dataAgent.grounding, ...(dto.dataAgent.grounding ?? {}) },
+      };
+    } else if (current.dataAgent) {
+      merged.dataAgent = current.dataAgent;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -221,6 +235,7 @@ export class SystemSettingsService {
       agentConfigs: value.agentConfigs,
       notifications: value.notifications,
       mcp: resolveMcpSettings(value.mcp),
+      dataAgent: resolveDataAgentSettings(value.dataAgent),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
