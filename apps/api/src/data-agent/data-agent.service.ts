@@ -366,6 +366,7 @@ export class DataAgentService {
         provider: trace.provider,
         model: trace.model,
         temperature: trace.temperature ?? null,
+        reasoningEffort: trace.reasoningEffort ?? null,
         structuredOutput: trace.structuredOutput,
         promptMessages: trace.promptMessages,
         responseContent: trace.responseContent,
