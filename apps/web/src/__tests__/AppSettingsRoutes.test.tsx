@@ -49,6 +49,11 @@ vi.mock('../pages/HomePage', () => stub('home'));
 vi.mock('../pages/settings/ProfileSettingsPage', () => stub('profile'));
 vi.mock('../pages/settings/AppearanceSettingsPage', () => stub('appearance'));
 vi.mock('../pages/settings/AiProviderSettingsPage', () => stub('ai-provider'));
+vi.mock('../pages/settings/ConnectedAppsPage', () => stub('connected-apps'));
+vi.mock('../pages/admin/AiClientsPage', () => stub('ai-clients'));
+vi.mock('../pages/oauth/OAuthConsentPage', () => stub('consent'));
+vi.mock('../pages/oauth/OAuthErrorPage', () => stub('oauth-error'));
+vi.mock('../pages/LoginPage', () => stub('login'));
 vi.mock('../pages/admin/AdminSettingsHubPage', () => stub('admin-hub'));
 vi.mock('../pages/admin/UsersPage', () => stub('users'));
 vi.mock('../pages/admin/AllowlistPage', () => stub('allowlist'));
@@ -62,7 +67,7 @@ import App from '../App';
 
 const fullAdmin: MockUser = {
   ...mockAdminUser,
-  permissions: [...mockAdminUser.permissions, 'allowlist:read', 'llm_providers:read'],
+  permissions: [...mockAdminUser.permissions, 'allowlist:read', 'llm_providers:read', 'oauth_clients:read'],
 };
 
 async function visit(route: string, user: MockUser) {
@@ -83,6 +88,7 @@ describe('settings routes', () => {
     ['/settings/profile', 'profile'],
     ['/settings/appearance', 'appearance'],
     ['/settings/ai-provider', 'ai-provider'],
+    ['/settings/connected-apps', 'connected-apps'],
   ])('routes %s to its card page', async (route, name) => {
     await visit(route, mockUser);
     expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);
@@ -105,6 +111,7 @@ describe('settings routes', () => {
     ['/admin/settings/allowlist', 'allowlist'],
     ['/admin/settings/llm-providers', 'llm-providers'],
     ['/admin/settings/agents', 'agents'],
+    ['/admin/settings/ai-clients', 'ai-clients'],
     ['/admin/settings/interface', 'interface'],
     ['/admin/settings/feature-flags', 'feature-flags'],
     ['/admin/settings/advanced', 'advanced'],
@@ -134,5 +141,34 @@ describe('settings routes', () => {
   it('sends an admin without allowlist:read from the allowlist page to the hub', async () => {
     await visit('/admin/settings/allowlist', mockAdminUser);
     expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
+});
+
+describe('MCP hosted-clients routes (#95, #101)', () => {
+  beforeEach(() => {
+    auth.user = null;
+    sessionStorage.clear();
+  });
+
+  it('sends an admin without oauth_clients:read from the AI clients page to the hub', async () => {
+    await visit('/admin/settings/ai-clients', mockAdminUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
+
+  it('renders the consent page for a signed-in person, outside the shell', async () => {
+    await visit('/oauth/consent?request=r1', mockUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('consent /oauth/consent');
+    expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  it('sends a signed-out visitor of the consent page to login, keeping the path and query', async () => {
+    await visit('/oauth/consent?request=r1', null as unknown as MockUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('login /login');
+    expect(sessionStorage.getItem('auth_return_url')).toBe('/oauth/consent?request=r1');
+  });
+
+  it('serves the OAuth error page signed out', async () => {
+    await visit('/oauth/error?code=invalid_client', null as unknown as MockUser);
+    expect(await screen.findByTestId('page')).toHaveTextContent('oauth-error /oauth/error');
   });
 });

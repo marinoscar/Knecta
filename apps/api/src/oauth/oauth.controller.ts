@@ -2,15 +2,16 @@ import {
   Controller,
   Get,
   Post,
+  Delete,
   Query,
   Body,
+  Param,
   Res,
   Req,
-  UnauthorizedException,
-  BadRequestException,
   HttpCode,
   HttpStatus,
   Logger,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -18,17 +19,27 @@ import {
   ApiResponse,
   ApiQuery,
   ApiBody,
+  ApiParam,
+  ApiNoContentResponse,
+  ApiNotFoundResponse,
 } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
-import { JwtService } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
 import { OAuthService } from './oauth.service';
-import { AuthService } from '../auth/auth.service';
-import { PrismaService } from '../prisma/prisma.service';
-import { AuthorizeQueryDto } from './dto/authorize-query.dto';
-import { TokenRequestDto } from './dto/token-request.dto';
-import { JwtPayload } from '../auth/strategies/jwt.strategy';
+import { OAuthGrantsService } from './oauth-grants.service';
+import { OAuthError } from './oauth-errors';
+import { Auth } from '../auth/decorators/auth.decorator';
+import { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { ConsentDecisionDto } from './dto/consent-decision.dto';
 
+type AuthedRequest = FastifyRequest & { user: AuthenticatedUser };
+
+/**
+ * OAuth 2.1 authorization server for MCP hosted clients.
+ *
+ * The RFC endpoints (`authorize`, `token`, `revoke`) answer in their RFC
+ * formats (raw JSON or redirects), not in the `{ data }` envelope. The web
+ * endpoints (`requests`, `grants`, `mcp-info`) use the usual envelope.
+ */
 @ApiTags('OAuth 2.1')
 @Controller('oauth')
 export class OAuthController {
@@ -36,18 +47,20 @@ export class OAuthController {
 
   constructor(
     private readonly oauthService: OAuthService,
-    private readonly authService: AuthService,
-    private readonly jwtService: JwtService,
-    private readonly prisma: PrismaService,
-    private readonly configService: ConfigService,
+    private readonly grantsService: OAuthGrantsService,
   ) {}
 
-  /**
-   * OAuth 2.1 Authorization Endpoint
-   * Initiates the authorization code flow with PKCE
-   */
+  // ===========================================================================
+  // Authorization endpoint (public, browser)
+  // ===========================================================================
+
   @Get('authorize')
-  @ApiOperation({ summary: 'OAuth 2.1 authorization endpoint (PKCE S256)' })
+  @ApiOperation({
+    summary: 'OAuth 2.1 authorization endpoint (PKCE S256)',
+    description:
+      'Validates the client and its exact return address, then redirects the browser to the consent page. ' +
+      'An unknown client or return address never redirects to the client: it goes to /oauth/error.',
+  })
   @ApiQuery({ name: 'response_type', enum: ['code'] })
   @ApiQuery({ name: 'client_id', type: String })
   @ApiQuery({ name: 'redirect_uri', type: String })
@@ -56,70 +69,83 @@ export class OAuthController {
   @ApiQuery({ name: 'scope', type: String, required: false })
   @ApiQuery({ name: 'state', type: String, required: false })
   @ApiQuery({ name: 'resource', type: String, required: false })
-  @ApiResponse({
-    status: 302,
-    description: 'Redirects to redirect_uri with authorization code',
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'User not authenticated',
-  })
-  async authorize(
-    @Query() query: AuthorizeQueryDto,
-    @Req() req: FastifyRequest,
-    @Res() res: FastifyReply,
-  ) {
-    // Extract and validate JWT from Authorization header or cookie
-    let user: any;
+  @ApiResponse({ status: 302, description: 'Redirect to /oauth/consent, /oauth/error or the client' })
+  async authorize(@Query() query: Record<string, unknown>, @Res() res: FastifyReply) {
+    const appUrl = this.oauthService.appUrl;
+    let location: string;
     try {
-      user = await this.extractAndValidateUser(req);
+      const outcome = await this.oauthService.authorize(query ?? {});
+      if (outcome.kind === 'error_page') {
+        location = `${appUrl}/oauth/error?code=${encodeURIComponent(outcome.code)}`;
+      } else if (outcome.kind === 'client_error') {
+        location = this.clientRedirect(outcome.redirectUri, {
+          error: outcome.error,
+          error_description: outcome.description,
+          ...(outcome.state !== undefined ? { state: outcome.state } : {}),
+        });
+      } else {
+        location = `${appUrl}/oauth/consent?request=${encodeURIComponent(outcome.requestId)}`;
+      }
     } catch (error) {
-      // User not authenticated - return login_required error
-      return res.status(401).send({
-        error: 'login_required',
-        login_url: '/api/auth/google',
-        message: 'Please log in first, then retry the authorization request.',
-      });
+      this.logger.error(
+        `authorize failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      location = `${appUrl}/oauth/error?code=server_error`;
     }
-
-    // Generate authorization code
-    const code = await this.oauthService.generateAuthorizationCode(
-      user.id,
-      query.client_id,
-      query.redirect_uri,
-      query.scope || '',
-      query.code_challenge,
-      query.code_challenge_method,
-      query.resource,
-    );
-
-    // Build redirect URL
-    const redirectUrl = new URL(query.redirect_uri);
-    redirectUrl.searchParams.set('code', code);
-    if (query.state) {
-      redirectUrl.searchParams.set('state', query.state);
-    }
-
-    this.logger.log(
-      `Authorization code issued for user ${user.id}, redirecting to ${query.redirect_uri}`,
-    );
-
-    // Redirect to client
-    return res.status(302).redirect(redirectUrl.toString());
+    res.header('Cache-Control', 'no-store');
+    return res.status(302).redirect(location);
   }
 
-  /**
-   * OAuth 2.1 Token Endpoint
-   * Exchanges authorization code for access token (with PKCE verification)
-   * Also handles refresh token grant
-   */
-  @Post('token')
+  // ===========================================================================
+  // Consent API (web JWT, Bearer header only)
+  // ===========================================================================
+
+  @Get('requests/:id')
+  @Auth()
+  @ApiOperation({ summary: 'Get a pending authorization request for the consent page' })
+  @ApiParam({ name: 'id', description: 'Pending authorization id' })
+  @ApiResponse({ status: 200, description: 'Client, account and scopes to show' })
+  @ApiNotFoundResponse({ description: 'Unknown, expired or already used request' })
+  async getRequest(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthedRequest) {
+    return this.oauthService.getConsentRequest(id, req.user);
+  }
+
+  @Post('requests/:id/decision')
+  @Auth()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'OAuth 2.1 token endpoint' })
-  @ApiBody({ type: TokenRequestDto })
+  @ApiOperation({
+    summary: 'Approve or deny a pending authorization request',
+    description:
+      'Approve issues a single-use code for the approved scopes only (a non-empty subset of the requested ones). ' +
+      'Returns the address the browser must go to next.',
+  })
+  @ApiParam({ name: 'id', description: 'Pending authorization id' })
+  @ApiBody({ type: ConsentDecisionDto })
+  @ApiResponse({ status: 200, description: '{ redirectTo }' })
+  @ApiNotFoundResponse({ description: 'Unknown, expired or already used request' })
+  async decide(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ConsentDecisionDto,
+    @Req() req: AuthedRequest,
+  ) {
+    const result = await this.oauthService.decide(id, req.user.id, body.approve, body.scopes);
+    return { redirectTo: this.clientRedirect(result.redirectUri, result.params) };
+  }
+
+  // ===========================================================================
+  // Token and revocation endpoints (public, RFC 6749 / RFC 7009)
+  // ===========================================================================
+
+  @Post('token')
+  @ApiOperation({
+    summary: 'OAuth 2.1 token endpoint',
+    description:
+      'Accepts application/x-www-form-urlencoded or JSON. Grants: authorization_code (PKCE) and refresh_token ' +
+      '(rotated on every use; reuse revokes the grant). Client auth: none, client_secret_basic, client_secret_post.',
+  })
   @ApiResponse({
     status: 200,
-    description: 'Access token issued',
+    description: 'Tokens (raw RFC 6749 JSON, Cache-Control: no-store)',
     schema: {
       type: 'object',
       properties: {
@@ -127,129 +153,99 @@ export class OAuthController {
         token_type: { type: 'string', example: 'Bearer' },
         expires_in: { type: 'number', example: 900 },
         refresh_token: { type: 'string' },
+        scope: { type: 'string' },
       },
     },
   })
-  @ApiResponse({
-    status: 400,
-    description: 'Invalid request',
-  })
-  @ApiResponse({
-    status: 401,
-    description: 'Invalid authorization code or refresh token',
-  })
-  async token(@Body() body: TokenRequestDto) {
-    if (body.grant_type === 'authorization_code') {
-      return this.handleAuthorizationCodeGrant(body);
-    } else if (body.grant_type === 'refresh_token') {
-      return this.handleRefreshTokenGrant(body);
-    }
-
-    throw new BadRequestException('Unsupported grant_type');
-  }
-
-  /**
-   * Handles authorization_code grant type
-   */
-  private async handleAuthorizationCodeGrant(body: TokenRequestDto) {
-    if (!body.code || !body.code_verifier || !body.redirect_uri || !body.client_id) {
-      throw new BadRequestException(
-        'code, code_verifier, redirect_uri, and client_id are required for authorization_code grant',
-      );
-    }
-
-    // Exchange code for user info
-    const { userId, scope } = await this.oauthService.exchangeCode(
-      body.code,
-      body.code_verifier,
-      body.redirect_uri,
-      body.client_id,
-    );
-
-    // Fetch user with roles
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: {
-        userRoles: {
-          include: {
-            role: true,
-          },
-        },
-      },
-    });
-
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException('User not found or inactive');
-    }
-
-    // Generate tokens
-    const tokens = await this.authService.generateFullTokens(user);
-
-    return {
-      access_token: tokens.accessToken,
-      token_type: 'Bearer',
-      expires_in: tokens.expiresIn,
-      refresh_token: tokens.refreshToken,
-    };
-  }
-
-  /**
-   * Handles refresh_token grant type
-   */
-  private async handleRefreshTokenGrant(body: TokenRequestDto) {
-    if (!body.refresh_token) {
-      throw new BadRequestException('refresh_token is required for refresh_token grant');
-    }
-
-    // Use existing auth service refresh token logic
-    const tokens = await this.authService.refreshAccessToken(body.refresh_token);
-
-    return {
-      access_token: tokens.accessToken,
-      token_type: 'Bearer',
-      expires_in: tokens.expiresIn,
-      refresh_token: tokens.refreshToken,
-    };
-  }
-
-  /**
-   * Extracts and validates user from JWT in request
-   * Checks Authorization header (Bearer token) or access_token cookie
-   */
-  private async extractAndValidateUser(req: FastifyRequest): Promise<any> {
-    // Try Authorization header first
-    const authHeader = req.headers.authorization;
-    let token: string | undefined;
-
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7);
-    } else if (req.cookies?.access_token) {
-      // Fallback to cookie
-      token = req.cookies.access_token;
-    }
-
-    if (!token) {
-      throw new UnauthorizedException('No token provided');
-    }
-
-    // Verify JWT
-    let payload: JwtPayload;
+  @ApiResponse({ status: 400, description: '{ error, error_description }' })
+  @ApiResponse({ status: 401, description: '{ error: "invalid_client" }' })
+  async token(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
+    res.header('Cache-Control', 'no-store');
+    res.header('Pragma', 'no-cache');
     try {
-      payload = await this.jwtService.verifyAsync(token, {
-        secret: this.configService.get<string>('jwt.secret'),
-      });
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const tokens = await this.oauthService.token(body, req.headers.authorization);
+      return res.status(200).send(tokens);
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.warn(`Invalid JWT token: ${errorMessage}`);
-      throw new UnauthorizedException('Invalid token');
+      return this.sendOAuthError(res, error);
     }
+  }
 
-    // Validate user
-    const user = await this.authService.validateJwtPayload(payload);
-    if (!user) {
-      throw new UnauthorizedException('User not found or inactive');
+  @Post('revoke')
+  @ApiOperation({
+    summary: 'Revoke a refresh token (RFC 7009)',
+    description: 'token_type_hint=grant revokes the whole grant. Always answers 200 for a well-formed request.',
+  })
+  @ApiResponse({ status: 200, description: 'Revoked (or nothing to revoke)' })
+  async revoke(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
+    res.header('Cache-Control', 'no-store');
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      await this.oauthService.revoke(body, req.headers.authorization);
+    } catch (error) {
+      if (error instanceof OAuthError && error.error === 'invalid_request') {
+        return this.sendOAuthError(res, error);
+      }
+      if (!(error instanceof OAuthError)) {
+        this.logger.warn(`revoke failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      }
     }
+    return res.status(200).send({});
+  }
 
-    return user;
+  // ===========================================================================
+  // Connected apps (web JWT)
+  // ===========================================================================
+
+  @Get('grants')
+  @Auth()
+  @ApiOperation({ summary: "List the current user's connected apps (active grants)" })
+  async listGrants(@Req() req: AuthedRequest) {
+    return this.grantsService.listForUser(req.user.id);
+  }
+
+  @Delete('grants/:id')
+  @Auth()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Disconnect an app: revoke the grant, its tokens and its MCP sessions' })
+  @ApiParam({ name: 'id', description: 'Grant id' })
+  @ApiNoContentResponse({ description: 'Revoked' })
+  @ApiNotFoundResponse({ description: 'Not one of your active grants' })
+  async revokeGrant(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthedRequest) {
+    await this.grantsService.revokeOwn(req.user.id, id);
+  }
+
+  @Get('mcp-info')
+  @Auth()
+  @ApiOperation({ summary: 'MCP URL, scopes and registration settings for the settings pages' })
+  async mcpInfo() {
+    return this.oauthService.mcpInfo();
+  }
+
+  // ===========================================================================
+  // Helpers
+  // ===========================================================================
+
+  /** Redirect back to the client; always carries `iss` (RFC 9207). */
+  private clientRedirect(redirectUri: string, params: Record<string, string>): string {
+    const url = new URL(redirectUri);
+    for (const [key, value] of Object.entries(params)) {
+      url.searchParams.set(key, value);
+    }
+    url.searchParams.set('iss', this.oauthService.appUrl);
+    return url.toString();
+  }
+
+  private sendOAuthError(res: FastifyReply, error: unknown) {
+    if (error instanceof OAuthError) {
+      if (error.error === 'invalid_client') {
+        res.header('WWW-Authenticate', 'Basic realm="oauth"');
+      }
+      return res.status(error.status).send(error.toJSON());
+    }
+    this.logger.error(
+      `token endpoint failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+    );
+    return res.status(500).send({ error: 'server_error', error_description: 'Unexpected error' });
   }
 }

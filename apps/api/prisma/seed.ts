@@ -77,6 +77,10 @@ const PERMISSIONS = [
   { name: 'llm_providers:read', description: 'View LLM provider configurations' },
   { name: 'llm_providers:write', description: 'Create, update, and manage LLM providers' },
   { name: 'llm_providers:delete', description: 'Delete LLM provider configurations' },
+
+  // OAuth clients (MCP hosted clients)
+  { name: 'oauth_clients:read', description: 'View OAuth clients for AI apps (MCP)' },
+  { name: 'oauth_clients:write', description: 'Create and manage OAuth clients for AI apps (MCP)' },
 ] as const;
 
 // Role to permissions mapping
@@ -114,6 +118,8 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'llm_providers:read',
     'llm_providers:write',
     'llm_providers:delete',
+    'oauth_clients:read',
+    'oauth_clients:write',
   ],
   contributor: [
     'user_settings:read',

@@ -706,6 +706,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 | Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
 | AI | Default AI provider | The provider new conversations and agent runs use. | `SmartToyOutlined` | `/settings/ai-provider` | none |
+| AI | Connected apps | AI apps you allowed to use your account, such as ChatGPT, Claude or Copilot. | `LinkOutlined` | `/settings/connected-apps` | none (acts only on the viewer's own grants) |
 
 Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration", subtitle "Users, access, AI providers and platform settings."):
 
@@ -715,6 +716,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
 | AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
+| AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
 | Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
@@ -878,11 +880,13 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings/profile` | `ProfileSettingsPage` | none | |
 | `/settings/appearance` | `AppearanceSettingsPage` | none | |
 | `/settings/ai-provider` | `AiProviderSettingsPage` | none | |
+| `/settings/connected-apps` | `ConnectedAppsPage` | none | list of the viewer's grants, MCP URL with copy |
 | `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
 | `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | |
 | `/admin/settings/allowlist` | `AllowlistPage` | `RequireSettingsCard` | |
 | `/admin/settings/llm-providers` | `LlmProvidersPage` | `RequireSettingsCard` | |
 | `/admin/settings/agents` | `AgentConfigPage` | `RequireSettingsCard` | |
+| `/admin/settings/ai-clients` | `AiClientsPage` | `RequireSettingsCard` | Access switches, OAuth clients, Connect a client |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
@@ -892,7 +896,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings#profile` | redirect → `/settings/profile` | | old tab anchor |
 | `*` | redirect → `/` | | fallback |
 
-Public routes: `/login`, `/auth/callback`, `/share/:shareToken`, and (development only) `/testing/login`. `/activate` (device activation) is protected but outside the shell.
+Public routes: `/login`, `/auth/callback`, `/share/:shareToken`, `/oauth/error`, and (development only) `/testing/login`. `/activate` (device activation) and `/oauth/consent` are protected but outside the shell.
 
 ### 7.10 Do / Don't
 
@@ -1170,6 +1174,56 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 ### 9.7 Auth pages (outside the shell)
 
 `AuthCard` (§8.11): logo, title, provider buttons. Used for Login, the sign-in callback and device activation. No rail, no bottom bar.
+
+### 9.7a OAuth consent and error pages (outside the shell)
+
+`/oauth/consent?request=<id>` (protected) and `/oauth/error?code=<code>` (public) use the full-screen card pattern of §9.7: the brand lockup, one card, no rail, no bottom bar. They are the page an AI app (ChatGPT, Claude, Copilot) sends the person to.
+
+- **Consent card.** App name as the title, then "wants to access your Knecta account". Facts in this order: "Signed in as" (email), "Will return to" (the return host). Then a scope checklist (all ticked; scopes already granted are ticked, disabled and marked "Already allowed"). An app that named itself (`dynamic`, `metadata_document`) shows the note "This app named itself. Only continue if you started this connection." Actions: **Deny** (outlined) and **Allow** (contained), 44 px high, stacked full width on a phone.
+- **States.** Loading, "Reconnecting…" (the request is covered by an existing grant, so the page approves by itself), "Returning to the app…", and an `ErrorBanner` with "Close this window and connect again from your AI app" for an expired or used request.
+- **Error card.** One plain-language title and message per code (`mcp_disabled`, `invalid_client`, `invalid_redirect_uri`, unknown). It never offers a link back to the app, because the return address could not be trusted.
+- **Rule.** Never set a `Cross-Origin-Opener-Policy` on these pages: Microsoft 365 Copilot signs in through a popup that needs `window.opener`.
+
+<table>
+<tr>
+<td align="center"><b>Consent, desktop</b><br><img src="ux/screenshots/web-oauth-consent-desktop-light.png" width="420" alt="OAuth consent page on desktop, light"></td>
+<td align="center"><b>Consent, desktop dark</b><br><img src="ux/screenshots/web-oauth-consent-desktop-dark.png" width="420" alt="OAuth consent page on desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-oauth-consent-phone-light.png" width="200" alt="OAuth consent page on a phone, light"></td>
+<td align="center"><img src="ux/screenshots/web-oauth-consent-phone-dark.png" width="200" alt="OAuth consent page on a phone, dark"></td>
+</tr>
+</table>
+
+### 9.7b Connected apps (settings card page)
+
+`/settings/connected-apps` is a user card page (narrow `SettingsPage`). Section "Connect an AI app": the MCP server URL in a copy field and a one-line how-to (or a note when an administrator turned MCP off). Section "Your connected apps": a `ResponsiveList` with app name, "Returns to" host, scope chips (full label in a tooltip and `aria-label`), Connected and Last used times (kit formatter) and a **Disconnect** button confirmed through `useConfirm`. `EmptyState` "No connected apps" when none.
+
+<table>
+<tr>
+<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-settings-connected-apps-desktop-light.png" width="420" alt="Connected apps, desktop, light"></td>
+<td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-settings-connected-apps-desktop-dark.png" width="420" alt="Connected apps, desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-settings-connected-apps-phone-light.png" width="200" alt="Connected apps, phone, light"></td>
+<td align="center"><img src="ux/screenshots/web-settings-connected-apps-phone-dark.png" width="200" alt="Connected apps, phone, dark"></td>
+</tr>
+</table>
+
+### 9.7c AI clients (MCP) (admin card page)
+
+`/admin/settings/ai-clients` is a wide admin card page with three outlined sections. **Access**: switches for MCP enabled, Allow dynamic registration and Accept client metadata documents, a chips input for the redirect host allowlist, and numbers for the session idle timeout and the ask-question timeout (read-only without `system_settings:write`). **Clients**: a `ResponsiveList` with source and type chips, last used, active connections and an Active or Disabled chip; **New client** opens a dialog (name, redirect URIs one per line, public or confidential) and a confidential client's secret is shown once with a copy button and a warning; row actions are Disable or Enable, Rotate secret and Edit redirect URIs (need `oauth_clients:write`). The API refuses Edit redirect URIs for a client-document client (its name and return addresses come from its document) and Rotate secret for a client with no secret; the page shows the error. The redirect host allowlist covers self-registered clients and client documents only. **Connect a client**: copy fields for the MCP URL, Authorization URL, Token URL, Refresh URL and Scopes, plus a reference list of the known redirect URIs.
+
+<table>
+<tr>
+<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-admin-ai-clients-desktop-light.png" width="420" alt="AI clients (MCP), desktop, light"></td>
+<td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-admin-ai-clients-desktop-dark.png" width="420" alt="AI clients (MCP), desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-admin-ai-clients-phone-light.png" width="200" alt="AI clients (MCP), phone, light"></td>
+<td align="center"><img src="ux/screenshots/web-admin-ai-clients-phone-dark.png" width="200" alt="AI clients (MCP), phone, dark"></td>
+</tr>
+</table>
 
 ### 9.8 Do / Don't (all patterns)
 
@@ -1483,6 +1537,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
 | `admin-users` | `/admin/settings/users` | desktop | light |
 | `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light |
+| `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |
+| `settings-connected-apps` | `/settings/connected-apps` | desktop, phone | light, dark |
+| `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
 | `rail-collapsed` | `/semantic-models` | tablet | light |
 | `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
 | `user-menu` | `/connections` (opens "Account menu") | desktop | light |

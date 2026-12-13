@@ -441,6 +441,30 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
 - `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import)
 
+### OAuth and MCP (hosted AI clients)
+Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
+- `GET /.well-known/oauth-protected-resource[/api/data-agent/mcp]` - Protected resource metadata (RFC 9728)
+- `GET /.well-known/oauth-authorization-server` and `/.well-known/openid-configuration` - Authorization server metadata (RFC 8414)
+
+OAuth server:
+- `GET /api/oauth/authorize` - Authorization endpoint (Public, browser, PKCE S256)
+- `POST /api/oauth/token` - Token endpoint (client auth; form or JSON)
+- `POST /api/oauth/revoke` - Revoke a refresh token (RFC 7009)
+- `POST /api/oauth/register` - Dynamic client registration (Public, rate limited; setting-controlled)
+- `GET /api/oauth/requests/:id` - Consent page data (web JWT)
+- `POST /api/oauth/requests/:id/decision` - Approve or deny (web JWT)
+- `GET /api/oauth/grants` - Own connected apps (web JWT)
+- `DELETE /api/oauth/grants/:id` - Disconnect an app (web JWT)
+- `GET /api/oauth/mcp-info` - MCP URL, scopes, switches (web JWT)
+- `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
+
+MCP (MCP access token only, not a web JWT):
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`)
+- `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
+- `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
+
+Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide).
+
 ### Health
 - `GET /api/health/live` - Liveness check
 - `GET /api/health/ready` - Readiness check (includes DB)
@@ -466,6 +490,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `data_agent:read/write/delete` - Data Agent chat management
 - `data_imports:read/write/delete` - Data import management
 - `llm_providers:read/write/delete` - LLM provider management
+- `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
 
 ## Database Tables
 
@@ -492,6 +517,29 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
 - `llm_providers` - LLM provider configurations (type, encrypted credentials, test status)
+- `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
+- `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)
+- `oauth_authorization_codes` - Single-use codes (60 seconds), linked to a grant
+- `oauth_grants` - A user's approved scopes per client (one row per user and client)
+- `oauth_refresh_tokens` - Hashed, rotating refresh tokens per grant
+- `mcp_sessions` - MCP sessions (user, client, grant, idle expiry)
+
+## MCP and OAuth rules
+
+Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or `apps/api/src/mcp/`.
+
+- **Tokens are separate.** MCP access tokens carry `token_use: "mcp"` and `aud` = the MCP address. The web `JwtStrategy` rejects them, and `McpAuthGuard` accepts nothing else. Never accept a web token on the MCP endpoint or the reverse.
+- **Every MCP tool needs three things:** a scope (same name as an RBAC permission), explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` (plus a `title` and `_meta.securitySchemes`), and an `mcp.tool_called` audit entry through `McpToolsService.run`. No tool mixes reading and writing. A new tool needs its scope added to `MCP_TOOL_SCOPES`.
+- **Consent and grants only through the consent API.** `POST /api/oauth/requests/:id/decision`, called with the signed-in user's web token in a header, is the only place a grant is created or widened. No other route, job or tool may create or widen one.
+- **Never hard-code vendor redirect addresses as an allowlist.** Redirects are accepted only when they match a registered client exactly (loopback ignores the port). Vendor addresses belong in docs, tests and the admin page's reference list only.
+- **Never log or audit a token, code, secret or question text.** Audit meta holds ids, tool names and outcomes.
+- **The redirect host allowlist (`mcp.redirectHostAllowlist`) applies only to dynamic registration and client metadata documents**, not to admin-created clients or `OAUTH_PRECONFIGURED_CLIENTS`. Loopback passes only if `localhost` or `127.0.0.1` is on a non-empty list.
+- **A metadata-document client authenticates with exactly the method its document declares** (`none` or `private_key_jwt`). `private_key_jwt` and its algorithms are advertised only while metadata documents are on; with them off, cached document clients are refused too. Admins can disable such a client but not edit its name or return addresses.
+- **A scope the user's role lacks is a final 403 `forbidden`**, with no step-up challenge.
+- **`jose` stays on v5** (CommonJS); v6 is ESM only.
+- **Every redirect back to a client carries `iss`** (RFC 9207).
+- **Step-up lists all needed scopes**, granted ones included.
+- Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
 
 ## Access Control: Email Allowlist
 
@@ -569,6 +617,12 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
+- `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
+- `OAUTH_PRECONFIGURED_CLIENTS` - Optional one-line JSON array of `{clientId, name, redirectUris, type}`: public OAuth clients created at startup with source `admin`. A confidential entry is refused with a startup warning (no `clientSecret` field). See `.env.example`
+
+Both OAuth variables are passed to the API container by `infra/compose/base.compose.yml`.
+
+`APP_URL` is also the OAuth issuer for MCP clients: it must be the exact public address. MCP settings (on/off, dynamic registration, client documents, redirect host allowlist, session idle, ask-question timeout) live in the `mcp` block of system settings.
 
 **Encryption:**
 - `ENCRYPTION_KEY` - 32-byte key for AES-256-GCM encryption of connection credentials

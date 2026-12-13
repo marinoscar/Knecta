@@ -1,3 +1,5 @@
+import type { McpSystemSettings } from './oauth';
+
 export interface Role {
   name: string;
 }
@@ -50,6 +52,8 @@ export interface SystemSettings {
     email?: { enabled: boolean };
     sms?: { enabled: boolean };
   };
+  /** MCP for hosted AI clients (epic #92); absent on rows saved before it. */
+  mcp?: McpSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;

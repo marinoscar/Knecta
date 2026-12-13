@@ -1,3 +1,5 @@
+import type { McpSettings } from '../schemas/settings.schema';
+
 // =============================================================================
 // Settings Type Definitions
 // =============================================================================
@@ -53,6 +55,7 @@ export interface SystemSettingsValue {
     email?: { enabled: boolean };
     sms?: { enabled: boolean };
   };
+  mcp?: McpSettings;
 }
 
 /**

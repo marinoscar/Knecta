@@ -18,11 +18,14 @@ import { LoadingSpinner } from './components/common/LoadingSpinner';
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
 const ActivateDevicePage = lazy(() => import('./pages/ActivateDevicePage'));
+const OAuthConsentPage = lazy(() => import('./pages/oauth/OAuthConsentPage'));
+const OAuthErrorPage = lazy(() => import('./pages/oauth/OAuthErrorPage'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const UserSettingsHubPage = lazy(() => import('./pages/settings/UserSettingsHubPage'));
 const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsPage'));
 const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSettingsPage'));
 const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
+const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
@@ -35,6 +38,7 @@ const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
 const AllowlistPage = lazy(() => import('./pages/admin/AllowlistPage'));
 const LlmProvidersPage = lazy(() => import('./pages/admin/LlmProvidersPage'));
 const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
+const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
 const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
 const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
@@ -61,6 +65,8 @@ function AppRoutes() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
             <Route path="/share/:shareToken" element={<SharedChatPage />} />
+            {/* Where the OAuth authorize endpoint sends a request it cannot return to the app */}
+            <Route path="/oauth/error" element={<OAuthErrorPage />} />
 
             {/* Test login (development only) */}
             {!import.meta.env.PROD && TestLoginPage && (
@@ -77,6 +83,8 @@ function AppRoutes() {
             >
               {/* Device activation page - without layout for full-screen experience */}
               <Route path="/activate" element={<ActivateDevicePage />} />
+              {/* An AI app asks to use the account (MCP): full-screen card, outside the shell */}
+              <Route path="/oauth/consent" element={<OAuthConsentPage />} />
 
               <Route element={<ShellLayout />}>
                 <Route path="/" element={<HomePage />} />
@@ -84,6 +92,7 @@ function AppRoutes() {
                 <Route path="/settings/profile" element={<ProfileSettingsPage />} />
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
                 <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
+                <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
                 <Route path="/semantic-models" element={<SemanticModelsPage />} />
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
@@ -103,6 +112,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/allowlist" element={<AllowlistPage />} />
                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
                   <Route path="/admin/settings/agents" element={<AgentConfigPage />} />
+                  <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />
                   <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
                   <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />

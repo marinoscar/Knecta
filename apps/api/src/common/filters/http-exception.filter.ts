@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { RawBodyHttpException } from '../exceptions/raw-body-http.exception';
 
 interface ErrorResponse {
   statusCode: number;
@@ -24,6 +25,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse();
     const request = ctx.getRequest();
+
+    // Standard-defined error bodies (OAuth / MCP) are sent unchanged.
+    if (exception instanceof RawBodyHttpException) {
+      const rawStatus = exception.getStatus();
+      this.logger.warn(`${request.method} ${request.url} - ${rawStatus}`);
+      response.code(rawStatus).send(exception.rawBody);
+      return;
+    }
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code = 'INTERNAL_ERROR';

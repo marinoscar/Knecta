@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { OAuthButton } from '../components/auth/OAuthButton';
 import { AuthCard } from '../components/auth/AuthCard';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { safeReturnPath } from '../utils/returnUrl';
 
 interface LocationState {
   from?: { pathname: string; search: string };
@@ -17,9 +18,9 @@ export default function LoginPage() {
 
   // Get the return URL from location state (set by ProtectedRoute)
   const state = location.state as LocationState | null;
-  const returnUrl = state?.from
-    ? `${state.from.pathname}${state.from.search || ''}`
-    : '/';
+  // Only a same-origin path is followed.
+  const returnUrl =
+    (state?.from ? safeReturnPath(`${state.from.pathname}${state.from.search || ''}`) : null) ?? '/';
 
   // Redirect if already authenticated
   useEffect(() => {

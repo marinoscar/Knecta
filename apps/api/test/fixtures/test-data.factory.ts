@@ -159,6 +159,16 @@ export const mockPermissions = {
     name: 'llm_providers:delete',
     description: 'Delete LLM provider configurations',
   },
+  oauthClientsRead: {
+    id: randomUUID(),
+    name: 'oauth_clients:read',
+    description: 'View OAuth clients for AI apps (MCP)',
+  },
+  oauthClientsWrite: {
+    id: randomUUID(),
+    name: 'oauth_clients:write',
+    description: 'Create and manage OAuth clients for AI apps (MCP)',
+  },
 };
 
 export const mockRoles = {
@@ -470,6 +480,8 @@ export const rolePermissionsMap = {
     mockPermissions.llmProvidersRead,
     mockPermissions.llmProvidersWrite,
     mockPermissions.llmProvidersDelete,
+    mockPermissions.oauthClientsRead,
+    mockPermissions.oauthClientsWrite,
   ],
   contributor: [
     mockPermissions.userSettingsRead,

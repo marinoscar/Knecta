@@ -49,6 +49,9 @@ model User {
   dataImportRuns            DataImportRun[]          @relation("UserDataImportRuns")
   llmProvidersCreated       LlmProvider[]            @relation("UserLlmProvidersCreated")
   llmProvidersUpdated       LlmProvider[]            @relation("UserLlmProvidersUpdated")
+  oauthClientsCreated   OAuthClient[]            @relation("UserOAuthClientsCreated")
+  oauthGrants           OAuthGrant[]             @relation("UserOAuthGrants")
+  mcpSessions           McpSession[]             @relation("UserMcpSessions")
 
   @@map("users")
 }
@@ -261,15 +264,131 @@ model OAuthAuthorizationCode {
   resource              String?  @db.VarChar(2048)
   expiresAt             DateTime @map("expires_at") @db.Timestamptz
   used                  Boolean  @default(false)
+  grantId             String?  @map("grant_id") @db.Uuid
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   // Relations
   user User @relation("UserOAuthCodes", fields: [userId], references: [id], onDelete: Cascade)
+  grant OAuthGrant? @relation("GrantAuthorizationCodes", fields: [grantId], references: [id], onDelete: Cascade)
 
   @@index([code])
   @@index([userId])
+  @@index([grantId])
   @@index([expiresAt])
   @@map("oauth_authorization_codes")
+}
+
+model OAuthClient {
+  id                String    @id @default(uuid()) @db.Uuid
+  clientId          String    @unique @map("client_id") @db.VarChar(1024)
+  name              String
+  redirectUris      String[]  @map("redirect_uris")
+  type              String // public | confidential
+  secretHash        String?   @map("secret_hash")
+  source            String // admin | dynamic | metadata_document
+  metadata          Json?     @db.JsonB
+  createdById       String?   @map("created_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  lastUsedAt        DateTime? @map("last_used_at") @db.Timestamptz
+  disabledAt        DateTime? @map("disabled_at") @db.Timestamptz
+  metadataExpiresAt DateTime? @map("metadata_expires_at") @db.Timestamptz
+
+  // Relations
+  createdBy             User?                       @relation("UserOAuthClientsCreated", fields: [createdById], references: [id], onDelete: SetNull)
+  pendingAuthorizations OAuthPendingAuthorization[] @relation("ClientPendingAuthorizations")
+  grants                OAuthGrant[]                @relation("ClientGrants")
+  mcpSessions           McpSession[]                @relation("ClientMcpSessions")
+
+  @@index([createdById])
+  @@index([source])
+  @@index([metadataExpiresAt])
+  @@map("oauth_clients")
+}
+
+model OAuthPendingAuthorization {
+  id                  String    @id @default(uuid()) @db.Uuid
+  oauthClientId       String    @map("oauth_client_id") @db.Uuid
+  redirectUri         String    @map("redirect_uri") @db.VarChar(2048)
+  scopes              String[]
+  state               String?
+  codeChallenge       String    @map("code_challenge") @db.VarChar(128)
+  codeChallengeMethod String    @map("code_challenge_method") @db.VarChar(10)
+  resource            String    @db.VarChar(2048)
+  expiresAt           DateTime  @map("expires_at") @db.Timestamptz
+  consumedAt          DateTime? @map("consumed_at") @db.Timestamptz
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  // Relations
+  client OAuthClient @relation("ClientPendingAuthorizations", fields: [oauthClientId], references: [id], onDelete: Cascade)
+
+  @@index([oauthClientId])
+  @@index([expiresAt])
+  @@map("oauth_pending_authorizations")
+}
+
+model OAuthGrant {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  oauthClientId String    @map("oauth_client_id") @db.Uuid
+  scopes        String[]
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  lastUsedAt    DateTime? @map("last_used_at") @db.Timestamptz
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz
+
+  // Relations
+  user               User                     @relation("UserOAuthGrants", fields: [userId], references: [id], onDelete: Cascade)
+  client             OAuthClient              @relation("ClientGrants", fields: [oauthClientId], references: [id], onDelete: Cascade)
+  refreshTokens      OAuthRefreshToken[]      @relation("GrantRefreshTokens")
+  authorizationCodes OAuthAuthorizationCode[] @relation("GrantAuthorizationCodes")
+  mcpSessions        McpSession[]             @relation("GrantMcpSessions")
+
+  @@unique([userId, oauthClientId])
+  @@index([oauthClientId])
+  @@map("oauth_grants")
+}
+
+model OAuthRefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  grantId   String    @map("grant_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  rotatedAt DateTime? @map("rotated_at") @db.Timestamptz
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz
+
+  // Relations
+  grant OAuthGrant @relation("GrantRefreshTokens", fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@index([expiresAt])
+  @@map("oauth_refresh_tokens")
+}
+
+model McpSession {
+  id              String    @id
+  userId          String    @map("user_id") @db.Uuid
+  oauthClientId   String?   @map("oauth_client_id") @db.Uuid
+  grantId         String?   @map("grant_id") @db.Uuid
+  scopes          String[]
+  protocolVersion String?   @map("protocol_version")
+  clientInfo      Json?     @map("client_info") @db.JsonB
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  lastSeenAt      DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz
+
+  // Relations
+  user   User         @relation("UserMcpSessions", fields: [userId], references: [id], onDelete: Cascade)
+  client OAuthClient? @relation("ClientMcpSessions", fields: [oauthClientId], references: [id], onDelete: SetNull)
+  grant  OAuthGrant?  @relation("GrantMcpSessions", fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([oauthClientId])
+  @@index([grantId])
+  @@index([expiresAt])
+  @@map("mcp_sessions")
 }
 
 // =============================================================================

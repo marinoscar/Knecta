@@ -2,6 +2,7 @@
 // The hub, the app bar's drill-down title and the route table read this array.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
+import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
@@ -36,6 +37,13 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
         description: 'The provider new conversations and agent runs use.',
         Icon: SmartToyOutlinedIcon,
         path: '/settings/ai-provider',
+      },
+      {
+        // Everyone: GET/DELETE /api/oauth/grants act only on the viewer's own grants.
+        title: 'Connected apps',
+        description: 'AI apps you allowed to use your account, such as ChatGPT, Claude or Copilot.',
+        Icon: LinkOutlinedIcon,
+        path: '/settings/connected-apps',
       },
     ],
   },
