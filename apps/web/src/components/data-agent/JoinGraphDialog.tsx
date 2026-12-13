@@ -74,7 +74,7 @@ export function JoinGraphDialog({ joinPlan, open, onClose }: JoinGraphDialogProp
         }}
       >
         <Typography variant="h6" component="span" fontWeight={600}>
-          Navigator Join Graph
+          Join Graph
         </Typography>
         <IconButton onClick={handleClose} edge="end">
           <CloseIcon />

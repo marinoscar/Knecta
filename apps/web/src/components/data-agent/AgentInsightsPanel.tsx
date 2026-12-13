@@ -39,7 +39,9 @@ import {
   formatDuration,
   formatTokenCount,
   formatDurationMs,
+  formatRetrievalScore,
 } from './insightsUtils';
+import { GroundingSection } from './GroundingSection';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
 import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
@@ -403,7 +405,7 @@ export function AgentInsightsPanel({
                         <Chip
                           key={ds.name}
                           size="small"
-                          label={`${ds.name} (${(ds.score * 100).toFixed(0)}%)`}
+                          label={`${ds.name} (${formatRetrievalScore(ds.score)})`}
                           variant="outlined"
                           sx={{ fontSize: '0.75rem' }}
                         />
@@ -452,6 +454,14 @@ export function AgentInsightsPanel({
               </Box>
             )}
           </Box>
+        </>
+      )}
+
+      {/* Grounding Section (DA2.7) */}
+      {joinPlan?.version === 2 && (
+        <>
+          <Divider />
+          <GroundingSection joinPlan={joinPlan} discovery={discovery} />
         </>
       )}
 
