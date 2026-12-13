@@ -70,6 +70,10 @@ export const PERMISSIONS = {
   LLM_PROVIDERS_READ: 'llm_providers:read',
   LLM_PROVIDERS_WRITE: 'llm_providers:write',
   LLM_PROVIDERS_DELETE: 'llm_providers:delete',
+
+  // OAuth clients (MCP hosted clients)
+  OAUTH_CLIENTS_READ: 'oauth_clients:read',
+  OAUTH_CLIENTS_WRITE: 'oauth_clients:write',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
