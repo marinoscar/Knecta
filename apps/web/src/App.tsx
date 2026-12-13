@@ -41,6 +41,7 @@ const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
 const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
 const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
 const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
+const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettingsPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -116,6 +117,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />
                   <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
                   <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
+                  <Route path="/admin/settings/value-index" element={<ValueIndexSettingsPage />} />
                   <Route path="/admin/settings/advanced" element={<AdvancedSettingsPage />} />
                   <Route path="/admin/settings/about" element={<AboutPage />} />
                 </Route>
