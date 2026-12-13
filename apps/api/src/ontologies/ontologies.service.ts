@@ -10,6 +10,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
+import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
+import type { VerifiedQueryRevalidation } from './verified-queries/verified-query.types';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
@@ -23,6 +25,7 @@ export class OntologiesService {
     private readonly neoOntologyService: NeoOntologyService,
     private readonly joinPathResolver: JoinPathResolverService,
     @Optional() private readonly groundingService?: GroundingService,
+    @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
   ) {}
 
   /**
@@ -343,15 +346,30 @@ export class OntologiesService {
     this.joinPathResolver.invalidate(id);
     this.groundingService?.invalidate(id);
 
+    // Verified queries written against the old graph may no longer run:
+    // re-validate the active ones by dry run and disable the broken ones (DA2.15)
+    let verifiedQueries: VerifiedQueryRevalidation | undefined;
+    if (ontology.status === 'ready' && this.verifiedQueriesService) {
+      verifiedQueries = await this.verifiedQueriesService.revalidateForOntology(id, userId);
+    }
+
     await this.createAuditEvent(userId, 'ontology.rebuilt', 'ontology', id, {
       name: existing.name,
       semanticModelId: existing.semanticModelId,
       status: ontology.status,
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
+      ...(verifiedQueries
+        ? {
+            verifiedQueriesChecked: verifiedQueries.checked,
+            verifiedQueriesDisabled: verifiedQueries.disabled.map((d) => d.id),
+          }
+        : {}),
     });
 
-    return this.mapOntology(ontology);
+    return verifiedQueries
+      ? { ...this.mapOntology(ontology), verifiedQueries }
+      : this.mapOntology(ontology);
   }
 
   /**
