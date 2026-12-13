@@ -57,7 +57,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
   beforeEach(() => {
     prisma = makePrisma();
     embedding = { getProvider: jest.fn().mockReturnValue({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2, 0.3]) }) };
-    discovery = { executeQuery: jest.fn().mockResolvedValue({ data: { rows: [], rowCount: 0 } }) };
+    discovery = { validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: { elapsedMs: 1 } }) };
     service = new VerifiedQueriesService(prisma, embedding, discovery);
   });
 
@@ -69,7 +69,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
         USER,
       );
 
-      expect(discovery.executeQuery).toHaveBeenCalledWith('conn-1', 'SELECT region, SUM(amount) FROM sales GROUP BY region', 1, 'shop');
+      expect(discovery.validateQuery).toHaveBeenCalledWith('conn-1', 'SELECT region, SUM(amount) FROM sales GROUP BY region', 'shop');
       expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
         ontologyId: ONTOLOGY,
         embedding: [0.1, 0.2, 0.3],
@@ -87,11 +87,12 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       expect(meta).not.toContain('SELECT');
     });
 
-    it('uses the DA2.11 dry run when DiscoveryService offers validateQuery', async () => {
-      discovery.validateQuery = jest.fn().mockResolvedValue({ data: { ok: true } });
+    it('reports a dry run the warehouse cannot do as skipped, and still saves', async () => {
+      discovery.validateQuery.mockResolvedValue({ data: { ok: true, skipped: true }, timings: { elapsedMs: 0 } });
+      const validation = await service.runValidation({ connectionId: 'conn-1', databaseName: 'shop', dbType: 'postgresql' }, 'SELECT 1');
+      expect(validation).toEqual({ ok: true, stage: 'dry_run', method: 'explain', skipped: true });
       await service.create(ONTOLOGY, { question: 'Count orders', sql: 'SELECT COUNT(*) FROM orders' }, USER);
-      expect(discovery.validateQuery).toHaveBeenCalledWith('conn-1', 'SELECT COUNT(*) FROM orders', 'shop');
-      expect(discovery.executeQuery).not.toHaveBeenCalled();
+      expect(prisma.dataAgentVerifiedQuery.create).toHaveBeenCalled();
     });
 
     it('refuses an active query that fails the read-only validator, without touching the warehouse', async () => {
@@ -101,27 +102,27 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       await expect(
         service.create(ONTOLOGY, { question: 'Two statements', sql: 'SELECT 1; SELECT 2' }, USER),
       ).rejects.toMatchObject({ response: { details: { stage: 'read_only' } } });
-      expect(discovery.executeQuery).not.toHaveBeenCalled();
+      expect(discovery.validateQuery).not.toHaveBeenCalled();
       expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
     });
 
     it('refuses an active query that fails the dry run', async () => {
-      discovery.validateQuery = jest.fn().mockResolvedValue({ data: { ok: false, error: 'column "regoin" does not exist' } });
+      discovery.validateQuery.mockResolvedValue({ data: { ok: false, error: 'column "regoin" does not exist' }, timings: {} });
       await expect(
         service.create(ONTOLOGY, { question: 'Revenue by region', sql: 'SELECT regoin FROM sales' }, USER),
       ).rejects.toMatchObject({ response: { details: { stage: 'dry_run', error: 'column "regoin" does not exist' } } });
       expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
     });
 
-    it('a failing execution counts as a failed dry run', async () => {
-      discovery.executeQuery.mockRejectedValue(new Error('relation "nope" does not exist'));
+    it('a thrown warehouse error counts as a failed dry run', async () => {
+      discovery.validateQuery.mockRejectedValue(new Error('relation "nope" does not exist'));
       await expect(service.create(ONTOLOGY, { question: 'Nope', sql: 'SELECT * FROM nope' }, USER)).rejects.toBeInstanceOf(
         BadRequestException,
       );
     });
 
     it('stores a failing query only as disabled, with its error', async () => {
-      discovery.executeQuery.mockRejectedValue(new Error('syntax error'));
+      discovery.validateQuery.mockRejectedValue(new Error('syntax error'));
       await service.create(ONTOLOGY, { question: 'Draft', sql: 'SELECT FROM', status: 'disabled' }, USER);
       expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
         status: 'disabled',
@@ -151,14 +152,14 @@ describe('VerifiedQueriesService (DA2.15)', () => {
     beforeEach(async () => {
       await service.create(ONTOLOGY, { question: 'Revenue by region', sql: 'SELECT 1' }, USER);
       prisma.auditEvent.create.mockClear();
-      discovery.executeQuery.mockClear();
+      discovery.validateQuery.mockClear();
     });
 
     it('re-embeds a changed question and re-validates changed SQL', async () => {
       await service.update(ONTOLOGY, 'vq-1', { question: 'Revenue per region', sql: 'SELECT 2' }, USER);
       const data = prisma.dataAgentVerifiedQuery.update.mock.calls[0][0].data;
       expect(data).toMatchObject({ question: 'Revenue per region', sql: 'SELECT 2', embedding: [0.1, 0.2, 0.3] });
-      expect(discovery.executeQuery).toHaveBeenCalledTimes(1);
+      expect(discovery.validateQuery).toHaveBeenCalledTimes(1);
       expect(prisma.auditEvent.create.mock.calls[0][0].data).toMatchObject({
         action: 'verified_query.updated',
         meta: expect.objectContaining({ fields: ['question', 'sql'] }),
@@ -172,8 +173,8 @@ describe('VerifiedQueriesService (DA2.15)', () => {
 
     it('re-validates when a disabled query is enabled', async () => {
       await service.update(ONTOLOGY, 'vq-1', { status: 'disabled' }, USER);
-      expect(discovery.executeQuery).not.toHaveBeenCalled();
-      discovery.executeQuery.mockRejectedValue(new Error('broken'));
+      expect(discovery.validateQuery).not.toHaveBeenCalled();
+      discovery.validateQuery.mockRejectedValue(new Error('broken'));
       await expect(service.update(ONTOLOGY, 'vq-1', { status: 'active' }, USER)).rejects.toBeInstanceOf(BadRequestException);
     });
 
@@ -185,7 +186,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
     });
 
     it('validate stores the result and disables a failing active query', async () => {
-      discovery.executeQuery.mockRejectedValue(new Error('column gone'));
+      discovery.validateQuery.mockRejectedValue(new Error('column gone'));
       const { validation, item } = await service.validate(ONTOLOGY, 'vq-1', USER);
       expect(validation).toEqual({ ok: false, stage: 'dry_run', error: 'column gone' });
       expect(item).toMatchObject({ status: 'disabled', lastValidationError: 'column gone' });
@@ -197,10 +198,10 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       await service.create(ONTOLOGY, { question: 'Works', sql: 'SELECT ok FROM t' }, USER);
       await service.create(ONTOLOGY, { question: 'Breaks', sql: 'SELECT gone FROM t' }, USER);
       await service.create(ONTOLOGY, { question: 'Already off', sql: 'SELECT x', status: 'disabled' }, USER);
-      discovery.executeQuery.mockReset();
-      discovery.executeQuery.mockImplementation(async (_c: string, sql: string) => {
+      discovery.validateQuery.mockReset();
+      discovery.validateQuery.mockImplementation(async (_c: string, sql: string) => {
         if (sql.includes('gone')) throw new Error('column "gone" does not exist');
-        return { data: { rows: [] } };
+        return { data: { ok: true }, timings: {} };
       });
 
       const neo: any = {
@@ -217,7 +218,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       });
       expect(prisma._rows.get('vq-1').status).toBe('active');
       expect(prisma._rows.get('vq-2')).toMatchObject({ status: 'disabled', lastValidationError: 'column "gone" does not exist' });
-      expect(discovery.executeQuery).toHaveBeenCalledTimes(2);
+      expect(discovery.validateQuery).toHaveBeenCalledTimes(2);
     });
 
     it('a failing rebuild does not re-validate', async () => {

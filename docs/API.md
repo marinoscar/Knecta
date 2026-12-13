@@ -2050,7 +2050,7 @@ A verified query is a question and the SQL that answers it, approved for one ont
 
 **Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
 
-**Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain" | "execute", skipped? }` or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
+**Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain", skipped? }` (`skipped` when the driver cannot dry-run) or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
 
 **Error Cases:**
 - 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology

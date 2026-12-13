@@ -39,7 +39,7 @@ describe('Verified queries (Integration)', () => {
   };
 
   let embedSpy: jest.SpyInstance;
-  let executeSpy: jest.SpyInstance;
+  let dryRunSpy: jest.SpyInstance;
 
   beforeAll(async () => {
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
@@ -66,12 +66,12 @@ describe('Verified queries (Integration)', () => {
       .spyOn(embeddingService, 'getProvider')
       .mockReturnValue({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2]) } as any);
     const discovery = context.module.get(DiscoveryService);
-    executeSpy = jest.spyOn(discovery, 'executeQuery').mockResolvedValue({ data: { rows: [] } } as any);
+    dryRunSpy = jest.spyOn(discovery, 'validateQuery').mockResolvedValue({ data: { ok: true }, timings: { elapsedMs: 1 } } as any);
   });
 
   afterEach(() => {
     embedSpy.mockRestore();
-    executeSpy.mockRestore();
+    dryRunSpy.mockRestore();
   });
 
   const server = () => context.app.getHttpServer();
@@ -102,7 +102,7 @@ describe('Verified queries (Integration)', () => {
       expect(context.prismaMock.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
       expect(context.prismaMock.dataAgentVerifiedQuery.update).not.toHaveBeenCalled();
       expect(context.prismaMock.dataAgentVerifiedQuery.delete).not.toHaveBeenCalled();
-      expect(executeSpy).not.toHaveBeenCalled();
+      expect(dryRunSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -111,7 +111,7 @@ describe('Verified queries (Integration)', () => {
       const contributor = await createMockContributorUser(context);
       const res = await request(server()).post(base).set(authHeader(contributor.accessToken)).send(body).expect(201);
       expect(res.body.data.id).toBe(queryId);
-      expect(executeSpy).toHaveBeenCalledWith(ontologyRow.semanticModel.connectionId, body.sql, 1, 'shop');
+      expect(dryRunSpy).toHaveBeenCalledWith(ontologyRow.semanticModel.connectionId, body.sql, 'shop');
       expect(context.prismaMock.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
         status: 'active',
         createdByUserId: contributor.id,
@@ -135,7 +135,7 @@ describe('Verified queries (Integration)', () => {
 
     it('returns 400 when the dry run fails', async () => {
       const contributor = await createMockContributorUser(context);
-      executeSpy.mockRejectedValue(new Error('column "regoin" does not exist'));
+      dryRunSpy.mockResolvedValue({ data: { ok: false, error: 'column "regoin" does not exist' }, timings: {} } as any);
       const res = await request(server())
         .post(base)
         .set(authHeader(contributor.accessToken))

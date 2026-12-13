@@ -23,7 +23,7 @@ export interface VerifiedQueryUsed {
 
 /** Outcome of the read-only validator and the warehouse dry run. */
 export type VerifiedQueryValidation =
-  | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' | 'execute' }
+  | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
   | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
 
 /** One verified query disabled because it no longer passes the dry run. */

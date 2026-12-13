@@ -48,15 +48,6 @@ interface OntologyConnection {
   dbType: string;
 }
 
-/** The dry-run method added by DA2.11 (#136); used when present. */
-type DiscoveryWithDryRun = DiscoveryService & {
-  validateQuery?: (
-    connectionId: string,
-    sql: string,
-    databaseName?: string,
-  ) => Promise<{ data: { ok: true; skipped?: boolean } | { ok: false; error: string } }>;
-};
-
 /**
  * Verified question and SQL pairs per ontology (DA2.15).
  *
@@ -323,8 +314,9 @@ export class VerifiedQueriesService {
 
   /**
    * The read-only validator (DA2.3), then a warehouse dry run: the driver's
-   * `EXPLAIN` through `DiscoveryService.validateQuery` (DA2.11) where it is
-   * available, otherwise a one-row execution of the statement.
+   * `EXPLAIN` (or the engine's equivalent) through
+   * `DiscoveryService.validateQuery` (DA2.11). A driver that cannot dry-run
+   * reports `skipped`.
    */
   async runValidation(connection: OntologyConnection, sql: string): Promise<VerifiedQueryValidation> {
     try {
@@ -334,15 +326,10 @@ export class VerifiedQueriesService {
       return { ok: false, stage: 'read_only', error: clip(errorText(error)) };
     }
 
-    const discovery = this.discoveryService as DiscoveryWithDryRun;
     try {
-      if (typeof discovery.validateQuery === 'function') {
-        const { data } = await discovery.validateQuery(connection.connectionId, sql, connection.databaseName);
-        if (data.ok) return { ok: true, stage: 'dry_run', method: 'explain', ...(data.skipped ? { skipped: true } : {}) };
-        return { ok: false, stage: 'dry_run', error: clip(data.error) };
-      }
-      await this.discoveryService.executeQuery(connection.connectionId, sql, 1, connection.databaseName);
-      return { ok: true, stage: 'dry_run', method: 'execute' };
+      const { data } = await this.discoveryService.validateQuery(connection.connectionId, sql, connection.databaseName);
+      if (data.ok) return { ok: true, stage: 'dry_run', method: 'explain', ...(data.skipped ? { skipped: true } : {}) };
+      return { ok: false, stage: 'dry_run', error: clip(data.error) };
     } catch (error) {
       if (isReadOnlyViolation(error)) return { ok: false, stage: 'read_only', error: error.message };
       return { ok: false, stage: 'dry_run', error: clip(errorText(error)) };

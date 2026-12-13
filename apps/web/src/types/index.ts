@@ -417,7 +417,7 @@ export interface VerifiedQueryPayload {
 }
 
 export type VerifiedQueryValidation =
-  | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' | 'execute' }
+  | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
   | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
 
 /** The rebuild response: the ontology plus the verified queries re-validated after it. */
