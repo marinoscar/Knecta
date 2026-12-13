@@ -1,0 +1,249 @@
+import { BadGatewayException, BadRequestException, NotFoundException } from '@nestjs/common';
+import { VerifiedQueriesService } from './verified-queries.service';
+import { OntologiesService } from '../ontologies.service';
+
+const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
+const USER = 'user-1';
+
+function makePrisma() {
+  const rows = new Map<string, any>();
+  let seq = 0;
+  const prisma: any = {
+    _rows: rows,
+    ontology: {
+      findUnique: jest.fn().mockResolvedValue({
+        id: ONTOLOGY,
+        name: 'O',
+        semanticModelId: 'sm-1',
+        status: 'ready',
+        semanticModel: { connectionId: 'conn-1', databaseName: 'shop', connection: { dbType: 'postgresql' } },
+      }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ONTOLOGY, name: 'O', ...data })),
+    },
+    semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model: { semantic_model: [] } }) },
+    dataChatMessage: { findFirst: jest.fn().mockResolvedValue({ id: 'msg-1' }) },
+    auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    dataAgentVerifiedQuery: {
+      create: jest.fn().mockImplementation(async ({ data }: any) => {
+        const row = { id: `vq-${++seq}`, ...data };
+        rows.set(row.id, row);
+        return row;
+      }),
+      findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+        const row = rows.get(where.id);
+        return row && row.ontologyId === where.ontologyId ? row : null;
+      }),
+      findMany: jest.fn().mockImplementation(async ({ where }: any) =>
+        [...rows.values()].filter((r) => r.ontologyId === where.ontologyId && (!where.status || r.status === where.status)),
+      ),
+      update: jest.fn().mockImplementation(async ({ where, data }: any) => {
+        const row = { ...rows.get(where.id), ...data };
+        rows.set(where.id, row);
+        return row;
+      }),
+      delete: jest.fn().mockImplementation(async ({ where }: any) => rows.delete(where.id)),
+    },
+  };
+  return prisma;
+}
+
+describe('VerifiedQueriesService (DA2.15)', () => {
+  let prisma: any;
+  let embedding: any;
+  let discovery: any;
+  let service: VerifiedQueriesService;
+
+  beforeEach(() => {
+    prisma = makePrisma();
+    embedding = { getProvider: jest.fn().mockReturnValue({ generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2, 0.3]) }) };
+    discovery = { executeQuery: jest.fn().mockResolvedValue({ data: { rows: [], rowCount: 0 } }) };
+    service = new VerifiedQueriesService(prisma, embedding, discovery);
+  });
+
+  describe('create', () => {
+    it('validates, embeds and stores an active query, and audits ids only', async () => {
+      const item = await service.create(
+        ONTOLOGY,
+        { question: 'Revenue by region', sql: 'SELECT region, SUM(amount) FROM sales GROUP BY region', notes: 'net', sourceMessageId: 'msg-1' },
+        USER,
+      );
+
+      expect(discovery.executeQuery).toHaveBeenCalledWith('conn-1', 'SELECT region, SUM(amount) FROM sales GROUP BY region', 1, 'shop');
+      expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
+        ontologyId: ONTOLOGY,
+        embedding: [0.1, 0.2, 0.3],
+        createdByUserId: USER,
+        status: 'active',
+        lastValidationError: null,
+        sourceMessageId: 'msg-1',
+      });
+      expect(item.id).toBe('vq-1');
+
+      const audit = prisma.auditEvent.create.mock.calls[0][0].data;
+      expect(audit).toMatchObject({ action: 'verified_query.created', targetType: 'verified_query', targetId: 'vq-1', actorUserId: USER });
+      const meta = JSON.stringify(audit.meta);
+      expect(meta).not.toContain('Revenue by region');
+      expect(meta).not.toContain('SELECT');
+    });
+
+    it('uses the DA2.11 dry run when DiscoveryService offers validateQuery', async () => {
+      discovery.validateQuery = jest.fn().mockResolvedValue({ data: { ok: true } });
+      await service.create(ONTOLOGY, { question: 'Count orders', sql: 'SELECT COUNT(*) FROM orders' }, USER);
+      expect(discovery.validateQuery).toHaveBeenCalledWith('conn-1', 'SELECT COUNT(*) FROM orders', 'shop');
+      expect(discovery.executeQuery).not.toHaveBeenCalled();
+    });
+
+    it('refuses an active query that fails the read-only validator, without touching the warehouse', async () => {
+      await expect(
+        service.create(ONTOLOGY, { question: 'Remove test rows', sql: 'DELETE FROM orders WHERE is_test' }, USER),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.create(ONTOLOGY, { question: 'Two statements', sql: 'SELECT 1; SELECT 2' }, USER),
+      ).rejects.toMatchObject({ response: { details: { stage: 'read_only' } } });
+      expect(discovery.executeQuery).not.toHaveBeenCalled();
+      expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses an active query that fails the dry run', async () => {
+      discovery.validateQuery = jest.fn().mockResolvedValue({ data: { ok: false, error: 'column "regoin" does not exist' } });
+      await expect(
+        service.create(ONTOLOGY, { question: 'Revenue by region', sql: 'SELECT regoin FROM sales' }, USER),
+      ).rejects.toMatchObject({ response: { details: { stage: 'dry_run', error: 'column "regoin" does not exist' } } });
+      expect(prisma.dataAgentVerifiedQuery.create).not.toHaveBeenCalled();
+    });
+
+    it('a failing execution counts as a failed dry run', async () => {
+      discovery.executeQuery.mockRejectedValue(new Error('relation "nope" does not exist'));
+      await expect(service.create(ONTOLOGY, { question: 'Nope', sql: 'SELECT * FROM nope' }, USER)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('stores a failing query only as disabled, with its error', async () => {
+      discovery.executeQuery.mockRejectedValue(new Error('syntax error'));
+      await service.create(ONTOLOGY, { question: 'Draft', sql: 'SELECT FROM', status: 'disabled' }, USER);
+      expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
+        status: 'disabled',
+        lastValidationError: 'syntax error',
+      });
+    });
+
+    it('refuses a source message that is not an answer on this ontology', async () => {
+      prisma.dataChatMessage.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1', sourceMessageId: 'msg-x' }, USER),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('fails clearly when the question cannot be embedded', async () => {
+      embedding.getProvider.mockReturnValue({ generateEmbedding: jest.fn().mockRejectedValue(new Error('no key')) });
+      await expect(service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1' }, USER)).rejects.toBeInstanceOf(BadGatewayException);
+    });
+
+    it('404s for an unknown ontology', async () => {
+      prisma.ontology.findUnique.mockResolvedValue(null);
+      await expect(service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1' }, USER)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('update, delete and validate', () => {
+    beforeEach(async () => {
+      await service.create(ONTOLOGY, { question: 'Revenue by region', sql: 'SELECT 1' }, USER);
+      prisma.auditEvent.create.mockClear();
+      discovery.executeQuery.mockClear();
+    });
+
+    it('re-embeds a changed question and re-validates changed SQL', async () => {
+      await service.update(ONTOLOGY, 'vq-1', { question: 'Revenue per region', sql: 'SELECT 2' }, USER);
+      const data = prisma.dataAgentVerifiedQuery.update.mock.calls[0][0].data;
+      expect(data).toMatchObject({ question: 'Revenue per region', sql: 'SELECT 2', embedding: [0.1, 0.2, 0.3] });
+      expect(discovery.executeQuery).toHaveBeenCalledTimes(1);
+      expect(prisma.auditEvent.create.mock.calls[0][0].data).toMatchObject({
+        action: 'verified_query.updated',
+        meta: expect.objectContaining({ fields: ['question', 'sql'] }),
+      });
+    });
+
+    it('refuses to keep an active query whose new SQL fails', async () => {
+      await expect(service.update(ONTOLOGY, 'vq-1', { sql: 'UPDATE t SET a = 1' }, USER)).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.dataAgentVerifiedQuery.update).not.toHaveBeenCalled();
+    });
+
+    it('re-validates when a disabled query is enabled', async () => {
+      await service.update(ONTOLOGY, 'vq-1', { status: 'disabled' }, USER);
+      expect(discovery.executeQuery).not.toHaveBeenCalled();
+      discovery.executeQuery.mockRejectedValue(new Error('broken'));
+      await expect(service.update(ONTOLOGY, 'vq-1', { status: 'active' }, USER)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('deletes with an audit event', async () => {
+      await service.delete(ONTOLOGY, 'vq-1', USER);
+      expect(prisma._rows.size).toBe(0);
+      expect(prisma.auditEvent.create.mock.calls[0][0].data).toMatchObject({ action: 'verified_query.deleted', targetId: 'vq-1' });
+      await expect(service.delete(ONTOLOGY, 'vq-1', USER)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('validate stores the result and disables a failing active query', async () => {
+      discovery.executeQuery.mockRejectedValue(new Error('column gone'));
+      const { validation, item } = await service.validate(ONTOLOGY, 'vq-1', USER);
+      expect(validation).toEqual({ ok: false, stage: 'dry_run', error: 'column gone' });
+      expect(item).toMatchObject({ status: 'disabled', lastValidationError: 'column gone' });
+    });
+  });
+
+  describe('rebuild re-validation', () => {
+    it('ontology rebuild disables broken verified queries and lists them', async () => {
+      await service.create(ONTOLOGY, { question: 'Works', sql: 'SELECT ok FROM t' }, USER);
+      await service.create(ONTOLOGY, { question: 'Breaks', sql: 'SELECT gone FROM t' }, USER);
+      await service.create(ONTOLOGY, { question: 'Already off', sql: 'SELECT x', status: 'disabled' }, USER);
+      discovery.executeQuery.mockReset();
+      discovery.executeQuery.mockImplementation(async (_c: string, sql: string) => {
+        if (sql.includes('gone')) throw new Error('column "gone" does not exist');
+        return { data: { rows: [] } };
+      });
+
+      const neo: any = {
+        deleteGraph: jest.fn().mockResolvedValue(undefined),
+        createGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
+      };
+      const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, service);
+      const result: any = await ontologies.rebuild(ONTOLOGY, USER);
+
+      expect(result.status).toBe('ready');
+      expect(result.verifiedQueries).toEqual({
+        checked: 2,
+        disabled: [{ id: 'vq-2', question: 'Breaks', error: 'column "gone" does not exist' }],
+      });
+      expect(prisma._rows.get('vq-1').status).toBe('active');
+      expect(prisma._rows.get('vq-2')).toMatchObject({ status: 'disabled', lastValidationError: 'column "gone" does not exist' });
+      expect(discovery.executeQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('a failing rebuild does not re-validate', async () => {
+      const spy = jest.spyOn(service, 'revalidateForOntology');
+      const neo: any = { deleteGraph: jest.fn(), createGraph: jest.fn().mockRejectedValue(new Error('down')) };
+      const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, service);
+      const result: any = await ontologies.rebuild(ONTOLOGY, USER);
+      expect(result.status).toBe('failed');
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('never throws', async () => {
+      prisma.dataAgentVerifiedQuery.findMany.mockRejectedValue(new Error('db down'));
+      await expect(service.revalidateForOntology(ONTOLOGY, USER)).resolves.toEqual({ checked: 0, disabled: [] });
+    });
+  });
+
+  describe('findSimilar', () => {
+    it('reads active rows of the ontology only and skips rows from another embedding model', async () => {
+      prisma.dataAgentVerifiedQuery.findMany.mockResolvedValue([
+        { id: 'a', question: 'A', sql: 'SELECT 1', notes: null, embedding: [1, 0] },
+        { id: 'b', question: 'B', sql: 'SELECT 2', notes: null, embedding: [1, 0, 0] },
+      ]);
+      const out = await service.findSimilar(ONTOLOGY, [1, 0], { threshold: 0.75, limit: 3 });
+      expect(prisma.dataAgentVerifiedQuery.findMany.mock.calls[0][0].where).toEqual({ ontologyId: ONTOLOGY, status: 'active' });
+      expect(out.map((r) => r.id)).toEqual(['a']);
+    });
+  });
+});
