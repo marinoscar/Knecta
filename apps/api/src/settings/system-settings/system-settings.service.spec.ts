@@ -239,8 +239,29 @@ describe('SystemSettingsService', () => {
       const result = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
 
       const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
-      expect(written.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
-      expect(result.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+      const expected = {
+        grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
+        conversation: { contextBudgetTokens: 6000 },
+      };
+      expect(written.dataAgent).toEqual(expected);
+      expect(result.dataAgent).toEqual(expected);
+    });
+
+    it('should merge a partial dataAgent.conversation block over the resolved defaults (DA2.16)', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      await service.patchSettings({ dataAgent: { conversation: { contextBudgetTokens: 3000 } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent).toEqual({
+        grounding: { maxDatasets: 12, schemaTokenBudget: 30000 },
+        conversation: { contextBudgetTokens: 3000 },
+      });
     });
 
     it('should handle features object merge', async () => {
