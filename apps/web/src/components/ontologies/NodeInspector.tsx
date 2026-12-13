@@ -25,6 +25,7 @@ export function NodeInspector({ node, open, onClose }: NodeInspectorProps) {
   if (!node) return null;
 
   const isDataset = node.label === 'Dataset';
+  const isMetric = node.label === 'Metric';
 
   // Helper to safely convert unknown to string
   const asString = (value: unknown): string => String(value ?? '');
@@ -43,7 +44,7 @@ export function NodeInspector({ node, open, onClose }: NodeInspectorProps) {
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Chip
             label={node.label}
-            color={isDataset ? 'primary' : 'success'}
+            color={isDataset ? 'primary' : isMetric ? 'info' : 'success'}
             size="small"
           />
           <Typography variant="h6">
@@ -62,7 +63,9 @@ export function NodeInspector({ node, open, onClose }: NodeInspectorProps) {
           Properties
         </Typography>
         <Box sx={{ display: 'flex', flexDirection: 'column' as const, gap: 2 }}>
-          {isDataset ? (
+          {isMetric ? (
+            <MetricProperties node={node} />
+          ) : isDataset ? (
             <>
               <Box>
                 <Typography variant="caption" color="text.secondary">
@@ -186,5 +189,75 @@ export function NodeInspector({ node, open, onClose }: NodeInspectorProps) {
         </Box>
       ) : null}
     </Drawer>
+  );
+}
+
+function parseExpressions(value: unknown): Array<[string, string]> {
+  if (typeof value !== 'string' || !value) return [];
+  try {
+    const parsed = JSON.parse(value) as Record<string, unknown>;
+    return Object.entries(parsed).map(([dialect, expression]) => [dialect, String(expression ?? '')]);
+  } catch {
+    return [];
+  }
+}
+
+/** The properties of a Metric node: description, expression per dialect, synonyms. */
+function MetricProperties({ node }: { node: GraphNode }) {
+  const expressions = parseExpressions(node.properties.expressions);
+  const synonyms = Array.isArray(node.properties.synonyms) ? (node.properties.synonyms as unknown[]).map(String) : [];
+  const description = typeof node.properties.description === 'string' ? node.properties.description : '';
+  const aiContext = typeof node.properties.aiContext === 'string' ? node.properties.aiContext : '';
+
+  return (
+    <>
+      <Box>
+        <Typography variant="caption" color="text.secondary">
+          Metric Name
+        </Typography>
+        <Typography variant="body2">{node.name}</Typography>
+      </Box>
+      {description ? (
+        <Box>
+          <Typography variant="caption" color="text.secondary">
+            Description
+          </Typography>
+          <Typography variant="body2">{description}</Typography>
+        </Box>
+      ) : null}
+      {expressions.map(([dialect, expression]) => (
+        <Box key={dialect}>
+          <Typography variant="caption" color="text.secondary">
+            Expression ({dialect})
+          </Typography>
+          <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.875rem', wordBreak: 'break-word' }}>
+            {expression}
+          </Typography>
+        </Box>
+      ))}
+      {synonyms.length > 0 ? (
+        <Box>
+          <Typography variant="caption" color="text.secondary">
+            Synonyms
+          </Typography>
+          <Typography variant="body2">{synonyms.join(', ')}</Typography>
+        </Box>
+      ) : null}
+      {aiContext ? (
+        <Box>
+          <Typography variant="caption" color="text.secondary">
+            AI Context
+          </Typography>
+          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
+            {aiContext}
+          </Typography>
+        </Box>
+      ) : null}
+      {node.properties.unresolved === true ? (
+        <Box>
+          <Chip label="Datasets not resolved from the expression" color="warning" size="small" variant="outlined" />
+        </Box>
+      ) : null}
+    </>
   );
 }

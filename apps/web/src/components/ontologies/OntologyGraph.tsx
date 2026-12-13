@@ -7,9 +7,32 @@ interface OntologyGraphProps {
   graph: OntologyGraph;
   onNodeClick?: (node: GraphNode) => void;
   showFields?: boolean; // Default: false (datasets-only by default)
+  showMetrics?: boolean; // Default: true (metrics are part of the model)
 }
 
-export function OntologyGraph({ graph, onNodeClick, showFields = false }: OntologyGraphProps) {
+/** Radius of a node's mark on the canvas, by label. */
+function nodeRadius(label: string): number {
+  if (label === 'Dataset') return 8;
+  if (label === 'Metric') return 6;
+  return 3;
+}
+
+/** Trace a node's mark: datasets and fields are circles, metrics are diamonds. */
+function traceNodeShape(ctx: CanvasRenderingContext2D, node: any) {
+  const r = nodeRadius(node.label);
+  ctx.beginPath();
+  if (node.label === 'Metric') {
+    ctx.moveTo(node.x, node.y - r);
+    ctx.lineTo(node.x + r, node.y);
+    ctx.lineTo(node.x, node.y + r);
+    ctx.lineTo(node.x - r, node.y);
+    ctx.closePath();
+  } else {
+    ctx.arc(node.x, node.y, r, 0, 2 * Math.PI);
+  }
+}
+
+export function OntologyGraph({ graph, onNodeClick, showFields = false, showMetrics = true }: OntologyGraphProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
@@ -35,9 +58,9 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
 
   // Transform graph data to react-force-graph-2d format
   const graphData = useMemo(() => {
-    const filteredNodes = showFields
-      ? graph.nodes
-      : graph.nodes.filter(n => n.label === 'Dataset');
+    const filteredNodes = graph.nodes.filter(
+      n => n.label === 'Dataset' || (n.label === 'Field' && showFields) || (n.label === 'Metric' && showMetrics),
+    );
 
     const nodeIds = new Set(filteredNodes.map(n => n.id));
     const filteredEdges = graph.edges.filter(e => nodeIds.has(e.source) && nodeIds.has(e.target));
@@ -48,8 +71,13 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
         name: n.name,
         displayLabel: (n.properties.label as string) || n.name,
         label: n.label,
-        color: n.label === 'Dataset' ? theme.palette.primary.main : theme.palette.success.main,
-        val: n.label === 'Dataset' ? 10 : 3,
+        color:
+          n.label === 'Dataset'
+            ? theme.palette.primary.main
+            : n.label === 'Metric'
+              ? theme.palette.info.main
+              : theme.palette.success.main,
+        val: n.label === 'Dataset' ? 10 : n.label === 'Metric' ? 6 : 3,
         graphNode: n,
         ...n.properties,
       })),
@@ -57,11 +85,16 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
         source: e.source,
         target: e.target,
         type: e.type,
-        color: e.type === 'RELATES_TO' ? theme.palette.warning.main : theme.palette.grey[500],
+        color:
+          e.type === 'RELATES_TO'
+            ? theme.palette.warning.main
+            : e.type === 'USES'
+              ? theme.palette.info.main
+              : theme.palette.grey[500],
         ...e.properties,
       })),
     };
-  }, [graph, showFields, theme]);
+  }, [graph, showFields, showMetrics, theme]);
 
   const handleNodeClick = (node: any) => {
     if (onNodeClick && node.graphNode) {
@@ -73,22 +106,22 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
   const nodeCanvasObject = (node: any, ctx: CanvasRenderingContext2D, globalScale: number) => {
     const label = node.displayLabel || node.name;
     const isDataset = node.label === 'Dataset';
-    const nodeRadius = isDataset ? 8 : 3;
+    const isMetric = node.label === 'Metric';
+    const radius = nodeRadius(node.label);
 
-    // Draw node circle
-    ctx.beginPath();
-    ctx.arc(node.x, node.y, nodeRadius, 0, 2 * Math.PI);
+    // Draw node mark (circle, or diamond for metrics)
+    traceNodeShape(ctx, node);
     ctx.fillStyle = node.color;
     ctx.fill();
 
-    // Draw label for Dataset nodes with contrast halo
-    if (isDataset) {
-      const fontSize = Math.max(12 / globalScale, 4);
-      ctx.font = `bold ${fontSize}px Sans-Serif`;
+    // Draw label for Dataset and Metric nodes with contrast halo
+    if (isDataset || isMetric) {
+      const fontSize = Math.max((isDataset ? 12 : 10) / globalScale, 4);
+      ctx.font = `${isDataset ? 'bold ' : ''}${fontSize}px Sans-Serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      const labelY = node.y + nodeRadius + fontSize;
+      const labelY = node.y + radius + fontSize;
 
       // Stroke halo for contrast against any background
       ctx.strokeStyle = theme.palette.background.default;
@@ -105,10 +138,7 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
 
   // Hit area for click/hover detection (circle only, not label)
   const nodePointerAreaPaint = (node: any, color: string, ctx: CanvasRenderingContext2D) => {
-    const isDataset = node.label === 'Dataset';
-    const nodeRadius = isDataset ? 8 : 3;
-    ctx.beginPath();
-    ctx.arc(node.x, node.y, nodeRadius, 0, 2 * Math.PI);
+    traceNodeShape(ctx, node);
     ctx.fillStyle = color;
     ctx.fill();
   };
@@ -174,6 +204,21 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
               <Typography variant="body2">Field</Typography>
             </Box>
           )}
+          {showMetrics && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Box
+                aria-hidden
+                sx={{
+                  width: 11,
+                  height: 11,
+                  mx: '2.5px',
+                  transform: 'rotate(45deg)',
+                  bgcolor: theme.palette.info.main,
+                }}
+              />
+              <Typography variant="body2">Metric</Typography>
+            </Box>
+          )}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Box
               sx={{
@@ -184,6 +229,18 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false }: Ontolo
             />
             <Typography variant="body2">RELATES_TO</Typography>
           </Box>
+          {showMetrics && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Box
+                sx={{
+                  width: 24,
+                  height: 2,
+                  bgcolor: theme.palette.info.main,
+                }}
+              />
+              <Typography variant="body2">USES</Typography>
+            </Box>
+          )}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Box
               sx={{
