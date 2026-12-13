@@ -33,6 +33,8 @@ The most recent data answer is summarised under "Previous Conversation" (its que
    - Keep the metric definitions, the filters, the time window and the datasets of the previous turn unless the user changed them. Repeat the kept filters in \`filters\` and the kept time window in \`timeWindow\`, alongside any new ones.
    - When the user replaces a value (another state, another year), replace that filter; do not keep both.
    - List every change you made relative to the previous query in \`ambiguities\`, each with question "What changed from the previous query?" and the change as the assumption (for example "grouped by region instead of category; filters and time window unchanged").
+   - Apply every change the user asked for: a new grouping, a ranking or top N ("which one has the most" means order and keep the top row), an added, removed or replaced filter, another time window. Describe the change in the step description.
+   - The previous result rows are NOT available in this turn. A follow-up always queries the data again: plan SQL steps that start from the previous query, never a Python step that reads "the previous result".
    - A follow-up rarely needs clarification: the previous turn already settled the definitions.`;
 }
 
@@ -58,7 +60,8 @@ export function buildSqlBuilderFollowUpSection(
 ## Previous Query (this question is a follow-up)
 
 The plan is a follow-up of the previous answer. Start from the previous SQL below and change only what the plan says changed:
-- Keep the metric expressions, joins, filters (WHERE and HAVING) and time window exactly as they are, unless the plan changes them.
+- Keep the metric expressions, joins, filters (WHERE and HAVING) and time window exactly as they are, unless the plan or the question changes them.
+- Apply every change the plan and the question ask for (grouping, ordering, a top N or LIMIT, a filter added, removed or replaced, the time window). Returning the previous SQL unchanged is wrong unless the user asked to see the same result again.
 - Do not re-derive a metric definition or switch to another dataset or column for the same concept.
 - Say in \`notes\` what you changed relative to the previous SQL.
 
