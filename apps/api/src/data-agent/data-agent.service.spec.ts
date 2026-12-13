@@ -590,6 +590,7 @@ describe('DataAgentService', () => {
           provider: 'openai',
           model: 'gpt-4',
           temperature: 0.7,
+          reasoningEffort: 'high',
           structuredOutput: true,
           promptMessages: [
             { role: 'system', content: 'System prompt' },
@@ -642,6 +643,7 @@ describe('DataAgentService', () => {
             provider: 'openai',
             model: 'gpt-4',
             temperature: 0.7,
+            reasoningEffort: 'high',
             structuredOutput: true,
             promptMessages: [
               { role: 'system', content: 'System prompt' },
@@ -667,6 +669,7 @@ describe('DataAgentService', () => {
             provider: 'openai',
             model: 'gpt-4',
             temperature: null,
+            reasoningEffort: null,
             structuredOutput: false,
             promptMessages: [{ role: 'human', content: 'Find datasets' }],
             responseContent: 'Navigator response',

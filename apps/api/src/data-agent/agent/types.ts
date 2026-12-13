@@ -5,6 +5,8 @@
  * Planner → Navigator → SQL Builder → Executor → Verifier → Explainer
  */
 
+import type { ChartIntent } from './charts/build-chart-spec';
+
 // ─── Planner Artifacts ───
 
 export interface PlanStep {
@@ -69,6 +71,11 @@ export interface QuerySpec {
   fullSql: string;
   expectedColumns: string[];
   notes: string;
+  /**
+   * Chart intent for steps with a chartType (DA2.12): which result columns to
+   * plot. The chart itself is built in code by `buildChartSpec`.
+   */
+  chart?: ChartIntent | null;
 }
 
 // ─── Executor Artifacts ───
@@ -91,6 +98,8 @@ export interface StepResult {
     charts: string[];
   };
   chartSpec?: ChartSpec;
+  /** Chart notes shown as caveats (cut categories, fallback columns, chart not built) — never a step failure */
+  chartCaveats?: string[];
   error?: string;
   /** True when the pilot failed and the full query was repaired by the LLM */
   repaired?: boolean;
@@ -279,6 +288,8 @@ export interface CollectedTrace {
   provider: string;
   model: string;
   temperature?: number;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none (DA2.9). */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;

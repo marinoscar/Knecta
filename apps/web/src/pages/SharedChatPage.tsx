@@ -70,6 +70,7 @@ function sharedTraceToRecord(trace: SharedLlmTrace, index: number): LlmTraceReco
     provider: trace.provider,
     model: trace.model,
     temperature: trace.temperature,
+    reasoningEffort: trace.reasoningEffort ?? null,
     structuredOutput: trace.structuredOutput,
     promptMessages: trace.promptMessages ?? [],
     responseContent: trace.responseContent ?? '',

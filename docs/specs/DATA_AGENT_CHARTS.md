@@ -3,7 +3,8 @@
 ## Table of Contents
 
 1. [Feature Overview](#feature-overview)
-2. [Problem Statement](#problem-statement)
+2. [Charts Built in Code (DA2.12)](#charts-built-in-code-da212)
+2b. [Problem Statement](#problem-statement)
 3. [Architecture](#architecture)
 4. [Current State Analysis](#current-state-analysis)
 5. [Implementation Details](#implementation-details)
@@ -23,12 +24,12 @@
 
 ## Feature Overview
 
-The Data Agent Interactive Charts feature extends the Data Agent with native visualization capabilities, replacing static PNG chart generation with interactive MUI X Charts rendered in the frontend. When the LLM determines a visualization would enhance the answer, it outputs a structured `ChartSpec` that the frontend renders as a theme-aware, interactive chart with hover tooltips, zooming, and responsive layout.
+The Data Agent Interactive Charts feature extends the Data Agent with native visualization capabilities, replacing static PNG chart generation with interactive MUI X Charts rendered in the frontend. When a visualization would enhance the answer, the Planner requests a chart type, the SQL Builder names which result columns to plot, and the API **builds the `ChartSpec` in code from the query result** (since DA2.12, see [Charts Built in Code](#charts-built-in-code-da212)). The frontend renders it as a theme-aware, interactive chart with hover tooltips, zooming, and responsive layout.
 
 ### Core Capabilities
 
 - **Intelligent Visualization Detection**: Planner automatically identifies when questions benefit from charts (comparisons, trends, proportions, rankings)
-- **Structured Chart Generation**: LLM uses `withStructuredOutput` to produce ChartSpec JSON instead of Python matplotlib code
+- **Charts Built in Code**: `buildChartSpec` maps result columns to a ChartSpec; the LLM never writes chart labels or numbers, so chart values always equal the table's (DA2.12)
 - **4 Chart Types**: Bar, Line, Pie, and Scatter charts via MUI X Charts (free tier)
 - **Theme-Aware Rendering**: Charts automatically inherit MUI theme colors and respect light/dark mode
 - **Interactive Features**: Hover tooltips, data point labels, responsive sizing
@@ -47,11 +48,82 @@ The Data Agent Interactive Charts feature extends the Data Agent with native vis
 ### Current Limitations
 
 - **MUI X Charts Free Tier**: Advanced chart types (heatmaps, funnel charts, radar) require MUI X Pro license
-- **Maximum 8 Pie Slices**: Planner prompt instructs LLM to group remaining slices into "Other"
+- **Maximum 8 Pie Slices**: `buildChartSpec` keeps the top 7 slices and groups the rest into "Other"
 - **No Multi-Axis Charts**: Single y-axis per chart (limitation of free tier)
 - **No Chart Customization**: Users cannot adjust colors, styles, or chart options (future enhancement)
 - **PostgreSQL Data Only**: Charts can only visualize data from connected PostgreSQL databases
 - **Static Chart Specs**: Once generated, chart specs cannot be edited without re-running the step
+
+---
+
+## Charts Built in Code (DA2.12)
+
+> This section describes the current behaviour and supersedes the earlier design below where they differ: the executor no longer makes an LLM call (`chart_gen_step_*`) to write a `ChartSpec`, and `buildChartSpecPrompt` was removed.
+
+### Who decides what
+
+| Phase | Decides | LLM call |
+|---|---|---|
+| Planner | Whether to chart and which type (`PlanStep.chartType`) | existing planning call |
+| SQL Builder | Which output columns to plot: optional `chart` intent per query | existing query generation call |
+| Executor | Builds the `ChartSpec` from the structured result with `buildChartSpec` | **none** |
+
+### Chart intent (SQL Builder structured output)
+
+`QuerySpec.chart` (optional, `ChartIntentSchema` in `apps/api/src/data-agent/agent/charts/build-chart-spec.ts`):
+
+```ts
+{ type: 'bar' | 'line' | 'pie' | 'scatter', x: string, y: string[], series?: string | null,
+  title: string, xAxisLabel?: string | null, yAxisLabel?: string | null, layout?: 'vertical' | 'horizontal' | null }
+```
+
+- Every column named must be one of the query's `expectedColumns` (case-insensitive); otherwise the intent is ignored and the fallback is used.
+- The Planner's `chartType` is the request: the built chart uses `step.chartType` as its type, with the intent's columns.
+- The intent holds no data values.
+
+### `buildChartSpec(intent, columns, rows)`
+
+A pure function (no I/O, no LLM) returning `{ ok: true, spec, notes }` or `{ ok: false, error }`. It produces the existing `ChartSpec` shape, so `ChartRenderer.tsx` is unchanged.
+
+- **Input:** the full capped result (`executeQuery(..., 500)`), not the 100-row text table.
+- **bar / line:** categories from `x`; one series per `y` column, or one series per distinct value of `series` (pivot; at most 10 series, the largest kept; a missing combination is 0 and noted). Repeated categories are added together (noted).
+- **pie:** slices from `x` and the first `y`, sorted by value; zero and negative values are left out (noted); more than 8 slices keep the top 7 and group the rest as "Other".
+- **scatter:** points from two numeric columns (`x`, first `y`); `series` is the optional point label.
+- **Numbers:** numbers, bigints, numeric strings (drivers return DECIMAL/NUMERIC as strings, including `1,234.50`) and decimal objects are parsed. Nulls are skipped (noted).
+- **Dates:** `Date` values and ISO date-time strings become `YYYY-MM-DD` at midnight UTC, otherwise `YYYY-MM-DD HH:mm` (UTC).
+- **More than 50 categories:** bar keeps the top 50 by value (original order kept) and notes the cut; line keeps all.
+- **Errors:** a column missing from the result, a non-numeric measure, or no usable rows returns an error. It never throws.
+- Title is clipped to 60 characters; axis labels default to the column names.
+
+### Fallback in code
+
+When a chart was requested but the intent is absent, invalid or cannot be built, `chooseFallbackIntent` picks columns from the result:
+
+1. A requested scatter with two numeric columns → scatter.
+2. The first time-like column (dates, ISO strings, or an integer column named like `year`/`order_month`) with numeric columns → line (pivoted by the single text column if there is exactly one).
+3. Exactly one text column with numeric columns → bar (or pie when pie was requested).
+4. Otherwise no chart.
+
+### Caveats, not failures
+
+Chart problems never set `StepResult.error` (which would feed the verifier as a failed step). They go to `StepResult.chartCaveats: string[]`, which the Explainer adds to the answer's caveats:
+
+- `Chart columns chosen automatically (<reason>)` when the SQL Builder's intent was unusable but the fallback worked;
+- `Chart not shown: <reason>` when no chart could be built;
+- the builder's notes (categories cut, slices grouped, rows with nulls left out).
+
+### Python charts
+
+Matplotlib images from `sql_then_python` / `python` steps **without** `chartType` are unchanged. A `python` step **with** `chartType` is charted from the structured result of its most recent dependency that has one.
+
+### Stored messages
+
+Older messages keep their stored LLM-written `chartSpec` and render unchanged (`ChatMessage.chart.test.tsx`).
+
+### Tests
+
+- `apps/api/src/data-agent/agent/charts/__tests__/build-chart-spec.spec.ts`: each type, multi-series, pivot, pie grouping, numeric strings, nulls, dates, the 50-category cut, missing column, non-numeric measure, property-style value equality, intent validation, fallback.
+- `apps/api/src/data-agent/agent/nodes/__tests__/executor-charts.spec.ts`: no `chart_gen_*` call or structured-output call, full result used, fallback, caveats, python step with `chartType`, Python charts unchanged.
 
 ---
 
@@ -81,7 +153,7 @@ The Data Agent can produce visualizations via the Python sandbox:
 
 1. User asks a question requiring a chart
 2. Planner creates a step with `chartType: "bar"` (or line/pie/scatter)
-3. Executor uses `withStructuredOutput` to generate ChartSpec JSON
+3. Executor builds the ChartSpec in code from the query result (`buildChartSpec`, DA2.12; originally an LLM `withStructuredOutput` call)
 4. ChartSpec flows through SSE in `step_complete` metadata (~1-5KB)
 5. Frontend `ChartRenderer` component renders using MUI X Charts
 6. Chart automatically matches theme, supports hover tooltips, responsive sizing
@@ -663,7 +735,7 @@ When adding a visualization step, choose strategy based on data availability:
 
 - **"sql_then_python" + chartType**: Data must be queried from database first
   - SQL executes normally, but Python sandbox is SKIPPED
-  - Executor uses structured LLM output to generate ChartSpec from SQL results
+  - Executor builds the ChartSpec in code from the SQL result (DA2.12)
   - Example: "Compare Q4 revenue by region" → SQL query + bar chart generation
 
 - **"python" + chartType**: Visualization depends only on prior step results (no new SQL)
@@ -759,126 +831,7 @@ To:
 
 ## Executor Changes
 
-### 1. Add Chart Spec Generation Logic
-
-**File**: `apps/api/src/data-agent/agent/nodes/executor.node.ts`
-
-**Location**: After SQL execution block (around line 119), BEFORE the Python execution block (line 122)
-
-**Insert this new block**:
-
-```typescript
-      // ──────────────────────────────────────────────────────────────
-      // Chart Spec Generation (replaces Python for visualization steps)
-      // ──────────────────────────────────────────────────────────────
-      if (step.chartType && (stepResult.sqlResult || priorContext)) {
-        try {
-          const chartPrompt = buildChartSpecPrompt(
-            step.description,
-            step.chartType,
-            stepResult.sqlResult?.data || null,
-            priorContext,
-          );
-
-          const chartMessages = [new SystemMessage(chartPrompt)];
-
-          // Use withStructuredOutput to force LLM to return valid ChartSpec
-          const structuredLlm = llm.withStructuredOutput(ChartSpecSchema, {
-            name: 'create_chart',
-            includeRaw: true, // Get both parsed result and raw response
-          });
-
-          const { response: chartResponse } = await this.tracer.trace<any>(
-            {
-              phase: 'executor',
-              stepId: step.id,
-              purpose: `chart_gen_step_${step.id}`,
-              structuredOutput: true,
-            },
-            chartMessages,
-            () => structuredLlm.invoke(chartMessages),
-          );
-
-          // Store structured chart spec in step result
-          stepResult.chartSpec = chartResponse.parsed as ChartSpec;
-
-          // Track token usage
-          nodeTokens = mergeTokenUsage(
-            nodeTokens,
-            extractTokenUsage(chartResponse.raw),
-          );
-
-          // Emit tool end event
-          this.emit({
-            type: 'tool_end',
-            phase: 'executor',
-            stepId: step.id,
-            name: 'create_chart',
-            result: `${step.chartType} chart: ${stepResult.chartSpec.title}`,
-          });
-
-          // Track tool call for metadata
-          trackedToolCalls.push({
-            phase: 'executor',
-            stepId: step.id,
-            name: 'create_chart',
-            args: { chartType: step.chartType },
-            result: stepResult.chartSpec.title,
-          });
-
-          this.logger.debug(
-            `Generated ${step.chartType} chart: ${stepResult.chartSpec.title}`,
-            { stepId: step.id },
-          );
-        } catch (chartError) {
-          const chartMsg =
-            chartError instanceof Error ? chartError.message : String(chartError);
-
-          // Append error to existing error string or create new
-          if (!stepResult.error) stepResult.error = '';
-          stepResult.error += `Chart Generation Error: ${chartMsg}`;
-
-          this.emit({
-            type: 'tool_error',
-            phase: 'executor',
-            stepId: step.id,
-            name: 'create_chart',
-            error: chartMsg,
-          });
-
-          this.logger.error('Chart spec generation failed', {
-            stepId: step.id,
-            chartType: step.chartType,
-            error: chartMsg,
-          });
-        }
-      }
-```
-
-### 2. Modify Python Execution Block
-
-**File**: `apps/api/src/data-agent/agent/nodes/executor.node.ts`
-
-**Location**: Line 122 (start of Python execution block)
-
-**Change from**:
-```typescript
-      // ── Python Execution ──
-      if (step.strategy === 'python' || step.strategy === 'sql_then_python') {
-```
-
-**Change to**:
-```typescript
-      // ──────────────────────────────────────────────────────────────
-      // Python Execution (only for non-chart steps)
-      // ──────────────────────────────────────────────────────────────
-      if (
-        (step.strategy === 'python' || step.strategy === 'sql_then_python') &&
-        !step.chartType // Skip Python sandbox if this is a chart generation step
-      ) {
-```
-
-**Explanation**: This ensures that when `chartType` is set, the executor generates a ChartSpec via structured LLM output instead of running Python code in the sandbox. The Python sandbox remains available for non-chart analysis steps.
+> Superseded by [Charts Built in Code (DA2.12)](#charts-built-in-code-da212). The executor builds the chart with `buildChartSpec` from the structured query result; there is no chart LLM call. Python execution is skipped for steps with `chartType`, as before.
 
 ---
 
@@ -886,152 +839,7 @@ To:
 
 ### Chart Spec Generation Prompt
 
-**File**: `apps/api/src/data-agent/agent/prompts/executor.prompt.ts`
-
-**Add this new exported function** (after the existing `buildPythonGenerationPrompt` function):
-
-```typescript
-/**
- * Builds prompt for structured chart spec generation
- * Used with llm.withStructuredOutput() to extract chart data from SQL/Python results
- */
-export function buildChartSpecPrompt(
-  stepDescription: string,
-  chartType: string,
-  sqlData: string | null,
-  priorContext: string,
-): string {
-  return `You are a data visualization expert. Extract chart data from the execution results and output a structured chart specification.
-
-## Task Description
-${stepDescription}
-
-## Chart Type Required
-${chartType}
-
-${sqlData ? `## SQL Query Results\n\`\`\`\n${sqlData}\n\`\`\`` : ''}
-
-${priorContext ? `## Results from Prior Steps\n${priorContext}` : ''}
-
-## Extraction Rules
-
-### General Rules (All Chart Types)
-1. Extract ONLY the data needed for the ${chartType} chart from the results above
-2. Keep all labels concise (max 25 characters) — truncate or abbreviate long names
-3. Round all numbers to 2 decimal places maximum
-4. For rankings or "top N" analysis, order data by value descending
-5. Ensure all arrays are the same length where required (e.g., categories and series data)
-6. Use descriptive but concise title (max 60 characters)
-7. Include units in axis labels where appropriate (e.g., "Revenue ($M)", "Count")
-
-### Bar Chart Rules (type: "bar")
-- Provide **categories** array (x-axis labels as strings)
-- Provide **series** array (one or more series, each with label and data array)
-- Each series data array must have same length as categories array
-- Use **layout: "horizontal"** for rankings or when category labels are long (>15 chars)
-- Use **layout: "vertical"** (default) for time series or short category names
-- Order categories logically (chronological for time, descending by value for rankings)
-
-### Line Chart Rules (type: "line")
-- Provide **categories** array (x-axis labels, typically time periods)
-- Provide **series** array (one or more trend lines)
-- Each series data array must match categories array length
-- Preserve time ordering in categories (do NOT sort by value)
-- Use clear time labels (e.g., "Jan 2025", "Q1", "Week 1")
-
-### Pie Chart Rules (type: "pie")
-- Provide **slices** array with label and value for each slice
-- Maximum 8 slices — if more, keep top 7 by value and group remaining as "Other"
-- Order slices by value descending
-- Ensure all values are positive (pie charts cannot show negative values)
-- Do NOT use pie charts for temporal data (use line chart instead)
-
-### Scatter Plot Rules (type: "scatter")
-- Provide **points** array with x and y coordinates
-- Optionally include **label** for each point (shown on hover tooltip)
-- Ensure x and y are numeric values
-- Use axis labels to describe what x and y represent
-
-## Output Format
-
-You MUST return a valid JSON object matching the ChartSpec schema. The schema validator will enforce:
-- \`type\` is one of: bar, line, pie, scatter
-- \`title\` is a non-empty string (max 60 chars)
-- For bar/line: both \`categories\` and \`series\` are present and arrays match in length
-- For pie: \`slices\` array is present with max 8 items
-- For scatter: \`points\` array is present with numeric x/y values
-
-## Example Outputs
-
-### Bar Chart Example
-\`\`\`json
-{
-  "type": "bar",
-  "title": "Q4 2025 Revenue by Region",
-  "xAxisLabel": "Region",
-  "yAxisLabel": "Revenue ($M)",
-  "categories": ["North", "South", "East", "West", "Central"],
-  "series": [
-    {
-      "label": "Revenue ($M)",
-      "data": [12.5, 8.3, 15.7, 9.2, 11.1]
-    }
-  ],
-  "layout": "vertical"
-}
-\`\`\`
-
-### Line Chart Example
-\`\`\`json
-{
-  "type": "line",
-  "title": "Monthly Sales Trend 2025",
-  "xAxisLabel": "Month",
-  "yAxisLabel": "Sales ($K)",
-  "categories": ["Jan", "Feb", "Mar", "Apr", "May", "Jun"],
-  "series": [
-    {
-      "label": "Sales ($K)",
-      "data": [45.2, 52.1, 48.9, 61.3, 58.7, 64.5]
-    }
-  ]
-}
-\`\`\`
-
-### Pie Chart Example
-\`\`\`json
-{
-  "type": "pie",
-  "title": "Expense Breakdown by Category",
-  "slices": [
-    { "label": "Salaries", "value": 125000 },
-    { "label": "Marketing", "value": 45000 },
-    { "label": "Operations", "value": 32000 },
-    { "label": "R&D", "value": 28000 },
-    { "label": "Other", "value": 15000 }
-  ]
-}
-\`\`\`
-
-### Scatter Plot Example
-\`\`\`json
-{
-  "type": "scatter",
-  "title": "Price vs Quantity Sold",
-  "xAxisLabel": "Unit Price ($)",
-  "yAxisLabel": "Quantity Sold",
-  "points": [
-    { "x": 9.99, "y": 1250, "label": "Product A" },
-    { "x": 14.99, "y": 890, "label": "Product B" },
-    { "x": 19.99, "y": 650, "label": "Product C" },
-    { "x": 24.99, "y": 420, "label": "Product D" }
-  ]
-}
-\`\`\`
-
-Now extract the chart data from the results above and return a valid ChartSpec JSON object.`;
-}
-```
+Removed in DA2.12 (`buildChartSpecPrompt` no longer exists). The SQL Builder prompt asks for a small `chart` intent per query instead (rule 12 in `apps/api/src/data-agent/agent/prompts/sql-builder.prompt.ts`), and the Planner prompt's visualization section covers only when to chart and which type.
 
 ### Explainer Prompt Updates
 

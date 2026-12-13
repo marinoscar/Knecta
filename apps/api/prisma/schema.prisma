@@ -655,6 +655,7 @@ model LlmTrace {
   provider         String   @db.VarChar(30)
   model            String   @db.VarChar(100)
   temperature      Float?
+  reasoningEffort  String?  @map("reasoning_effort") @db.VarChar(30)
   structuredOutput Boolean  @default(false) @map("structured_output")
   promptMessages   Json     @map("prompt_messages")
   responseContent  String   @map("response_content") @db.Text

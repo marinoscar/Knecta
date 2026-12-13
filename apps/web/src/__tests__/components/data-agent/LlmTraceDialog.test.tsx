@@ -278,4 +278,17 @@ describe('LlmTraceDialog', () => {
       });
     });
   });
+
+  describe('Reasoning effort (DA2.9)', () => {
+    it('shows the effort the call was sent with', () => {
+      render(<LlmTraceDialog trace={{ ...mockTrace, reasoningEffort: 'high' }} open={true} onClose={mockOnClose} />);
+      expect(screen.getByText('Reasoning effort')).toBeInTheDocument();
+      expect(screen.getByText('high')).toBeInTheDocument();
+    });
+
+    it('hides the effort row when none was sent', () => {
+      render(<LlmTraceDialog trace={{ ...mockTrace, reasoningEffort: null }} open={true} onClose={mockOnClose} />);
+      expect(screen.queryByText('Reasoning effort')).not.toBeInTheDocument();
+    });
+  });
 });

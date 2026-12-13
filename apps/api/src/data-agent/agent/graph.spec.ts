@@ -159,6 +159,7 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        mockRegularLlm, // repair model (DA2.9): the regular llm without a phase map
       );
     });
 

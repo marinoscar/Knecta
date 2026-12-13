@@ -9,6 +9,7 @@ import {
   createExplainerNode,
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
+import { PhaseModelMap, resolveGraphModels } from './phase-models';
 
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
@@ -17,6 +18,8 @@ export type EmitFn = (event: { type: string; [key: string]: any }) => void;
 export interface DataAgentGraphDeps {
   llm: any;
   structuredLlm: any;
+  /** Model per phase (DA2.9). When set, nodes take their phase's model instead of llm / structuredLlm. */
+  phaseModels?: Partial<PhaseModelMap> | null;
   neoOntologyService: any;
   discoveryService: any;
   sandboxService: any;
@@ -93,15 +96,16 @@ function routeAfterVerification(
 
 // ─── Graph builder ───
 export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
-  const { llm, structuredLlm, neoOntologyService, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
+  const { neoOntologyService, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
+  const m = resolveGraphModels(deps);
 
   const workflow = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(structuredLlm, emit, tracer, webSearchTool))
-    .addNode('navigator', createNavigatorNode(llm, neoOntologyService, ontologyId, emit, tracer, webSearchTool))
-    .addNode('sql_builder', createSqlBuilderNode(structuredLlm, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
-    .addNode('executor', createExecutorNode(llm, structuredLlm, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool))
-    .addNode('verifier', createVerifierNode(llm, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(llm, sandboxService, emit, tracer, webSearchTool))
+    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))
+    .addNode('navigator', createNavigatorNode(m.navigator, neoOntologyService, ontologyId, emit, tracer, webSearchTool))
+    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
+    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
+    .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
+    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool))
     .addEdge(START, 'planner')
     .addConditionalEdges('planner', routeAfterPlanner, {
       navigator: 'navigator',

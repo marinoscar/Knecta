@@ -10,6 +10,22 @@ import {
   ProviderType,
   DatabricksProviderConfig,
 } from './types/provider-config.types';
+import { createOpenAiChatModel } from './openai-chat-factory';
+import {
+  getOpenAiCapability,
+  lowestEffort,
+  resolveOpenAiRequest,
+} from './model-capabilities';
+import {
+  PHASE_EFFORT_DEFAULTS,
+  DEFAULT_PROVIDER_EFFORT,
+  STRUCTURED_OUTPUT_PHASES,
+} from './phase-defaults';
+import {
+  AgentPhasesConfig,
+  DATA_AGENT_PHASES,
+  DataAgentModelPhase,
+} from '../common/types/agent-phases';
 
 export interface LLMProviderInfo {
   id?: string;
@@ -24,6 +40,31 @@ export interface LlmModelConfig {
   temperature?: number;
   model?: string;
   reasoningLevel?: string;
+  /**
+   * Set by the phase resolver when `reasoningLevel` came from the code
+   * defaults rather than an admin setting. A model the capability table does
+   * not know then gets no effort (an explicit admin value is still sent).
+   */
+  effortIsDefault?: boolean;
+  /** Per-phase overrides (Data Agent, DA2.9). Read by the phase methods only. */
+  phases?: AgentPhasesConfig;
+}
+
+/** What a phase's model actually sends; recorded on each LLM trace. */
+export interface PhaseModelInfo {
+  model: string;
+  /** Effort sent (OpenAI), thinking setting (Anthropic), or null for none. */
+  reasoningEffort: string | null;
+  /** Temperature sent, or undefined when it is left out. */
+  temperature?: number;
+}
+
+/** Key for the provider-level model (phases without their own entry, e.g. the Navigator). */
+export type PhaseModelKey = DataAgentModelPhase | 'default';
+
+export interface PhaseModels {
+  models: Record<PhaseModelKey, BaseChatModel>;
+  info: Record<PhaseModelKey, PhaseModelInfo>;
 }
 
 @Injectable()
@@ -146,9 +187,157 @@ export class LlmService {
 
     // 4. No DB config — fall back to DEFAULT_MODELS if we know the type,
     //    otherwise return empty string (env-var path, model unknown statically)
+    const envModelKey: Record<string, string> = {
+      openai: 'llm.openai.model',
+      anthropic: 'llm.anthropic.model',
+      azure: 'llm.azure.deployment',
+      azure_openai: 'llm.azure.deployment',
+    };
+    const envKey = envModelKey[targetProvider as string];
+    const envModel = envKey ? this.configService.get<string>(envKey) : undefined;
+    if (envModel) return envModel;
     const resolvedProviderType = (TYPE_ALIASES[targetProvider] ||
       targetProvider) as ProviderType;
     return DEFAULT_MODELS[resolvedProviderType] || '';
+  }
+
+
+  /**
+   * Resolve the effective config for one Data Agent phase (DA2.9):
+   * the phase's own entry, then the provider-level values, then the code
+   * defaults in PHASE_EFFORT_DEFAULTS. Also returns what the request will
+   * carry, for traces.
+   */
+  async resolvePhaseConfig(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    phase: PhaseModelKey,
+  ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
+    const providerType = await this.resolveProviderType(provider);
+    const entry = phase === 'default' ? undefined : config?.phases?.[phase];
+
+    const model = entry?.model || config?.model;
+    const temperature = entry?.temperature ?? config?.temperature;
+    const modelName = await this.resolveModelName(provider, { model });
+    const openAiLike = providerType === 'openai' || providerType === 'azure_openai';
+
+    let reasoningLevel: string | undefined;
+    let effortIsDefault = false;
+    if (entry?.reasoningLevel) {
+      reasoningLevel = entry.reasoningLevel;
+    } else if (phase === 'default') {
+      reasoningLevel = config?.reasoningLevel;
+      effortIsDefault = !reasoningLevel;
+    } else {
+      switch (PHASE_EFFORT_DEFAULTS[phase]) {
+        case 'provider':
+          if (config?.reasoningLevel) {
+            reasoningLevel = config.reasoningLevel;
+          } else {
+            reasoningLevel = openAiLike ? DEFAULT_PROVIDER_EFFORT : undefined;
+            effortIsDefault = true;
+          }
+          break;
+        case 'lowest':
+          reasoningLevel = openAiLike ? lowestEffort(getOpenAiCapability(modelName)) : undefined;
+          effortIsDefault = true;
+          break;
+        case 'low':
+          reasoningLevel = openAiLike ? 'low' : undefined;
+          effortIsDefault = true;
+          break;
+      }
+    }
+
+    // Anthropic: forced tool calls (structured output) conflict with thinking.
+    if (
+      providerType === 'anthropic' &&
+      phase !== 'default' &&
+      STRUCTURED_OUTPUT_PHASES.has(phase)
+    ) {
+      reasoningLevel = undefined;
+    }
+
+    const resolved: LlmModelConfig = {
+      ...(model ? { model } : {}),
+      ...(temperature !== undefined ? { temperature } : {}),
+      ...(reasoningLevel ? { reasoningLevel } : {}),
+      ...(effortIsDefault ? { effortIsDefault } : {}),
+    };
+
+    return { config: resolved, info: this.describeRequest(providerType, modelName, resolved) };
+  }
+
+  /** A chat model configured for one Data Agent phase (DA2.9). */
+  async getChatModelForPhase(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    phase: PhaseModelKey,
+  ): Promise<BaseChatModel> {
+    const { config: resolved } = await this.resolvePhaseConfig(provider, config, phase);
+    return this.getChatModel(provider, resolved);
+  }
+
+  /**
+   * One model per Data Agent phase plus the provider-level `default` model.
+   * Phases that resolve to the same settings share one model instance.
+   */
+  async getPhaseModels(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+  ): Promise<PhaseModels> {
+    const keys: PhaseModelKey[] = ['default', ...DATA_AGENT_PHASES];
+    const models = {} as Record<PhaseModelKey, BaseChatModel>;
+    const info = {} as Record<PhaseModelKey, PhaseModelInfo>;
+    const cache = new Map<string, BaseChatModel>();
+
+    for (const key of keys) {
+      const resolved = await this.resolvePhaseConfig(provider, config, key);
+      const cacheKey = JSON.stringify(resolved.config);
+      let model = cache.get(cacheKey);
+      if (!model) {
+        model = await this.getChatModel(provider, resolved.config);
+        cache.set(cacheKey, model);
+      }
+      models[key] = model;
+      info[key] = resolved.info;
+    }
+    return { models, info };
+  }
+
+  private async resolveProviderType(provider?: string): Promise<string> {
+    const resolvedType = TYPE_ALIASES[provider ?? ''] || provider;
+    const target = resolvedType || (await this.getDefaultProvider()) || 'openai';
+    return TYPE_ALIASES[target] || target;
+  }
+
+  /** What a request built from `config` carries (mirrors createModelFromDbConfig). */
+  private describeRequest(
+    providerType: string,
+    modelName: string,
+    config: LlmModelConfig,
+  ): PhaseModelInfo {
+    if (providerType === 'openai' || providerType === 'azure_openai') {
+      const req = resolveOpenAiRequest(
+        modelName,
+        config.reasoningLevel,
+        config.temperature,
+        config.effortIsDefault,
+      );
+      return { model: modelName, reasoningEffort: req.effort ?? null, temperature: req.temperature };
+    }
+    if (providerType === 'anthropic') {
+      const level = config.reasoningLevel;
+      const budget = parseInt(level ?? '', 10);
+      const thinking = level === 'adaptive' || (!isNaN(budget) && budget >= 1024);
+      return {
+        model: modelName,
+        reasoningEffort: thinking ? (level as string) : null,
+        temperature: thinking ? undefined : (config.temperature ?? 0),
+      };
+    }
+    // Snowflake Cortex, Databricks: no effort control is sent.
+    return { model: modelName, reasoningEffort: null, temperature: config.temperature ?? 0 };
   }
 
   // ---------------------------------------------------------------------------
@@ -170,27 +359,13 @@ export class LlmService {
           throw new BadRequestException('OpenAI API key not configured');
         const model =
           runtimeConfig?.model || defaultModel || DEFAULT_MODELS.openai;
-        const temperature = runtimeConfig?.temperature ?? 0;
-        const reasoningEnabled = !!runtimeConfig?.reasoningLevel;
-
-        return new ChatOpenAI({
-          openAIApiKey: apiKey,
-          modelName: model,
-          maxRetries,
-          // Reasoning models (o1/o3) do not support custom temperature
-          ...(reasoningEnabled ? {} : { temperature }),
-          // Use native reasoning param — @langchain/openai handles API format differences
-          ...(runtimeConfig?.reasoningLevel
-            ? {
-                reasoning: {
-                  effort: runtimeConfig.reasoningLevel as
-                    | 'low'
-                    | 'medium'
-                    | 'high',
-                },
-              }
-            : {}),
-        });
+        return createOpenAiChatModel({
+          fields: { openAIApiKey: apiKey, modelName: model, maxRetries },
+          capabilityModel: model,
+          reasoningLevel: runtimeConfig?.reasoningLevel,
+          temperature: runtimeConfig?.temperature,
+          effortIsDefault: runtimeConfig?.effortIsDefault,
+        }).model;
       }
 
       case 'anthropic': {
@@ -250,30 +425,23 @@ export class LlmService {
           );
         }
         const model = runtimeConfig?.model || defaultModel || deployment;
-        const temperature = runtimeConfig?.temperature ?? 0;
-        const reasoningEnabled = !!runtimeConfig?.reasoningLevel;
         const version = apiVersion || '2024-02-01';
 
-        return new ChatOpenAI({
-          openAIApiKey: apiKey,
-          maxRetries,
-          configuration: {
-            baseURL: `${endpoint}/openai/deployments/${deployment}`,
-            defaultQuery: { 'api-version': version },
-            defaultHeaders: { 'api-key': apiKey },
+        return createOpenAiChatModel({
+          fields: {
+            openAIApiKey: apiKey,
+            maxRetries,
+            configuration: {
+              baseURL: `${endpoint}/openai/deployments/${deployment}`,
+              defaultQuery: { 'api-version': version },
+              defaultHeaders: { 'api-key': apiKey },
+            },
           },
-          ...(reasoningEnabled ? {} : { temperature }),
-          ...(runtimeConfig?.reasoningLevel
-            ? {
-                reasoning: {
-                  effort: runtimeConfig.reasoningLevel as
-                    | 'low'
-                    | 'medium'
-                    | 'high',
-                },
-              }
-            : {}),
-        });
+          capabilityModel: model,
+          reasoningLevel: runtimeConfig?.reasoningLevel,
+          temperature: runtimeConfig?.temperature,
+          effortIsDefault: runtimeConfig?.effortIsDefault,
+        }).model;
       }
 
       case 'snowflake_cortex': {
@@ -320,7 +488,8 @@ export class LlmService {
 
         return new ChatOpenAI({
           openAIApiKey: token,
-          modelName: endpoint,
+          // A per-phase or agent-level model names another serving endpoint
+          modelName: runtimeConfig?.model || endpoint,
           maxRetries,
           temperature,
           configuration: {
@@ -353,22 +522,13 @@ export class LlmService {
           config?.model ||
           this.configService.get<string>('llm.openai.model') ||
           'gpt-4o';
-        const temperature = config?.temperature ?? 0;
-        const reasoningEnabled = !!config?.reasoningLevel;
-
-        return new ChatOpenAI({
-          openAIApiKey: apiKey,
-          modelName: model,
-          maxRetries,
-          ...(reasoningEnabled ? {} : { temperature }),
-          ...(config?.reasoningLevel
-            ? {
-                reasoning: {
-                  effort: config.reasoningLevel as 'low' | 'medium' | 'high',
-                },
-              }
-            : {}),
-        });
+        return createOpenAiChatModel({
+          fields: { openAIApiKey: apiKey, modelName: model, maxRetries },
+          capabilityModel: model,
+          reasoningLevel: config?.reasoningLevel,
+          temperature: config?.temperature,
+          effortIsDefault: config?.effortIsDefault,
+        }).model;
       }
 
       case 'anthropic': {
@@ -428,26 +588,21 @@ export class LlmService {
           throw new BadRequestException('Azure OpenAI not fully configured');
         }
 
-        const temperature = config?.temperature ?? 0;
-        const reasoningEnabled = !!config?.reasoningLevel;
-
-        return new ChatOpenAI({
-          openAIApiKey: apiKey,
-          maxRetries,
-          configuration: {
-            baseURL: `${endpoint}/openai/deployments/${deployment}`,
-            defaultQuery: { 'api-version': apiVersion },
-            defaultHeaders: { 'api-key': apiKey },
+        return createOpenAiChatModel({
+          fields: {
+            openAIApiKey: apiKey,
+            maxRetries,
+            configuration: {
+              baseURL: `${endpoint}/openai/deployments/${deployment}`,
+              defaultQuery: { 'api-version': apiVersion },
+              defaultHeaders: { 'api-key': apiKey },
+            },
           },
-          ...(reasoningEnabled ? {} : { temperature }),
-          ...(config?.reasoningLevel
-            ? {
-                reasoning: {
-                  effort: config.reasoningLevel as 'low' | 'medium' | 'high',
-                },
-              }
-            : {}),
-        });
+          capabilityModel: deployment,
+          reasoningLevel: config?.reasoningLevel,
+          temperature: config?.temperature,
+          effortIsDefault: config?.effortIsDefault,
+        }).model;
       }
 
       default:

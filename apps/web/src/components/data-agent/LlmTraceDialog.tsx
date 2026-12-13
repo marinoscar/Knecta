@@ -169,6 +169,17 @@ export function LlmTraceDialog({ trace, open, onClose }: LlmTraceDialogProps) {
           </Typography>
         </Box>
 
+        {trace.reasoningEffort && (
+          <Box>
+            <Typography variant="caption" color="text.secondary">
+              Reasoning effort
+            </Typography>
+            <Typography variant="body2" fontWeight="medium">
+              {trace.reasoningEffort}
+            </Typography>
+          </Box>
+        )}
+
         {trace.temperature !== null && (
           <Box>
             <Typography variant="caption" color="text.secondary">

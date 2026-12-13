@@ -1,10 +1,12 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { agentPhasesSchema } from '../../common/schemas/settings.schema';
 
 const agentProviderConfigResponseSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
   reasoningLevel: z.string().max(50).optional(),
+  phases: agentPhasesSchema.optional(),
 });
 
 const agentConfigResponseSchema = z.record(

@@ -396,4 +396,85 @@ describe('DataAgentTracer', () => {
       expect(emitMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'llm_call_end', error: 'stream dropped' }));
     });
   });
+
+  describe('per-phase model and effort (DA2.9)', () => {
+    const phaseInfo = {
+      default: { model: 'gpt-5.2', reasoningEffort: 'none', temperature: 0 },
+      sql: { model: 'gpt-5.5', reasoningEffort: 'high' },
+      repair: { model: 'gpt-5.2', reasoningEffort: 'none', temperature: 0 },
+    };
+    const response = { content: 'ok', response_metadata: {} };
+
+    it('records the model, effort and temperature of the phase that made the call', async () => {
+      const t = new DataAgentTracer('m', 'openai', 'gpt-5.2', 0.7, emitMock, phaseInfo);
+
+      const { trace: sqlTrace } = await t.trace(
+        { phase: 'sql_builder', purpose: 'query_generation', structuredOutput: true },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(sqlTrace.model).toBe('gpt-5.5');
+      expect(sqlTrace.reasoningEffort).toBe('high');
+      expect(sqlTrace.temperature).toBeUndefined();
+
+      const { trace: repairTrace } = await t.trace(
+        { phase: 'executor', stepId: 1, purpose: 'sql_repair_step_1', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(repairTrace.reasoningEffort).toBe('none');
+      expect(repairTrace.temperature).toBe(0);
+
+      expect(emitMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'llm_call_start', model: 'gpt-5.5', reasoningEffort: 'high' }),
+      );
+    });
+
+    it('falls back to the provider-level entry for phases without one (Navigator)', async () => {
+      const t = new DataAgentTracer('m', 'openai', 'x', undefined, emitMock, phaseInfo);
+      const { trace } = await t.trace(
+        { phase: 'navigator', purpose: 'tool_exploration_1', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(trace.model).toBe('gpt-5.2');
+      expect(trace.reasoningEffort).toBe('none');
+    });
+
+    it('records no effort when built without phase info', async () => {
+      const { trace } = await tracer.trace(
+        { phase: 'planner', purpose: 'p', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(trace.reasoningEffort).toBeNull();
+      expect(trace.model).toBe(mockModel);
+      expect(trace.temperature).toBe(mockTemperature);
+    });
+  });
+
+  describe('traceStream with per-phase models (DA2.9 + DA2.10)', () => {
+    it('records the explainer phase model, effort and temperature for a streamed call', async () => {
+      const phaseInfo = {
+        default: { model: 'gpt-5.2', reasoningEffort: 'medium' },
+        explainer: { model: 'gpt-5.2-mini', reasoningEffort: 'low', temperature: undefined },
+      };
+      const t = new DataAgentTracer('m', 'openai', 'gpt-5.2', 0.7, emitMock, phaseInfo as any);
+      async function* stream() {
+        yield new AIMessageChunk({ content: 'Hello' });
+      }
+      const { trace } = await t.traceStream(
+        { phase: 'explainer', purpose: 'narrative', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => stream(),
+        () => undefined,
+      );
+      expect(trace.model).toBe('gpt-5.2-mini');
+      expect(trace.reasoningEffort).toBe('low');
+      expect(trace.temperature).toBeUndefined();
+      expect(emitMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'llm_call_start', model: 'gpt-5.2-mini', reasoningEffort: 'low', streaming: true }),
+      );
+    });
+  });
 });
