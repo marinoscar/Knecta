@@ -169,9 +169,11 @@ describe('OAuth 2.1 Integration', () => {
         expect.arrayContaining(['none', 'client_secret_post', 'client_secret_basic']),
       );
       expect(res.body.authorization_response_iss_parameter_supported).toBe(true);
-      // Not implemented until MCP.5
-      expect(res.body.client_id_metadata_document_supported).not.toBe(true);
-      expect(res.body.registration_endpoint).toBeUndefined();
+      // Defaults (MCP.5): both registration paths on; switches are covered in
+      // oauth-registration.integration.spec.ts
+      expect(res.body.client_id_metadata_document_supported).toBe(true);
+      expect(res.body.registration_endpoint).toBe(`${appUrl}/api/oauth/register`);
+      expect(res.body.token_endpoint_auth_methods_supported).toContain('private_key_jwt');
       // No OIDC scopes advertised
       expect(res.body.scopes_supported).not.toContain('openid');
     });

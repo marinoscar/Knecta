@@ -60,8 +60,65 @@ export function installOAuthStore(prismaMock: any): OAuthStore {
   prismaMock.oAuthClient.update.mockImplementation(async ({ where, data }: any) => {
     const c = clients.get(where.id);
     if (!c) throw new Error('not found');
-    Object.assign(c, data);
+    Object.assign(c, data, { updatedAt: new Date() });
     return c;
+  });
+  const newClient = (data: any) => ({
+    id: randomUUID(),
+    secretHash: null,
+    metadata: null,
+    createdById: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    lastUsedAt: null,
+    disabledAt: null,
+    metadataExpiresAt: null,
+    ...data,
+  });
+  prismaMock.oAuthClient.create.mockImplementation(async ({ data }: any) => {
+    for (const c of clients.values()) {
+      if (c.clientId === data.clientId) throw new Error('unique constraint');
+    }
+    const row = newClient(data);
+    clients.set(row.id, row);
+    return row;
+  });
+  prismaMock.oAuthClient.upsert.mockImplementation(async ({ where, create, update }: any) => {
+    for (const c of clients.values()) {
+      if (c.clientId === where.clientId) {
+        Object.assign(c, update, { updatedAt: new Date() });
+        return c;
+      }
+    }
+    const row = newClient(create);
+    clients.set(row.id, row);
+    return row;
+  });
+  const activeGrants = (oauthClientId: string) =>
+    [...grants.values()].filter((g) => g.oauthClientId === oauthClientId && !g.revokedAt).length;
+  const clientMatches = (c: any, where: any): boolean => {
+    if (!where) return true;
+    const { OR, ...rest } = where;
+    if (!matches(c, rest)) return false;
+    if (OR) return OR.some((w: any) => matches(c, w));
+    return true;
+  };
+  prismaMock.oAuthClient.findMany.mockImplementation(async ({ where, include }: any = {}) => {
+    return [...clients.values()]
+      .filter((c) => clientMatches(c, where))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((c) => (include?._count ? { ...c, _count: { grants: activeGrants(c.id) } } : { ...c }));
+  });
+  prismaMock.oAuthClient.deleteMany.mockImplementation(async ({ where }: any = {}) => {
+    let count = 0;
+    for (const [id, c] of clients) {
+      if (clientMatches(c, where)) {
+        clients.delete(id);
+        for (const [gid, g] of grants) if (g.oauthClientId === id) grants.delete(gid);
+        count++;
+      }
+    }
+    return { count };
   });
 
   // ---- oAuthPendingAuthorization ----------------------------------------
@@ -135,6 +192,10 @@ export function installOAuthStore(prismaMock: any): OAuthStore {
       .map((g) => ({ ...g, __client: clientById(g.oauthClientId) }))
       .filter((g) => matches(g, where))
       .map(({ __client, ...g }) => withClient(g, include));
+  });
+
+  prismaMock.oAuthGrant.count.mockImplementation(async ({ where }: any = {}) => {
+    return [...grants.values()].filter((g) => matches(g, where)).length;
   });
 
   // ---- oAuthRefreshToken ------------------------------------------------

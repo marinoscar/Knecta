@@ -53,3 +53,37 @@ export function redirectHost(uri: string): string {
   const u = parse(uri);
   return u ? u.host : uri;
 }
+
+/**
+ * Why a return address may not be registered (dynamic registration, client
+ * metadata documents and admin-created clients), or null when it may.
+ *
+ * - https with a host, or a loopback `http://` address (RFC 8252);
+ * - no fragment and no credentials;
+ * - when `hostAllowlist` is not empty, the address's host must be in it
+ *   (loopback included: list `localhost` / `127.0.0.1` to allow local apps).
+ */
+export function redirectUriPolicyError(
+  uri: unknown,
+  hostAllowlist: readonly string[] = [],
+): string | null {
+  if (typeof uri !== 'string' || uri.length === 0 || uri.length > 2048) {
+    return 'redirect_uris must be non-empty strings of at most 2048 characters';
+  }
+  const u = parse(uri);
+  if (!u) return 'redirect_uris must be absolute URLs';
+  if (u.hash || uri.includes('#')) return 'redirect_uris must not contain a fragment';
+  if (u.username || u.password) return 'redirect_uris must not contain credentials';
+  const loopback = isLoopbackRedirectUri(uri);
+  if (u.protocol !== 'https:' && !loopback) {
+    return 'redirect_uris must use https (or http on a loopback address)';
+  }
+  if (!u.hostname) return 'redirect_uris must have a host';
+  if (hostAllowlist.length > 0) {
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!hostAllowlist.map((h) => h.toLowerCase()).includes(host)) {
+      return `The return host ${host} is not allowed by the administrator`;
+    }
+  }
+  return null;
+}

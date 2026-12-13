@@ -3,6 +3,7 @@ import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { OAuthService } from './oauth.service';
 import { SCOPES_SUPPORTED, mcpResourceUri } from './oauth.constants';
+import { CLIENT_ASSERTION_ALGORITHMS } from './client-assertion.service';
 
 /**
  * OAuth discovery (MCP.1, #93). nginx maps `/.well-known/*` to
@@ -80,21 +81,30 @@ export class WellKnownController {
 
   private async authorizationServerMetadata() {
     const appUrl = this.oauthService.appUrl;
-    // Dynamic registration and client metadata documents arrive in MCP.5:
-    // until then neither is advertised.
+    const settings = await this.oauthService.getMcpSettings();
+    const registration = settings.enabled && settings.allowDynamicRegistration;
+    const documents = settings.acceptClientMetadataDocuments;
+    // private_key_jwt is for metadata-document clients only (contract §10.3).
+    const authMethods = ['none', 'client_secret_post', 'client_secret_basic'];
+    if (documents) authMethods.push('private_key_jwt');
+
     return {
       issuer: appUrl,
       authorization_endpoint: `${appUrl}/api/oauth/authorize`,
       token_endpoint: `${appUrl}/api/oauth/token`,
+      ...(registration ? { registration_endpoint: `${appUrl}/api/oauth/register` } : {}),
       revocation_endpoint: `${appUrl}/api/oauth/revoke`,
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
       scopes_supported: [...SCOPES_SUPPORTED],
-      token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
-      revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+      token_endpoint_auth_methods_supported: authMethods,
+      ...(documents
+        ? { token_endpoint_auth_signing_alg_values_supported: [...CLIENT_ASSERTION_ALGORITHMS] }
+        : {}),
+      revocation_endpoint_auth_methods_supported: authMethods,
       authorization_response_iss_parameter_supported: true,
-      client_id_metadata_document_supported: false,
+      client_id_metadata_document_supported: documents,
     };
   }
 

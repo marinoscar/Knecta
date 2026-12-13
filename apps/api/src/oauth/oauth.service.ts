@@ -99,7 +99,7 @@ export class OAuthService {
     if (!settings.enabled) return { kind: 'error_page', code: 'mcp_disabled' };
 
     const clientId = str(query.client_id);
-    const client = await this.clients.findActiveByClientId(clientId);
+    const client = await this.clients.resolveForUse(clientId, settings);
     if (!client) return { kind: 'error_page', code: 'invalid_client' };
 
     const redirectUri = str(query.redirect_uri);
@@ -291,7 +291,7 @@ export class OAuthService {
     }
 
     const credentials: ClientCredentials = this.clients.extractCredentials(authorizationHeader, body);
-    const client = await this.clients.authenticate(credentials);
+    const client = await this.clients.authenticate(credentials, settings);
 
     const result =
       grantType === 'authorization_code'
@@ -436,8 +436,9 @@ export class OAuthService {
     const token = str(body.token);
     if (!token) throw new OAuthError('invalid_request', 'token is required');
 
+    const settings = await this.getMcpSettings();
     const credentials = this.clients.extractCredentials(authorizationHeader, body);
-    const client = await this.clients.authenticate(credentials);
+    const client = await this.clients.authenticate(credentials, settings);
 
     const stored = await this.tokens.findRefreshToken(token);
     if (!stored || stored.grant.oauthClientId !== client.id) return;
