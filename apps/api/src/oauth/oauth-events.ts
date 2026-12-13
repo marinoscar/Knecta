@@ -12,7 +12,8 @@ export const OAUTH_GRANT_REVOKED_EVENT = 'oauth.grant.revoked';
 export type OAuthGrantRevokedReason =
   | 'user_revoked'
   | 'refresh_reuse_detected'
-  | 'token_revocation';
+  | 'token_revocation'
+  | 'client_disabled';
 
 export interface OAuthGrantRevokedEvent {
   grantId: string;

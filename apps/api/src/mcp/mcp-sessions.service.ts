@@ -1,8 +1,13 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import { randomUUID } from 'crypto';
 import { McpSession, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { McpAuthContext } from './mcp-auth.types';
+import {
+  OAUTH_GRANT_REVOKED_EVENT,
+  OAuthGrantRevokedEvent,
+} from '../oauth/oauth-events';
 import { McpClock } from './mcp-clock';
 import { McpMetricsService } from './mcp-metrics.service';
 import { McpSettingsService } from './mcp-settings.service';
@@ -141,12 +146,17 @@ export class McpSessionsService implements OnModuleInit {
     return count;
   }
 
-  // TODO(MCP.9 wiring): subscribe to the OAuth module's in-process
-  // "grant revoked" event here once it exists, e.g.
-  //   @OnEvent(OAUTH_GRANT_REVOKED) onGrantRevoked(e: { grantId: string })
-  // and call `this.closeForGrant(e.grantId)`. Until then the OAuth module
-  // calls `closeForGrant` directly (McpSessionsService is exported).
-  async onGrantRevoked(event: { grantId: string }): Promise<void> {
+  /**
+   * Closes the sessions of a revoked grant. The OAuth module emits
+   * OAUTH_GRANT_REVOKED_EVENT with EventEmitter2 (emitAsync, so the revoking
+   * request waits for this) when a user disconnects an app, an admin disables
+   * a client, a refresh token is reused or a client revokes the grant.
+   */
+  @OnEvent(OAUTH_GRANT_REVOKED_EVENT)
+  async onGrantRevoked(
+    event: Pick<OAuthGrantRevokedEvent, 'grantId'> & Partial<OAuthGrantRevokedEvent>,
+  ): Promise<void> {
+    if (!event?.grantId) return;
     await this.closeForGrant(event.grantId);
   }
 

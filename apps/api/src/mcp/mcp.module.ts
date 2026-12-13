@@ -33,7 +33,8 @@ import { McpClock } from './mcp-clock';
     McpClock,
     McpAuthGuard,
   ],
-  // The OAuth module calls McpSessionsService.closeForGrant when a grant is revoked
+  // McpSessionsService closes a grant's sessions on OAUTH_GRANT_REVOKED_EVENT;
+  // closeForGrant stays exported for direct callers
   exports: [McpSessionsService],
 })
 export class McpModule {}
