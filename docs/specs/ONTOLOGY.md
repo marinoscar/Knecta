@@ -836,7 +836,7 @@ The migration enables `pg_trgm` when the server allows it; without it, matching 
 
 From the semantic model (`field-selection.ts`):
 
-1. Text-typed (`ai_context.data_type`: varchar, text, char, string, enum and their variants). A field without a recorded type (models generated before data types were recorded) is counted, and skipped as `not_text` when every value read is a number or a date.
+1. Text-typed (`ai_context.data_type`: varchar, text, char, string, enum and their variants). A field without a recorded type (models generated before data types were recorded) is counted, and skipped as `not_text` when every value read is a number, a date or a boolean.
 2. Not a key: not in the primary key or a single-column unique key, not `ai_context.is_primary_key`, and the name does not look like an id (`id`, `*_id`, `*_key`, `uuid`, `guid`). A foreign-key code such as `customers.state_code` is not a key here: it is what a filter names.
 3. Not a time field (`dimension.is_time` or a date/time type), not a calculated expression (the expression must be a plain column name).
 4. Not marked sensitive in the field's or dataset's `ai_context` or custom extensions, and the name matches no deny pattern (setting `denyPatterns`).

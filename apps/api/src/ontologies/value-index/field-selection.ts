@@ -158,9 +158,14 @@ function keyColumnsOf(dataset: OSIDataset): Set<string> {
 const NUMBER_LIKE = /^[-+]?\d+([.,]\d+)?$/;
 const DATE_LIKE = /^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?$/;
 
-/** True when every value is a number or a date: the column is not text. */
+const BOOLEAN_LIKE = /^(true|false)$/i;
+
+/** True when every value is a number, a date or a boolean: the column is not text. */
 export function looksNonText(values: string[]): boolean {
-  return values.length > 0 && values.every((v) => NUMBER_LIKE.test(v.trim()) || DATE_LIKE.test(v.trim()));
+  return (
+    values.length > 0 &&
+    values.every((v) => NUMBER_LIKE.test(v.trim()) || DATE_LIKE.test(v.trim()) || BOOLEAN_LIKE.test(v.trim()))
+  );
 }
 
 /**

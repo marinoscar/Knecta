@@ -90,9 +90,10 @@ describe('value index field selection', () => {
     expect(candidates.find((c) => c.field === 'legacy')!.typeKnown).toBe(false);
   });
 
-  it('tells number and date values from text', () => {
+  it('tells number, date and boolean values from text', () => {
     expect(looksNonText(['1', '2.5', '-3'])).toBe(true);
     expect(looksNonText(['2024-01-31', '2024-02-01 10:00:00'])).toBe(true);
+    expect(looksNonText(['true', 'false'])).toBe(true);
     expect(looksNonText(['CA', '12'])).toBe(false);
     expect(looksNonText([])).toBe(false);
   });
