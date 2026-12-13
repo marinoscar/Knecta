@@ -371,6 +371,8 @@ START
 
 **Tools**: None (pure structured output)
 
+**Failure handling** (DA2.2, #110): if structured output throws or returns no plan, the Planner retries once. If the retry also fails, it returns `plan: null` and `error: 'Planning failed: <reason>'`; `routeAfterPlanner` ends the graph, and the service stores the message with status `failed`, a clear error text and `metadata.error: 'planning_failed'`, and emits `message_error` with `code: 'planning_failed'`. No plan is invented and no data is queried.
+
 **Key Behavior**:
 - ALWAYS produces sub-task list (even for simple questions, may be single step)
 - `complexity: 'simple'` triggers short-circuit to Executor (skip Navigator/SQL Builder/Verifier)
@@ -502,6 +504,16 @@ LIMIT 3
 - Validates expected columns match plan requirements
 - Receives full YAML schema via `joinPlan.relevantDatasets[].yaml` — prompts instruct the LLM to use ONLY column names from the semantic model YAML
 - On revision (from Verifier failure), re-fetches dataset details with YAML preserved
+- A plan with no `sql` / `sql_then_python` step needs no query: the node returns `querySpecs: []` without an LLM call
+
+**Failure handling** (DA2.2, #110): there is no fallback query. If structured output throws or returns no queries, the SQL Builder retries once. If the retry also fails, it returns `querySpecs: []`, `cannotAnswer: { reason: 'sql_generation_failed', detail }` and an `error`. `routeAfterSqlBuilder` (in `graph.ts`) sends the run to the Explainer, which answers that no query could be generated and no data was queried. The Executor does not run.
+
+```typescript
+function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explainer' {
+  if (state.cannotAnswer) return 'explainer';
+  return 'executor';
+}
+```
 
 **Example Output**:
 ```typescript
@@ -538,14 +550,17 @@ LIMIT 3
       rowCount: number,
       columns: string[],
       data: string,  // Truncated to first 100 rows for metadata storage
-      rowCap?: number,     // 500
-      truncated?: boolean, // more rows existed than the cap
+      truncated?: boolean,  // more rows existed than the 500-row cap (reported by the driver, DA2.11)
+      rowCap?: number,      // the cap the full query ran with (500)
     },
     pythonResult?: {
       stdout: string,
       charts: string[],  // base64-encoded PNG images
     },
     error?: string,
+    repaired?: boolean,    // the dry run failed and the full query was repaired
+    originalSql?: string,  // the SQL Builder's fullSql (when repaired)
+    repairedSql?: string,  // the repaired full SQL that ran (when repaired)
   },
 ]
 ```
@@ -560,9 +575,9 @@ LIMIT 3
 - Iterates `plan.steps` in dependency order (respects `dependsOn`)
 - For `strategy: 'sql'`:
   1. Dry-run `fullSql` (`DiscoveryService.validateQuery`: `EXPLAIN`, `EXPLAIN USING TEXT` on Snowflake; the read-only validator runs first)
-  2. If the dry run fails, attempt ONE repair with the executor repair prompt + LLM, then dry-run the repaired SQL; if that fails too, the step fails with the warehouse error (nothing runs unvalidated)
-  3. Run the SQL once (`DiscoveryService.executeQuery`, row cap 500, pooled connection)
-  4. Store result in `stepResults[stepId]`; `sqlResult.truncated` is passed to the Explainer, which states "showing the first 500 rows" as a caveat
+  2. If the dry run fails, attempt ONE repair of the full query (DA2.2 rules): the repair prompt gets `fullSql` and the warehouse error and is told not to reduce the result set; a trailing `LIMIT` the repair adds is removed. The repaired SQL is dry-run again; if that fails too (or the repair call fails or returns nothing), the step fails with the warehouse error and nothing runs unvalidated. The step records `repaired`, `originalSql` and `repairedSql`.
+  3. Run the SQL once (`DiscoveryService.executeQuery`, 500-row cap pushed to the warehouse, pooled connection)
+  4. Store result in `stepResults[stepId]`; `sqlResult.truncated` (from the driver) becomes a caveat ("showing the first 500 rows")
   The flow lives in `runValidatedQuery` (`apps/api/src/data-agent/agent/utils/validated-query.ts`).
 - For `strategy: 'python'`:
   1. Build Python script that references prior step results (e.g., `step_1_data`, `step_2_data`)
@@ -606,7 +621,8 @@ Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
 **Output**: `VerificationReport`
 ```typescript
 {
-  passed: boolean,
+  status: 'passed' | 'failed' | 'skipped' | 'inconclusive',
+  passed: boolean,  // kept for stored messages: passed === (status === 'passed')
   checks: Array<{
     name: string,
     passed: boolean,
@@ -630,22 +646,30 @@ Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
   - Expected columns present
 - Runs checks via `run_python` sandbox
 - Parses JSON output: `{ checks: [...] }`
-- If `passed: false` and `revisionCount < 3`:
+- Statuses (DA2.2, #110):
+  - `passed`: checks ran and all passed
+  - `failed`: checks ran and at least one failed, or no step produced results; triggers a revision
+  - `skipped`: the simple-query bypass; no checks ran
+  - `inconclusive`: no code was generated, the output could not be parsed (or has no `passed` field), or the node threw; no revision
+- Only `failed` triggers a revision. Skipped and inconclusive reports are never reported as passed; the Explainer states them as caveats.
+- If `status: 'failed'` and `revisionCount < 3`:
   - `recommendedTarget: 'navigator'` if join paths seem wrong
   - `recommendedTarget: 'sql_builder'` if SQL syntax/logic error
   - Graph routes to recommended target (revision loop)
   - Increments `revisionCount` and sets `revisionDiagnosis`
-- If `passed: false` and `revisionCount >= 3`:
+- If `status: 'failed'` and `revisionCount >= 3`:
   - Graph routes to Explainer with caveats mode (stop trying)
 - If Python check execution fails (sandbox error):
-  - Treat as PASS with warning caveat (don't block on verification failure)
+  - Status `inconclusive` (the answer is not blocked, but it is not reported as verified)
 
 **Revision Routing Logic** (in `graph.ts`):
 ```typescript
 function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navigator' | 'sql_builder' {
   const report = state.verificationReport;
 
-  if (!report || report.passed) return 'explainer';
+  // Only failed revises; reports without a status (stored) fall back to the boolean
+  const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
+  if (!failed) return 'explainer';
   if (state.revisionCount >= 3) return 'explainer';  // Max retries, give up with caveats
 
   if (report.recommendedTarget === 'navigator') return 'navigator';
@@ -699,9 +723,12 @@ function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navig
   - Filters applied
   - Final grain level
   - Total row count
-- If `verificationReport.passed === false`:
-  - Adds caveats to narrative (e.g., "Note: grain validation failed, results may contain duplicates")
-  - If `revisionCount >= 3`, adds "Maximum revision attempts reached"
+- Result caveats (`buildResultCaveats`, `utils/result-caveats.ts`, DA2.2 #110) state what was changed or not checked:
+  - a step's SQL was repaired automatically
+  - verification failed, was skipped or was inconclusive
+  - a result reached the 500-row cap, or only the first 100 rows were shown to the Explainer
+  The Explainer prompt receives them under "Limitations (you MUST state these in your answer)" and is told not to call results verified unless verification passed. They lead `caveats`, followed by plan assumptions and step errors. `caveats` is stored in `metadata.caveats`, shown in the shared chat view, and returned by MCP `ask_question`.
+- If `cannotAnswer.reason === 'sql_generation_failed'`, answers without an LLM call that no query could be generated and no data was queried
 - If stepResults contain charts, includes them in output
 - Optionally generates additional summary charts via `run_python`
 
@@ -1205,8 +1232,9 @@ After Verifier phase, route based on validation result:
 function routeAfterVerification(state: DataAgentStateType): 'explainer' | 'navigator' | 'sql_builder' {
   const report = state.verificationReport;
 
-  // Pass → explainer
-  if (!report || report.passed) {
+  // Only a failed verification revises; passed, skipped and inconclusive go to the explainer
+  const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
+  if (!failed) {
     return 'explainer';
   }
 

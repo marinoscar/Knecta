@@ -1,4 +1,5 @@
 import { PlanArtifact, StepResult, VerificationReport } from '../types';
+import { verificationStatusOf } from '../utils/result-caveats';
 
 export function buildExplainerPrompt(
   userQuestion: string,
@@ -8,11 +9,12 @@ export function buildExplainerPrompt(
   conversationContext: string,
   userPreferences?: Array<{ key: string; value: string }>,
   webSearchEnabled: boolean = false,
+  resultCaveats: string[] = [],
 ): string {
   const resultsSection = stepResults.map((r) => {
     let detail = `### Step ${r.stepId}: ${r.description}`;
     if (r.error) detail += `\n**Error**: ${r.error}`;
-    if (r.sqlResult) detail += `\n**Data** (${r.sqlResult.rowCount} rows${r.sqlResult.truncated ? `; TRUNCATED: showing the first ${r.sqlResult.rowCount} rows, more rows exist. State this as a caveat ("showing the first ${r.sqlResult.rowCount} rows")` : ''}):\n${r.sqlResult.data}`;
+    if (r.sqlResult) detail += `\n**Data** (${r.sqlResult.rowCount} rows):\n${r.sqlResult.data}`;
     if (r.pythonResult) {
       detail += `\n**Analysis**:\n${r.pythonResult.stdout}`;
       if (r.pythonResult.charts.length > 0) {
@@ -25,12 +27,18 @@ export function buildExplainerPrompt(
     return detail;
   }).join('\n\n');
 
+  const status = verificationStatusOf(verificationReport);
+  const statusLine =
+    status === 'passed' ? 'All checks passed.'
+      : status === 'failed' ? `ISSUES FOUND: ${verificationReport!.diagnosis}`
+        : status === 'skipped' ? 'NOT VERIFIED: verification was skipped for this simple query.'
+          : `NOT VERIFIED: verification could not be completed. ${verificationReport?.diagnosis ?? ''}`.trim();
   const verificationSection = verificationReport
-    ? `## Verification\n${verificationReport.passed ? 'All checks passed.' : `ISSUES FOUND: ${verificationReport.diagnosis}`}\n${verificationReport.checks.map((c) => `- ${c.name}: ${c.passed ? 'PASS' : 'FAIL'} — ${c.message}`).join('\n')}`
+    ? `## Verification\n${statusLine}\n${verificationReport.checks.map((c) => `- ${c.name}: ${c.passed ? 'PASS' : 'FAIL'} — ${c.message}`).join('\n')}`
     : '';
 
-  const caveatsNote = verificationReport && !verificationReport.passed
-    ? '\n\n**IMPORTANT**: The verification found issues. Include appropriate caveats in your response.'
+  const caveatsNote = resultCaveats.length > 0
+    ? `\n## Limitations (you MUST state these in your answer)\n${resultCaveats.map((c) => `- ${c}`).join('\n')}\n\n**IMPORTANT**: Do not claim more than was checked. Do not call the results verified unless verification passed. Mention each limitation above briefly in a caveats note.`
     : '';
 
   const preferencesSection = userPreferences && userPreferences.length > 0
@@ -60,7 +68,7 @@ ${preferencesSection}
 4. **Chart References**: If any steps generated interactive charts (chartSpec present), reference them naturally in your narrative (e.g., "As shown in the chart below...", "The visualization reveals..."). Charts are rendered as interactive components below your text — do NOT embed markdown image tags or attempt to describe the chart structure.
 5. If no charts were generated but the data would clearly benefit from visualization, briefly suggest this for follow-up.
 6. Mention your methodology briefly.
-7. Include caveats if verification found issues or if assumptions were made.
+7. Include caveats if verification found issues, was not completed, if a query was repaired or truncated, or if assumptions were made.
 8. Be concise but thorough.
 ${webSearchEnabled ? `\n## Web Search\nYou have web search access. Use it to enrich your explanations with relevant external context, industry benchmarks, or definitions that help the user understand the data better.` : ''}
 

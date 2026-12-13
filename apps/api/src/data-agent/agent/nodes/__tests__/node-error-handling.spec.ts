@@ -3,8 +3,8 @@
  *
  * Covers three bug fixes:
  *  A. Executor — records a stepResult.error when querySpec is missing (querySpecs empty or null)
- *  B. SQL Builder — null-safe parsing of structured output + fallback query generation on failure
- *  C. Verifier — simple query bypass logic + improved diagnosis when no results are available
+ *  B. SQL Builder — null-safe parsing of structured output; one retry, then sql_generation_failed (no fallback query)
+ *  C. Verifier — simple query bypass (status skipped) + improved diagnosis when no results are available
  */
 
 import { createExecutorNode } from '../executor.node';
@@ -375,7 +375,7 @@ describe('createExecutorNode — missing querySpec error recording', () => {
 // B. SQL Builder — null-safe parsing + fallback query generation
 // ---------------------------------------------------------------------------
 
-describe('createSqlBuilderNode — null-safe parsing and fallback queries', () => {
+describe('createSqlBuilderNode — null-safe parsing, retry, no fallback queries', () => {
   let mockEmit: jest.Mock;
   let mockTracer: any;
   let mockNeoOntologyService: any;
@@ -448,9 +448,9 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
     };
   });
 
-  it('should return fallback querySpecs when structured output parsed is null', async () => {
-    const mockRaw = { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
-    const { llm } = buildStructuredLlmMock({ parsed: null, raw: mockRaw });
+  it('should retry once and then report sql_generation_failed (no fallback query) when parsed is null', async () => {
+    const mockRaw = { usage_metadata: { input_tokens: 10, output_tokens: 5 } };
+    const { llm, invokeFn } = buildStructuredLlmMock({ parsed: null, raw: mockRaw });
 
     const plan = buildPlan();
     const joinPlan = buildJoinPlan('public.products');
@@ -468,15 +468,19 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
 
     const result = await node(state);
 
-    expect(result.querySpecs).toBeDefined();
-    expect(result.querySpecs!.length).toBeGreaterThan(0);
-    // The fallback uses the dataset source as the table name
-    expect(result.querySpecs![0].fullSql).toContain('public.products');
+    expect(invokeFn).toHaveBeenCalledTimes(2);
+    expect(result.querySpecs).toEqual([]);
+    expect(result.cannotAnswer).toEqual(
+      expect.objectContaining({ reason: 'sql_generation_failed' }),
+    );
+    expect(result.error).toContain('SQL Builder error');
+    // Token usage from both attempts is counted
+    expect(result.tokensUsed).toEqual({ prompt: 20, completion: 10, total: 30 });
   });
 
-  it('should return fallback querySpecs when structured output returns empty queries array', async () => {
+  it('should report sql_generation_failed when structured output returns empty queries twice', async () => {
     const mockRaw = { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
-    const { llm } = buildStructuredLlmMock({ parsed: { queries: [] }, raw: mockRaw });
+    const { llm, invokeFn } = buildStructuredLlmMock({ parsed: { queries: [] }, raw: mockRaw });
 
     const plan = buildPlan();
     const joinPlan = buildJoinPlan('public.products');
@@ -494,9 +498,37 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
 
     const result = await node(state);
 
-    expect(result.querySpecs).toBeDefined();
-    expect(result.querySpecs!.length).toBeGreaterThan(0);
-    expect(result.querySpecs![0].fullSql).toContain('public.products');
+    expect(invokeFn).toHaveBeenCalledTimes(2);
+    expect(result.querySpecs).toEqual([]);
+    expect(result.cannotAnswer?.reason).toBe('sql_generation_failed');
+  });
+
+  it('should use the retry result when the first structured output is empty', async () => {
+    const generatedQuery = {
+      stepId: 1,
+      description: 'Fetch all categories',
+      fullSql: 'SELECT DISTINCT category FROM products',
+      expectedColumns: ['category'],
+      notes: '',
+    };
+    const invokeFn = jest
+      .fn()
+      .mockResolvedValueOnce({ parsed: null, raw: { usage: {} } })
+      .mockResolvedValueOnce({ parsed: { queries: [generatedQuery] }, raw: { usage: {} } });
+    const llm = {
+      bindTools: jest.fn().mockReturnThis(),
+      withStructuredOutput: jest.fn().mockReturnValue({ invoke: invokeFn }),
+    };
+
+    const state = buildBaseState({ plan: buildPlan(), joinPlan: buildJoinPlan() });
+    const node = createSqlBuilderNode(llm, mockNeoOntologyService, 'ont-1', 'postgresql', mockEmit, mockTracer, null);
+
+    const result = await node(state);
+
+    expect(invokeFn).toHaveBeenCalledTimes(2);
+    expect(result.querySpecs).toHaveLength(1);
+    expect(result.querySpecs![0].fullSql).toBe(generatedQuery.fullSql);
+    expect(result.cannotAnswer).toBeUndefined();
   });
 
   it('should use the LLM-generated queries when structured output is valid and non-empty', async () => {
@@ -533,7 +565,7 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
     expect(result.querySpecs![0]).not.toHaveProperty('pilotSql');
   });
 
-  it('should return fallback querySpecs and set an error field when invoke throws', async () => {
+  it('should retry once and then report sql_generation_failed when invoke throws', async () => {
     const invokeFn = jest.fn().mockRejectedValue(new Error('LLM connection timeout'));
     const structuredLlmObj = { invoke: invokeFn };
     const llm = {
@@ -557,47 +589,29 @@ describe('createSqlBuilderNode — null-safe parsing and fallback queries', () =
 
     const result = await node(state);
 
-    // Even on failure the node should return fallback specs (non-empty)
-    expect(result.querySpecs).toBeDefined();
-    expect(result.querySpecs!.length).toBeGreaterThan(0);
-    // An error field should be set to describe what happened
-    expect(result.error).toBeDefined();
+    expect(invokeFn).toHaveBeenCalledTimes(2);
+    // No fallback query is produced
+    expect(result.querySpecs).toEqual([]);
+    expect(result.cannotAnswer).toEqual({
+      reason: 'sql_generation_failed',
+      detail: 'LLM connection timeout',
+    });
     expect(result.error).toContain('SQL Builder error');
+    expect(result.error).toContain('LLM connection timeout');
   });
 
-  it('should include the dataset source in the fallback query', async () => {
-    const mockRaw = { usage: {} };
-    const { llm } = buildStructuredLlmMock({ parsed: null, raw: mockRaw });
+  it('should not call the LLM when no plan step needs SQL', async () => {
+    const { llm, invokeFn } = buildStructuredLlmMock({ parsed: null, raw: { usage: {} } });
+    const plan = buildPlan();
+    plan.steps[0] = { ...plan.steps[0], strategy: 'python' as any };
+    const state = buildBaseState({ plan, joinPlan: buildJoinPlan() });
 
-    const plan = buildPlan(['orders']);
-    const joinPlan = {
-      relevantDatasets: [
-        {
-          name: 'orders',
-          description: 'Order records',
-          source: 'sales.orders',
-          yaml: 'name: orders',
-        },
-      ],
-      joinPaths: [],
-      notes: '',
-    };
-    const state = buildBaseState({ plan, joinPlan });
-
-    const node = createSqlBuilderNode(
-      llm,
-      mockNeoOntologyService,
-      'ont-1',
-      'postgresql',
-      mockEmit,
-      mockTracer,
-      null,
-    );
-
+    const node = createSqlBuilderNode(llm, mockNeoOntologyService, 'ont-1', 'postgresql', mockEmit, mockTracer, null);
     const result = await node(state);
 
-    expect(result.querySpecs![0].fullSql).toContain('sales.orders');
-    expect(result.querySpecs![0]).not.toHaveProperty('pilotSql');
+    expect(invokeFn).not.toHaveBeenCalled();
+    expect(result.querySpecs).toEqual([]);
+    expect(result.cannotAnswer).toBeUndefined();
   });
 });
 
@@ -703,7 +717,7 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
     };
   }
 
-  it('should auto-pass (bypass verification) for a simple single-step query with 1 dataset, even when joinPlan has join paths', async () => {
+  it('should skip verification (status skipped) for a simple single-step query with 1 dataset, even when joinPlan has join paths', async () => {
     const plan = buildSimplePlan(1);
     // joinPlan with many join paths — bypass should still apply because isSingleStepSimple is true
     const joinPlan = buildJoinPlanWithPaths(5);
@@ -714,14 +728,16 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
     const result = await node(state);
 
     expect(result.verificationReport).toBeDefined();
-    expect(result.verificationReport!.passed).toBe(true);
+    expect(result.verificationReport!.status).toBe('skipped');
+    expect(result.verificationReport!.passed).toBe(false);
+    expect(result.revisionCount).toBeUndefined();
     const checkNames = result.verificationReport!.checks.map((c) => c.name);
     expect(checkNames).toContain('simple_query_bypass');
     // Sandbox should NOT have been called for a bypassed query
     expect(mockSandboxService.executeCode).not.toHaveBeenCalled();
   });
 
-  it('should auto-pass for a simple single-step query with 2 datasets', async () => {
+  it('should skip verification for a simple single-step query with 2 datasets', async () => {
     const plan = buildSimplePlan(2);
     const joinPlan = buildJoinPlanWithPaths(1);
     const state = buildBaseState({ plan, joinPlan, stepResults: null });
@@ -731,7 +747,7 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
     const result = await node(state);
 
     expect(result.verificationReport).toBeDefined();
-    expect(result.verificationReport!.passed).toBe(true);
+    expect(result.verificationReport!.status).toBe('skipped');
     expect(result.verificationReport!.checks[0].name).toBe('simple_query_bypass');
     expect(mockSandboxService.executeCode).not.toHaveBeenCalled();
   });

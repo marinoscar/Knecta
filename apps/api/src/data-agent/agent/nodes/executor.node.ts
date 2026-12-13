@@ -2,15 +2,16 @@ import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
 import { StepResult, TrackedToolCall } from '../types';
 import { EmitFn } from '../graph';
-import { buildExecutorRepairPrompt, buildPythonGenerationPrompt, buildChartSpecPrompt } from '../prompts/executor.prompt';
+import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
 import { DiscoveryService } from '../../../discovery/discovery.service';
 import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { runValidatedQuery, EXECUTOR_ROW_CAP } from '../utils/validated-query';
+import { runValidatedQuery } from '../utils/validated-query';
+import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { z } from 'zod';
-import { ChartSpec } from '../types';
+import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
 
 // ─── Chart Specification Validation Schema ───
 
@@ -53,6 +54,27 @@ export const ChartSpecSchema = z.object({
     .describe('Chart orientation (bar charts only, default: vertical)'),
 });
 
+/** Removes markdown code fences the model may wrap around SQL */
+export function stripSqlFences(text: string): string {
+  return text
+    .trim()
+    .replace(/^```(?:sql)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+}
+
+const TRAILING_LIMIT = /\s+LIMIT\s+\d+(\s+OFFSET\s+\d+)?\s*;?\s*$/i;
+
+/**
+ * A repair must not shrink the result set. If the repaired SQL ends with a LIMIT
+ * that the original full SQL did not have, the LIMIT is removed.
+ */
+export function stripAddedLimit(originalSql: string, repairedSql: string): string {
+  if (!repairedSql) return repairedSql;
+  if (TRAILING_LIMIT.test(originalSql)) return repairedSql;
+  return repairedSql.replace(TRAILING_LIMIT, '').trim();
+}
+
 export function createExecutorNode(
   llm: any,
   structuredLlm: any,
@@ -75,6 +97,8 @@ export function createExecutorNode(
     const trackedToolCalls: TrackedToolCall[] = [];
     const plan = state.plan!;
     let nodeTokens = { prompt: 0, completion: 0, total: 0 };
+    // Structured (capped) query results per step, used to build charts in code
+    const structuredResults = new Map<number, { columns: string[]; rows: unknown[][] }>();
 
     // Build schema reference string from joinPlan YAML for repair/python prompts
     const joinPlan = state.joinPlan;
@@ -111,14 +135,14 @@ export function createExecutorNode(
             stepResult.error = 'No SQL query was generated for this step (SQL Builder may have failed)';
             emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: stepResult.error });
           } else {
-            // Validate then full (DA2.11): dry run, one repair on failure, then execute once.
+            // Validate then full (DA2.11): dry run, one repair on failure (DA2.2 rules), then execute once.
             emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.fullSql } });
             const outcome = await runValidatedQuery({
               discoveryService,
               connectionId,
               databaseName,
               sql: querySpec.fullSql,
-              maxRows: EXECUTOR_ROW_CAP,
+              maxRows: FULL_QUERY_ROW_CAP,
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               repair: async (failedSql, errMsg) => {
@@ -134,11 +158,21 @@ export function createExecutorNode(
                   () => invoker.invoke(repairMessages),
                 );
                 nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(repairResponse));
-                const repairedSql = extractTextContent(repairResponse.content).trim();
-                if (repairedSql) emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: repairedSql } });
-                return repairedSql || null;
+                const repairedSql = stripAddedLimit(
+                  failedSql,
+                  stripSqlFences(extractTextContent(repairResponse.content)),
+                );
+                if (!repairedSql) return null;
+                emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: repairedSql } });
+                return repairedSql;
               },
             });
+
+            if (outcome.repaired) {
+              stepResult.repaired = true;
+              stepResult.originalSql = querySpec.fullSql;
+              stepResult.repairedSql = outcome.sql;
+            }
 
             if (outcome.ok) {
               const data = outcome.result;
@@ -147,7 +181,7 @@ export function createExecutorNode(
               const header = data.columns.join(' | ');
               const separator = data.columns.map(() => '---').join(' | ');
               const rows = data.rows
-                .slice(0, 100)
+                .slice(0, STATE_ROW_LIMIT)
                 .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
                 .join('\n');
 
@@ -155,9 +189,11 @@ export function createExecutorNode(
                 rowCount: data.rowCount,
                 columns: data.columns,
                 data: `${header}\n${separator}\n${rows}`,
-                rowCap: EXECUTOR_ROW_CAP,
+                rowCap: FULL_QUERY_ROW_CAP,
+                // Reported by the driver: it reads maxRows + 1 rows at the warehouse
                 truncated: data.truncated,
               };
+              structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
 
               emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: outcome.metrics });
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: outcome.sql }, result: `${data.rowCount} rows` });
@@ -168,73 +204,54 @@ export function createExecutorNode(
           }
         }
 
-        // ── Chart Spec Generation (replaces Python for visualization steps) ──
-        if (step.chartType && (stepResult.sqlResult || priorContext)) {
-          try {
-            const chartPrompt = buildChartSpecPrompt(
-              step.description,
-              step.chartType,
-              stepResult.sqlResult?.data || null,
-              priorContext,
-            );
+        // ── Chart (built in code from the structured result; no LLM call) ──
+        if (step.chartType) {
+          // The step's own result, or for a python step the latest dependency with rows
+          let sourceStepId: number | undefined = structuredResults.has(step.id) ? step.id : undefined;
+          if (sourceStepId === undefined) {
+            sourceStepId = [...step.dependsOn].reverse().find((id) => structuredResults.has(id));
+          }
+          const source = sourceStepId !== undefined ? structuredResults.get(sourceStepId) : undefined;
 
-            const chartMessages = [
-              new SystemMessage('You are a data visualization expert. Extract chart data from execution results and output a structured chart specification.'),
-              new HumanMessage(chartPrompt),
-            ];
+          if (source) {
+            const sourceSpec = state.querySpecs?.find((q) => q.stepId === sourceStepId);
+            const chartNotes: string[] = [];
+            let intent: ChartIntent | null = null;
+            const problem = validateChartIntent(sourceSpec?.chart, sourceSpec?.expectedColumns ?? []);
+            if (!problem) {
+              // The Planner's chartType is the request; the SQL Builder chose the columns
+              intent = { ...sourceSpec!.chart!, type: step.chartType };
+            }
 
-            const structuredChart = structuredLlm.withStructuredOutput(ChartSpecSchema, {
-              name: 'create_chart',
-              includeRaw: true,
-            });
+            let built = intent ? buildChartSpec(intent, source.columns, source.rows) : null;
+            if (!built || !built.ok) {
+              // Intent absent or unusable: choose the columns in code
+              const reason = built && !built.ok ? built.error : sourceSpec?.chart ? problem : null;
+              const fallback = chooseFallbackIntent(
+                step.chartType,
+                source.columns,
+                source.rows,
+                sourceSpec?.chart?.title || step.description,
+              );
+              const fallbackBuilt = fallback ? buildChartSpec(fallback, source.columns, source.rows) : null;
+              if (fallbackBuilt?.ok) {
+                if (reason) chartNotes.push(`Chart columns chosen automatically (${reason})`);
+                built = fallbackBuilt;
+              } else {
+                built = { ok: false, error: reason ?? 'no suitable columns to chart' };
+              }
+            }
 
-            const { response: chartResponse } = await tracer.trace<any>(
-              {
-                phase: 'executor',
-                stepId: step.id,
-                purpose: `chart_gen_step_${step.id}`,
-                structuredOutput: true,
-              },
-              chartMessages,
-              () => structuredChart.invoke(chartMessages),
-            );
-
-            stepResult.chartSpec = chartResponse.parsed as ChartSpec;
-
-            nodeTokens = mergeTokenUsage(
-              nodeTokens,
-              extractTokenUsage(chartResponse.raw),
-            );
-
-            emit({
-              type: 'tool_end',
-              phase: 'executor',
-              stepId: step.id,
-              name: 'create_chart',
-              result: `${step.chartType} chart: ${stepResult.chartSpec.title}`,
-            });
-
-            trackedToolCalls.push({
-              phase: 'executor',
-              stepId: step.id,
-              name: 'create_chart',
-              args: { chartType: step.chartType },
-              result: stepResult.chartSpec.title,
-            });
-          } catch (chartError) {
-            const chartMsg =
-              chartError instanceof Error ? chartError.message : String(chartError);
-
-            if (!stepResult.error) stepResult.error = '';
-            stepResult.error += `Chart Generation Error: ${chartMsg}`;
-
-            emit({
-              type: 'tool_error',
-              phase: 'executor',
-              stepId: step.id,
-              name: 'create_chart',
-              error: chartMsg,
-            });
+            if (built.ok) {
+              stepResult.chartSpec = built.spec;
+              chartNotes.push(...built.notes);
+              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'create_chart', result: `${built.spec.type} chart: ${built.spec.title}` });
+              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'create_chart', args: { chartType: step.chartType }, result: built.spec.title });
+            } else {
+              chartNotes.push(`Chart not shown: ${built.error}`);
+              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'create_chart', error: built.error });
+            }
+            if (chartNotes.length > 0) stepResult.chartCaveats = chartNotes;
           }
         }
 

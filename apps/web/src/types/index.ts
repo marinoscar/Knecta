@@ -493,6 +493,7 @@ export interface DataChatMessage {
       steps: Array<{ id: number; description: string; strategy: string }>;
     };
     verificationReport?: {
+      status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
       checks: Array<{ name: string; passed: boolean; message: string }>;
     };
@@ -600,6 +601,7 @@ export interface SharedChatMessage {
       error?: string;
     }>;
     verificationReport?: {
+      status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
       checks: Array<{ name: string; passed: boolean; message: string }>;
     };

@@ -1,5 +1,6 @@
 import { createExecutorNode } from '../executor.node';
 import { buildExplainerPrompt } from '../../prompts/explainer.prompt';
+import { buildResultCaveats } from '../../utils/result-caveats';
 
 /** DA2.11: the executor dry-runs each step's SQL, repairs once, and runs it once. */
 
@@ -116,7 +117,8 @@ describe('executor: validate then full', () => {
     const result = await node(makeState('SELECT id FROM orders'));
 
     expect(result.stepResults![0].sqlResult).toMatchObject({ rowCount: 500, truncated: true });
-    const prompt = buildExplainerPrompt('q', makeState('x').plan, result.stepResults!, null, '', [], false);
+    const caveats = buildResultCaveats(result.stepResults!, null);
+    const prompt = buildExplainerPrompt('q', makeState('x').plan, result.stepResults!, null, '', [], false, caveats);
     expect(prompt).toContain('showing the first 500 rows');
   });
 });

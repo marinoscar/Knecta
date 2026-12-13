@@ -1,8 +1,9 @@
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { QueryResult } from '../../../connections/drivers';
+import { FULL_QUERY_ROW_CAP } from './result-caveats';
 
 /** Rows a step's full query may return; the warehouse sends at most one more. */
-export const EXECUTOR_ROW_CAP = 500;
+export const EXECUTOR_ROW_CAP = FULL_QUERY_ROW_CAP;
 
 /**
  * Warehouse time of one step (DA2.11), emitted in the executor's `tool_end`
@@ -92,7 +93,8 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     validateSkipped: false,
     repaired: false,
   };
-  const addConnect = (timings: { connectMs: number | null; reused: boolean }) => {
+  const addConnect = (timings: { connectMs: number | null; reused: boolean } | undefined) => {
+    if (!timings) return;
     metrics.connectMs = metrics.connectMs === null || timings.connectMs === null ? null : metrics.connectMs + timings.connectMs;
     metrics.reused = metrics.reused && timings.reused;
   };
@@ -102,7 +104,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     const started = Date.now();
     try {
       const { data, timings } = await opts.discoveryService.validateQuery(opts.connectionId, sql, opts.databaseName);
-      metrics.validateMs += timings.elapsedMs;
+      metrics.validateMs += timings?.elapsedMs ?? Date.now() - started;
       addConnect(timings);
       if (data.ok) {
         metrics.validateSkipped = data.skipped === true;
@@ -146,7 +148,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   const started = Date.now();
   try {
     const { data, timings } = await opts.discoveryService.executeQuery(opts.connectionId, sql, maxRows, opts.databaseName);
-    metrics.executeMs = timings.elapsedMs;
+    metrics.executeMs = timings?.elapsedMs ?? Date.now() - started;
     addConnect(timings);
     metrics.rows = data.rowCount;
     metrics.truncated = data.truncated === true;
