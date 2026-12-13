@@ -128,6 +128,29 @@ describe('computeRunMetrics', () => {
   });
 });
 
+describe('computeRunMetrics warehouse time (DA2.11)', () => {
+  it('sums the warehouse timings of query steps into the "warehouse" pseudo-phase', () => {
+    const events: TimedEvent[] = [
+      ev(0, { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: 'SELECT 1' } }),
+      ev(50, {
+        type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', result: '1 rows returned',
+        warehouse: { validateMs: 3, connectMs: 0, executeMs: 7, rows: 1, truncated: false },
+      }),
+      ev(60, {
+        type: 'tool_error', phase: 'executor', stepId: 2, name: 'query_database', error: 'x',
+        warehouse: { validateMs: 4, connectMs: null, executeMs: 0 },
+      }),
+    ];
+    const m = computeRunMetrics({ events, startedAt: T0, endedAt: T0 + 100 });
+    expect(m.phaseDurationsMs.warehouse).toBe(14);
+  });
+
+  it('has no warehouse phase when no step reported timings', () => {
+    const m = computeRunMetrics({ events: happyPath(), startedAt: T0, endedAt: T0 + 5000 });
+    expect(m.phaseDurationsMs.warehouse).toBeUndefined();
+  });
+});
+
 describe('classifyOutcome', () => {
   it('detects clarification from the event or the status', () => {
     expect(classifyOutcome([ev(0, { type: 'clarification_requested', questions: [] })])).toBe('clarification');
