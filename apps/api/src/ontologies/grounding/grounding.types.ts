@@ -1,0 +1,165 @@
+/**
+ * Types of the context pack built by `GroundingService` (DA2.6, epic #108
+ * sections 6.3 and 6.6).
+ *
+ * The context pack is the one place the agent's LLM phases get ontology
+ * structure from: the datasets relevant to the question (with their YAML),
+ * the declared joins that connect them, the metrics and the model context.
+ * It is built without any LLM call.
+ */
+import type {
+  JoinResolution,
+  JoinResolutionStatus,
+  JoinTree,
+  TopologyEdge,
+} from '../join-paths/join-path-resolver';
+import type { OntologyMetric, OntologyModelContext } from '../neo-ontology.service';
+
+export type RetrievalNodeType = 'dataset' | 'field' | 'metric';
+export type RetrievalSource = 'vector' | 'lexical' | 'both';
+
+/** One retrieved node, after fusion of the vector and lexical rankings. */
+export interface RetrievalHit {
+  /** Dataset name, `dataset.field` for a field, metric name for a metric. */
+  node: string;
+  type: RetrievalNodeType;
+  /** Reciprocal rank fusion score (higher is better). */
+  score: number;
+  source: RetrievalSource;
+  /** Dataset of a field hit. */
+  dataset?: string;
+  /** Field name of a field hit. */
+  field?: string;
+}
+
+export interface ContextPackDataset {
+  name: string;
+  source: string;
+  description: string;
+  /** Dataset YAML; trimmed to the relevant fields when `trimmed` is true. */
+  yaml: string;
+  /** `candidate`: retrieved for the question; `bridge`: needed only to join candidates. */
+  role: 'candidate' | 'bridge';
+  /** Fields of this dataset that matched the question, best first. */
+  matchedFields: string[];
+  /** Rolled-up retrieval score (0 for a bridge or a dataset added for another reason). */
+  score: number;
+  /** Why the dataset is in the pack. */
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'bridge'>;
+  /** True when the YAML was trimmed to fit the schema token budget. */
+  trimmed: boolean;
+}
+
+/** One connected group of candidates and its join resolution. */
+export interface ContextPackJoinGroup {
+  datasets: string[];
+  resolution: JoinResolution;
+}
+
+/**
+ * The join tree that connects the candidates (`JoinPathResolverService`).
+ *
+ * - `ok`: `tree` connects every candidate.
+ * - `ambiguous`: `alternatives` are the equally small trees; the LLM chooses.
+ * - `not_connected`: some candidates cannot be joined; `disconnected` lists the
+ *   pairs and `groups` the connected groups with their own resolution. `tree`
+ *   or `alternatives` then describe the group of the best-scored candidate.
+ * - `single`: fewer than two candidates, nothing to join.
+ */
+export interface ContextPackJoins {
+  status: JoinResolutionStatus | 'single';
+  tree?: JoinTree;
+  alternatives?: JoinTree[];
+  alternativesTruncated?: boolean;
+  disconnected?: Array<[string, string]>;
+  groups?: ContextPackJoinGroup[];
+}
+
+/** A metric in the pack: the ontology metric plus its expression for the connection's dialect. */
+export interface ContextPackMetric extends OntologyMetric {
+  /** Expression for the requested dialect (falls back to ANSI_SQL, then the first one). */
+  expression: string;
+  /** True when the metric itself matched the question (not only included because its datasets are in the pack). */
+  matched: boolean;
+}
+
+export interface ContextPackTimings {
+  /** Embedding the question. */
+  embeddingMs: number;
+  /** Catalog, vector search, lexical match, fusion and YAML fetch. */
+  retrievalMs: number;
+  /** Join resolution. */
+  resolveMs: number;
+  /** YAML fetch alone (part of `retrievalMs`). */
+  yamlFetchMs: number;
+  totalMs: number;
+}
+
+export interface ContextPackTrimming {
+  applied: boolean;
+  budgetTokens: number;
+  /** Estimated tokens of all dataset YAML before and after trimming (chars / 4). */
+  estimatedTokensBefore: number;
+  estimatedTokensAfter: number;
+  trimmedDatasets: string[];
+}
+
+/**
+ * `fields`: Field, Metric and Dataset embeddings plus lexical match (graph v2).
+ * `datasets`: Dataset embeddings plus lexical match (graph v1 or not embedded
+ * yet; rebuild the ontology to get field-level retrieval).
+ * `lexical`: no question embedding was available (provider error).
+ */
+export type RetrievalMode = 'fields' | 'datasets' | 'lexical';
+
+export interface ContextPack {
+  ontologyId: string;
+  datasets: ContextPackDataset[];
+  joins: ContextPackJoins;
+  /** Every declared RELATES_TO edge among pack datasets; `fromDataset` is the many side. */
+  relationships: TopologyEdge[];
+  metrics: ContextPackMetric[];
+  /** Model description and ai_context as one text, or null (graph v1 or none). */
+  modelContext: string | null;
+  /** The OntologyMeta node, or null for a version 1 graph. */
+  model: OntologyModelContext | null;
+  graphVersion: number;
+  /** Filled by DA2.14. */
+  valueMatches: unknown[];
+  /** Filled by DA2.15. */
+  verifiedExamples: unknown[];
+  /** User preferences, passed through for the prompts. */
+  preferences: GroundingPreference[];
+  timings: ContextPackTimings;
+  /** Top fused hits per node type, best first. */
+  retrieval: RetrievalHit[];
+  retrievalMode: RetrievalMode;
+  trimming: ContextPackTrimming;
+  /** Number of datasets in the ontology (0 means the graph is empty). */
+  ontologyDatasetCount: number;
+  /** Things the agent should surface as caveats (fallbacks, missing embeddings). */
+  warnings: string[];
+}
+
+export interface GroundingPreference {
+  key: string;
+  value: string;
+  source?: string;
+}
+
+/** A previous message of the conversation, as far as grounding reads it. */
+export interface GroundingConversationMessage {
+  role: string;
+  content?: string;
+  /** Message metadata; `dataLineage.datasets` of the last assistant answer is used. */
+  metadata?: unknown;
+}
+
+export interface GroundingOptions {
+  /** Database type of the connection, used to pick metric expressions. */
+  databaseType?: string;
+  /** Overrides `dataAgent.grounding.maxDatasets`. */
+  maxDatasets?: number;
+  /** Overrides `dataAgent.grounding.schemaTokenBudget`. */
+  schemaTokenBudget?: number;
+}
