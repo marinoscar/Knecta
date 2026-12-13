@@ -11,15 +11,32 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiExcludeEndpoint } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
+import type { ServerResponse } from 'http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { McpAuthGuard } from './mcp-auth.guard';
+import { McpAuthContext } from './mcp-auth.types';
 import { McpServerService } from './mcp-server.service';
+import { McpSessionsService } from './mcp-sessions.service';
+
+const SESSION_HEADER = 'mcp-session-id';
+
+interface JsonRpcLike {
+  method?: unknown;
+  params?: { protocolVersion?: unknown; clientInfo?: unknown };
+}
 
 /**
- * MCP Controller
+ * MCP Controller: Streamable HTTP transport for the Model Context Protocol.
  *
- * Implements the Streamable HTTP transport for the Model Context Protocol.
- * Handles POST, GET, and DELETE requests for MCP session management.
+ * Sessions (MCP.8) live in `mcp_sessions`, not in memory. Every POST builds a
+ * fresh server and a stateless transport for the caller; the session layer
+ * here issues the `Mcp-Session-Id` on `initialize` and checks it on every
+ * later request (unknown, expired, closed, or another user's or client's
+ * session → 404, so the client re-initialises). That keeps sessions working
+ * across API restarts and replicas, with no per-session memory to leak.
+ *
+ * There is no standalone server-to-client SSE stream: GET answers 405, which
+ * the spec allows. Progress for a tool call streams on that call's response.
  */
 @ApiTags('MCP')
 @Controller('data-agent/mcp')
@@ -27,85 +44,80 @@ import { McpServerService } from './mcp-server.service';
 export class McpController {
   private readonly logger = new Logger(McpController.name);
 
-  // Session store: sessionId → { transport, server, userId }
-  private sessions = new Map<
-    string,
-    { transport: StreamableHTTPServerTransport; server: any; userId: string }
-  >();
-
-  constructor(private readonly mcpServerService: McpServerService) {}
+  constructor(
+    private readonly mcpServerService: McpServerService,
+    private readonly sessions: McpSessionsService,
+  ) {}
 
   @Post()
   @HttpCode(200)
   @ApiExcludeEndpoint()
   async handlePost(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
-    // CRITICAL: Hijack the response to prevent Fastify from closing it
     res.hijack();
+    const raw = res.raw;
 
-    const user = (req as any).mcpUser;
-    const sessionId = req.headers['mcp-session-id'] as string | undefined;
-
-    // Check if this is an existing session
-    if (sessionId && this.sessions.has(sessionId)) {
-      const session = this.sessions.get(sessionId)!;
-      // Forward request to existing transport
-      try {
-        await session.transport.handleRequest(req.raw, res.raw, req.body);
-      } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : 'Unknown error';
-        this.logger.error(`MCP session ${sessionId} error: ${errorMessage}`);
-        if (!res.raw.writableEnded) {
-          res.raw.writeHead(500, { 'Content-Type': 'application/json' });
-          res.raw.end(JSON.stringify({ error: errorMessage }));
-        }
-      }
-      return;
+    const auth = this.getAuth(req);
+    if (!auth) {
+      return this.sendJsonRpcError(raw, 401, -32001, 'Authentication required');
     }
 
-    // New session — create transport and server
+    const messages = this.messagesOf(req.body);
+    const initialize = messages.find((m) => m?.method === 'initialize');
+
+    try {
+      if (initialize) {
+        const session = await this.sessions.create(auth, {
+          protocolVersion:
+            typeof initialize.params?.protocolVersion === 'string'
+              ? initialize.params.protocolVersion
+              : null,
+          clientInfo: this.clientInfoOf(initialize.params?.clientInfo),
+        });
+        raw.setHeader(SESSION_HEADER, session.id);
+      } else {
+        const sessionId = this.sessionIdOf(req);
+        if (!sessionId) {
+          return this.sendJsonRpcError(
+            raw,
+            400,
+            -32000,
+            'Bad Request: Mcp-Session-Id header is required',
+          );
+        }
+        const lookup = await this.sessions.resume(sessionId, auth);
+        if (!lookup.ok) {
+          return this.sendJsonRpcError(raw, 404, -32001, 'Session not found');
+        }
+        raw.setHeader(SESSION_HEADER, sessionId);
+      }
+    } catch (error) {
+      this.logger.error(
+        `MCP session handling failed: ${error instanceof Error ? error.name : 'unknown'}`,
+      );
+      return this.sendJsonRpcError(raw, 500, -32603, 'Internal error');
+    }
+
+    // A fresh server and stateless transport per request: no in-memory state
+    const server = this.mcpServerService.createServer(auth);
     const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => crypto.randomUUID(),
+      sessionIdGenerator: undefined,
+    });
+    raw.on('close', () => {
+      transport.close().catch(() => undefined);
+      server.close().catch(() => undefined);
     });
 
-    // Extract user permissions
-    const permissions = this.extractPermissions(user);
-    const clientName = 'MCP Client'; // Could be extracted from headers if provided
-
-    const server = this.mcpServerService.createServerForUser(
-      user.id,
-      permissions,
-      clientName,
-    );
-
-    // Connect server to transport
-    await server.connect(transport);
-
-    // Store session when initialized
-    (transport as any).onSessionInitialized = (sid: string) => {
-      this.sessions.set(sid, { transport, server, userId: user.id });
-      this.logger.log(`MCP session ${sid} created for user ${user.id}`);
-    };
-
-    // Clean up on close
-    (transport as any).onClose = () => {
-      const sid = (transport as any).sessionId;
-      if (sid) {
-        this.sessions.delete(sid);
-        this.logger.log(`MCP session ${sid} closed`);
-      }
-    };
-
-    // Handle the request
     try {
-      await transport.handleRequest(req.raw, res.raw, req.body);
+      await server.connect(transport);
+      await transport.handleRequest(req.raw, raw, req.body);
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`MCP request error: ${errorMessage}`);
-      if (!res.raw.writableEnded) {
-        res.raw.writeHead(500, { 'Content-Type': 'application/json' });
-        res.raw.end(JSON.stringify({ error: errorMessage }));
+      this.logger.error(
+        `MCP request failed: ${error instanceof Error ? error.name : 'unknown'}`,
+      );
+      if (!raw.headersSent) {
+        this.sendJsonRpcError(raw, 500, -32603, 'Internal error');
+      } else if (!raw.writableEnded) {
+        raw.end();
       }
     }
   }
@@ -114,26 +126,24 @@ export class McpController {
   @ApiExcludeEndpoint()
   async handleGet(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
     res.hijack();
-
-    const sessionId = req.headers['mcp-session-id'] as string | undefined;
-    if (!sessionId || !this.sessions.has(sessionId)) {
-      res.raw.writeHead(400, { 'Content-Type': 'application/json' });
-      res.raw.end(JSON.stringify({ error: 'Invalid or missing session ID' }));
-      return;
+    const auth = this.getAuth(req);
+    if (!auth) {
+      return this.sendJsonRpcError(res.raw, 401, -32001, 'Authentication required');
     }
-
-    const session = this.sessions.get(sessionId)!;
-    try {
-      await session.transport.handleRequest(req.raw, res.raw);
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`MCP GET error for session ${sessionId}: ${errorMessage}`);
-      if (!res.raw.writableEnded) {
-        res.raw.writeHead(500, { 'Content-Type': 'application/json' });
-        res.raw.end(JSON.stringify({ error: errorMessage }));
+    const sessionId = this.sessionIdOf(req);
+    if (sessionId) {
+      const lookup = await this.sessions.resume(sessionId, auth);
+      if (!lookup.ok) {
+        return this.sendJsonRpcError(res.raw, 404, -32001, 'Session not found');
       }
     }
+    res.raw.setHeader('Allow', 'POST, DELETE');
+    this.sendJsonRpcError(
+      res.raw,
+      405,
+      -32000,
+      'Method Not Allowed: this server does not offer a standalone SSE stream',
+    );
   }
 
   @Delete()
@@ -141,42 +151,66 @@ export class McpController {
   @ApiExcludeEndpoint()
   async handleDelete(@Req() req: FastifyRequest, @Res() res: FastifyReply) {
     res.hijack();
-
-    const sessionId = req.headers['mcp-session-id'] as string | undefined;
-    if (sessionId && this.sessions.has(sessionId)) {
-      const session = this.sessions.get(sessionId)!;
-      try {
-        await session.transport.close();
-      } catch (error) {
-        this.logger.warn(
-          `Error closing transport for session ${sessionId}:`,
-          error,
-        );
-      }
-      this.sessions.delete(sessionId);
-      this.logger.log(`MCP session ${sessionId} terminated by client`);
+    const auth = this.getAuth(req);
+    if (!auth) {
+      return this.sendJsonRpcError(res.raw, 401, -32001, 'Authentication required');
     }
-
+    const sessionId = this.sessionIdOf(req);
+    if (!sessionId) {
+      return this.sendJsonRpcError(
+        res.raw,
+        400,
+        -32000,
+        'Bad Request: Mcp-Session-Id header is required',
+      );
+    }
+    const lookup = await this.sessions.resume(sessionId, auth);
+    if (!lookup.ok) {
+      return this.sendJsonRpcError(res.raw, 404, -32001, 'Session not found');
+    }
+    await this.sessions.close(sessionId);
     res.raw.writeHead(200, { 'Content-Type': 'application/json' });
     res.raw.end(JSON.stringify({ ok: true }));
   }
 
-  /**
-   * Extract flat permission list from user's roles
-   */
-  private extractPermissions(user: any): string[] {
-    const permissions: string[] = [];
-    if (user.userRoles) {
-      for (const ur of user.userRoles) {
-        if (ur.role?.rolePermissions) {
-          for (const rp of ur.role.rolePermissions) {
-            if (rp.permission?.name) {
-              permissions.push(rp.permission.name);
-            }
-          }
-        }
-      }
+  private getAuth(req: FastifyRequest): McpAuthContext | null {
+    const auth = (req as unknown as { mcpAuth?: McpAuthContext }).mcpAuth;
+    return auth && auth.userId ? auth : null;
+  }
+
+  private sessionIdOf(req: FastifyRequest): string | null {
+    const value = req.headers[SESSION_HEADER];
+    const id = Array.isArray(value) ? value[0] : value;
+    return id && id.length <= 200 ? id : null;
+  }
+
+  private messagesOf(body: unknown): JsonRpcLike[] {
+    if (Array.isArray(body)) return body as JsonRpcLike[];
+    if (body && typeof body === 'object') return [body as JsonRpcLike];
+    return [];
+  }
+
+  /** Keeps only the client's name and version (no free-form data) */
+  private clientInfoOf(value: unknown): Record<string, unknown> | null {
+    if (!value || typeof value !== 'object') return null;
+    const info = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    if (typeof info.name === 'string') out.name = info.name.slice(0, 200);
+    if (typeof info.version === 'string') out.version = info.version.slice(0, 100);
+    return Object.keys(out).length ? out : null;
+  }
+
+  private sendJsonRpcError(
+    raw: ServerResponse,
+    status: number,
+    code: number,
+    message: string,
+  ): void {
+    if (raw.headersSent) {
+      if (!raw.writableEnded) raw.end();
+      return;
     }
-    return [...new Set(permissions)];
+    raw.writeHead(status, { 'Content-Type': 'application/json' });
+    raw.end(JSON.stringify({ jsonrpc: '2.0', error: { code, message }, id: null }));
   }
 }

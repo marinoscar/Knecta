@@ -1,0 +1,379 @@
+import { mockDeep } from 'jest-mock-extended';
+import { PrismaClient } from '@prisma/client';
+import { McpToolsService, MCP_TOOL_DEFINITIONS } from './mcp-tools.service';
+import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
+
+type Handler = { config: any; cb: (args: any, extra?: any) => Promise<any> };
+
+describe('McpToolsService', () => {
+  let prisma: any;
+  let neo: any;
+  let dataAgent: any;
+  let agent: any;
+  let userSettings: any;
+  let systemSettings: any;
+  let mcpSettings: { get: jest.Mock };
+  let metrics: any;
+  let config: any;
+  let service: McpToolsService;
+
+  const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
+
+  const register = (auth = makeMcpAuth()) => {
+    const handlers: Record<string, Handler> = {};
+    const server = {
+      registerTool: (name: string, cfg: any, cb: any) => {
+        handlers[name] = { config: cfg, cb };
+      },
+    };
+    service.register(server as any, auth);
+    return handlers;
+  };
+
+  beforeEach(() => {
+    prisma = mockDeep<PrismaClient>();
+    prisma.auditEvent.create.mockResolvedValue({});
+    prisma.ontology.findUnique.mockResolvedValue({
+      id: ONTOLOGY_ID,
+      name: 'Sales',
+      description: 'Sales data',
+      status: 'ready',
+    });
+    neo = {
+      listDatasets: jest.fn().mockResolvedValue([
+        { name: 'orders', description: 'Orders', label: '', source: 'db.public.orders' },
+      ]),
+      getDatasetsByNames: jest.fn().mockResolvedValue([
+        {
+          name: 'orders',
+          description: 'Orders',
+          source: 'db.public.orders',
+          yaml: [
+            'name: orders',
+            'fields:',
+            '  - name: id',
+            '    description: Order id',
+            '    ai_context:',
+            '      data_type: integer',
+            '      is_nullable: false',
+            '  - name: status',
+            '    label: Status',
+            '    ai_context:',
+            '      data_type: text',
+            '      sample_data: [SECRET_SAMPLE_VALUE]',
+          ].join('\n'),
+        },
+      ]),
+      getAllRelationships: jest.fn().mockResolvedValue([
+        { fromDataset: 'orders', toDataset: 'customers', name: 'orders_customers', fromColumns: [], toColumns: [] },
+      ]),
+    };
+    dataAgent = {
+      createChat: jest.fn().mockResolvedValue({ id: 'chat-1' }),
+      createMessagePair: jest.fn().mockResolvedValue({ assistantMessage: { id: 'msg-1' } }),
+      claimMessage: jest.fn().mockResolvedValue(true),
+    };
+    agent = { executeAgent: jest.fn() };
+    userSettings = { getSettings: jest.fn().mockResolvedValue({ defaultProvider: 'openai' }) };
+    systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {} }) };
+    mcpSettings = {
+      get: jest.fn().mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 }),
+    };
+    metrics = { toolCalled: jest.fn() };
+    config = { get: jest.fn().mockReturnValue('https://knecta.example.com') };
+    service = new McpToolsService(
+      prisma,
+      neo,
+      dataAgent,
+      agent,
+      userSettings,
+      systemSettings,
+      mcpSettings as any,
+      metrics,
+      config,
+    );
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  describe('registration', () => {
+    it('registers four tools with titles, all three hints, schemas and securitySchemes', () => {
+      const handlers = register();
+      expect(Object.keys(handlers).sort()).toEqual(
+        ['ask_question', 'get_dataset_schema', 'get_ontology', 'list_ontologies'],
+      );
+      for (const [name, { config: cfg }] of Object.entries(handlers)) {
+        const def = MCP_TOOL_DEFINITIONS[name as keyof typeof MCP_TOOL_DEFINITIONS];
+        expect(cfg.title).toBe(def.title);
+        expect(cfg.description).toBeTruthy();
+        expect(cfg.inputSchema).toBeDefined();
+        expect(cfg.outputSchema).toBeDefined();
+        expect(cfg.annotations).toEqual(
+          expect.objectContaining({
+            readOnlyHint: def.readOnly,
+            destructiveHint: false,
+            openWorldHint: false,
+          }),
+        );
+        expect(cfg._meta.securitySchemes).toEqual([{ type: 'oauth2', scopes: [def.scope] }]);
+      }
+      expect(handlers.ask_question.config.annotations.readOnlyHint).toBe(false);
+    });
+  });
+
+  describe('scope checks', () => {
+    it.each([
+      ['list_ontologies', 'ontologies:read', {}],
+      ['get_ontology', 'ontologies:read', { ontologyId: ONTOLOGY_ID }],
+      ['get_dataset_schema', 'ontologies:read', { ontologyId: ONTOLOGY_ID, dataset: 'orders' }],
+      ['ask_question', 'data_agent:write', { ontologyId: ONTOLOGY_ID, question: 'q?' }],
+    ])('%s refuses without %s and carries a step-up challenge', async (tool, scope, args) => {
+      const granted = ['data_agent:read'];
+      const handlers = register(makeMcpAuth({ scopes: granted, permissions: granted }));
+      const result = await handlers[tool].cb(args, {});
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe(`insufficient_scope: needs ${scope}`);
+      const [challenge] = result._meta['mcp/www_authenticate'];
+      expect(challenge).toContain('error="insufficient_scope"');
+      // All needed scopes: already granted plus the missing one
+      const expected = ['ontologies:read', 'data_agent:read', 'data_agent:write'].filter(
+        (s) => s === scope || granted.includes(s),
+      );
+      expect(challenge).toContain(`scope="${expected.join(' ')}"`);
+      expect(challenge).toContain(
+        'resource_metadata="https://knecta.example.com/.well-known/oauth-protected-resource/api/data-agent/mcp"',
+      );
+      expect(metrics.toolCalled).toHaveBeenCalledWith(tool, 'insufficient_scope');
+      expect(prisma.auditEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'mcp.tool_called',
+          meta: { tool, clientId: 'client-abc', outcome: 'insufficient_scope' },
+        }),
+      });
+      expect(dataAgent.createChat).not.toHaveBeenCalled();
+    });
+
+    it('refuses without a step-up challenge when the role, not the token, lacks the scope', async () => {
+      const handlers = register(
+        makeMcpAuth({ scopes: ['ontologies:read'], permissions: [] }),
+      );
+      const result = await handlers.list_ontologies.cb({}, {});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^forbidden:/);
+      expect(result._meta).toBeUndefined();
+    });
+  });
+
+  describe('read tools', () => {
+    it('list_ontologies returns ready ontologies with counts', async () => {
+      prisma.ontology.findMany.mockResolvedValue([
+        {
+          id: ONTOLOGY_ID,
+          name: 'Sales',
+          description: null,
+          status: 'ready',
+          semanticModel: { tableCount: 3, relationshipCount: 2 },
+        },
+      ]);
+      const result = await register().list_ontologies.cb({}, {});
+      expect(prisma.ontology.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { status: 'ready' } }),
+      );
+      expect(result.structuredContent).toEqual({
+        ontologies: [
+          { id: ONTOLOGY_ID, name: 'Sales', description: '', status: 'ready', datasetCount: 3, relationshipCount: 2 },
+        ],
+      });
+      expect(result.content[0].text).toContain('Sales');
+
+      await register().list_ontologies.cb({ includeAll: true }, {});
+      expect(prisma.ontology.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: {} }),
+      );
+    });
+
+    it('get_ontology returns datasets with column counts and relationships', async () => {
+      const result = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});
+      expect(result.structuredContent).toEqual({
+        id: ONTOLOGY_ID,
+        name: 'Sales',
+        description: 'Sales data',
+        status: 'ready',
+        datasets: [{ name: 'orders', description: 'Orders', columnCount: 2 }],
+        relationships: [{ from: 'orders', to: 'customers', name: 'orders_customers' }],
+      });
+    });
+
+    it('get_dataset_schema returns columns and never sample values', async () => {
+      const result = await register().get_dataset_schema.cb(
+        { ontologyId: ONTOLOGY_ID, dataset: 'orders' },
+        {},
+      );
+      expect(result.structuredContent.columns).toEqual([
+        { name: 'id', type: 'integer', description: 'Order id', nullable: false },
+        { name: 'status', type: 'text', description: 'Status', nullable: null },
+      ]);
+      expect(JSON.stringify(result)).not.toContain('SECRET_SAMPLE_VALUE');
+    });
+
+    it('returns short error codes for unknown or unready ontologies', async () => {
+      prisma.ontology.findUnique.mockResolvedValueOnce(null);
+      let result = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});
+      expect(result).toEqual(
+        expect.objectContaining({ isError: true, content: [{ type: 'text', text: expect.stringMatching(/^not_found:/) }] }),
+      );
+      prisma.ontology.findUnique.mockResolvedValueOnce({ id: ONTOLOGY_ID, status: 'creating' });
+      result = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});
+      expect(result.content[0].text).toMatch(/^ontology_not_ready:/);
+    });
+
+    it('never leaks an exception message or stack', async () => {
+      neo.listDatasets.mockRejectedValue(new Error('neo4j://secret-host failed\n at stack'));
+      const result = await register().get_ontology.cb({ ontologyId: ONTOLOGY_ID }, {});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe('internal_error: The tool failed. Try again later.');
+      expect(metrics.toolCalled).toHaveBeenCalledWith('get_ontology', 'error');
+    });
+  });
+
+  describe('ask_question', () => {
+    const progressExtra = () => {
+      const notifications: any[] = [];
+      return {
+        notifications,
+        extra: {
+          _meta: { progressToken: 'tok-1' },
+          sendNotification: jest.fn(async (n: any) => {
+            notifications.push(n);
+          }),
+        },
+      };
+    };
+
+    it('creates a chat named with the client, sends progress and returns the answer', async () => {
+      agent.executeAgent.mockImplementation(
+        async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {
+          onEvent({ type: 'phase_start', phase: 'planner', description: 'Planning the analysis' });
+          onEvent({ type: 'phase_start', phase: 'executor', description: 'Executing queries' });
+          onEvent({
+            type: 'message_complete',
+            content: 'Revenue grew 10%.',
+            status: 'complete',
+            metadata: {
+              stepResults: [{ chartSpec: { type: 'bar', title: 'Revenue' } }],
+              dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: 'month', rowCount: 12 },
+            },
+          });
+        },
+      );
+      const { extra, notifications } = progressExtra();
+      const result = await register().ask_question.cb(
+        { ontologyId: ONTOLOGY_ID, question: 'How did revenue change?' },
+        extra,
+      );
+
+      expect(dataAgent.createChat).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '[Claude] How did revenue change?', ontologyId: ONTOLOGY_ID }),
+        'user-1',
+      );
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toEqual({
+        chatId: 'chat-1',
+        answer: 'Revenue grew 10%.',
+        status: 'complete',
+        charts: [{ type: 'bar', title: 'Revenue' }],
+        lineage: expect.objectContaining({ datasets: ['orders'] }),
+      });
+      expect(notifications.map((n) => n.params.message)).toEqual([
+        'Starting the Data Agent',
+        'Planning the analysis',
+        'Executing queries',
+      ]);
+      const progress = notifications.map((n) => n.params.progress);
+      expect(progress).toEqual([...progress].sort((a, b) => a - b));
+      expect(notifications.every((n) => n.method === 'notifications/progress' && n.params.progressToken === 'tok-1')).toBe(true);
+      expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'success');
+      // The audit event never holds the question
+      expect(JSON.stringify(prisma.auditEvent.create.mock.calls)).not.toContain('revenue');
+    });
+
+    it('returns status partial with the chat id at the configured time limit', async () => {
+      jest.useFakeTimers();
+      mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+      let finishAgent!: () => void;
+      agent.executeAgent.mockImplementation(
+        (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {
+          onEvent({ type: 'phase_start', phase: 'planner', description: 'Planning' });
+          return new Promise<void>((resolve) => {
+            finishAgent = resolve;
+          });
+        },
+      );
+      const { extra, notifications } = progressExtra();
+      const pending = register().ask_question.cb(
+        { ontologyId: ONTOLOGY_ID, question: 'Slow question' },
+        extra,
+      );
+
+      // Heartbeats keep the client informed while the agent runs
+      await jest.advanceTimersByTimeAsync(McpToolsService.progressHeartbeatMs);
+      expect(notifications.length).toBeGreaterThanOrEqual(3);
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      const result = await pending;
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ chatId: 'chat-1', status: 'partial' }),
+      );
+      expect(result.content[0].text).toContain('chat-1');
+      expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'partial');
+
+      // No more progress after the result, even though the agent keeps going
+      const sent = notifications.length;
+      await jest.advanceTimersByTimeAsync(60_000);
+      finishAgent();
+      expect(notifications.length).toBe(sent);
+    });
+
+    it('reports clarification questions', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'clarification_needed',
+          metadata: { clarificationQuestions: [{ question: 'Which year?', assumption: '2026' }] },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Sales?' }, {});
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({
+          status: 'clarification_needed',
+          clarificationQuestions: [{ question: 'Which year?', assumption: '2026' }],
+        }),
+      );
+    });
+
+    it('maps agent errors to a short code', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_error', message: 'SQL error near password=hunter2' });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^agent_error:/);
+      expect(result.content[0].text).not.toContain('hunter2');
+    });
+
+    it('caps a huge answer at 100,000 characters', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'a'.repeat(250_000), metadata: {} });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.content[0].text.length).toBeLessThanOrEqual(100_000);
+      expect(result.content[0].text).toContain('truncated');
+      expect(JSON.stringify(result.structuredContent).length).toBeLessThanOrEqual(100_000);
+      expect(result.structuredContent.truncated).toBe(true);
+    });
+  });
+});

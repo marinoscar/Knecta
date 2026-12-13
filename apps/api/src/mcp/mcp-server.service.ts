@@ -1,21 +1,44 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 import { OntologiesService } from '../ontologies/ontologies.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
-import { DataAgentService } from '../data-agent/data-agent.service';
-import { DataAgentAgentService } from '../data-agent/agent/agent.service';
-import { UserSettingsService } from '../settings/user-settings/user-settings.service';
-import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import * as yaml from 'js-yaml';
 import { PERMISSIONS } from '../common/constants/roles.constants';
-import { DataAgentMessageMetadata } from '../data-agent/agent/types';
+import { McpAuthContext } from './mcp-auth.types';
+import { McpToolsService } from './mcp-tools.service';
+
+/** Server instructions; the first 512 characters stand on their own */
+export const MCP_SERVER_INSTRUCTIONS =
+  'Knecta answers questions about business data. Call list_ontologies to find an ontology, ' +
+  'get_ontology and get_dataset_schema to see its datasets and columns (metadata only), then ' +
+  'ask_question to have the Knecta Data Agent answer in plain language with charts and lineage. ' +
+  'ask_question creates a chat the user can open in Knecta; a long question may return status ' +
+  '"partial" with the chat id.';
+
+/**
+ * Removes `sample_data` from field ai_context so no data values leave
+ * through MCP. Returns the YAML unchanged if it cannot be parsed.
+ */
+export function stripSampleData(datasetYaml: string): string {
+  try {
+    const parsed = yaml.load(datasetYaml) as { fields?: unknown } | null;
+    if (!parsed || !Array.isArray(parsed.fields)) return datasetYaml;
+    for (const field of parsed.fields) {
+      const ctx = field && typeof field === 'object' ? field.ai_context : null;
+      if (ctx && typeof ctx === 'object') delete ctx.sample_data;
+    }
+    return yaml.dump(parsed, { lineWidth: 120, noRefs: true, sortKeys: false });
+  } catch {
+    return datasetYaml;
+  }
+}
 
 /**
  * MCP Server Service
  *
  * Creates and configures MCP Server instances with:
- * - Resources for browsing ontologies and dataset schemas
- * - Tools for asking natural language questions via the Data Agent
+ * - Resources for browsing ontologies and dataset schemas (scope ontologies:read)
+ * - The MCP.7 tools (McpToolsService)
  */
 @Injectable()
 export class McpServerService {
@@ -24,31 +47,22 @@ export class McpServerService {
   constructor(
     private readonly ontologiesService: OntologiesService,
     private readonly neoOntologyService: NeoOntologyService,
-    private readonly dataAgentService: DataAgentService,
-    private readonly agentService: DataAgentAgentService,
-    private readonly userSettingsService: UserSettingsService,
-    private readonly systemSettingsService: SystemSettingsService,
+    private readonly toolsService: McpToolsService,
   ) {}
 
   /**
-   * Create a new MCP server instance for a specific user.
-   * The userId and permissions are captured in closures for all handlers.
+   * Create an MCP server bound to one caller. Auth (user, client, effective
+   * permissions) is captured in closures for every handler.
    */
-  createServerForUser(
-    userId: string,
-    userPermissions: string[],
-    clientName = 'MCP Client',
-  ): McpServer {
-    const server = new McpServer({
-      name: 'Knecta Data Agent',
-      version: '1.0.0',
-      capabilities: {
-        resources: {},
-        tools: {},
+  createServer(auth: McpAuthContext): McpServer {
+    const userPermissions = auth.permissions;
+    const server = new McpServer(
+      { name: 'Knecta Data Agent', version: '1.0.0' },
+      {
+        capabilities: { resources: {}, tools: {} },
+        instructions: MCP_SERVER_INSTRUCTIONS,
       },
-    });
-
-    this.logger.log(`Creating MCP server for user ${userId}`);
+    );
 
     // ─── Resource: List Ontologies ───
     server.resource(
@@ -92,7 +106,7 @@ export class McpServerService {
     // ─── Resource Template: Ontology Details ───
     server.resource(
       'ontology-details',
-      new ResourceTemplate('knecta://ontologies/{id}'),
+      new ResourceTemplate('knecta://ontologies/{id}', { list: undefined }),
       async (uri: URL) => {
         this.checkPermission(userPermissions, PERMISSIONS.ONTOLOGIES_READ);
 
@@ -140,7 +154,9 @@ export class McpServerService {
     // ─── Resource Template: Dataset Schema ───
     server.resource(
       'dataset-schema',
-      new ResourceTemplate('knecta://ontologies/{ontologyId}/datasets/{datasetName}'),
+      new ResourceTemplate('knecta://ontologies/{ontologyId}/datasets/{datasetName}', {
+        list: undefined,
+      }),
       async (uri: URL) => {
         this.checkPermission(userPermissions, PERMISSIONS.ONTOLOGIES_READ);
 
@@ -168,179 +184,15 @@ export class McpServerService {
             {
               uri,
               mimeType: 'text/yaml',
-              text: datasets[0].yaml,
+              text: stripSampleData(datasets[0].yaml),
             },
           ],
         };
       },
     );
 
-    // ─── Tool: Ask Question ───
-    server.tool(
-      'ask_question',
-      'Ask a natural language question about data in an ontology. Returns a narrative answer with optional structured chart specifications and data lineage.',
-      {
-        ontologyId: z
-          .string()
-          .uuid()
-          .describe(
-            'The ontology ID to query. Browse available ontologies using the knecta://ontologies resource.',
-          ),
-        question: z
-          .string()
-          .min(1)
-          .max(2000)
-          .describe('The natural language question about the data.'),
-      },
-      async ({ ontologyId, question }: { ontologyId: string; question: string }) => {
-        this.checkPermission(userPermissions, PERMISSIONS.DATA_AGENT_WRITE);
-
-        // 1. Load user's default provider
-        const userSettings = await this.userSettingsService.getSettings(userId);
-        const provider = userSettings.defaultProvider || undefined;
-
-        // 2. Load system settings for provider config
-        const systemSettings = await this.systemSettingsService.getSettings();
-        const providerConfig = provider
-          ? systemSettings.agentConfigs?.dataAgent?.[provider]
-          : undefined;
-
-        // 3. Auto-generate chat title
-        const chatName = `MCP: ${clientName} — ${question.substring(0, 60)}`;
-
-        // 4. Create chat
-        const chat = await this.dataAgentService.createChat(
-          { name: chatName, ontologyId, llmProvider: provider },
-          userId,
-        );
-
-        // 5. Create message pair
-        const { assistantMessage } = await this.dataAgentService.createMessagePair(
-          chat.id,
-          question,
-          userId,
-        );
-
-        // 6. Claim the message
-        const claimed = await this.dataAgentService.claimMessage(
-          assistantMessage.id,
-        );
-        if (!claimed) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: 'Failed to process request. Please try again.',
-              },
-            ],
-          };
-        }
-
-        // 7. Execute the agent pipeline (collect events synchronously)
-        const events: any[] = [];
-        await this.agentService.executeAgent(
-          chat.id,
-          assistantMessage.id,
-          question,
-          userId,
-          (event) => events.push(event),
-          provider,
-          providerConfig,
-        );
-
-        // 8. Build response from events
-        const completeEvent = events.find((e) => e.type === 'message_complete');
-        const errorEvent = events.find((e) => e.type === 'message_error');
-
-        if (errorEvent) {
-          return {
-            content: [{ type: 'text', text: `Error: ${errorEvent.message}` }],
-            isError: true,
-          };
-        }
-
-        if (!completeEvent) {
-          return {
-            content: [
-              { type: 'text', text: 'Agent did not produce a response.' },
-            ],
-            isError: true,
-          };
-        }
-
-        // 9. Check for clarification
-        if (completeEvent.status === 'clarification_needed') {
-          const metadata = completeEvent.metadata as DataAgentMessageMetadata;
-          const questions = metadata?.clarificationQuestions || [];
-          return {
-            content: [
-              {
-                type: 'text',
-                text:
-                  `I need clarification before answering:\n\n` +
-                  questions
-                    .map(
-                      (q: any, i: number) =>
-                        `${i + 1}. **${q.question}**\n   Default assumption: ${q.assumption}`,
-                    )
-                    .join('\n\n') +
-                  `\n\nPlease answer these questions and ask again with your clarifications.`,
-              },
-            ],
-          };
-        }
-
-        // 10. Build structured response
-        const content: Array<{ type: 'text'; text: string }> = [];
-
-        // Narrative text
-        content.push({ type: 'text', text: completeEvent.content || '' });
-
-        // Chart specs (structured data, not images)
-        const metadata = completeEvent.metadata as DataAgentMessageMetadata;
-        if (metadata?.stepResults) {
-          const chartSpecs = metadata.stepResults
-            .filter((r: any) => r.chartSpec)
-            .map((r: any) => r.chartSpec);
-
-          if (chartSpecs.length > 0) {
-            content.push({
-              type: 'text',
-              text: JSON.stringify({ _type: 'chart_specs', charts: chartSpecs }),
-            });
-          }
-        }
-
-        // Data lineage
-        if (metadata?.dataLineage) {
-          content.push({
-            type: 'text',
-            text: JSON.stringify({
-              _type: 'data_lineage',
-              ...metadata.dataLineage,
-            }),
-          });
-        }
-
-        // Caveats (verification failures)
-        if (
-          metadata?.verificationReport &&
-          !metadata.verificationReport.passed
-        ) {
-          const failedChecks = metadata.verificationReport.checks
-            .filter((c: any) => !c.passed)
-            .map((c: any) => c.message);
-          if (failedChecks.length > 0) {
-            content.push({
-              type: 'text',
-              text: `**Caveats:** ${failedChecks.join('; ')}`,
-            });
-          }
-        }
-
-        return { content };
-      },
-    );
+    // ─── Tools (MCP.7) ───
+    this.toolsService.register(server, auth);
 
     return server;
   }
@@ -350,7 +202,7 @@ export class McpServerService {
    */
   private checkPermission(userPermissions: string[], required: string): void {
     if (!userPermissions.includes(required)) {
-      throw new Error(`Insufficient permissions: ${required} is required`);
+      throw new Error(`insufficient_scope: needs ${required}`);
     }
   }
 }
