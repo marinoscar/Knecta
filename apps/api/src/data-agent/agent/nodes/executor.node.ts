@@ -8,6 +8,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { buildStepResultEvent } from '../utils/step-result-event';
 import { z } from 'zod';
 import { ChartSpec } from '../types';
 
@@ -166,6 +167,8 @@ export function createExecutorNode(
               };
 
               emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned` });
+              // Early result: the client can render the table before the narrative starts
+              emit(buildStepResultEvent(step.id, data));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql }, result: `${data.rowCount} rows` });
             } catch (sqlError) {
               const sqlMsg = sqlError instanceof Error ? sqlError.message : String(sqlError);
