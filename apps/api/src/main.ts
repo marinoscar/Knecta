@@ -11,6 +11,7 @@ import { Logger } from '@nestjs/common';
 import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import { AppModule } from './app.module';
+import { buildCorsOptions } from './oauth/oauth-cors';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -41,11 +42,12 @@ async function bootstrap() {
   // Global prefix for all routes
   app.setGlobalPrefix('api');
 
-  // Enable CORS (same-origin by default, configurable)
-  app.enableCors({
-    origin: process.env.CORS_ORIGIN || true,
-    credentials: true,
-  });
+  // CORS: same-origin policy (CORS_ORIGIN) for the app; OAuth discovery,
+  // token/revoke and the MCP endpoint are open to any origin without
+  // credentials (see src/oauth/oauth-cors.ts).
+  // application/x-www-form-urlencoded bodies (OAuth token endpoint) are parsed
+  // by the Fastify adapter's built-in urlencoded parser.
+  app.enableCors(buildCorsOptions() as any);
 
   // Swagger/OpenAPI setup
   const config = new DocumentBuilder()

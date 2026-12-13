@@ -1,93 +1,105 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Res } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
-import { ConfigService } from '@nestjs/config';
+import { FastifyReply } from 'fastify';
+import { OAuthService } from './oauth.service';
+import { SCOPES_SUPPORTED, mcpResourceUri } from './oauth.constants';
 
+/**
+ * OAuth discovery (MCP.1, #93). nginx maps `/.well-known/*` to
+ * `/api/oauth/.well-known/*`, so `<APP_URL>/.well-known/oauth-authorization-server`
+ * lands on `oauth-authorization-server` here.
+ *
+ * Responses are the raw RFC 8414 / RFC 9728 JSON documents (no `{ data }` envelope).
+ */
 @ApiTags('OAuth 2.1 Discovery')
 @Controller('oauth/.well-known')
 export class WellKnownController {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(private readonly oauthService: OAuthService) {}
 
-  /**
-   * Protected Resource Metadata (RFC 9728)
-   * Returns metadata about the protected MCP resource
-   */
+  // ---------------------------------------------------------------------------
+  // Protected resource metadata (RFC 9728)
+  // ---------------------------------------------------------------------------
+
+  @Get('oauth-protected-resource/api/data-agent/mcp')
+  @ApiOperation({ summary: 'Protected Resource Metadata for the MCP endpoint (RFC 9728, path-suffixed)' })
+  @ApiResponse({ status: 200, description: 'Protected resource metadata' })
+  async protectedResourceForMcp(@Res() res: FastifyReply) {
+    return this.send(res, this.protectedResourceMetadata());
+  }
+
+  @Get('oauth-protected-resource')
+  @ApiOperation({ summary: 'Protected Resource Metadata (RFC 9728, root)' })
+  @ApiResponse({ status: 200, description: 'Protected resource metadata' })
+  async protectedResource(@Res() res: FastifyReply) {
+    return this.send(res, this.protectedResourceMetadata());
+  }
+
+  /** Legacy path, kept for existing clients. */
   @Get('protected-resource')
-  @ApiOperation({ summary: 'OAuth Protected Resource Metadata (RFC 9728)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Protected resource metadata',
-    schema: {
-      type: 'object',
-      properties: {
-        resource: { type: 'string', format: 'uri' },
-        authorization_servers: { type: 'array', items: { type: 'string' } },
-        scopes_supported: { type: 'array', items: { type: 'string' } },
-        bearer_methods_supported: { type: 'array', items: { type: 'string' } },
-      },
-    },
-  })
-  async getProtectedResourceMetadata() {
-    const appUrl = this.configService.get<string>('appUrl');
+  @ApiOperation({ summary: 'Protected Resource Metadata (legacy path)' })
+  async protectedResourceLegacy(@Res() res: FastifyReply) {
+    return this.send(res, this.protectedResourceMetadata());
+  }
 
+  // ---------------------------------------------------------------------------
+  // Authorization server metadata (RFC 8414 / OIDC discovery)
+  // ---------------------------------------------------------------------------
+
+  @Get('oauth-authorization-server')
+  @ApiOperation({ summary: 'Authorization Server Metadata (RFC 8414)' })
+  @ApiResponse({ status: 200, description: 'Authorization server metadata' })
+  async authorizationServer(@Res() res: FastifyReply) {
+    return this.send(res, await this.authorizationServerMetadata());
+  }
+
+  @Get('openid-configuration')
+  @ApiOperation({ summary: 'Authorization Server Metadata at the OpenID discovery address' })
+  async openidConfiguration(@Res() res: FastifyReply) {
+    return this.send(res, await this.authorizationServerMetadata());
+  }
+
+  /** Legacy path, kept for existing clients. */
+  @Get('authorization-server')
+  @ApiOperation({ summary: 'Authorization Server Metadata (legacy path)' })
+  async authorizationServerLegacy(@Res() res: FastifyReply) {
+    return this.send(res, await this.authorizationServerMetadata());
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private protectedResourceMetadata() {
+    const appUrl = this.oauthService.appUrl;
     return {
-      resource: `${appUrl}/api/data-agent/mcp`,
+      resource: mcpResourceUri(appUrl),
       authorization_servers: [appUrl],
-      scopes_supported: [
-        'data_agent:read',
-        'data_agent:write',
-        'ontologies:read',
-      ],
+      scopes_supported: [...SCOPES_SUPPORTED],
       bearer_methods_supported: ['header'],
+      resource_name: 'Knecta',
     };
   }
 
-  /**
-   * Authorization Server Metadata (RFC 8414)
-   * Returns OAuth 2.1 AS metadata for client discovery
-   */
-  @Get('authorization-server')
-  @ApiOperation({ summary: 'OAuth 2.1 Authorization Server Metadata (RFC 8414)' })
-  @ApiResponse({
-    status: 200,
-    description: 'Authorization server metadata',
-    schema: {
-      type: 'object',
-      properties: {
-        issuer: { type: 'string', format: 'uri' },
-        authorization_endpoint: { type: 'string', format: 'uri' },
-        token_endpoint: { type: 'string', format: 'uri' },
-        response_types_supported: { type: 'array', items: { type: 'string' } },
-        grant_types_supported: { type: 'array', items: { type: 'string' } },
-        code_challenge_methods_supported: {
-          type: 'array',
-          items: { type: 'string' },
-        },
-        scopes_supported: { type: 'array', items: { type: 'string' } },
-        token_endpoint_auth_methods_supported: {
-          type: 'array',
-          items: { type: 'string' },
-        },
-        client_id_metadata_document_supported: { type: 'boolean' },
-      },
-    },
-  })
-  async getAuthorizationServerMetadata() {
-    const appUrl = this.configService.get<string>('appUrl');
-
+  private async authorizationServerMetadata() {
+    const appUrl = this.oauthService.appUrl;
+    // Dynamic registration and client metadata documents arrive in MCP.5:
+    // until then neither is advertised.
     return {
       issuer: appUrl,
       authorization_endpoint: `${appUrl}/api/oauth/authorize`,
       token_endpoint: `${appUrl}/api/oauth/token`,
+      revocation_endpoint: `${appUrl}/api/oauth/revoke`,
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
-      scopes_supported: [
-        'data_agent:read',
-        'data_agent:write',
-        'ontologies:read',
-      ],
-      token_endpoint_auth_methods_supported: ['none'],
-      client_id_metadata_document_supported: true,
+      scopes_supported: [...SCOPES_SUPPORTED],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+      revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+      authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: false,
     };
+  }
+
+  private send(res: FastifyReply, body: unknown) {
+    res.header('Cache-Control', 'public, max-age=300');
+    return res.status(200).send(body);
   }
 }
