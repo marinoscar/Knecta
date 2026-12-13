@@ -120,6 +120,16 @@ export function computeRunMetrics(input: MetricsInput): RunMetrics {
         eventCompletion += event.completionTokens ?? 0;
         eventTotal += event.totalTokens ?? 0;
         break;
+      case 'tool_end':
+      case 'tool_error':
+        // DA2.11: executor query steps carry warehouse timings. Reported as the
+        // pseudo-phase "warehouse" (time inside the executor phase spent in the
+        // warehouse: dry runs, connecting and executing), apart from LLM time.
+        if (event.warehouse && typeof event.warehouse === 'object') {
+          const w = event.warehouse;
+          addTo(phaseDurationsMs, 'warehouse', (w.validateMs ?? 0) + (w.connectMs ?? 0) + (w.executeMs ?? 0));
+        }
+        break;
       case 'message_complete':
         if (typeof event.metadata?.revisionsUsed === 'number') revisionsUsed = event.metadata.revisionsUsed;
         for (const check of event.metadata?.verificationReport?.checks ?? []) {

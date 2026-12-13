@@ -61,7 +61,10 @@ export interface RunMetrics {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
-  /** wall-clock ms per phase (discovery, planner, ...), summed over revisions */
+  /**
+   * wall-clock ms per phase (discovery, planner, ...), summed over revisions; `warehouse`
+   * is the time spent in the warehouse (dry runs, connect, execute) inside the executor
+   */
   phaseDurationsMs: Record<string, number>;
   revisionsUsed: number;
   /** a phase ended without producing its artifact (its error path), or an LLM call failed */
