@@ -228,6 +228,21 @@ describe('SystemSettingsService', () => {
       expect(result.features).toEqual(DEFAULT_SYSTEM_SETTINGS.features);
     });
 
+    it('should merge a partial dataAgent.grounding block over the resolved defaults', async () => {
+      mockPrisma.systemSettings.update.mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }) as any);
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+      expect(result.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+    });
+
     it('should handle features object merge', async () => {
       const existingWithFeatures = {
         ...mockSystemSettings,
