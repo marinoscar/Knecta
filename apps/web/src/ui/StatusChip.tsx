@@ -115,10 +115,12 @@ export interface StatusChipProps {
   /** A status; an unknown one renders a default chip with its raw text. */
   status: KnownStatus | string;
   size?: 'small' | 'medium';
+  /** Words to show instead of the status's own ("Web and API match"); the tone and icon still come from `status`. */
+  label?: string;
 }
 
 /** A status as a chip: a colour, an icon and words. */
-export function StatusChip({ status, size = 'small' }: StatusChipProps) {
+export function StatusChip({ status, size = 'small', label }: StatusChipProps) {
   const known = isKnown(status) ? status : null;
   const Icon = known ? STATUS_ICON[known] : null;
   return (
@@ -126,7 +128,7 @@ export function StatusChip({ status, size = 'small' }: StatusChipProps) {
       size={size}
       color={known ? STATUS_COLOR[known] : 'default'}
       icon={Icon ? <Icon data-testid={`status-icon-${status}`} aria-hidden /> : undefined}
-      label={known ? statusLabel(status) : status}
+      label={label ?? (known ? statusLabel(status) : status)}
       data-status={status}
       sx={{ maxWidth: '100%', flexShrink: 0 }}
     />

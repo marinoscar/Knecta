@@ -81,6 +81,16 @@ describe('RequireSettingsCard', () => {
       expect(screen.getByText('home at /')).toBeInTheDocument();
     });
 
+    it('opens About for a viewer with system_settings:read', () => {
+      renderAt('/admin/settings/about', withPermissions('system_settings:read'), ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('page at /admin/settings/about')).toBeInTheDocument();
+    });
+
+    it('denies About to a viewer without system_settings:read', () => {
+      renderAt('/admin/settings/about', mockUser, ADMIN_SECTIONS, '/admin/settings');
+      expect(screen.getByText('home at /')).toBeInTheDocument();
+    });
+
     it('denies a viewer without users:read the users page', () => {
       renderAt('/admin/settings/users', withPermissions('user_settings:read'), ADMIN_SECTIONS, '/admin/settings');
       expect(screen.getByText('home at /')).toBeInTheDocument();

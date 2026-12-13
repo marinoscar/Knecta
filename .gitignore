@@ -58,3 +58,6 @@ worktrees/
 *.tgz
 .cache/
 nul
+
+# TypeScript incremental build cache
+*.tsbuildinfo

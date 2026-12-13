@@ -1,10 +1,15 @@
 // The avatar button and the menu behind it: who is signed in, the destinations
-// they may visit (home is dropped: the brand already goes there), and Logout.
+// they may visit (home is dropped: the brand already goes there), Logout, and
+// the commit this page was built from (linked to About for who may see it).
 import { Logout as LogoutIcon } from '@mui/icons-material';
 import { Avatar, Box, Divider, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Typography } from '@mui/material';
 import { useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { settingsCard } from '../settings/registry';
+import { useCanSeeCard } from '../settings/useCanSeeCard';
+import { ADMIN_SECTIONS } from '../../config/adminSections';
+import { buildInfo } from '../../config/buildInfo';
 import { useAuth } from '../../contexts/AuthContext';
 import { NAVIGATION, type ShellNavigation } from './navigation';
 import { useVisibleDestinations } from './useVisibleDestinations';
@@ -19,6 +24,7 @@ export function ShellUserMenu({ navigation = NAVIGATION }: ShellUserMenuProps) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const visible = useVisibleDestinations(navigation);
+  const canSeeCard = useCanSeeCard();
   const open = Boolean(anchorEl);
 
   const handleClose = () => setAnchorEl(null);
@@ -92,7 +98,42 @@ export function ShellUserMenu({ navigation = NAVIGATION }: ShellUserMenuProps) {
           </ListItemIcon>
           <ListItemText>Logout</ListItemText>
         </MenuItem>
+        {canSeeCard(ABOUT_CARD) ? (
+          <MenuItem onClick={() => handleNavigate(ABOUT_PATH)} aria-label={commitLabel(buildInfo.commitShort)} sx={{ minHeight: 'auto', py: 0.5 }}>
+            <CommitLine short={buildInfo.commitShort} />
+          </MenuItem>
+        ) : (
+          <Box sx={{ px: 2, py: 0.5 }} data-testid="user-menu-commit">
+            <CommitLine short={buildInfo.commitShort} />
+          </Box>
+        )}
       </Menu>
     </>
+  );
+}
+
+/** The About card (config/adminSections.ts): its route, and its gate decides whether the commit links there. */
+const ABOUT_PATH = '/admin/settings/about';
+const ABOUT_CARD = settingsCard(ADMIN_SECTIONS, ABOUT_PATH);
+
+function commitLabel(short: string | null): string {
+  return short ? `Commit ${short}` : 'Commit not recorded';
+}
+
+/** "Commit abc1234": the web bundle's commit, small and secondary. */
+function CommitLine({ short }: { short: string | null }) {
+  return (
+    <Typography variant="caption" color="text.secondary" data-testid="user-menu-commit-line">
+      {short ? (
+        <>
+          Commit{' '}
+          <Box component="span" sx={{ fontFamily: 'monospace' }}>
+            {short}
+          </Box>
+        </>
+      ) : (
+        'Commit not recorded'
+      )}
+    </Typography>
   );
 }
