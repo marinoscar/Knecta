@@ -42,7 +42,7 @@ export interface ContextPackDataset {
   role: 'candidate' | 'bridge';
   /** Fields of this dataset that matched the question, best first. */
   matchedFields: string[];
-  /** Rolled-up retrieval score (0 for a bridge or a dataset added for another reason). */
+  /** Rolled-up retrieval score (0 when nothing of the dataset matched, e.g. most bridges). */
   score: number;
   /** Why the dataset is in the pack. */
   reasons: Array<'retrieved' | 'metric' | 'lineage' | 'bridge'>;

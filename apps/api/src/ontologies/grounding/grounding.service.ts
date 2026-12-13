@@ -237,7 +237,7 @@ export class GroundingService {
           yaml: detail.yaml,
           role: isCandidate ? 'candidate' : 'bridge',
           matchedFields: (rollupByName.get(name)?.matchedFields ?? []).slice(0, MAX_MATCHED_FIELDS),
-          score: isCandidate ? round(rollupByName.get(name)?.score ?? 0) : 0,
+          score: round(rollupByName.get(name)?.score ?? 0),
           reasons: isCandidate ? [...reasonsByName.get(name)!] : ['bridge'],
           trimmed: false,
         };
