@@ -1,0 +1,154 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { NeoGraphService } from '../../neo-graph/neo-graph.service';
+import {
+  DirectionLabels,
+  JoinResolution,
+  JoinTree,
+  OntologyTopology,
+  ResolveOptions,
+  TopologyEdge,
+  labelDirections,
+  resolveJoinTree,
+} from './join-path-resolver';
+
+/** Maximum number of ontology topologies kept in memory (least recently used evicted). */
+export const TOPOLOGY_CACHE_SIZE = 50;
+
+/** Parse a column list stored either as a JSON string or as an array. */
+function parseColumns(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String);
+  if (typeof value !== 'string' || value === '') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Deterministic join path resolution over an ontology's declared relationships
+ * (DA2.5). Loads the dataset topology from Neo4j once per ontology, caches it
+ * in memory (bounded, LRU), and runs the pure algorithm in
+ * `join-path-resolver.ts`. No LLM.
+ *
+ * The cache must be invalidated whenever an ontology's graph changes:
+ * `OntologiesService.delete` and the ontology rebuild call `invalidate`.
+ */
+@Injectable()
+export class JoinPathResolverService {
+  private readonly logger = new Logger(JoinPathResolverService.name);
+  /** Insertion order is recency order: the first key is the least recently used. */
+  private readonly cache = new Map<string, Promise<OntologyTopology>>();
+
+  constructor(private readonly neoGraphService: NeoGraphService) {}
+
+  /** Dataset names and RELATES_TO edges of an ontology, cached. */
+  async getTopology(ontologyId: string): Promise<OntologyTopology> {
+    const cached = this.cache.get(ontologyId);
+    if (cached) {
+      this.cache.delete(ontologyId);
+      this.cache.set(ontologyId, cached);
+      return cached;
+    }
+
+    const pending = this.loadTopology(ontologyId);
+    this.cache.set(ontologyId, pending);
+    this.evict();
+
+    try {
+      const topology = await pending;
+      // An empty topology usually means the graph is not built yet: do not keep it.
+      if (topology.datasets.length === 0 && this.cache.get(ontologyId) === pending) {
+        this.cache.delete(ontologyId);
+      }
+      return topology;
+    } catch (error) {
+      if (this.cache.get(ontologyId) === pending) this.cache.delete(ontologyId);
+      throw error;
+    }
+  }
+
+  /** Drop the cached topology of an ontology (call on delete and rebuild). */
+  invalidate(ontologyId: string): void {
+    if (this.cache.delete(ontologyId)) {
+      this.logger.debug(`Join topology cache invalidated for ontology ${ontologyId}`);
+    }
+  }
+
+  /** Number of cached ontologies (for tests and diagnostics). */
+  get cacheSize(): number {
+    return this.cache.size;
+  }
+
+  /** Resolve the join tree connecting `requiredDatasets` in an ontology. */
+  async resolve(
+    ontologyId: string,
+    requiredDatasets: string[],
+    options?: ResolveOptions,
+  ): Promise<JoinResolution> {
+    const topology = await this.getTopology(ontologyId);
+    return resolveJoinTree(topology, requiredDatasets, options);
+  }
+
+  /** Label a tree's edges many-to-one / one-to-many as seen from the measure dataset. */
+  labelDirections(tree: JoinTree, measureDataset: string): DirectionLabels {
+    return labelDirections(tree, measureDataset);
+  }
+
+  private evict(): void {
+    while (this.cache.size > TOPOLOGY_CACHE_SIZE) {
+      const oldest = this.cache.keys().next().value as string;
+      this.cache.delete(oldest);
+    }
+  }
+
+  private async loadTopology(ontologyId: string): Promise<OntologyTopology> {
+    const started = Date.now();
+    const topology = await this.neoGraphService.readTransaction(async (tx) => {
+      const result = await tx.run(
+        `
+        MATCH (d:Dataset {ontologyId: $ontologyId})
+        OPTIONAL MATCH (d)-[r:RELATES_TO]->(t:Dataset {ontologyId: $ontologyId})
+        RETURN d.name AS name,
+               collect(CASE WHEN r IS NULL THEN null ELSE {
+                 name: r.name,
+                 to: t.name,
+                 fromColumns: r.fromColumns,
+                 toColumns: r.toColumns,
+                 aiContext: r.aiContext
+               } END) AS rels
+        `,
+        { ontologyId },
+      );
+
+      const datasets: string[] = [];
+      const edges: TopologyEdge[] = [];
+      for (const record of result.records) {
+        const name = record.get('name') as string;
+        datasets.push(name);
+        const rels = (record.get('rels') as Array<Record<string, unknown>>) || [];
+        for (const r of rels) {
+          if (!r) continue;
+          const edge: TopologyEdge = {
+            relationshipName: (r.name as string) || '',
+            fromDataset: name,
+            toDataset: r.to as string,
+            fromColumns: parseColumns(r.fromColumns),
+            toColumns: parseColumns(r.toColumns),
+          };
+          if (typeof r.aiContext === 'string' && r.aiContext !== '') {
+            edge.aiContext = r.aiContext;
+          }
+          edges.push(edge);
+        }
+      }
+      return { datasets: datasets.sort(), edges };
+    });
+
+    this.logger.debug(
+      `Loaded join topology for ontology ${ontologyId}: ${topology.datasets.length} datasets, ${topology.edges.length} relationships in ${Date.now() - started} ms`,
+    );
+    return topology;
+  }
+}
