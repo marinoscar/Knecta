@@ -4,6 +4,9 @@
  * Static rules (`selectFieldCandidates`) run on the semantic model alone: a
  * field is a candidate when it is a plain text column that is not a key, not
  * a time field, not marked sensitive and whose name matches no deny pattern.
+ * A field without a recorded type (models generated before `data_type` was
+ * injected) stays a candidate with `typeKnown: false`; the build then skips
+ * it when every value it reads is a number or a date (`looksNonText`).
  * The cardinality rules (`applyCardinality`) run after the build has counted
  * the candidates' distinct values: at most `maxValuesPerField` values, at most
  * `maxFieldsPerOntology` fields, lowest distinct count first.
@@ -133,23 +136,31 @@ export function staticSkipReason(
     return 'key';
   }
   if (field.dimension?.is_time === true || (dataType && TIME_TYPE.test(dataType) && !TEXT_TYPE.test(dataType))) return 'time';
-  if (!dataType) return 'type_unknown';
-  if (!TEXT_TYPE.test(dataType.trim())) return 'not_text';
+  if (dataType && !TEXT_TYPE.test(dataType.trim())) return 'not_text';
   return null;
 }
 
-/** Key columns of a dataset: primary key, single-column unique keys and relationship columns. */
-function keyColumnsOf(dataset: OSIDataset, relationships: ReturnType<typeof modelDefinition>['relationships']): Set<string> {
+/**
+ * Key columns of a dataset: primary key and single-column unique keys.
+ * Foreign-key columns are not keys here: a low-cardinality code such as
+ * `customers.state_code` is exactly what a filter names ("in California").
+ * Surrogate ids are caught by name (`*_id`, `*_key`, `uuid`) and by count.
+ */
+function keyColumnsOf(dataset: OSIDataset): Set<string> {
   const keys = new Set<string>();
   for (const k of dataset.primary_key ?? []) keys.add(String(k).toLowerCase());
   for (const uk of dataset.unique_keys ?? []) {
     if (Array.isArray(uk) && uk.length === 1) keys.add(String(uk[0]).toLowerCase());
   }
-  for (const rel of relationships) {
-    if (rel.from === dataset.name) for (const c of rel.from_columns ?? []) keys.add(String(c).toLowerCase());
-    if (rel.to === dataset.name) for (const c of rel.to_columns ?? []) keys.add(String(c).toLowerCase());
-  }
   return keys;
+}
+
+const NUMBER_LIKE = /^[-+]?\d+([.,]\d+)?$/;
+const DATE_LIKE = /^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+
+/** True when every value is a number or a date: the column is not text. */
+export function looksNonText(values: string[]): boolean {
+  return values.length > 0 && values.every((v) => NUMBER_LIKE.test(v.trim()) || DATE_LIKE.test(v.trim()));
 }
 
 /**
@@ -161,7 +172,7 @@ export function selectFieldCandidates(
   defaultDatabase: string,
   settings: Pick<FieldSelectionSettings, 'denyPatterns'>,
 ): FieldSelectionResult {
-  const { datasets, relationships } = modelDefinition(model);
+  const { datasets } = modelDefinition(model);
   const deny = compileDenyPatterns(settings.denyPatterns);
   const candidates: ValueFieldCandidate[] = [];
   const skipped: SkippedField[] = [];
@@ -169,7 +180,7 @@ export function selectFieldCandidates(
   for (const dataset of datasets) {
     if (!dataset?.name) continue;
     const location = parseSource(dataset.source, defaultDatabase);
-    const keys = keyColumnsOf(dataset, relationships);
+    const keys = keyColumnsOf(dataset);
     for (const field of dataset.fields ?? []) {
       if (!field?.name) continue;
       const reason = location ? staticSkipReason(dataset, field, keys, deny) : 'no_source';
@@ -184,6 +195,7 @@ export function selectFieldCandidates(
         schema: location!.schema,
         table: location!.table,
         column: columnOf(field)!,
+        typeKnown: typeof aiContextObject(field.ai_context).data_type === 'string' && aiContextObject(field.ai_context).data_type !== '',
       });
     }
   }

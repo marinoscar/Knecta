@@ -14,7 +14,7 @@ import {
   resolveDataAgentSettings,
   ValueIndexSettings,
 } from '../../common/schemas/settings.schema';
-import { applyCardinality, selectFieldCandidates } from './field-selection';
+import { applyCardinality, looksNonText, selectFieldCandidates } from './field-selection';
 import { MAX_VALUE_LENGTH, normalizeValue, questionPhrases } from './normalize';
 import type {
   FieldValueList,
@@ -190,6 +190,9 @@ export class ValueIndexService {
         if (raw.length > settings.maxValuesPerField) {
           skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' });
           await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' }, runStart);
+        } else if (!candidate.typeKnown && looksNonText(values)) {
+          skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' });
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' }, runStart);
         } else if (values.length === 0) {
           skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' });
           await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' }, runStart);

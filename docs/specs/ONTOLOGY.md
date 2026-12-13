@@ -805,7 +805,7 @@ Returns the state of the ontology's value index, never its values:
 }
 ```
 
-`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `type_unknown`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`.
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`.
 
 **Response (404):** ontology not found
 
@@ -836,8 +836,8 @@ The migration enables `pg_trgm` when the server allows it; without it, matching 
 
 From the semantic model (`field-selection.ts`):
 
-1. Text-typed (`ai_context.data_type`: varchar, text, char, string, enum and their variants). Fields without a recorded type are skipped (`type_unknown`).
-2. Not a key: not in the primary key or a single-column unique key, not a relationship column, not `ai_context.is_primary_key`, and the name does not look like an id (`id`, `*_id`, `*_key`, `uuid`, `guid`).
+1. Text-typed (`ai_context.data_type`: varchar, text, char, string, enum and their variants). A field without a recorded type (models generated before data types were recorded) is counted, and skipped as `not_text` when every value read is a number or a date.
+2. Not a key: not in the primary key or a single-column unique key, not `ai_context.is_primary_key`, and the name does not look like an id (`id`, `*_id`, `*_key`, `uuid`, `guid`). A foreign-key code such as `customers.state_code` is not a key here: it is what a filter names.
 3. Not a time field (`dimension.is_time` or a date/time type), not a calculated expression (the expression must be a plain column name).
 4. Not marked sensitive in the field's or dataset's `ai_context` or custom extensions, and the name matches no deny pattern (setting `denyPatterns`).
 5. Then the build counts each candidate's distinct values (`DiscoveryService.getColumnStats`) and keeps those with 1 to `maxValuesPerField` values, at most `maxFieldsPerOntology` fields, lowest count first.

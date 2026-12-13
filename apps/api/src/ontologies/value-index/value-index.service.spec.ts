@@ -144,6 +144,28 @@ describe('ValueIndexService', () => {
       expect(overflow.create.reasonSkipped).toBe('too_many_values');
     });
 
+    it('skips a field without a recorded type whose values are all numbers or dates', async () => {
+      prisma.ontology.findUnique.mockResolvedValue({
+        id: ONTOLOGY,
+        status: 'ready',
+        semanticModel: {
+          model: { semantic_model: [{ datasets: [{ name: 'd', source: 's.t', fields: [{ name: 'code', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'code' }] } }, { name: 'tier', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'tier' }] } }] }] }] },
+          connectionId: 'conn-1',
+          databaseName: 'db',
+        },
+      });
+      discovery.getColumnStats.mockResolvedValue({ data: { distinctCount: 2 } });
+      discovery.getDistinctColumnValues.mockImplementation(async (_c: string, _d: string, _s: string, _t: string, column: string) =>
+        column === 'code' ? ['10', '20'] : ['gold', 'silver'],
+      );
+      const result = await service.build(ONTOLOGY);
+      expect(result.fieldsIndexed).toBe(1);
+      const code = prisma.ontologyFieldValueStat.upsert.mock.calls.find(
+        (c: any[]) => c[0].where.ontologyId_datasetName_fieldName.fieldName === 'code',
+      )[0];
+      expect(code.create.reasonSkipped).toBe('not_text');
+    });
+
     it('does nothing when the value index is switched off', async () => {
       settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
       expect(await service.build(ONTOLOGY)).toEqual({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 });

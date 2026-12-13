@@ -33,7 +33,6 @@ export interface FieldValueList {
 /** Why a field is not in the value index. */
 export type ValueSkipReason =
   | 'not_text'
-  | 'type_unknown'
   | 'calculated'
   | 'key'
   | 'time'
@@ -55,6 +54,8 @@ export interface ValueFieldCandidate {
   schema: string;
   table: string;
   column: string;
+  /** False when the model records no `data_type`: values decide (numbers and dates are not text). */
+  typeKnown: boolean;
 }
 
 export interface SkippedField {

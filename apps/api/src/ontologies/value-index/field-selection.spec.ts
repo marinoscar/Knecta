@@ -1,6 +1,7 @@
 import {
   applyCardinality,
   isMarkedSensitive,
+  looksNonText,
   parseSource,
   selectFieldCandidates,
 } from './field-selection';
@@ -64,25 +65,36 @@ describe('value index field selection', () => {
     expect(candidates.map((c) => `${c.dataset}.${c.field}`)).toEqual([
       'customers.state',
       'customers.segment',
+      'customers.legacy',
       'customers.country',
+      'orders.order_ref',
       'orders.status',
     ]);
-    expect(candidates[0]).toMatchObject({ database: 'shop', schema: 'public', table: 'customers', column: 'state' });
-    expect(candidates[3]).toMatchObject({ database: 'shopdb', schema: 'public', table: 'orders' });
+    expect(candidates[0]).toMatchObject({ database: 'shop', schema: 'public', table: 'customers', column: 'state', typeKnown: true });
+    expect(candidates[5]).toMatchObject({ database: 'shopdb', schema: 'public', table: 'orders' });
   });
 
-  it('skips keys: primary key, relationship columns and id-like names', () => {
+  it('skips keys: primary key and id-like names, but keeps foreign-key codes', () => {
     expect(reason('customer_code')).toBe('key');
-    expect(reason('order_ref')).toBe('key');
     expect(reason('region_id')).toBe('key');
+    // order_ref is a relationship column, not a key of its dataset: a code a filter can name
+    expect(reason('order_ref')).toBeUndefined();
   });
 
-  it('skips time fields, non-text, unknown types and calculated fields', () => {
+  it('skips time fields, non-text and calculated fields; a field without a type is left to its values', () => {
     expect(reason('signup_date')).toBe('time');
     expect(reason('created_on')).toBe('time');
     expect(reason('age')).toBe('not_text');
-    expect(reason('legacy')).toBe('type_unknown');
     expect(reason('full_label')).toBe('calculated');
+    expect(reason('legacy')).toBeUndefined();
+    expect(candidates.find((c) => c.field === 'legacy')!.typeKnown).toBe(false);
+  });
+
+  it('tells number and date values from text', () => {
+    expect(looksNonText(['1', '2.5', '-3'])).toBe(true);
+    expect(looksNonText(['2024-01-31', '2024-02-01 10:00:00'])).toBe(true);
+    expect(looksNonText(['CA', '12'])).toBe(false);
+    expect(looksNonText([])).toBe(false);
   });
 
   it('skips deny-pattern names and fields marked sensitive', () => {
@@ -115,7 +127,7 @@ describe('value index field selection', () => {
   });
 
   describe('cardinality', () => {
-    const c = (field: string) => ({ dataset: 'd', field, database: 'db', schema: 's', table: 't', column: field });
+    const c = (field: string) => ({ dataset: 'd', field, database: 'db', schema: 's', table: 't', column: field, typeKnown: true });
 
     it('caps values per field and fields per ontology, lowest distinct count first', () => {
       const { selected, skipped: out } = applyCardinality(
