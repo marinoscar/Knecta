@@ -187,14 +187,14 @@ export class LlmService {
 
     // 4. No DB config — fall back to DEFAULT_MODELS if we know the type,
     //    otherwise return empty string (env-var path, model unknown statically)
-    const envModel =
-      targetProvider === 'openai'
-        ? this.configService.get<string>('llm.openai.model')
-        : targetProvider === 'anthropic'
-          ? this.configService.get<string>('llm.anthropic.model')
-          : targetProvider === 'azure' || targetProvider === 'azure_openai'
-            ? this.configService.get<string>('llm.azure.deployment')
-            : undefined;
+    const envModelKey: Record<string, string> = {
+      openai: 'llm.openai.model',
+      anthropic: 'llm.anthropic.model',
+      azure: 'llm.azure.deployment',
+      azure_openai: 'llm.azure.deployment',
+    };
+    const envKey = envModelKey[targetProvider as string];
+    const envModel = envKey ? this.configService.get<string>(envKey) : undefined;
     if (envModel) return envModel;
     const resolvedProviderType = (TYPE_ALIASES[targetProvider] ||
       targetProvider) as ProviderType;
