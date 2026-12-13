@@ -625,12 +625,15 @@ npm run benchmark:data-agent
 npm run benchmark:data-agent -- --runs 1 --category join_2
 npm run benchmark:data-agent -- --id st_customer_count,fu_corporate_share
 npm run benchmark:data-agent -- --compare path/to/earlier/benchmark-report.json
+npm run benchmark:data-agent -- --verified-queries   # load test/benchmark/verified-queries.yaml first (DA2.15)
 
 # Compare two existing reports without running anything
 npm run benchmark:data-agent -- --compare old.json --current new.json
 ```
 
 The first run creates a benchmark user, a connection to the fixture database, a semantic model and an ontology (all named "Benchmark Retail Fixture"). Later runs reuse the ontology while the model file is unchanged.
+
+`--verified-queries [FILE]` (DA2.15) makes the ontology's verified queries match the file (default `test/benchmark/verified-queries.yaml`) before running; without the flag the benchmark ontology's verified queries are removed, so a run with and a run without are comparable. The file holds paraphrases only: a unit test fails if a question equals a benchmark question or an SQL equals a reference SQL. The report records the number loaded.
 
 Output goes to `benchmark-results/` (change with `--out`): `benchmark-report.json` (every run of every question) and `benchmark-report.md` (summary). The summary has accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, plus tokens, mean revisions, fallback rate, verifier bypass rate, retrieval recall and median time per phase.
 

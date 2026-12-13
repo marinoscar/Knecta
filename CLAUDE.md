@@ -394,7 +394,14 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
 - `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
-- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences)
+- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures)
+- `GET /api/ontologies/:id/verified-queries` - List verified queries (`ontologies:read`)
+- `POST /api/ontologies/:id/verified-queries` - Create a verified query (`ontologies:write`; read-only check plus dry run)
+- `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
+- `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
+- `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+
+A verified query is created or changed only by a signed-in user with `ontologies:write` through these endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`).
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
@@ -518,6 +525,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
+- `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)

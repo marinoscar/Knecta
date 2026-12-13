@@ -250,7 +250,7 @@ interface ContextPack {
   modelContext: string | null;     // model description + ai_context (graph v2)
   model: OntologyModelContext | null;
   valueMatches: [];                // filled by DA2.14
-  verifiedExamples: [];            // filled by DA2.15
+  verifiedExamples: Array<{ id, question, sql, notes, score, datasets }>;  // DA2.15, active only, score >= threshold
   preferences;                     // passed through
   timings: { embeddingMs, retrievalMs, resolveMs, yamlFetchMs, totalMs };
   retrieval: Array<{ node, type: 'dataset' | 'field' | 'metric', score, source: 'vector' | 'lexical' | 'both' }>;
@@ -258,7 +258,7 @@ interface ContextPack {
   trimming: { applied, budgetTokens, estimatedTokensBefore, estimatedTokensAfter, trimmedDatasets };
   ontologyDatasetCount: number;
   warnings: string[];              // question_embedding_failed, field_embeddings_missing,
-                                   // vector_search_failed, schemas_trimmed
+                                   // vector_search_failed, schemas_trimmed, verified_queries_failed
 }
 ```
 
@@ -285,6 +285,24 @@ Types: `apps/api/src/ontologies/grounding/grounding.types.ts`.
 |---|---|---|---|
 | `maxDatasets` | 12 | 1-50 | Retrieved datasets that become candidates (metric-linked, lineage and bridge datasets are added on top) |
 | `schemaTokenBudget` | 30000 | 1000-200000 | Estimated tokens (characters / 4) of dataset YAML before trimming starts |
+
+`dataAgent.verifiedQueries` (DA2.15):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `threshold` | 0.75 | 0-1 | Minimum cosine similarity between the question and a verified query's question |
+| `maxExamples` | 3 | 0-10 | Verified examples put in the context pack (0 turns retrieval off) |
+
+### Verified queries (DA2.15)
+
+A verified query is a question and the SQL that answers it, approved by a person for one ontology (table `data_agent_verified_queries`).
+
+- **Who creates them.** Only a signed-in user with `ontologies:write`, through `POST/PATCH/DELETE /api/ontologies/:id/verified-queries[/:queryId]` and `POST …/:queryId/validate` (listing needs `ontologies:read`). No agent node, tool, MCP call, job or model output creates or changes one; `test/architecture/verified-queries.spec.ts` checks that the write methods are called only from the controller and that the data agent, MCP and OAuth code cannot reach the service. The web offers "Mark as verified" on an answer (the executed SQL, the message as `sourceMessageId`) and a "Verified queries" tab on the ontology page.
+- **Saving.** The SQL goes through the read-only validator for the connection's dialect, then a dry run on the connection (EXPLAIN where supported, otherwise a one-row run). A query that fails either step cannot be saved as active (400 with `details: { stage, error }`); it may be saved as `disabled`. The question is embedded on save and when it changes. Audit events `verified_query.created`, `verified_query.updated` and `verified_query.deleted` carry ids and field names only, never the question or SQL.
+- **Retrieval.** `GroundingService` compares the question embedding with the ontology's active verified queries (cosine similarity), keeps those at or above `threshold`, best first, at most `maxExamples`, and returns them with their scores in `contextPack.verifiedExamples`. Datasets the example SQL references join the candidates with the reason `verified`. A failure only adds the `verified_queries_failed` warning.
+- **Use.** The Planner and SQL Builder prompts get a separate section, "Verified question and SQL pairs for this ontology" (`buildVerifiedExamplesSection`), with the rule: follow the example's structure, change only literals and the time window, and do not copy an example that does not answer the question.
+- **Label.** When a generated or repaired SQL statement matches an example after normalisation (comments, literals, quoting, case and whitespace ignored), the assistant message metadata gets `verifiedQueryUsed: { id, question }`; `verifiedExamples: [{ id, score }]` lists what was offered. The web shows the chip "Based on a verified query"; the MCP `ask_question` result carries `verifiedQueryUsed`.
+- **Staleness.** A successful rebuild (`POST /api/ontologies/:id/rebuild`) dry-runs every active verified query again, disables the ones that fail (with `lastValidationError`) and returns `verifiedQueries: { checked, disabled: [{ id, question, error }] }`; the web lists them after the rebuild and on the Verified queries tab.
 
 ### SSE Events
 
@@ -328,6 +346,9 @@ discovery?: {
   trimmed?: boolean;
   warnings?: string[];
 }
+// DA2.15 (top-level metadata, optional)
+verifiedQueryUsed?: { id: string; question: string };
+verifiedExamples?: Array<{ id: string; score: number }>;
 ```
 
 ### Frontend Display
