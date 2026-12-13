@@ -252,6 +252,8 @@ export interface CollectedTrace {
   provider: string;
   model: string;
   temperature?: number;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none (DA2.9). */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;

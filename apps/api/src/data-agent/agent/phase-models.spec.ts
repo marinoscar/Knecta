@@ -1,0 +1,97 @@
+jest.mock('./nodes', () => ({
+  createPlannerNode: jest.fn(() => jest.fn()),
+  createNavigatorNode: jest.fn(() => jest.fn()),
+  createSqlBuilderNode: jest.fn(() => jest.fn()),
+  createExecutorNode: jest.fn(() => jest.fn()),
+  createVerifierNode: jest.fn(() => jest.fn()),
+  createExplainerNode: jest.fn(() => jest.fn()),
+}));
+
+import {
+  createPlannerNode,
+  createNavigatorNode,
+  createSqlBuilderNode,
+  createExecutorNode,
+  createVerifierNode,
+  createExplainerNode,
+} from './nodes';
+import { buildDataAgentGraph, DataAgentGraphDeps } from './graph';
+import { phaseForTrace } from './phase-models';
+import { DataAgentTracer } from './utils/data-agent-tracer';
+
+const models = {
+  default: { name: 'default-model' },
+  router: { name: 'router-model' },
+  planner: { name: 'planner-model' },
+  sql: { name: 'sql-model' },
+  repair: { name: 'repair-model' },
+  verifier: { name: 'verifier-model' },
+  explainer: { name: 'explainer-model' },
+  chart: { name: 'chart-model' },
+};
+
+function deps(overrides: Partial<DataAgentGraphDeps> = {}): DataAgentGraphDeps {
+  return {
+    llm: { name: 'legacy-llm' },
+    structuredLlm: { name: 'legacy-structured' },
+    neoOntologyService: {},
+    discoveryService: {},
+    sandboxService: {},
+    ontologyId: 'o',
+    connectionId: 'c',
+    databaseName: 'db',
+    databaseType: 'postgresql',
+    emit: jest.fn(),
+    tracer: {} as DataAgentTracer,
+    webSearchTool: null,
+    ...overrides,
+  };
+}
+
+describe('graph phase models (DA2.9)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('gives each node its phase model', () => {
+    buildDataAgentGraph(deps({ llm: models.default, structuredLlm: models.default, phaseModels: models }));
+
+    expect((createPlannerNode as jest.Mock).mock.calls[0][0]).toBe(models.planner);
+    expect((createNavigatorNode as jest.Mock).mock.calls[0][0]).toBe(models.default);
+    expect((createSqlBuilderNode as jest.Mock).mock.calls[0][0]).toBe(models.sql);
+    const exec = (createExecutorNode as jest.Mock).mock.calls[0];
+    expect(exec[0]).toBe(models.sql); // analysis Python
+    expect(exec[1]).toBe(models.chart); // chart spec
+    expect(exec[9]).toBe(models.repair); // SQL repair
+    expect((createVerifierNode as jest.Mock).mock.calls[0][0]).toBe(models.verifier);
+    expect((createExplainerNode as jest.Mock).mock.calls[0][0]).toBe(models.explainer);
+  });
+
+  it('keeps the llm / structuredLlm wiring when no phase map is given', () => {
+    const d = deps();
+    buildDataAgentGraph(d);
+
+    expect((createPlannerNode as jest.Mock).mock.calls[0][0]).toBe(d.structuredLlm);
+    expect((createNavigatorNode as jest.Mock).mock.calls[0][0]).toBe(d.llm);
+    expect((createSqlBuilderNode as jest.Mock).mock.calls[0][0]).toBe(d.structuredLlm);
+    const exec = (createExecutorNode as jest.Mock).mock.calls[0];
+    expect(exec[0]).toBe(d.llm);
+    expect(exec[1]).toBe(d.structuredLlm);
+    expect(exec[9]).toBe(d.llm);
+    expect((createVerifierNode as jest.Mock).mock.calls[0][0]).toBe(d.llm);
+    expect((createExplainerNode as jest.Mock).mock.calls[0][0]).toBe(d.llm);
+  });
+});
+
+describe('phaseForTrace', () => {
+  it.each([
+    ['planner', 'plan_generation', 'planner'],
+    ['navigator', 'tool_exploration_1', 'default'],
+    ['sql_builder', 'query_generation', 'sql'],
+    ['executor', 'sql_repair_step_1', 'repair'],
+    ['executor', 'chart_gen_step_2', 'chart'],
+    ['executor', 'python_gen_step_3', 'sql'],
+    ['verifier', 'verification_code', 'verifier'],
+    ['explainer', 'narrative', 'explainer'],
+  ])('%s / %s -> %s', (phase, purpose, expected) => {
+    expect(phaseForTrace({ phase: phase as any, purpose })).toBe(expected);
+  });
+});
