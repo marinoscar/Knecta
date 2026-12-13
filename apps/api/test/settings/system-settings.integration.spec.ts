@@ -335,4 +335,107 @@ describe('System Settings Integration', () => {
       });
     });
   });
+  describe('mcp block (epic #92)', () => {
+    const MCP_DEFAULTS = {
+      enabled: true,
+      allowDynamicRegistration: true,
+      acceptClientMetadataDocuments: true,
+      redirectHostAllowlist: [],
+      sessionIdleMinutes: 30,
+      askQuestionTimeoutSeconds: 120,
+    };
+
+    beforeEach(() => {
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({
+        id: 'settings-1',
+        key: 'global',
+        value: DEFAULT_SYSTEM_SETTINGS as any,
+        version: 1,
+        updatedAt: new Date(),
+        updatedByUserId: null,
+        updatedByUser: null,
+      });
+      context.prismaMock.systemSettings.update.mockImplementation(async ({ data }: any) => ({
+        id: 'settings-1',
+        key: 'global',
+        value: data.value,
+        version: 2,
+        updatedAt: new Date(),
+        updatedByUserId: null,
+        updatedByUser: null,
+      }));
+    });
+
+    it('GET returns the mcp block with defaults when none is stored', async () => {
+      const admin = await createMockAdminUser(context);
+      const res = await request(context.app.getHttpServer())
+        .get('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .expect(200);
+      expect(res.body.data.mcp).toEqual(MCP_DEFAULTS);
+    });
+
+    it('PATCH stores a partial mcp block merged over the defaults', async () => {
+      const admin = await createMockAdminUser(context);
+      const res = await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .send({ mcp: { enabled: false, redirectHostAllowlist: ['Claude.ai', 'chatgpt.com'] } })
+        .expect(200);
+      expect(res.body.data.mcp).toEqual({
+        ...MCP_DEFAULTS,
+        enabled: false,
+        redirectHostAllowlist: ['claude.ai', 'chatgpt.com'],
+      });
+      const stored = context.prismaMock.systemSettings.update.mock.calls[0][0].data.value;
+      expect(stored.mcp.enabled).toBe(false);
+      expect(stored.ui).toEqual(DEFAULT_SYSTEM_SETTINGS.ui);
+    });
+
+    it('PATCH of another block keeps the stored mcp block', async () => {
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({
+        id: 'settings-1',
+        key: 'global',
+        value: { ...DEFAULT_SYSTEM_SETTINGS, mcp: { ...MCP_DEFAULTS, sessionIdleMinutes: 90 } } as any,
+        version: 1,
+        updatedAt: new Date(),
+        updatedByUserId: null,
+        updatedByUser: null,
+      });
+      const admin = await createMockAdminUser(context);
+      const res = await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .send({ ui: { allowUserThemeOverride: false } })
+        .expect(200);
+      expect(res.body.data.mcp.sessionIdleMinutes).toBe(90);
+    });
+
+    it.each([
+      [{ enabled: 'yes' }],
+      [{ redirectHostAllowlist: ['https://claude.ai/'] }],
+      [{ redirectHostAllowlist: ['not a host'] }],
+      [{ sessionIdleMinutes: 4 }],
+      [{ sessionIdleMinutes: 1441 }],
+      [{ askQuestionTimeoutSeconds: 9 }],
+      [{ askQuestionTimeoutSeconds: 221 }],
+    ])('PATCH rejects invalid mcp %o with 400', async (mcp) => {
+      const admin = await createMockAdminUser(context);
+      await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(admin.accessToken))
+        .send({ mcp })
+        .expect(400);
+      expect(context.prismaMock.systemSettings.update).not.toHaveBeenCalled();
+    });
+
+    it('PATCH of mcp needs system_settings:write', async () => {
+      const viewer = await createMockViewerUser(context);
+      await request(context.app.getHttpServer())
+        .patch('/api/system-settings')
+        .set(authHeader(viewer.accessToken))
+        .send({ mcp: { enabled: false } })
+        .expect(403);
+    });
+  });
 });

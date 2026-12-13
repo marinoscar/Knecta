@@ -42,6 +42,47 @@ const agentProviderConfigSchema = z.object({
 
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());
 
+/**
+ * MCP hosted-clients settings (epic #92). Optional block with defaults so that
+ * settings rows written before it existed still parse.
+ */
+const HOSTNAME_RE =
+  /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+export const mcpSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  allowDynamicRegistration: z.boolean().default(true),
+  acceptClientMetadataDocuments: z.boolean().default(true),
+  /** Empty = any https host. */
+  redirectHostAllowlist: z
+    .array(
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(HOSTNAME_RE, 'Must be a hostname such as claude.ai'),
+    )
+    .max(200)
+    .default([]),
+  sessionIdleMinutes: z.number().int().min(5).max(1440).default(30),
+  /** Stays below Claude's 240 s tool limit. */
+  askQuestionTimeoutSeconds: z.number().int().min(10).max(220).default(120),
+});
+
+export type McpSettings = z.infer<typeof mcpSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const mcpSettingsPatchSchema = mcpSettingsSchema.partial();
+
+/**
+ * Resolve a stored (possibly missing or partial) `mcp` block to full settings.
+ * An invalid stored block falls back to the defaults instead of throwing.
+ */
+export function resolveMcpSettings(raw: unknown): McpSettings {
+  const parsed = mcpSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : mcpSettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -59,6 +100,7 @@ export const systemSettingsSchema = z.object({
       sms: notificationChannelConfigSchema.optional(),
     })
     .optional(),
+  mcp: mcpSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;
