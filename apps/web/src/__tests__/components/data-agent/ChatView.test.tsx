@@ -94,6 +94,11 @@ describe('ChatView header', () => {
 
       await user.click(screen.getByRole('button', { name: 'Share' }));
       expect(handlers.onShare).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getByRole('button', { name: 'Delete conversation' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(handlers.onDelete).toHaveBeenCalledTimes(1));
     });
   });
 
