@@ -242,6 +242,7 @@ describe('DataAgentAgentService', () => {
       it('should route passed verification to explainer', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'passed',
             passed: true,
             checks: [
               { name: 'row_count', passed: true, message: 'Row count valid' },
@@ -259,6 +260,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions < 3 to recommended target (navigator)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -282,6 +284,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions < 3 to recommended target (sql_builder)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -305,6 +308,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions >= 3 to explainer with caveats', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               { name: 'final_check', passed: false, message: 'Still failing' },
@@ -561,9 +565,35 @@ describe('DataAgentAgentService', () => {
             yaml: expect.any(String),
           }),
         ]),
+        semanticContext: null,
         userPreferences: expect.any(Array),
         clarificationRound: 0,
       });
+    });
+
+    it('should pass metrics and model context for a version 2 ontology', async () => {
+      const modelContext = { name: 'Sales', description: '', aiContext: 'Fiscal year starts in April.', graphVersion: 2 };
+      const metrics = [
+        { name: 'total_revenue', description: '', expressions: { ANSI_SQL: 'SUM(x)' }, synonyms: [], aiContext: '', datasets: ['Dataset1'], unresolved: false },
+      ];
+      (mockNeoOntologyService as any).getModelContext = jest.fn().mockResolvedValue(modelContext);
+      (mockNeoOntologyService as any).listMetrics = jest.fn().mockResolvedValue(metrics);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is total revenue?', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ semanticContext: { metrics, modelContext } }),
+      );
+    });
+
+    it('should treat metrics as absent for a version 1 ontology (no OntologyMeta)', async () => {
+      (mockNeoOntologyService as any).getModelContext = jest.fn().mockResolvedValue(null);
+      (mockNeoOntologyService as any).listMetrics = jest.fn();
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      expect((mockNeoOntologyService as any).listMetrics).not.toHaveBeenCalled();
+      expect(mockGraph.invoke).toHaveBeenCalledWith(expect.objectContaining({ semanticContext: null }));
     });
 
     it('should handle chat not found error', async () => {
@@ -712,6 +742,58 @@ describe('DataAgentAgentService', () => {
         type: 'message_error',
         message: 'Graph execution failed',
       });
+    });
+
+    it('should end the run with a clear error when the planner failed (no plan)', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: null,
+        error: 'Planning failed: provider timeout',
+        explainerOutput: null,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        expect.stringContaining('did not return a usable plan'),
+        expect.objectContaining({ error: 'planning_failed' }),
+        'failed',
+      );
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'message_error', code: 'planning_failed' }),
+      );
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
+    });
+
+    it('should store verification status and caveats in the message metadata', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: {
+          narrative: 'Answer',
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+          charts: [],
+        },
+        verificationReport: { status: 'skipped', passed: false, checks: [], diagnosis: '', recommendedTarget: null },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        'Answer',
+        expect.objectContaining({
+          verificationReport: { status: 'skipped', passed: false, checks: [] },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+        }),
+        'complete',
+      );
     });
 
     it('should handle no vector search results and check ontology datasets', async () => {

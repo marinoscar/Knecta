@@ -1,4 +1,5 @@
 import { PlanArtifact, JoinPlanArtifact } from '../types';
+import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 
 export function buildSqlBuilderPrompt(
   plan: PlanArtifact,
@@ -6,7 +7,16 @@ export function buildSqlBuilderPrompt(
   databaseType: string,
   revisionDiagnosis: string | null,
   webSearchEnabled: boolean = false,
+  semanticContext: SemanticContext | null = null,
 ): string {
+  // Metrics whose datasets are all in the join plan, plus the model context
+  const semanticSection = buildSemanticContextSection(
+    semanticContext,
+    joinPlan.relevantDatasets.map((ds) => ds.name),
+    databaseType,
+    'all',
+  );
+
   // Build dataset schema section with full YAML from semantic model
   const schemaSection = joinPlan.relevantDatasets
     .map((ds) => `### ${ds.name}\nSource: \`${ds.source}\`\n${ds.description}\n\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
@@ -46,7 +56,7 @@ ${schemaSection || 'No datasets specified.'}
 
 ## Join Paths (from ontology)
 ${joinSection || 'No join paths available.'}
-
+${semanticSection}
 ## Steps to Generate SQL For
 ${stepsSection || 'No SQL steps found.'}
 ${revisionSection}

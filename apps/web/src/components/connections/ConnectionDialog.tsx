@@ -365,6 +365,22 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
             : 'Access Token'
           : 'Password';
 
+  // Read-only guidance: the agents send LLM-written SQL through this connection.
+  const readOnlyHint =
+    dbType === 's3'
+      ? 'Use credentials that can only read and list this bucket (for example s3:GetObject and s3:ListBucket).'
+      : dbType === 'azure_blob'
+        ? 'Use a key or SAS token that can only read and list this container.'
+        : dbType === 'snowflake'
+          ? 'Use a role with USAGE and SELECT only. Snowflake has no read-only session mode, so the role is what stops writes.'
+          : dbType === 'databricks'
+            ? 'Use a principal with SELECT only. Databricks has no read-only session mode, so its grants are what stop writes.'
+            : dbType === 'sqlserver'
+              ? 'Use a login with SELECT only (for example db_datareader).'
+              : dbType === 'mysql'
+                ? 'Use a user with SELECT only.'
+                : 'Use a role with SELECT only, not a superuser.';
+
   // Test button is disabled when the primary identifier is missing
   const testDisabled = isSubmitting || isTesting || (dbType === 's3' ? !region : dbType === 'snowflake' ? !account : !host);
 
@@ -374,6 +390,12 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
       <DialogContent>
         <Box display="flex" flexDirection="column" gap={2} mt={1}>
           {error && <Alert severity="error">{error}</Alert>}
+
+          <Alert severity="info" role="note" data-testid="read-only-role-hint">
+            Connect with a read-only role. The AI agents run queries they write themselves through this
+            connection; Knecta checks every query is a single read-only statement, and the role makes sure
+            nothing else can change your data. {readOnlyHint}
+          </Alert>
 
           <TextField
             label="Connection Name"

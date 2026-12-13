@@ -8,6 +8,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { z } from 'zod';
 import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
 
@@ -51,6 +52,27 @@ export const ChartSpecSchema = z.object({
   layout: z.enum(['vertical', 'horizontal']).nullable().optional()
     .describe('Chart orientation (bar charts only, default: vertical)'),
 });
+
+/** Removes markdown code fences the model may wrap around SQL */
+export function stripSqlFences(text: string): string {
+  return text
+    .trim()
+    .replace(/^```(?:sql)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+}
+
+const TRAILING_LIMIT = /\s+LIMIT\s+\d+(\s+OFFSET\s+\d+)?\s*;?\s*$/i;
+
+/**
+ * A repair must not shrink the result set. If the repaired SQL ends with a LIMIT
+ * that the original full SQL did not have, the LIMIT is removed.
+ */
+export function stripAddedLimit(originalSql: string, repairedSql: string): string {
+  if (!repairedSql) return repairedSql;
+  if (TRAILING_LIMIT.test(originalSql)) return repairedSql;
+  return repairedSql.replace(TRAILING_LIMIT, '').trim();
+}
 
 export function createExecutorNode(
   llm: any,
@@ -113,6 +135,8 @@ export function createExecutorNode(
             emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: stepResult.error });
           } else {
             let fullSql = querySpec.fullSql;
+            // Error to report if the step cannot run a full query at all
+            let blockingError: string | null = null;
 
             // Run pilot query first
             try {
@@ -121,13 +145,13 @@ export function createExecutorNode(
               emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `Pilot OK: ${pilotResult.data.rowCount} rows` });
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.pilotSql }, result: `Pilot OK: ${pilotResult.data.rowCount} rows` });
             } catch (pilotError) {
-              // Pilot failed — attempt SQL repair
+              // Pilot failed — repair the FULL query (never the LIMITed pilot), once per step
               const errMsg = pilotError instanceof Error ? pilotError.message : String(pilotError);
               emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg });
 
               try {
                 const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
-                const repairPrompt = buildExecutorRepairPrompt(step.description, querySpec.pilotSql, errMsg, dialectType, datasetSchemas);
+                const repairPrompt = buildExecutorRepairPrompt(step.description, querySpec.fullSql, errMsg, dialectType, datasetSchemas);
                 const repairMessages = [
                   new SystemMessage('You are a SQL repair expert. Fix the broken SQL query and return ONLY the corrected SQL.'),
                   new HumanMessage(repairPrompt),
@@ -138,42 +162,57 @@ export function createExecutorNode(
                   () => invoker.invoke(repairMessages),
                 );
                 nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(repairResponse));
-                const repairedSql = extractTextContent(repairResponse.content).trim();
+                const repairedSql = stripAddedLimit(
+                  querySpec.fullSql,
+                  stripSqlFences(extractTextContent(repairResponse.content)),
+                );
                 if (repairedSql) {
                   fullSql = repairedSql;
+                  stepResult.repaired = true;
+                  stepResult.originalSql = querySpec.fullSql;
+                  stepResult.repairedSql = repairedSql;
+                } else {
+                  blockingError = errMsg;
                 }
               } catch {
-                // Repair failed, continue with original fullSql
+                // Repair call failed — the step fails with the database error
+                blockingError = errMsg;
               }
             }
 
-            // Run full query
-            try {
-              emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql } });
-              const fullResult = await discoveryService.executeQuery(connectionId, fullSql, 500, databaseName);
-              const { data } = fullResult;
+            if (blockingError !== null) {
+              stepResult.error = `SQL Error: ${blockingError}`;
+            } else {
+              // Run full query (the repaired one, if a repair happened) exactly once
+              try {
+                emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql } });
+                const fullResult = await discoveryService.executeQuery(connectionId, fullSql, FULL_QUERY_ROW_CAP, databaseName);
+                const { data } = fullResult;
 
-              // Format as pipe-separated table (truncate to 100 rows for state)
-              const header = data.columns.join(' | ');
-              const separator = data.columns.map(() => '---').join(' | ');
-              const rows = data.rows
-                .slice(0, 100)
-                .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
-                .join('\n');
+                // Format as pipe-separated table (truncate to 100 rows for state)
+                const header = data.columns.join(' | ');
+                const separator = data.columns.map(() => '---').join(' | ');
+                const rows = data.rows
+                  .slice(0, STATE_ROW_LIMIT)
+                  .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
+                  .join('\n');
 
-              stepResult.sqlResult = {
-                rowCount: data.rowCount,
-                columns: data.columns,
-                data: `${header}\n${separator}\n${rows}`,
-              };
-              structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
+                stepResult.sqlResult = {
+                  rowCount: data.rowCount,
+                  columns: data.columns,
+                  data: `${header}\n${separator}\n${rows}`,
+                  rowCap: FULL_QUERY_ROW_CAP,
+                  truncated: data.rowCount >= FULL_QUERY_ROW_CAP,
+                };
+                structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
 
-              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned` });
-              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql }, result: `${data.rowCount} rows` });
-            } catch (sqlError) {
-              const sqlMsg = sqlError instanceof Error ? sqlError.message : String(sqlError);
-              stepResult.error = `SQL Error: ${sqlMsg}`;
-              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: sqlMsg });
+                emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned` });
+                trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql }, result: `${data.rowCount} rows` });
+              } catch (sqlError) {
+                const sqlMsg = sqlError instanceof Error ? sqlError.message : String(sqlError);
+                stepResult.error = `SQL Error: ${sqlMsg}`;
+                emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: sqlMsg });
+              }
             }
           }
         }

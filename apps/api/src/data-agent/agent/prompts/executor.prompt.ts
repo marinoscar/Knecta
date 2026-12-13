@@ -1,3 +1,7 @@
+/**
+ * Builds the SQL repair prompt. `failedSql` must be the step's FULL query
+ * (never the LIMITed pilot), because the repaired text is executed as the full query.
+ */
 export function buildExecutorRepairPrompt(
   stepDescription: string,
   failedSql: string,
@@ -22,6 +26,10 @@ ${failedSql}
 
 ## Error Message
 ${errorMessage}
+
+## Rules
+- Fix only what the error requires. Keep the query's meaning, filters, grouping and joins.
+- Do NOT reduce the size of the result set: do not add a LIMIT, TOP, FETCH FIRST or sampling clause, and do not lower an existing one.
 
 Return ONLY the corrected SQL.`;
 }

@@ -11,6 +11,7 @@ import {
   TrackedToolCall,
   DataAgentPhase,
 } from './types';
+import type { SemanticContext } from './prompts/metrics.prompt';
 
 export const DataAgentState = Annotation.Root({
   // ─── Inputs (set once at invocation) ───
@@ -35,6 +36,12 @@ export const DataAgentState = Annotation.Root({
   relevantDatasetDetails: Annotation<Array<{ name: string; description: string; source: string; yaml: string }>>({
     reducer: (_, next) => next,
     default: () => [],
+  }),
+
+  // ─── Ontology metrics and model context (graph v2; null for v1 graphs) ───
+  semanticContext: Annotation<SemanticContext | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
 
   // ─── User Preferences ───

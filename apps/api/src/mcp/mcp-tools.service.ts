@@ -668,6 +668,12 @@ export class McpToolsService {
     const completeEvent = events.find((e) => e.type === 'message_complete');
     const errorEvent = events.find((e) => e.type === 'message_error');
 
+    if (errorEvent?.code === 'planning_failed') {
+      return errorResult(
+        'planning_failed',
+        `The Data Agent could not plan an answer, even after a retry. No data was queried. See chat ${chatId} in Knecta.`,
+      );
+    }
     if (outcome === 'failed' || errorEvent) {
       return errorResult(
         'agent_error',
@@ -702,8 +708,11 @@ export class McpToolsService {
     const charts = (metadata.stepResults || [])
       .filter((r: any) => r && r.chartSpec)
       .map((r: any) => r.chartSpec as Record<string, unknown>);
-    const caveats =
-      metadata.verificationReport && !metadata.verificationReport.passed
+    // Same caveats as the chat message (repair, verification status, truncation,
+    // assumptions). Messages stored before caveats existed fall back to failed checks.
+    const caveats = Array.isArray(metadata.caveats)
+      ? metadata.caveats.map((c) => String(c))
+      : metadata.verificationReport && !metadata.verificationReport.passed
         ? metadata.verificationReport.checks
             .filter((c: any) => !c.passed)
             .map((c: any) => String(c.message))
