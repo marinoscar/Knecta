@@ -1,0 +1,323 @@
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { rankMatches, ValueIndexService } from './value-index.service';
+import type { ValueMatch } from './value-index.types';
+
+const ONTOLOGY = '11111111-1111-1111-1111-111111111111';
+
+const text = (name: string) => ({
+  name,
+  expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] },
+  ai_context: { data_type: 'varchar' },
+});
+
+const MODEL = {
+  semantic_model: [
+    {
+      name: 'Shop',
+      datasets: [
+        {
+          name: 'customers',
+          source: 'shop.public.customers',
+          primary_key: ['customer_id'],
+          fields: [text('customer_id'), text('state'), text('segment'), text('city'), text('email')],
+        },
+      ],
+    },
+  ],
+};
+
+function settingsWith(valueIndex: Record<string, unknown> = {}) {
+  return { getSettings: jest.fn().mockResolvedValue({ dataAgent: { valueIndex } }) };
+}
+
+function makePrisma() {
+  const prisma: any = {
+    ontology: { findUnique: jest.fn() },
+    ontologyFieldValue: {
+      deleteMany: jest.fn().mockReturnValue('values.deleteMany'),
+      createMany: jest.fn().mockReturnValue('values.createMany'),
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
+    },
+    ontologyFieldValueStat: {
+      deleteMany: jest.fn().mockReturnValue('stats.deleteMany'),
+      upsert: jest.fn().mockReturnValue('stats.upsert'),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    $transaction: jest.fn().mockResolvedValue([]),
+    $queryRaw: jest.fn().mockResolvedValue([]),
+  };
+  return prisma;
+}
+
+describe('ValueIndexService', () => {
+  let prisma: any;
+  let discovery: any;
+  let settings: any;
+  let service: ValueIndexService;
+  let logged: string[];
+
+  beforeEach(() => {
+    prisma = makePrisma();
+    prisma.ontology.findUnique.mockResolvedValue({
+      id: ONTOLOGY,
+      status: 'ready',
+      semanticModel: { model: MODEL, connectionId: 'conn-1', databaseName: 'shop' },
+    });
+    discovery = {
+      getColumnStats: jest.fn().mockImplementation(async (_c: string, _d: string, _s: string, _t: string, column: string) => {
+        if (column === 'city') throw new Error('permission denied');
+        return { data: { distinctCount: column === 'state' ? 3 : 2000 } };
+      }),
+      getDistinctColumnValues: jest.fn().mockResolvedValue(['CA', 'NY', 'TX']),
+    };
+    settings = settingsWith();
+    service = new ValueIndexService(prisma, discovery, settings);
+    logged = [];
+    for (const level of ['log', 'warn', 'error', 'debug'] as const) {
+      jest.spyOn((service as any).logger, level).mockImplementation((...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+      });
+    }
+  });
+
+  describe('build', () => {
+    it('counts candidates, indexes eligible fields, records skipped ones and never fails on a field error', async () => {
+      const result = await service.build(ONTOLOGY);
+
+      expect(result).toEqual({ fieldsIndexed: 1, fieldsSkipped: 4, valuesStored: 3 });
+      // Only plain, non-key, non-denied text fields are counted, read-only through discovery
+      expect(discovery.getColumnStats.mock.calls.map((c: any[]) => c[4])).toEqual(['state', 'segment', 'city']);
+      expect(discovery.getColumnStats).toHaveBeenCalledWith('conn-1', 'shop', 'public', 'customers', 'state');
+      // The whole column is read (no sampling), one value more than the cap to detect overflow
+      expect(discovery.getDistinctColumnValues).toHaveBeenCalledTimes(1);
+      expect(discovery.getDistinctColumnValues).toHaveBeenCalledWith('conn-1', 'shop', 'public', 'customers', 'state', undefined, 1001, null);
+
+      expect(prisma.ontologyFieldValue.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({ ontologyId: ONTOLOGY, datasetName: 'customers', fieldName: 'state', value: 'CA', valueNormalized: 'ca' }),
+          expect.objectContaining({ value: 'NY', valueNormalized: 'ny' }),
+          expect.objectContaining({ value: 'TX', valueNormalized: 'tx' }),
+        ],
+        skipDuplicates: true,
+      });
+      const statFor = (field: string) =>
+        prisma.ontologyFieldValueStat.upsert.mock.calls.find((c: any[]) => c[0].where.ontologyId_datasetName_fieldName.fieldName === field)?.[0];
+      expect(statFor('state').create).toMatchObject({ indexed: true, distinctCount: 3, reasonSkipped: null });
+      expect(statFor('segment').create).toMatchObject({ indexed: false, distinctCount: 2000, reasonSkipped: 'too_many_values' });
+      expect(statFor('city').create).toMatchObject({ indexed: false, distinctCount: null, reasonSkipped: 'stats_failed' });
+      expect(statFor('customer_id').create).toMatchObject({ reasonSkipped: 'key' });
+      expect(statFor('email').create).toMatchObject({ reasonSkipped: 'deny_pattern' });
+
+      // Rows from earlier builds are removed at the end
+      expect(prisma.ontologyFieldValue.deleteMany).toHaveBeenCalledWith({
+        where: { ontologyId: ONTOLOGY, createdAt: { lt: expect.any(Date) } },
+      });
+    });
+
+    it('records a field whose value read fails and goes on', async () => {
+      discovery.getColumnStats.mockResolvedValue({ data: { distinctCount: 5 } });
+      discovery.getDistinctColumnValues.mockImplementation(async (_c: string, _d: string, _s: string, _t: string, column: string) => {
+        if (column === 'segment') throw new Error('timeout');
+        return ['a', 'b'];
+      });
+      const result = await service.build(ONTOLOGY);
+      expect(result.fieldsIndexed).toBe(2);
+      const failed = prisma.ontologyFieldValueStat.upsert.mock.calls.find(
+        (c: any[]) => c[0].where.ontologyId_datasetName_fieldName.fieldName === 'segment',
+      )[0];
+      expect(failed.create).toMatchObject({ indexed: false, reasonSkipped: 'values_failed' });
+    });
+
+    it('drops values longer than 200 characters and skips a field that returns more than the cap', async () => {
+      settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { maxValuesPerField: 2 } } });
+      discovery.getColumnStats.mockResolvedValue({ data: { distinctCount: 2 } });
+      discovery.getDistinctColumnValues.mockImplementation(async (_c: string, _d: string, _s: string, _t: string, column: string) =>
+        column === 'state' ? ['ok', 'x'.repeat(201)] : ['a', 'b', 'c'],
+      );
+      await service.build(ONTOLOGY);
+      const created = prisma.ontologyFieldValue.createMany.mock.calls.flatMap((c: any[]) => c[0].data.map((r: any) => r.value));
+      expect(created).toEqual(['ok']);
+      const overflow = prisma.ontologyFieldValueStat.upsert.mock.calls.find(
+        (c: any[]) => c[0].where.ontologyId_datasetName_fieldName.fieldName === 'segment',
+      )[0];
+      expect(overflow.create.reasonSkipped).toBe('too_many_values');
+    });
+
+    it('does nothing when the value index is switched off', async () => {
+      settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+      expect(await service.build(ONTOLOGY)).toEqual({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 });
+      expect(discovery.getColumnStats).not.toHaveBeenCalled();
+    });
+
+    it('never logs a stored value', async () => {
+      discovery.getColumnStats.mockResolvedValue({ data: { distinctCount: 3 } });
+      discovery.getDistinctColumnValues.mockResolvedValue(['SecretValueA', 'SecretValueB']);
+      await service.build(ONTOLOGY);
+      expect(logged.length).toBeGreaterThan(0);
+      expect(logged.join('\n')).not.toMatch(/SecretValue/);
+    });
+  });
+
+  describe('refresh', () => {
+    it('starts a background build and reports it as running', async () => {
+      let release!: () => void;
+      jest.spyOn(service, 'build').mockImplementation(() => new Promise((r) => (release = () => r({} as any))));
+      const status = await service.refresh(ONTOLOGY);
+      expect(status).toMatchObject({ ontologyId: ONTOLOGY, enabled: true, state: 'running' });
+      await expect(service.refresh(ONTOLOGY)).rejects.toBeInstanceOf(ConflictException);
+      release();
+      await new Promise((r) => setImmediate(r));
+      expect(service.isRunning(ONTOLOGY)).toBe(false);
+    });
+
+    it('refuses when switched off, when the ontology is not ready or does not exist', async () => {
+      settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+      await expect(service.refresh(ONTOLOGY)).rejects.toBeInstanceOf(BadRequestException);
+
+      settings.getSettings.mockResolvedValue({ dataAgent: {} });
+      prisma.ontology.findUnique.mockResolvedValue({ id: ONTOLOGY, status: 'creating' });
+      await expect(service.refresh(ONTOLOGY)).rejects.toBeInstanceOf(BadRequestException);
+
+      prisma.ontology.findUnique.mockResolvedValue(null);
+      await expect(service.refresh(ONTOLOGY)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('scheduleRefresh is a no-op when switched off and never throws', async () => {
+      const build = jest.spyOn(service, 'build').mockResolvedValue({} as any);
+      settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+      await service.scheduleRefresh(ONTOLOGY);
+      expect(build).not.toHaveBeenCalled();
+
+      settings.getSettings.mockRejectedValue(new Error('db down'));
+      await expect(service.scheduleRefresh(ONTOLOGY)).resolves.toBeUndefined();
+    });
+  });
+
+  describe('getStatus', () => {
+    it('summarises the last build without values', async () => {
+      const t1 = new Date('2026-12-01T10:00:00Z');
+      const t2 = new Date('2026-12-01T10:05:00Z');
+      prisma.ontologyFieldValueStat.findMany.mockResolvedValue([
+        { datasetName: 'customers', fieldName: 'state', indexed: true, distinctCount: 3, reasonSkipped: null, refreshedAt: t2 },
+        { datasetName: 'customers', fieldName: 'email', indexed: false, distinctCount: null, reasonSkipped: 'deny_pattern', refreshedAt: t1 },
+      ]);
+      prisma.ontologyFieldValue.count.mockResolvedValue(3);
+      const status = await service.getStatus(ONTOLOGY);
+      expect(status).toMatchObject({
+        state: 'idle',
+        progress: null,
+        lastRefreshedAt: t2.toISOString(),
+        fieldsIndexed: 1,
+        fieldsSkipped: 1,
+        valuesStored: 3,
+      });
+      expect(JSON.stringify(status)).not.toContain('"values"');
+    });
+  });
+
+  describe('matchQuestion', () => {
+    it('returns exact matches first and tries prefix and trigram only for unmatched phrases', async () => {
+      prisma.$queryRaw
+        .mockResolvedValueOnce([{ phrase: 'new york', dataset_name: 'customers', field_name: 'city', value: 'New York' }])
+        .mockResolvedValueOnce([{ phrase: 'electronic', dataset_name: 'products', field_name: 'category', value: 'Electronics' }])
+        .mockResolvedValueOnce([{ ok: true }])
+        .mockResolvedValueOnce([{ phrase: 'gadgetz', dataset_name: 'products', field_name: 'category', value: 'Gadgets', similarity: 0.61234 }]);
+
+      const matches = await service.matchQuestion(ONTOLOGY, 'electronic and gadgetz sales in New York', true);
+
+      expect(matches).toEqual([
+        { phrase: 'new york', dataset: 'customers', field: 'city', value: 'New York', matchType: 'exact' },
+        { phrase: 'electronic', dataset: 'products', field: 'category', value: 'Electronics', matchType: 'prefix' },
+        { phrase: 'gadgetz', dataset: 'products', field: 'category', value: 'Gadgets', matchType: 'trigram', similarity: 0.612 },
+      ]);
+      // exact query gets every phrase; the fuzzy queries skip the exactly matched one
+      const exactPhrases = prisma.$queryRaw.mock.calls[0][0].values.find((v: unknown) => Array.isArray(v));
+      expect(exactPhrases).toEqual(expect.arrayContaining(['new york', 'electronic', 'gadgetz', 'sales']));
+      const prefixPhrases = prisma.$queryRaw.mock.calls[1][0].values.find((v: unknown) => Array.isArray(v));
+      expect(prefixPhrases).not.toContain('new york');
+      const trigramPhrases = prisma.$queryRaw.mock.calls[3][0].values.find((v: unknown) => Array.isArray(v));
+      expect(trigramPhrases).not.toContain('electronic');
+    });
+
+    it('matches regardless of case and accents: phrases are normalised like stored values', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([{ phrase: 'sao paulo', dataset_name: 'customers', field_name: 'city', value: 'São Paulo' }]);
+      prisma.$queryRaw.mockResolvedValue([]);
+      const matches = await service.matchQuestion(ONTOLOGY, 'Revenue in SAO PAULO and Zürich', true);
+      const exactPhrases = prisma.$queryRaw.mock.calls[0][0].values.find((v: unknown) => Array.isArray(v));
+      expect(exactPhrases).toEqual(expect.arrayContaining(['sao paulo', 'zurich']));
+      expect(matches[0]).toMatchObject({ value: 'São Paulo', matchType: 'exact' });
+    });
+
+    it('skips the trigram step when pg_trgm is not installed', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ ok: false }]);
+      expect(await service.matchQuestion(ONTOLOGY, 'zzzz sales', true)).toEqual([]);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not query when the index is switched off', async () => {
+      settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+      expect(await service.matchQuestion(ONTOLOGY, 'sales in California')).toEqual([]);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('fieldValueLists', () => {
+    it('lists every value of small indexed fields of the given datasets, in dataset order', async () => {
+      prisma.ontologyFieldValueStat.findMany.mockResolvedValue([
+        { datasetName: 'orders', fieldName: 'status', distinctCount: 2 },
+        { datasetName: 'customers', fieldName: 'state', distinctCount: 2 },
+      ]);
+      prisma.ontologyFieldValue.findMany.mockResolvedValue([
+        { datasetName: 'customers', fieldName: 'state', value: 'CA' },
+        { datasetName: 'customers', fieldName: 'state', value: 'NY' },
+        { datasetName: 'orders', fieldName: 'status', value: 'open' },
+        { datasetName: 'orders', fieldName: 'status', value: 'shipped' },
+      ]);
+      const lists = await service.fieldValueLists(ONTOLOGY, ['customers', 'orders'], 30, true);
+      expect(lists).toEqual([
+        { dataset: 'customers', field: 'state', values: ['CA', 'NY'], distinctCount: 2 },
+        { dataset: 'orders', field: 'status', values: ['open', 'shipped'], distinctCount: 2 },
+      ]);
+      expect(prisma.ontologyFieldValueStat.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { ontologyId: ONTOLOGY, indexed: true, datasetName: { in: ['customers', 'orders'] }, distinctCount: { lte: 30 } },
+        }),
+      );
+    });
+
+    it('returns nothing when switched off', async () => {
+      settings.getSettings.mockResolvedValue({ dataAgent: { valueIndex: { enabled: false } } });
+      expect(await service.fieldValueLists(ONTOLOGY, ['customers'])).toEqual([]);
+      expect(prisma.ontologyFieldValueStat.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('rankMatches', () => {
+    const m = (phrase: string, value: string, matchType: ValueMatch['matchType'], similarity?: number): ValueMatch => ({
+      phrase,
+      dataset: 'd',
+      field: 'f',
+      value,
+      matchType,
+      ...(similarity !== undefined ? { similarity } : {}),
+    });
+
+    it('orders by match type, phrase length and similarity, one match per value', () => {
+      const ranked = rankMatches([
+        m('york', 'Yorkshire', 'prefix'),
+        m('sao paolo', 'São Paulo', 'trigram', 0.53),
+        m('york', 'New York', 'trigram', 0.7),
+        m('new york', 'New York', 'exact'),
+        m('ca', 'CA', 'exact'),
+      ]);
+      expect(ranked.map((r) => [r.value, r.matchType])).toEqual([
+        ['New York', 'exact'],
+        ['CA', 'exact'],
+        ['Yorkshire', 'prefix'],
+        ['São Paulo', 'trigram'],
+      ]);
+      expect(rankMatches(ranked, 2)).toHaveLength(2);
+    });
+  });
+});

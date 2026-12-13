@@ -1,0 +1,146 @@
+import {
+  applyCardinality,
+  isMarkedSensitive,
+  parseSource,
+  selectFieldCandidates,
+} from './field-selection';
+import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
+
+const text = (name: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] },
+  ai_context: { data_type: 'character varying', ...extra },
+});
+
+const MODEL = {
+  semantic_model: [
+    {
+      name: 'Shop',
+      datasets: [
+        {
+          name: 'customers',
+          source: 'shop.public.customers',
+          primary_key: ['customer_code'],
+          fields: [
+            text('customer_code'),
+            text('state'),
+            text('segment'),
+            text('email'),
+            text('customer_name'),
+            text('region_id'),
+            { ...text('signup_date'), dimension: { is_time: true } },
+            text('created_on', { data_type: 'timestamp without time zone' }),
+            text('loyalty_tier', { sensitive: true }),
+            text('notes', { classification: 'PII' }),
+            { name: 'age', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'age' }] }, ai_context: { data_type: 'integer' } },
+            { name: 'legacy', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'legacy' }] } },
+            { name: 'full_label', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: "first || ' ' || last" }] }, ai_context: { data_type: 'text' } },
+            text('country', { is_primary_key: false }),
+            text('ext_marked'),
+          ],
+        },
+        {
+          name: 'orders',
+          source: 'public.orders',
+          fields: [text('order_ref'), text('status')],
+        },
+      ],
+      relationships: [
+        { name: 'orders_customers', from: 'orders', to: 'customers', from_columns: ['order_ref'], to_columns: ['customer_code'] },
+      ],
+    },
+  ],
+};
+// A custom extension can mark a field sensitive too
+(MODEL.semantic_model[0].datasets[0].fields.find((f: any) => f.name === 'ext_marked') as any).custom_extensions = [
+  { vendor_name: 'COMMON', data: JSON.stringify({ pii: true }) },
+];
+
+describe('value index field selection', () => {
+  const { candidates, skipped } = selectFieldCandidates(MODEL, 'shopdb', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS });
+  const reason = (field: string) => skipped.find((s) => s.field === field)?.reason;
+
+  it('keeps plain text fields with their warehouse location', () => {
+    expect(candidates.map((c) => `${c.dataset}.${c.field}`)).toEqual([
+      'customers.state',
+      'customers.segment',
+      'customers.country',
+      'orders.status',
+    ]);
+    expect(candidates[0]).toMatchObject({ database: 'shop', schema: 'public', table: 'customers', column: 'state' });
+    expect(candidates[3]).toMatchObject({ database: 'shopdb', schema: 'public', table: 'orders' });
+  });
+
+  it('skips keys: primary key, relationship columns and id-like names', () => {
+    expect(reason('customer_code')).toBe('key');
+    expect(reason('order_ref')).toBe('key');
+    expect(reason('region_id')).toBe('key');
+  });
+
+  it('skips time fields, non-text, unknown types and calculated fields', () => {
+    expect(reason('signup_date')).toBe('time');
+    expect(reason('created_on')).toBe('time');
+    expect(reason('age')).toBe('not_text');
+    expect(reason('legacy')).toBe('type_unknown');
+    expect(reason('full_label')).toBe('calculated');
+  });
+
+  it('skips deny-pattern names and fields marked sensitive', () => {
+    expect(reason('email')).toBe('deny_pattern');
+    expect(reason('customer_name')).toBe('deny_pattern');
+    expect(reason('loyalty_tier')).toBe('sensitive');
+    expect(reason('notes')).toBe('sensitive');
+    expect(reason('ext_marked')).toBe('sensitive');
+  });
+
+  it('uses the deny patterns of the setting', () => {
+    const result = selectFieldCandidates(MODEL, 'shopdb', { denyPatterns: ['^state$', 'segment'] });
+    expect(result.skipped.find((s) => s.field === 'state')?.reason).toBe('deny_pattern');
+    expect(result.skipped.find((s) => s.field === 'email')).toBeUndefined();
+    expect(result.candidates.map((c) => c.field)).toContain('email');
+  });
+
+  it('skips every field of a dataset marked sensitive', () => {
+    expect(isMarkedSensitive({ ai_context: { tags: ['finance', 'Restricted'] } })).toBe(true);
+    expect(isMarkedSensitive({ ai_context: 'plain text' })).toBe(false);
+    const model = { semantic_model: [{ datasets: [{ name: 'hr', source: 'a.b.hr', ai_context: { sensitive: true }, fields: [text('dept')] }] }] };
+    expect(selectFieldCandidates(model, 'a', { denyPatterns: [] }).skipped).toEqual([{ dataset: 'hr', field: 'dept', reason: 'sensitive' }]);
+  });
+
+  it('parses one-, two- and three-part sources', () => {
+    expect(parseSource('"db"."s"."t"', 'x')).toEqual({ database: 'db', schema: 's', table: 't' });
+    expect(parseSource('s.t', 'x')).toEqual({ database: 'x', schema: 's', table: 't' });
+    expect(parseSource('t', 'x')).toEqual({ database: 'x', schema: '', table: 't' });
+    expect(parseSource('', 'x')).toBeNull();
+  });
+
+  describe('cardinality', () => {
+    const c = (field: string) => ({ dataset: 'd', field, database: 'db', schema: 's', table: 't', column: field });
+
+    it('caps values per field and fields per ontology, lowest distinct count first', () => {
+      const { selected, skipped: out } = applyCardinality(
+        [
+          { candidate: c('a'), distinctCount: 50 },
+          { candidate: c('b'), distinctCount: 1001 },
+          { candidate: c('c'), distinctCount: 3 },
+          { candidate: c('d'), distinctCount: 0 },
+          { candidate: c('e'), distinctCount: 10 },
+          { candidate: c('f'), distinctCount: 1000 },
+        ],
+        { maxValuesPerField: 1000, maxFieldsPerOntology: 3 },
+      );
+      expect(selected.map((s) => [s.candidate.field, s.distinctCount])).toEqual([
+        ['c', 3],
+        ['e', 10],
+        ['a', 50],
+      ]);
+      expect(out).toEqual(
+        expect.arrayContaining([
+          { dataset: 'd', field: 'b', distinctCount: 1001, reason: 'too_many_values' },
+          { dataset: 'd', field: 'd', distinctCount: 0, reason: 'no_values' },
+          { dataset: 'd', field: 'f', distinctCount: 1000, reason: 'field_cap' },
+        ]),
+      );
+    });
+  });
+});

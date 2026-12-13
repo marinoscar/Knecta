@@ -19,6 +19,7 @@ import {
 import { randomBytes } from 'crypto';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../src/ontologies/join-paths/join-path-resolver.service';
+import { ValueIndexService } from '../src/ontologies/value-index/value-index.service';
 
 describe('Ontologies (Integration)', () => {
   let context: TestContext;
@@ -764,6 +765,104 @@ describe('Ontologies (Integration)', () => {
   // ==========================================================================
   // GET /api/ontologies/:id/graph
   // ==========================================================================
+
+  // ==========================================================================
+  // Value index (DA2.14): GET /api/ontologies/:id/values, POST .../values/refresh
+  // ==========================================================================
+
+  describe('value index endpoints', () => {
+    const ontologyId = '123e4567-e89b-12d3-a456-426614174002';
+    const statusUrl = `/api/ontologies/${ontologyId}/values`;
+    const refreshUrl = `/api/ontologies/${ontologyId}/values/refresh`;
+    const valueIndex = () => context.module.get(ValueIndexService);
+    let build: jest.SpyInstance;
+
+    beforeEach(() => {
+      build = jest.spyOn(valueIndex(), 'build').mockResolvedValue({ fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 });
+      context.prismaMock.ontologyFieldValueStat.findMany.mockResolvedValue([
+        {
+          datasetName: 'customers',
+          fieldName: 'state',
+          indexed: true,
+          distinctCount: 3,
+          reasonSkipped: null,
+          refreshedAt: new Date('2026-12-01T10:00:00Z'),
+        },
+      ]);
+      context.prismaMock.ontologyFieldValue.count.mockResolvedValue(3);
+    });
+
+    afterEach(() => build.mockRestore());
+
+    it('GET requires authentication', async () => {
+      await request(context.app.getHttpServer()).get(statusUrl).expect(401);
+    });
+
+    it('GET returns the status to a viewer (ontologies:read) without any value', async () => {
+      const viewer = await createMockViewerUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId });
+      const response = await request(context.app.getHttpServer())
+        .get(statusUrl)
+        .set(authHeader(viewer.accessToken))
+        .expect(200);
+      expect(response.body.data).toMatchObject({
+        ontologyId,
+        enabled: true,
+        state: 'idle',
+        fieldsIndexed: 1,
+        valuesStored: 3,
+        lastRefreshedAt: '2026-12-01T10:00:00.000Z',
+      });
+      expect(response.body.data.fields[0]).toEqual(
+        expect.objectContaining({ dataset: 'customers', field: 'state', indexed: true, distinctCount: 3 }),
+      );
+      expect(context.prismaMock.ontologyFieldValue.findMany).not.toHaveBeenCalled();
+    });
+
+    it('GET returns 404 for an unknown ontology', async () => {
+      const viewer = await createMockViewerUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(null);
+      await request(context.app.getHttpServer()).get(statusUrl).set(authHeader(viewer.accessToken)).expect(404);
+    });
+
+    it('POST refresh requires ontologies:write', async () => {
+      await request(context.app.getHttpServer()).post(refreshUrl).expect(401);
+      const viewer = await createMockViewerUser(context);
+      await request(context.app.getHttpServer()).post(refreshUrl).set(authHeader(viewer.accessToken)).expect(403);
+      expect(build).not.toHaveBeenCalled();
+    });
+
+    it('POST refresh starts a background build (202)', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(createMockOntology({ id: ontologyId, status: 'ready' }));
+      const response = await request(context.app.getHttpServer())
+        .post(refreshUrl)
+        .set(authHeader(contributor.accessToken))
+        .expect(202);
+      expect(response.body.data.ontologyId).toBe(ontologyId);
+      expect(build).toHaveBeenCalledWith(ontologyId);
+    });
+
+    it('POST refresh returns 400 when the ontology is not ready', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(createMockOntology({ id: ontologyId, status: 'creating' }));
+      await request(context.app.getHttpServer()).post(refreshUrl).set(authHeader(contributor.accessToken)).expect(400);
+      expect(build).not.toHaveBeenCalled();
+    });
+
+    it('POST refresh returns 400 when the value index is switched off', async () => {
+      const admin = await createMockAdminUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(createMockOntology({ id: ontologyId, status: 'ready' }));
+      jest.spyOn(valueIndex(), 'getSettings').mockResolvedValueOnce({
+        enabled: false,
+        maxValuesPerField: 1000,
+        maxFieldsPerOntology: 200,
+        denyPatterns: [],
+      });
+      await request(context.app.getHttpServer()).post(refreshUrl).set(authHeader(admin.accessToken)).expect(400);
+      expect(build).not.toHaveBeenCalled();
+    });
+  });
 
   describe('GET /api/ontologies/:id/graph', () => {
     it('should return 401 if not authenticated', async () => {

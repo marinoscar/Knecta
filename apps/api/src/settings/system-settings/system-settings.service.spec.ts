@@ -239,8 +239,64 @@ describe('SystemSettingsService', () => {
       const result = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
 
       const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
-      expect(written.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
-      expect(result.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+      expect(written.dataAgent.grounding).toEqual({ maxDatasets: 20, schemaTokenBudget: 30000 });
+      expect(result.dataAgent.grounding).toEqual({ maxDatasets: 20, schemaTokenBudget: 30000 });
+      // The value index block keeps its defaults
+      expect(result.dataAgent.valueIndex).toMatchObject({ enabled: true, maxValuesPerField: 1000, maxFieldsPerOntology: 200 });
+      expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();
+    });
+
+    describe('value index switch (DA2.14)', () => {
+      beforeEach(() => {
+        (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+          ...mockSystemSettings,
+          value: data.value,
+          version: 2,
+        }));
+        mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+        (mockPrisma.$transaction as jest.Mock).mockResolvedValue([{ count: 7 }, { count: 2 }]);
+        mockPrisma.ontologyFieldValue.deleteMany.mockReturnValue('values' as any);
+        mockPrisma.ontologyFieldValueStat.deleteMany.mockReturnValue('stats' as any);
+      });
+
+      it('deletes every stored value and statistic when switched off', async () => {
+        const result = await service.patchSettings({ dataAgent: { valueIndex: { enabled: false } } } as any, mockUserId);
+        expect(result.dataAgent.valueIndex.enabled).toBe(false);
+        expect(mockPrisma.ontologyFieldValue.deleteMany).toHaveBeenCalledWith({});
+        expect(mockPrisma.ontologyFieldValueStat.deleteMany).toHaveBeenCalledWith({});
+        expect(mockPrisma.$transaction).toHaveBeenCalledWith(['values', 'stats']);
+      });
+
+      it('deletes nothing when it was already off, or stays on', async () => {
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { valueIndex: { enabled: false } } },
+        } as any);
+        await service.patchSettings({ dataAgent: { valueIndex: { maxValuesPerField: 50 } } } as any, mockUserId);
+        expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();
+
+        mockPrisma.systemSettings.findUnique.mockResolvedValue(mockSystemSettings as any);
+        await service.patchSettings({ dataAgent: { valueIndex: { maxValuesPerField: 50 } } } as any, mockUserId);
+        expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it('also deletes when a PUT turns it off', async () => {
+        (mockPrisma.systemSettings.upsert as jest.Mock).mockImplementation(async ({ update }: any) => ({
+          ...mockSystemSettings,
+          value: update.value,
+        }));
+        await service.replaceSettings(
+          { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { valueIndex: { enabled: false } } } as any,
+          mockUserId,
+        );
+        expect(mockPrisma.ontologyFieldValue.deleteMany).toHaveBeenCalledWith({});
+      });
+
+      it('rejects an invalid deny pattern', async () => {
+        await expect(
+          service.patchSettings({ dataAgent: { valueIndex: { denyPatterns: ['(unclosed'] } } } as any, mockUserId),
+        ).rejects.toThrow();
+      });
     });
 
     it('should handle features object merge', async () => {

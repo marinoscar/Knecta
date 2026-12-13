@@ -104,3 +104,41 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
     await expect(service.delete(ontologyId, 'user-1')).resolves.toBeUndefined();
   });
 });
+
+describe('OntologiesService value index (DA2.14)', () => {
+  const ontologyId = 'ont-1';
+  const model = { semantic_model: [{ name: 'M', datasets: [{ name: 'a', source: 'db.s.a' }] }] };
+
+  function setup(createGraph: jest.Mock) {
+    const prisma: any = {
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
+        create: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', status: 'creating' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ontologyId, name: 'O', ...data })),
+      },
+      semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const neo: any = { deleteGraph: jest.fn().mockResolvedValue(undefined), createGraph };
+    const valueIndex: any = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
+    const service = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, { invalidate: jest.fn() } as any, valueIndex);
+    return { service, valueIndex };
+  }
+
+  it('schedules a value index build after a successful create and rebuild', async () => {
+    const { service, valueIndex } = setup(jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }));
+    await service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
+    expect(valueIndex.scheduleRefresh).toHaveBeenCalledWith(ontologyId);
+    valueIndex.scheduleRefresh.mockClear();
+    await service.rebuild(ontologyId, 'user-1');
+    expect(valueIndex.scheduleRefresh).toHaveBeenCalledWith(ontologyId);
+  });
+
+  it('does not schedule one when the graph build failed', async () => {
+    const { service, valueIndex } = setup(jest.fn().mockRejectedValue(new Error('down')));
+    await service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
+    await service.rebuild(ontologyId, 'user-1');
+    expect(valueIndex.scheduleRefresh).not.toHaveBeenCalled();
+  });
+});

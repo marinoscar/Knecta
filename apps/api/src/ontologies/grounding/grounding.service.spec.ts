@@ -1,5 +1,5 @@
 import * as yaml from 'js-yaml';
-import { GroundingService, connectedGroups, lineageDatasets } from './grounding.service';
+import { GroundingService, connectedGroups, lineageDatasets, valueMatchDatasets } from './grounding.service';
 import { JoinPathResolverService } from '../join-paths/join-path-resolver.service';
 import type { OntologyTopology } from '../join-paths/join-path-resolver';
 import type { GroundingCatalogDataset, OntologyMetric } from '../neo-ontology.service';
@@ -343,6 +343,97 @@ describe('GroundingService', () => {
     expect(pack.ontologyDatasetCount).toBe(0);
     expect(pack.datasets).toEqual([]);
     expect(service.cacheSize).toBe(0);
+  });
+});
+
+describe('GroundingService with the value index (DA2.14)', () => {
+  let neoOntology: any;
+  let valueIndex: any;
+  let service: GroundingService;
+
+  beforeEach(() => {
+    neoOntology = {
+      getGroundingCatalog: jest.fn().mockResolvedValue({ datasets: CATALOG, fieldCount: 16, embeddedFieldCount: 16 }),
+      getModelContext: jest.fn().mockResolvedValue(MODEL_V2),
+      listMetrics: jest.fn().mockResolvedValue(METRICS),
+      getDatasetsByNames: jest.fn().mockImplementation(async (_id: string, names: string[]) =>
+        names.map((n) => ({ name: n, description: `${n} table`, source: `shop.${n}`, yaml: datasetYaml(n) })),
+      ),
+    };
+    const neoVector = {
+      searchScoped: jest.fn().mockImplementation(async (_id: string, label: string) =>
+        label === 'Dataset' ? [{ name: 'orders', datasetName: null, score: 0.9 }] : [],
+      ),
+    };
+    const embedding = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([0.1]) }) };
+    const resolver = new JoinPathResolverService({} as any);
+    jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
+    const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
+    valueIndex = {
+      getSettings: jest.fn().mockResolvedValue({ enabled: true }),
+      matchQuestion: jest.fn().mockResolvedValue([]),
+      fieldValueLists: jest.fn().mockResolvedValue([]),
+    };
+    service = new GroundingService(neoOntology, neoVector as any, embedding as any, resolver, settings as any, valueIndex);
+  });
+
+  it('lists every value of small fields of pack datasets with the pack', async () => {
+    valueIndex.fieldValueLists.mockResolvedValue([{ dataset: 'orders', field: 'status', values: ['open', 'shipped'], distinctCount: 2 }]);
+    const pack = await service.buildContextPack(ONTOLOGY, 'orders by status', [], [], { maxDatasets: 1 });
+    expect(pack.datasets.map((d) => d.name)).toEqual(['orders']);
+    expect(valueIndex.fieldValueLists).toHaveBeenCalledWith(ONTOLOGY, ['orders'], undefined, true);
+    expect(pack.fieldValues).toEqual([{ dataset: 'orders', field: 'status', values: ['open', 'shipped'], distinctCount: 2 }]);
+    expect(pack.timings.valuesMs).toEqual(expect.any(Number));
+  });
+
+  it('adds the dataset of an exact value match to the candidates and keeps the match', async () => {
+    valueIndex.matchQuestion.mockResolvedValue([
+      { phrase: 'california', dataset: 'regions', field: 'region_name', value: 'California', matchType: 'exact' },
+      { phrase: 'gadget', dataset: 'products', field: 'product_name', value: 'Gadget Pro', matchType: 'prefix' },
+      { phrase: 'x', dataset: 'not_in_ontology', field: 'f', value: 'X', matchType: 'exact' },
+    ]);
+    const pack = await service.buildContextPack(ONTOLOGY, 'orders in California', [], [], { maxDatasets: 1 });
+
+    const regions = pack.datasets.find((d) => d.name === 'regions')!;
+    expect(regions).toMatchObject({ role: 'candidate', reasons: ['value'] });
+    // orders joins regions through customers (bridge)
+    expect(pack.datasets.find((d) => d.name === 'customers')!.role).toBe('bridge');
+    // A prefix match does not add its dataset; matches outside the pack are dropped
+    expect(pack.datasets.find((d) => d.name === 'products')).toBeUndefined();
+    expect(pack.valueMatches).toEqual([
+      { phrase: 'california', dataset: 'regions', field: 'region_name', value: 'California', matchType: 'exact' },
+    ]);
+    expect(valueIndex.fieldValueLists).toHaveBeenCalledWith(ONTOLOGY, expect.arrayContaining(['orders', 'regions', 'customers']), undefined, true);
+  });
+
+  it('does not match or look up values when the setting is off', async () => {
+    valueIndex.getSettings.mockResolvedValue({ enabled: false });
+    const pack = await service.buildContextPack(ONTOLOGY, 'orders in California', [], [], { maxDatasets: 1 });
+    expect(valueIndex.matchQuestion).not.toHaveBeenCalled();
+    expect(valueIndex.fieldValueLists).not.toHaveBeenCalled();
+    expect(pack.valueMatches).toEqual([]);
+    expect(pack.fieldValues).toBeUndefined();
+    expect(pack.timings.valuesMs).toBeUndefined();
+  });
+
+  it('keeps building the pack when value matching fails', async () => {
+    valueIndex.matchQuestion.mockRejectedValue(new Error('db down'));
+    valueIndex.fieldValueLists.mockRejectedValue(new Error('db down'));
+    const pack = await service.buildContextPack(ONTOLOGY, 'orders in California', [], [], { maxDatasets: 1 });
+    expect(pack.datasets.map((d) => d.name)).toEqual(['orders']);
+    expect(pack.warnings).toEqual(['value_match_failed']);
+    expect(pack.valueMatches).toEqual([]);
+  });
+});
+
+describe('valueMatchDatasets', () => {
+  it('takes datasets of exact matches only, best first, at most three', () => {
+    const m = (dataset: string, matchType: 'exact' | 'prefix' | 'trigram') => ({ phrase: 'p', dataset, field: 'f', value: 'v', matchType });
+    expect(valueMatchDatasets([m('a', 'exact'), m('b', 'prefix'), m('a', 'exact'), m('c', 'exact'), m('d', 'exact'), m('e', 'exact')])).toEqual([
+      'a',
+      'c',
+      'd',
+    ]);
   });
 });
 
