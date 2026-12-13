@@ -273,6 +273,81 @@ export function exportGraphToTurtle(
     }
   }
 
+  // 5. Metric nodes (graph version 2)
+  const metricNodes = graph.nodes.filter((n) => n.label === 'Metric');
+  const metricDatasets = new Map<string, string[]>();
+  for (const edge of graph.edges.filter((e) => e.type === 'USES')) {
+    const target = nodeMap.get(edge.target);
+    if (!target) continue;
+    if (!metricDatasets.has(edge.source)) metricDatasets.set(edge.source, []);
+    metricDatasets.get(edge.source)!.push(target.name);
+  }
+
+  for (const metric of metricNodes) {
+    const metricUri = namedNode(`http://knecta.io/ontology#Metric_${sanitizeUri(metric.name)}`);
+
+    writer.addQuad(ontologyUri, namedNode('http://knecta.io/ontology#hasMetric'), metricUri);
+    writer.addQuad(
+      metricUri,
+      namedNode('http://www.w3.org/1999/02/22-rdf-syntax-ns#type'),
+      namedNode('http://knecta.io/ontology#Metric'),
+    );
+    writer.addQuad(metricUri, namedNode('http://www.w3.org/2000/01/rdf-schema#label'), literal(metric.name));
+
+    if (metric.properties.description) {
+      writer.addQuad(
+        metricUri,
+        namedNode('http://www.w3.org/2000/01/rdf-schema#comment'),
+        literal(String(metric.properties.description)),
+      );
+    }
+
+    // One knecta:expression_<DIALECT> per dialect
+    let expressions: Record<string, string> = {};
+    try {
+      expressions = JSON.parse((metric.properties.expressions as string) || '{}');
+    } catch {
+      expressions = {};
+    }
+    for (const [dialect, expression] of Object.entries(expressions)) {
+      writer.addQuad(
+        metricUri,
+        namedNode(`http://knecta.io/ontology#expression_${sanitizeUri(dialect)}`),
+        literal(String(expression)),
+      );
+    }
+
+    const synonyms = Array.isArray(metric.properties.synonyms) ? (metric.properties.synonyms as unknown[]) : [];
+    for (const synonym of synonyms) {
+      writer.addQuad(metricUri, namedNode('http://knecta.io/ontology#synonym'), literal(String(synonym)));
+    }
+
+    if (metric.properties.aiContext) {
+      writer.addQuad(
+        metricUri,
+        namedNode('http://knecta.io/ontology#aiContext'),
+        literal(String(metric.properties.aiContext)),
+      );
+    }
+
+    const usedDatasets = metricDatasets.get(metric.id) || [];
+    for (const datasetName of usedDatasets) {
+      writer.addQuad(
+        metricUri,
+        namedNode('http://knecta.io/ontology#usesDataset'),
+        namedNode(`http://knecta.io/ontology#Dataset_${sanitizeUri(datasetName)}`),
+      );
+    }
+
+    if (metric.properties.unresolved === true || usedDatasets.length === 0) {
+      writer.addQuad(
+        metricUri,
+        namedNode('http://knecta.io/ontology#unresolved'),
+        literal('true', namedNode('http://www.w3.org/2001/XMLSchema#boolean')),
+      );
+    }
+  }
+
   // Return Turtle string
   let result = '';
   writer.end((error, turtle) => {

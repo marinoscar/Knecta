@@ -5,6 +5,7 @@
 1. [Feature Overview](#feature-overview)
 2. [Architecture](#architecture)
 3. [Neo4j Graph Schema](#neo4j-graph-schema)
+   - [Join Path Resolution](#join-path-resolution)
 4. [Database Schema](#database-schema)
 5. [API Endpoints](#api-endpoints)
 6. [Security](#security)
@@ -30,6 +31,8 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 - **Namespace Isolation**: Multi-tenancy via `ontologyId` property on all nodes
 - **Relationship Exploration**: Navigate foreign key and inferred relationships visually
 - **YAML Integration**: Each node contains its OSI YAML representation
+- **Metrics and Model Context** (graph version 2): the semantic model's metrics, model-level `ai_context`, keys and synonyms are loaded into the graph and given to the Data Agent
+- **Rebuild**: an existing ontology's graph can be reloaded from its semantic model without losing its chats and preferences
 
 ### Use Cases
 
@@ -42,7 +45,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 - **PostgreSQL Only**: Ontologies can only be created from semantic models built on PostgreSQL connections
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
-- **No Graph Algorithms**: Future enhancement for path finding, centrality analysis, etc.
+- **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
 ---
 
@@ -118,8 +121,19 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 
 | Label | Properties | Description |
 |-------|-----------|-------------|
-| **Dataset** | `ontologyId`, `name`, `source`, `description`, `yaml` | Represents a table/view from the semantic model |
-| **Field** | `ontologyId`, `datasetName`, `name`, `expression`, `label`, `description`, `yaml` | Represents a column/field within a dataset |
+| **Dataset** | `ontologyId`, `name`, `label`, `source`, `description`, `yaml`, `embedding`; v2: `primaryKey`, `uniqueKeys`, `synonyms`, `aiContext` | Represents a table/view from the semantic model |
+| **Field** | `ontologyId`, `datasetName`, `name`, `expression`, `label`, `description`, `yaml`; v2: `synonyms`, `isTime`, `aiContext` | Represents a column/field within a dataset |
+| **Metric** (v2) | `ontologyId`, `name`, `description`, `expressions`, `synonyms`, `aiContext`, `yaml`, `unresolved` | An aggregate measure defined by the semantic model (`OSIMetric`) |
+| **OntologyMeta** (v2) | `ontologyId`, `name`, `description`, `aiContext`, `graphVersion` | One per ontology: model-level context and the graph model version |
+
+### Graph Versions
+
+`NeoOntologyService.createGraph` writes **graph version 2** (epic #108, section 6.2; issue #112). It reads everything the semantic model defines: `datasets`, `relationships`, `metrics` and the model-level `ai_context`.
+
+- A graph is version 2 when it has an `OntologyMeta` node with `graphVersion: 2`. A graph written before this change (version 1) has no `OntologyMeta`, no `Metric` nodes and none of the v2 properties.
+- **Compatibility:** a version 1 ontology keeps working. `getModelContext` returns `null` for it, and the Data Agent then treats metrics and model context as absent (its prompts are byte-identical to before). Rebuild an ontology to upgrade it to version 2.
+- `ai_context` values are flattened to one string (`aiContext`): the instructions, then `Examples:` with one example per line. Synonyms are stored separately as a list. Sample data is not stored.
+- `nodeCount` on the `ontologies` row counts Dataset + Field + Metric nodes + the one OntologyMeta node; `relationshipCount` counts HAS_FIELD + RELATES_TO + USES edges.
 
 ### Node Properties
 
@@ -131,6 +145,11 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   source: string;            // Schema-qualified table name (e.g., "public.customers")
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
+  // Graph version 2
+  primaryKey: string[];      // OSI primary_key
+  uniqueKeys: string;        // JSON-stringified OSI unique_keys (string[][])
+  synonyms: string[];        // ai_context.synonyms
+  aiContext: string;         // ai_context instructions + examples, flattened
 }
 ```
 
@@ -147,6 +166,42 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   primaryKey?: boolean;      // Is primary key
   nullable?: boolean;        // Is nullable
   yaml: string;              // Full OSI YAML for this field
+  // Graph version 2
+  synonyms: string[];        // ai_context.synonyms
+  isTime: boolean;           // OSI dimension.is_time
+  aiContext: string;         // ai_context instructions + examples, flattened
+}
+```
+
+#### Metric Node (graph version 2)
+```typescript
+{
+  ontologyId: string;
+  name: string;              // Metric name (e.g., "total_revenue")
+  description: string;
+  expressions: string;       // JSON-stringified map, one per OSI dialect: {"ANSI_SQL": "SUM(public.orders.amount)"}
+  synonyms: string[];        // ai_context.synonyms
+  aiContext: string;         // ai_context instructions + examples, flattened
+  yaml: string;              // Full OSI YAML for this metric
+  unresolved: boolean;       // true when no dataset could be resolved from the expression
+}
+```
+
+**USES resolution.** For each metric, the datasets its expressions reference are resolved (`resolveMetricDatasets`, `apps/api/src/ontologies/utils/graph-v2.util.ts`), case-insensitively and ignoring identifier quotes:
+
+1. A qualified reference (`dataset.field`, `schema.table.column`, `db.schema.table.column`) whose qualifier is a dataset's name, its `source`, or a suffix of its source. An exact dataset name wins; a qualifier that matches several datasets is ignored.
+2. A bare identifier (not a function call) that is a field of exactly one dataset.
+
+A metric whose datasets cannot be resolved is still loaded, with `unresolved: true` and no USES edges.
+
+#### OntologyMeta Node (graph version 2)
+```typescript
+{
+  ontologyId: string;
+  name: string;              // Semantic model name
+  description: string;       // Semantic model description
+  aiContext: string;         // Model-level ai_context, flattened
+  graphVersion: 2;
 }
 ```
 
@@ -155,7 +210,8 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 | Type | Direction | Properties | Description |
 |------|-----------|-----------|-------------|
 | **HAS_FIELD** | Dataset → Field | (none) | Dataset contains this field |
-| **RELATES_TO** | Dataset → Dataset | `name`, `from`, `to`, `fromColumns`, `toColumns`, `yaml` | Foreign key or inferred relationship |
+| **RELATES_TO** | Dataset → Dataset | `name`, `from`, `to`, `fromColumns`, `toColumns`, `yaml`; v2: `aiContext` | Foreign key or inferred relationship. `from` is the many side, `to` the one side |
+| **USES** (v2) | Metric → Dataset | (none) | The metric's expression references this dataset |
 
 ### Relationship Properties
 
@@ -173,8 +229,23 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   fromColumns: string;       // JSON-stringified source column names
   toColumns: string;         // JSON-stringified target column names
   yaml: string;              // Full OSI YAML for this relationship
+  aiContext: string;         // v2: relationship ai_context, flattened
 }
 ```
+
+### Indexes (Neo4j)
+
+`createGraph` creates these range indexes if missing (`CREATE INDEX ... IF NOT EXISTS`, once per API process, in their own transaction; a failure is logged and does not stop graph creation): `ontologyId` and `(ontologyId, name)` on `Dataset`, `Field` and `Metric`, and `ontologyId` on `OntologyMeta`. The `dataset_embedding` vector index is unchanged.
+
+### Read Methods (`NeoOntologyService`)
+
+| Method | Returns |
+|---|---|
+| `listMetrics(ontologyId)` | All metrics: `{ name, description, expressions, synonyms, aiContext, datasets, unresolved }` (empty for v1) |
+| `getMetricsByNames(ontologyId, names)` | The named metrics, same shape |
+| `getModelContext(ontologyId)` | `{ name, description, aiContext, graphVersion }`, or `null` for a v1 graph |
+| `getAllRelationships(ontologyId)` | RELATES_TO edges, now with `aiContext` (`''` for v1) |
+| `getGraph(ontologyId)` | Dataset, Field and Metric nodes (OntologyMeta excluded) and all edges, including USES |
 
 ### Example Cypher Queries
 
@@ -235,6 +306,59 @@ RETURN d, f, r, d2
 MATCH (n {ontologyId: $ontologyId})
 DETACH DELETE n
 ```
+
+---
+
+### Join Path Resolution
+
+`JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question deterministically, without an LLM: *which declared relationships connect these datasets?* The Data Agent uses it to give the model a join tree that comes from the ontology instead of letting the model guess joins (epic #108, section 6.4).
+
+**Topology and cache.** `getTopology(ontologyId)` loads every `Dataset` name and every `RELATES_TO` edge (`name`, from, to, `fromColumns`, `toColumns`, and `aiContext` when present) in one Cypher query. The result is kept in memory per ontology, bounded to 50 ontologies (least recently used evicted). An ontology does not change until it is rebuilt or deleted, so `invalidate(ontologyId)` is called on both (`OntologiesService.delete`, and the rebuild). An empty topology or a failed load is not cached.
+
+**`resolve(ontologyId, requiredDatasets, { maxDepth = 6, maxAlternatives = 5 })`** returns:
+
+| `status` | Meaning | Payload |
+|---|---|---|
+| `ok` | One smallest join tree | `tree` |
+| `ambiguous` | Several trees of the same minimum size | `alternatives` (ordered by relationship name, at most 5; `alternativesTruncated` when there were more) |
+| `not_connected` | A required pair has no path within `maxDepth` hops | `disconnected: [a, b][]` |
+| `unknown_dataset` | A required name is not in the ontology | `unknown` |
+
+A `JoinTree` holds `datasets` (required, in request order, then bridges sorted), `bridgeDatasets` and `edges` (`relationshipName`, `fromDataset`, `toDataset`, `fromColumns`, `toColumns`, `aiContext?`), ordered breadth-first from the first required dataset.
+
+**Algorithm** (pure function `resolveJoinTree` in `join-path-resolver.ts`):
+
+1. Unknown names: return `unknown_dataset`. One required dataset: a tree with no edges.
+2. Treat relationships as undirected. Breadth-first search from each required dataset, up to `maxDepth` hops, keeping every shortest-path predecessor.
+3. Any required pair not reached: return `not_connected` with those pairs.
+4. Minimum spanning tree over the shortest-path distances between required datasets (ties broken by name).
+5. Expand each spanning-tree pair into its shortest paths (every combination, bounded), union them, break any cycle with a deterministic spanning tree, and prune leaves that are not required. Keep the distinct trees of minimum size.
+6. Expand each tree into concrete relationships: parallel relationships between the same two datasets (for example `order_date` and `ship_date`) multiply the candidates.
+7. One candidate: `ok`. Several: `ambiguous`, every candidate ordered by relationship names.
+
+Bridge datasets are tree members that were not required; they need their schema in the prompt too. A self-relationship (a dataset related to itself, such as employee → manager) is returned only when that dataset is listed twice (a self-join by alias); otherwise it is ignored, and it never connects two datasets.
+
+**Direction labels.** `labelDirections(tree, measureDataset)` walks the tree outward from the dataset whose columns are aggregated. `fromDataset` is the many side, so a step from `fromDataset` to `toDataset` is `many_to_one` and the reverse is `one_to_many`. `fanOutRisk` is true when any step is `one_to_many`: the measure's rows can be multiplied, and the SQL must aggregate before joining (the fan-out guard, DA2.8).
+
+**Example.** Relationships `orders → customers` (`orders_customer`), `returns → customers` (`returns_customer`), `customers → regions` (`customer_region`). Resolving `["orders", "returns"]`:
+
+```json
+{
+  "status": "ok",
+  "tree": {
+    "datasets": ["orders", "returns", "customers"],
+    "bridgeDatasets": ["customers"],
+    "edges": [
+      { "relationshipName": "orders_customer", "fromDataset": "orders", "toDataset": "customers", "fromColumns": ["customer_id"], "toColumns": ["id"] },
+      { "relationshipName": "returns_customer", "fromDataset": "returns", "toDataset": "customers", "fromColumns": ["customer_id"], "toColumns": ["id"] }
+    ]
+  }
+}
+```
+
+`regions` is pruned (not required). `labelDirections(tree, "orders")` gives `orders → customers` `many_to_one` and `customers → returns` `one_to_many`, so `fanOutRisk` is true: two facts meet through a shared dimension.
+
+**Performance.** Resolving 5 datasets in a generated 200-dataset, 400-relationship topology takes a few milliseconds (unit test asserts under 20 ms). `findJoinPaths` (Cypher `shortestPath`, two datasets) remains, and a unit test cross-checks path lengths against it.
 
 ---
 
@@ -436,6 +560,7 @@ DELETE /api/ontologies/:id
 **Side Effects:**
 - Deletes ontology record from PostgreSQL
 - Deletes all Neo4j nodes/relationships with matching `ontologyId`
+- Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`)
 - Creates audit event
 
 ---
@@ -548,6 +673,7 @@ GET /api/ontologies/:id/rdf
 | Dataset node | `knecta:Dataset` | `knecta:Dataset_<name>` | `rdfs:label`, `knecta:source`, `rdfs:comment`, `knecta:hasField` |
 | Field node | `knecta:Field` | `knecta:Field_<dataset>_<field>` | `rdfs:label`, `knecta:expression`, `knecta:fieldLabel`, `rdfs:comment`, `knecta:belongsToDataset` |
 | RELATES_TO edge | `knecta:Relationship` | `knecta:Rel_<name>` | `rdfs:label`, `knecta:fromDataset`, `knecta:toDataset`, `knecta:fromColumns`, `knecta:toColumns` |
+| Metric node (v2) | `knecta:Metric` | `knecta:Metric_<name>` | `rdfs:label`, `rdfs:comment`, `knecta:expression_<DIALECT>` (one per dialect), `knecta:synonym`, `knecta:aiContext`, `knecta:usesDataset`, `knecta:unresolved` (only when true); linked from the ontology by `knecta:hasMetric` |
 
 **Library:** n3 (Node.js RDF serializer)
 
@@ -582,6 +708,47 @@ knecta:Rel_fk_orders_customer a knecta:Relationship ;
     knecta:fromColumns "customer_id" ;
     knecta:toColumns "customer_id" .
 ```
+
+---
+
+### 7. Rebuild Ontology
+
+```http
+POST /api/ontologies/:id/rebuild
+```
+
+**Permission:** `ontologies:write`
+
+Reloads the ontology's graph from its linked semantic model, as graph version 2. The ontology keeps its id, so its chats and preferences are kept.
+
+**Steps:**
+1. Checks the ontology exists (404) and that its semantic model exists, is `ready` and has model data (400)
+2. Sets status `creating` atomically (`updateMany ... where status != creating`); if the graph is already being built, returns **409**
+3. Deletes the ontology's Neo4j graph
+4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates dataset embeddings
+5. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`
+6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`), whether the rebuild worked or not
+7. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`)
+
+**Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed`
+
+**Response (400):** linked semantic model missing, not ready or empty · **(403)** missing `ontologies:write` · **(404)** ontology not found · **(409)** already being built
+
+The request is synchronous, like create. Questions asked in a chat while the graph is rebuilt may fail (the ontology is not `ready`).
+
+**Frontend:** a "Rebuild" action on the ontology detail page (hidden without `ontologies:write` or while the status is `creating`), behind a confirmation.
+
+---
+
+### Data Agent use of metrics and model context
+
+For a version 2 ontology, `DataAgentAgentService` loads `getModelContext` and `listMetrics` once per question into the graph state (`semanticContext`). The Planner and SQL Builder prompts then get a **Model Context** section and a **Metrics** section (`apps/api/src/data-agent/agent/prompts/metrics.prompt.ts`): name, description, synonyms and the expression for the connection's dialect (Snowflake → `SNOWFLAKE`, Databricks → `DATABRICKS`, otherwise `ANSI_SQL`, falling back to `ANSI_SQL` then the first defined). The prompt says a metric that matches the question must be used exactly as defined.
+
+- Planner: metrics with at least one dataset among the pre-matched datasets.
+- SQL Builder: metrics whose datasets are all in the join plan.
+- Unresolved metrics are always listed, flagged. With no datasets in scope, all metrics are listed.
+
+For a version 1 ontology (or if reading fails) `semanticContext` is `null` and the prompts are unchanged.
 
 ---
 
@@ -1297,6 +1464,9 @@ apps/api/
 │   │   ├── ontologies.controller.ts            # REST API endpoints
 │   │   ├── ontologies.service.ts               # Business logic, PG operations
 │   │   ├── neo-ontology.service.ts             # Neo4j graph operations
+│   │   ├── join-paths/
+│   │   │   ├── join-path-resolver.ts           # Pure join tree algorithm + direction labels
+│   │   │   └── join-path-resolver.service.ts   # Topology cache (LRU 50) + resolve()
 │   │   └── dto/
 │   │       ├── create-ontology.dto.ts          # Create validation (Zod)
 │   │       └── ontology-query.dto.ts           # List query validation (Zod)

@@ -363,7 +363,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     sql: string,
     maxRows = 100,
   ): Promise<QueryResult> {
-    // 1. Validate no write operations
+    // 1. Validate: exactly one read-only statement (shared validator)
     validateReadOnly(sql);
 
     // 2. Determine the default database (bucket / container) from params
@@ -376,9 +376,11 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       params.databaseName ??
       '';
 
-    // 3. Create session
+    // 3. Create session, then lock it down (local files off, configuration locked)
     const session = await DuckDBSession.create(this.buildSessionOptions(params));
     try {
+      await session.lockDown();
+
       // 4. Register views for all referenced tables
       //    Prefer an explicit tableManifest from params.options; fall back to
       //    parsing table names from the SQL and building URIs by convention.

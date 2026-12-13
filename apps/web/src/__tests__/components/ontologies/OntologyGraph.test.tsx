@@ -225,4 +225,32 @@ describe('OntologyGraph', () => {
       expect(screen.getByTestId('node-2')).toBeInTheDocument();
     });
   });
+
+  describe('Metrics (graph v2)', () => {
+    const graphWithMetric: OntologyGraphType = {
+      nodes: [
+        ...mockGraph.nodes,
+        {
+          id: '4',
+          label: 'Metric',
+          name: 'total_revenue',
+          properties: { expressions: '{"ANSI_SQL":"SUM(orders.amount)"}' },
+        },
+      ],
+      edges: [...mockGraph.edges, { id: 'e3', source: '4', target: '1', type: 'USES', properties: {} }],
+    };
+
+    it('shows metric nodes and the Metric and USES legend entries by default', () => {
+      render(<OntologyGraph graph={graphWithMetric} />);
+      expect(screen.getByTestId('node-4')).toBeInTheDocument();
+      expect(screen.getByText('Metric')).toBeInTheDocument();
+      expect(screen.getByText('USES')).toBeInTheDocument();
+    });
+
+    it('hides metric nodes when showMetrics=false', () => {
+      render(<OntologyGraph graph={graphWithMetric} showMetrics={false} />);
+      expect(screen.queryByTestId('node-4')).not.toBeInTheDocument();
+      expect(screen.queryByText('Metric')).not.toBeInTheDocument();
+    });
+  });
 });

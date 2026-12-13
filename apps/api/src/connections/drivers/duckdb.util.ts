@@ -1,3 +1,5 @@
+import { validateReadOnly as validateReadOnlySql } from './read-only-sql';
+
 // duckdb is intentionally NOT imported at the top level.
 // The native module may not be present in all environments (e.g. the Docker
 // container when the feature is unused).  It is loaded lazily inside
@@ -32,18 +34,12 @@ export interface DuckDBSessionOptions {
 // ==========================================
 
 /**
- * Validates that the given SQL does not contain any write or DDL operations.
- * Throws if a disallowed keyword is detected.
+ * Validates that the given SQL is exactly one read-only DuckDB statement.
+ * Throws a ReadOnlyViolationError otherwise. Delegates to the shared
+ * validator used by every driver (read-only-sql.ts).
  */
 export function validateReadOnly(sql: string): void {
-  const writeKeywordsRegex =
-    /\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|TRUNCATE|COPY|GRANT|REVOKE|MERGE|REPLACE|CALL|EXECUTE)\b/i;
-  if (writeKeywordsRegex.test(sql)) {
-    const match = sql.match(writeKeywordsRegex);
-    throw new Error(
-      `Write operations are not permitted in read-only queries: ${match?.[0]?.toUpperCase() ?? 'unknown'}`,
-    );
-  }
+  validateReadOnlySql(sql, { dialect: 'duckdb' });
 }
 
 // ==========================================
@@ -216,6 +212,30 @@ export class DuckDBSession {
   async registerPartitionedView(viewName: string, globUri: string): Promise<void> {
     const readExpr = `read_parquet('${globUri}', hive_partitioning=true)`;
     await this.exec(`CREATE OR REPLACE TEMP VIEW "${viewName}" AS SELECT * FROM ${readExpr};`);
+  }
+
+  // ----------------------------------------
+  // Lock-down for agent SQL
+  // ----------------------------------------
+
+  /**
+   * Second read-only layer for agent SQL, called after credentials are set and
+   * before the agent statement runs. The session is in-memory (there is no
+   * database file to open read-only), so this limits what a statement can
+   * reach instead:
+   * - the local file system is disabled, so read_text('/etc/passwd'),
+   *   read_csv on server files or COPY TO a local path fail;
+   * - extensions can no longer be installed or loaded automatically;
+   * - the configuration is locked, so no statement can undo the above.
+   * Cloud reads (httpfs / azure) keep working: the registered views read
+   * from the connection's bucket or container with its own credentials.
+   * Temporary views can still be registered after the lock.
+   */
+  async lockDown(): Promise<void> {
+    await this.exec("SET disabled_filesystems = 'LocalFileSystem';");
+    await this.exec('SET autoinstall_known_extensions = false;');
+    await this.exec('SET autoload_known_extensions = false;');
+    await this.exec('SET lock_configuration = true;');
   }
 
   // ----------------------------------------

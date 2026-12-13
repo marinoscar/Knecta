@@ -535,6 +535,10 @@ export async function deleteOntology(id: string): Promise<void> {
   await api.delete<void>(`/ontologies/${id}`);
 }
 
+export async function rebuildOntology(id: string): Promise<Ontology> {
+  return api.post<Ontology>(`/ontologies/${id}/rebuild`);
+}
+
 export async function getOntologyGraph(id: string): Promise<OntologyGraph> {
   return api.get<OntologyGraph>(`/ontologies/${id}/graph`);
 }

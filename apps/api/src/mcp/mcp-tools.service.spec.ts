@@ -395,6 +395,38 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).not.toContain('hunter2');
     });
 
+    it('reports a planning failure with its own code', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_error', message: 'internal detail', code: 'planning_failed' });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^planning_failed:/);
+      expect(result.content[0].text).toContain('No data was queried');
+      expect(result.content[0].text).not.toContain('internal detail');
+    });
+
+    it('carries the message caveats (repair, verification status, truncation)', async () => {
+      const caveats = [
+        'Step 1: the generated SQL failed and was repaired automatically before it ran; the repaired query may not match the original intent exactly.',
+        'The results were not verified: verification is skipped for simple queries.',
+      ];
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Revenue is 3.',
+          metadata: {
+            caveats,
+            verificationReport: { status: 'skipped', passed: false, checks: [] },
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.structuredContent.caveats).toEqual(caveats);
+      expect(result.content[0].text).toContain('repaired automatically');
+    });
+
     it('caps a huge answer at 100,000 characters', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({ type: 'message_complete', status: 'complete', content: 'a'.repeat(250_000), metadata: {} });

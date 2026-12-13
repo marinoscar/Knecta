@@ -482,7 +482,7 @@ Output:
   status: 'complete' | 'partial' | 'clarification_needed',
   charts?: ChartSpec[],
   lineage?: object,
-  caveats?: string[],                                   // failed verification checks
+  caveats?: string[],                                   // the message's caveats: SQL repair, verification failed/skipped/inconclusive, truncation, assumptions (older messages: failed checks)
   clarificationQuestions?: { question: string, assumption: string }[],
   truncated?: boolean
 }
@@ -500,7 +500,7 @@ Behaviour:
 - While it runs, it sends `notifications/progress` when the request has a progress token, with a heartbeat.
 - The timeout default is 120 seconds and the maximum is 220, under Claude's 240 second limit. The agent keeps running after a timeout and finishes the chat.
 - A large answer drops `charts`, then `lineage`, then trims `answer`, and sets `truncated`.
-- Failures: `agent_error`, `no_answer`, `busy`, `not_found`, `ontology_not_ready`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
+- Failures: `agent_error`, `planning_failed` (the Planner returned no plan after a retry; no data was queried), `no_answer`, `busy`, `not_found`, `ontology_not_ready`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
 
 ### Scope errors
 

@@ -7,6 +7,8 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { buildResultCaveats } from '../utils/result-caveats';
+import { SQL_GENERATION_FAILED } from './sql-builder.node';
 
 export function createExplainerNode(
   llm: any,
@@ -52,6 +54,27 @@ export function createExplainerNode(
 
     try {
       // Handle "cannot answer" — Navigator determined ontology can't support the query
+      if (state.cannotAnswer?.reason === SQL_GENERATION_FAILED) {
+        // SQL Builder could not produce a query (after its retry). No query was run.
+        const narrative =
+          'I could not generate a query for this question, so no data was queried and I have no answer to give.\n\n' +
+          '**Suggestion**: Try asking again, or rephrase the question with the specific measures, filters and time range you need.';
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: ['No query could be generated for this question; no data was queried.'],
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
       if (state.cannotAnswer) {
         const ca = state.cannotAnswer;
         const availableList = ca.availableDatasets?.length
@@ -111,6 +134,9 @@ export function createExplainerNode(
       const verificationReport = state.verificationReport;
       const joinPlan = state.joinPlan;
 
+      // What was changed or not checked (repair, verification status, truncation)
+      const resultCaveats = buildResultCaveats(stepResults, verificationReport);
+
       const prompt = buildExplainerPrompt(
         state.userQuestion,
         plan,
@@ -119,6 +145,7 @@ export function createExplainerNode(
         state.conversationContext,
         state.userPreferences,
         webSearchTool !== null,
+        resultCaveats,
       );
 
       // Get narrative from LLM
@@ -169,10 +196,7 @@ export function createExplainerNode(
       };
 
       // Build caveats
-      const caveats: string[] = [];
-      if (verificationReport && !verificationReport.passed) {
-        caveats.push(`Verification issues: ${verificationReport.diagnosis}`);
-      }
+      const caveats: string[] = [...resultCaveats];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
       }

@@ -692,3 +692,51 @@ describe('exportGraphToTurtle - Round-Trip Validation', () => {
     expect(turtle).toContain('knecta:Field_customers_name');
   });
 });
+
+describe('exportGraphToTurtle - Metric Nodes (graph v2)', () => {
+  function createMetricNode(name: string, properties?: Partial<GraphNode['properties']>): GraphNode {
+    return {
+      id: `neo4j-metric-${name}`,
+      label: 'Metric' as const,
+      name,
+      properties: {
+        ontologyId: 'test-uuid-1234',
+        name,
+        description: `${name} description`,
+        expressions: JSON.stringify({ ANSI_SQL: 'SUM(public.orders.amount)', SNOWFLAKE: 'SUM(PUBLIC.ORDERS.AMOUNT)' }),
+        synonyms: ['revenue'],
+        aiContext: 'Net of refunds',
+        unresolved: false,
+        ...properties,
+      },
+    };
+  }
+
+  it('exports metrics with expressions, synonyms and the datasets they use', () => {
+    const orders = createDatasetNode('orders');
+    const metric = createMetricNode('total_revenue');
+    const uses: GraphEdge = { id: 'e-uses', source: metric.id, target: orders.id, type: 'USES', properties: {} };
+
+    const turtle = exportGraphToTurtle(createTestOntology(), { nodes: [orders, metric], edges: [uses] });
+
+    const quads = new Parser().parse(turtle);
+    const about = (p: string) =>
+      quads.filter((q) => q.subject.value === 'http://knecta.io/ontology#Metric_total_revenue' && q.predicate.value === p);
+
+    expect(quads.some((q) => q.predicate.value === 'http://knecta.io/ontology#hasMetric')).toBe(true);
+    expect(about('http://www.w3.org/1999/02/22-rdf-syntax-ns#type')[0].object.value).toBe('http://knecta.io/ontology#Metric');
+    expect(about('http://knecta.io/ontology#expression_ANSI_SQL')[0].object.value).toBe('SUM(public.orders.amount)');
+    expect(about('http://knecta.io/ontology#expression_SNOWFLAKE')[0].object.value).toBe('SUM(PUBLIC.ORDERS.AMOUNT)');
+    expect(about('http://knecta.io/ontology#synonym')[0].object.value).toBe('revenue');
+    expect(about('http://knecta.io/ontology#usesDataset')[0].object.value).toBe('http://knecta.io/ontology#Dataset_orders');
+    expect(about('http://knecta.io/ontology#unresolved')).toHaveLength(0);
+  });
+
+  it('flags an unresolved metric', () => {
+    const metric = createMetricNode('mystery', { unresolved: true, expressions: 'not json' });
+    const turtle = exportGraphToTurtle(createTestOntology(), { nodes: [metric], edges: [] });
+    const quads = new Parser().parse(turtle);
+    const unresolved = quads.find((q) => q.predicate.value === 'http://knecta.io/ontology#unresolved');
+    expect(unresolved?.object.value).toBe('true');
+  });
+});

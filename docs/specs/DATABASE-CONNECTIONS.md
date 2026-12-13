@@ -566,6 +566,44 @@ Frontend receives `hasCredential: true/false` to show UI indicators without expo
 - Credentials never logged
 - Connection test timeouts prevent DoS (10s default)
 
+### Read-only by construction (agent SQL)
+
+The Data Agent and the semantic model agent send SQL written by an LLM. The LLM reads user questions and, with web search on, web content, so its SQL is untrusted. Every driver that runs agent SQL (`executeReadOnlyQuery`) enforces read-only access in two layers.
+
+**Layer 1: the shared validator.** `validateReadOnly` in `apps/api/src/connections/drivers/read-only-sql.ts` runs before a connection is opened. It tokenizes the SQL (string literals, quoted identifiers, dollar-quoted strings, line and block comments) and accepts a statement only when:
+
+- it is exactly one statement (a trailing `;` is ignored; `;` inside literals and comments does not count);
+- it starts with `SELECT` or `WITH` (optionally inside parentheses), or with a read-only discovery statement where the dialect supports it: `EXPLAIN`/`SHOW` on PostgreSQL; `EXPLAIN`/`SHOW`/`DESCRIBE` on Snowflake; `FROM`-first, `DESCRIBE`, `SHOW`, `SUMMARIZE` on DuckDB;
+- no write keyword appears outside literals and comments (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPSERT`, `REPLACE`, `DROP`, `CREATE`, `ALTER`, `TRUNCATE`, `RENAME`, `UNDROP`, `GRANT`, `REVOKE`, `COPY`, `CALL`, `EXEC`, `EXECUTE`, `PUT`, `UNLOAD`, `INSTALL`, `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `INTO`). A word followed by `(` is a function call (`REPLACE(name, 'a', 'b')` is allowed) and a word after `.` is a qualified column (`t.update` is allowed). `'DELETE'` in a literal and `updated_at` as a column are allowed;
+- it has no locking read (`FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE`, `FOR KEY SHARE`) and calls none of a short list of functions with side effects outside the data (`pg_terminate_backend`, `pg_read_file`, `lo_import`, `dblink`, `set_config`, `SYSTEM$CANCEL*`, `SYSTEM$ABORT*`, `LOAD_FILE`, `SLEEP`, `BENCHMARK`, and similar);
+- a `WITH` statement's main statement is a `SELECT` (data-modifying CTEs are rejected).
+
+Lexical rules that differ between engines (backslash escapes in strings, `#` and `//` comments, dollar quoting, `[bracket]` and backtick identifiers) are fixed by the driver's dialect where they are certain. Where they are not (for example backslash escapes on PostgreSQL depend on `standard_conforming_strings`), the statement is checked under every interpretation and must pass all of them. A nested block comment opener and MySQL executable comments (`/*! ... */`) are always rejected.
+
+Known false rejections: a bare column named like a write keyword (`update`, `into`) must be quoted or qualified; DuckDB `UNPIVOT ... INTO NAME` and PostgreSQL recursive CTEs with `SEARCH`/`CYCLE` clauses are rejected.
+
+**Errors.** A rejected statement throws `ReadOnlyViolationError` with the message `read-only: statement type not allowed (<reason>)`, where the reason is a keyword or a category (`multiple statements`, `locking read`, `nested comment`). The message never contains the SQL. `DiscoveryService.executeQuery` logs the reason at warn level, without the SQL.
+
+**Layer 2: the engine, per driver.**
+
+| Driver | Engine layer | Statement timeout |
+|---|---|---|
+| PostgreSQL | `BEGIN TRANSACTION READ ONLY` around the statement; the statement is sent over the extended query protocol, which accepts one statement only | `SET statement_timeout = 30000` (30 s) |
+| Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30` |
+| S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The statement runs inside `SELECT * FROM (<sql>) LIMIT n`, which is not valid for a second statement | None. DuckDB has no statement timeout setting and `Database.interrupt()` did not stop a running query in `duckdb` 1.4.4 when tested. The row limit bounds the result; pooling and timeouts arrive with DA2.11 |
+| MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
+
+`apps/api/src/connections/drivers/__tests__/read-only-drivers.spec.ts` checks that every driver returned by `getDiscoveryDriver` rejects a write before connecting, and that MySQL, SQL Server and Databricks have no agent SQL path.
+
+**Use a read-only role.** The validator and the engine layers are defense in depth, not a replacement for warehouse privileges. Connect with a role or user that can only read the data the agent needs:
+
+- PostgreSQL: a role with `CONNECT`, `USAGE` on the schemas and `SELECT` on the tables (for example a member of `pg_read_all_data` on PostgreSQL 14+), never a superuser (superusers can call server file and admin functions).
+- Snowflake: a role with `USAGE` on the warehouse, database and schemas and `SELECT` on the tables and views; no `OWNERSHIP`, no write privileges, not `ACCOUNTADMIN`/`SYSADMIN`.
+- S3 / Azure Blob: credentials with read and list permissions on the bucket or container only (for example `s3:GetObject` and `s3:ListBucket`; an Azure SAS with read and list).
+- MySQL, SQL Server, Databricks: a login with `SELECT` only (`db_datareader` on SQL Server).
+
+Why: Snowflake and Databricks offer no read-only session mode, and functions with side effects outside the data (cancelling other sessions, reading server files) are not all on the validator's list. Only the role makes them impossible.
+
 ---
 
 ## RBAC Permissions
