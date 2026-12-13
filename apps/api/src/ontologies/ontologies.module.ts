@@ -3,12 +3,12 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { OntologiesController } from './ontologies.controller';
 import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
-import { OntologyGraphEventsService } from './ontology-graph-events.service';
+import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 
 @Module({
   imports: [PrismaModule],
   controllers: [OntologiesController],
-  providers: [OntologiesService, NeoOntologyService, OntologyGraphEventsService],
-  exports: [OntologiesService, NeoOntologyService, OntologyGraphEventsService],
+  providers: [OntologiesService, NeoOntologyService, JoinPathResolverService],
+  exports: [OntologiesService, NeoOntologyService, JoinPathResolverService],
 })
 export class OntologiesModule {}

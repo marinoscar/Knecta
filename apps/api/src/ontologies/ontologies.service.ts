@@ -7,10 +7,10 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
+import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
-import { OntologyGraphEventsService } from './ontology-graph-events.service';
 
 @Injectable()
 export class OntologiesService {
@@ -19,7 +19,7 @@ export class OntologiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly neoOntologyService: NeoOntologyService,
-    private readonly graphEvents: OntologyGraphEventsService,
+    private readonly joinPathResolver: JoinPathResolverService,
   ) {}
 
   /**
@@ -194,10 +194,6 @@ export class OntologiesService {
       );
     }
 
-    if (ontology.status === 'ready') {
-      await this.graphEvents.notifyGraphChanged(ontology.id, 'created');
-    }
-
     // Create audit event
     await this.createAuditEvent(
       userId,
@@ -237,12 +233,13 @@ export class OntologiesService {
       );
     }
 
+    // The graph is gone: drop the cached join topology
+    this.joinPathResolver.invalidate(id);
+
     // Delete PG record
     await this.prisma.ontology.delete({
       where: { id },
     });
-
-    await this.graphEvents.notifyGraphChanged(id, 'deleted');
 
     // Create audit event
     await this.createAuditEvent(userId, 'ontology.deleted', 'ontology', id, {
@@ -338,8 +335,8 @@ export class OntologiesService {
       this.logger.error(`Failed to rebuild ontology graph for ${existing.name}`, error);
     }
 
-    // Caches derived from the graph are stale whether the rebuild worked or not
-    await this.graphEvents.notifyGraphChanged(id, 'rebuilt');
+    // The cached join topology is stale whether the rebuild worked or not
+    this.joinPathResolver.invalidate(id);
 
     await this.createAuditEvent(userId, 'ontology.rebuilt', 'ontology', id, {
       name: existing.name,

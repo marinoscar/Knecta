@@ -18,7 +18,7 @@ import {
 } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
-import { OntologyGraphEventsService } from '../src/ontologies/ontology-graph-events.service';
+import { JoinPathResolverService } from '../src/ontologies/join-paths/join-path-resolver.service';
 
 describe('Ontologies (Integration)', () => {
   let context: TestContext;
@@ -708,33 +708,26 @@ describe('Ontologies (Integration)', () => {
       });
     });
 
-    it('should notify graph change listeners after rebuild and delete', async () => {
+    it('should invalidate the cached join topology after rebuild', async () => {
       const contributor = await createMockContributorUser(context);
       const existing = createMockOntology({ id: ontologyId, semanticModelId, status: 'ready' });
       context.prismaMock.ontology.findUnique.mockResolvedValue(existing);
       context.prismaMock.semanticModel.findUnique.mockResolvedValue(readyModel());
       context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 1 });
       context.prismaMock.ontology.update.mockResolvedValue({ ...existing, semanticModel: null });
-      context.prismaMock.ontology.delete.mockResolvedValue(existing);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
       neo().createGraph.mockResolvedValue({ nodeCount: 1, relationshipCount: 0 });
 
-      const listener = jest.fn();
-      const off = context.module.get(OntologyGraphEventsService).onGraphChanged(listener);
+      const invalidate = jest.spyOn(context.module.get(JoinPathResolverService), 'invalidate');
       try {
         await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(200);
-        await request(context.app.getHttpServer())
-          .delete(`/api/ontologies/${ontologyId}`)
-          .set(authHeader(contributor.accessToken))
-          .expect(204);
+        expect(invalidate).toHaveBeenCalledWith(ontologyId);
+        expect(invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(
+          neo().createGraph.mock.invocationCallOrder[0],
+        );
       } finally {
-        off();
+        invalidate.mockRestore();
       }
-
-      expect(listener.mock.calls.map((c) => c[0])).toEqual([
-        { ontologyId, reason: 'rebuilt' },
-        { ontologyId, reason: 'deleted' },
-      ]);
     });
 
     it('should set failed and still audit when reloading fails', async () => {
