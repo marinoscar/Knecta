@@ -85,7 +85,7 @@ function routeAfterVerification(
   }
 
   // Fail → route to recommended target
-  if (report.recommendedTarget === 'navigator') {
+  if (report?.recommendedTarget === 'navigator') {
     return 'navigator';
   }
   return 'sql_builder';

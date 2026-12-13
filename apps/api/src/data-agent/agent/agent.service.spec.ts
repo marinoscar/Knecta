@@ -242,6 +242,7 @@ describe('DataAgentAgentService', () => {
       it('should route passed verification to explainer', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'passed',
             passed: true,
             checks: [
               { name: 'row_count', passed: true, message: 'Row count valid' },
@@ -259,6 +260,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions < 3 to recommended target (navigator)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -282,6 +284,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions < 3 to recommended target (sql_builder)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -305,6 +308,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions >= 3 to explainer with caveats', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               { name: 'final_check', passed: false, message: 'Still failing' },
