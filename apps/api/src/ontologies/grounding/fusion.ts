@@ -124,13 +124,15 @@ export interface CandidateSelectionInput {
   metricDatasets: string[];
   /** Datasets named in the previous turn's lineage (added beyond the cap). */
   lineageDatasets: string[];
+  /** Datasets referenced by retrieved verified queries (DA2.15, added beyond the cap). */
+  verifiedDatasets?: string[];
   /** Datasets that exist in the ontology; anything else is ignored. */
   known: Set<string>;
 }
 
 export interface SelectedCandidate {
   name: string;
-  reasons: Array<'retrieved' | 'metric' | 'lineage'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'verified'>;
 }
 
 /**
@@ -154,5 +156,6 @@ export function selectCandidates(input: CandidateSelectionInput): SelectedCandid
   for (const d of input.ranked.filter((r) => input.known.has(r.name)).slice(0, cap)) add(d.name, 'retrieved');
   for (const name of [...input.metricDatasets].sort()) add(name, 'metric');
   for (const name of input.lineageDatasets) add(name, 'lineage');
+  for (const name of input.verifiedDatasets ?? []) add(name, 'verified');
   return [...out.values()];
 }

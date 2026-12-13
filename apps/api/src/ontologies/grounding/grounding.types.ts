@@ -14,6 +14,7 @@ import type {
   TopologyEdge,
 } from '../join-paths/join-path-resolver';
 import type { OntologyMetric, OntologyModelContext } from '../neo-ontology.service';
+import type { VerifiedExample } from '../verified-queries/verified-query.types';
 
 export type RetrievalNodeType = 'dataset' | 'field' | 'metric';
 export type RetrievalSource = 'vector' | 'lexical' | 'both';
@@ -45,7 +46,7 @@ export interface ContextPackDataset {
   /** Rolled-up retrieval score (0 when nothing of the dataset matched, e.g. most bridges). */
   score: number;
   /** Why the dataset is in the pack. */
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'bridge'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'verified' | 'bridge'>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
 }
@@ -126,8 +127,12 @@ export interface ContextPack {
   graphVersion: number;
   /** Filled by DA2.14. */
   valueMatches: unknown[];
-  /** Filled by DA2.15. */
-  verifiedExamples: unknown[];
+  /**
+   * Similar verified question and SQL pairs of this ontology (DA2.15): at most
+   * `dataAgent.verifiedQueries.maxExamples`, cosine similarity of at least
+   * `dataAgent.verifiedQueries.threshold`, best first.
+   */
+  verifiedExamples: VerifiedExample[];
   /** User preferences, passed through for the prompts. */
   preferences: GroundingPreference[];
   timings: ContextPackTimings;
@@ -162,4 +167,8 @@ export interface GroundingOptions {
   maxDatasets?: number;
   /** Overrides `dataAgent.grounding.schemaTokenBudget`. */
   schemaTokenBudget?: number;
+  /** Overrides `dataAgent.verifiedQueries.threshold` (DA2.15). */
+  verifiedQueryThreshold?: number;
+  /** Overrides `dataAgent.verifiedQueries.maxExamples`; 0 turns verified examples off (DA2.15). */
+  maxVerifiedExamples?: number;
 }
