@@ -27,16 +27,19 @@ cd /opt/infra/apps/knecta
 
 ## One-time step for the release that adds the About page
 
-The server runs its own copy of `update.sh` and `compose.yml` (copied once from `repo/infra/deploy`), and the old copy cannot update itself. For this release only, refresh the copies first:
+The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, and the old `update.sh` cannot update itself. For this release only:
 
-```bash
-cd /opt/infra/apps/knecta
-git -C repo pull --ff-only
-cp repo/infra/deploy/{update.sh,rollback.sh,compose.yml} .
-./update.sh
-```
+- **If `/opt/infra` is a git checkout of your infrastructure repo**, update the Knecta deploy files there (from `infra/deploy/` in this repo), `git pull` that checkout, then run `./update.sh`.
+- **Otherwise**, copy them once:
 
-From then on `update.sh` keeps these files in sync by itself.
+  ```bash
+  cd /opt/infra/apps/knecta
+  git -C repo pull --ff-only
+  cp repo/infra/deploy/{update.sh,rollback.sh,compose.yml} .
+  ./update.sh
+  ```
+
+  From then on `update.sh` keeps these files in sync by itself.
 
 ---
 
@@ -47,11 +50,11 @@ The `update.sh` script performs 6 steps:
 | Step | Action | Details |
 |------|--------|---------|
 | 1 | **Pull latest code** | `git fetch`, then compares `origin/main` with the commit that was last deployed **successfully** (see below). Exits early only if they match; otherwise `git reset --hard origin/main`. |
-| 1b | **Sync deploy files** | Copies `compose.yml`, `rollback.sh` and `update.sh` from `repo/infra/deploy/` into `/opt/infra/apps/knecta/` when they differ, keeping `<file>.bak`. If `update.sh` changed, the new copy is run once in its place (`KNECTA_UPDATE_REEXEC=1` stops a second re-run); it still rebuilds, because `.deployed-commit` has not moved. `.env` is never touched; `knecta.conf` is handled in step 5. |
+| 1b | **Sync deploy files** | If `/opt/infra/apps/knecta` is tracked by git (an infrastructure repo), nothing is copied: the script warns about any of `compose.yml`, `rollback.sh`, `update.sh`, `knecta.conf` that differ from `repo/infra/deploy/` and uses the local copies; update them in the infrastructure repo. Otherwise it copies `compose.yml`, `rollback.sh` and `update.sh` from `repo/infra/deploy/` when they differ, keeping `<file>.bak`, and if `update.sh` changed runs the new copy once in its place (`KNECTA_UPDATE_REEXEC=1` stops a second re-run); it still rebuilds, because `.deployed-commit` has not moved. `.env` is never touched. |
 | 2 | **Rebuild images** | Exports `GIT_SHA`, `GIT_REF` and `BUILD_TIME`, then `docker compose build`. Only layers that changed are rebuilt (fast). The commit is baked into both images and shown on the admin **About** page. |
 | 3 | **Run migrations** | `docker compose run --rm api npm run prisma:migrate`. Runs in a temporary container before restarting the API. |
 | 4 | **Restart services** | `docker compose up -d`. Only recreates containers whose images changed. Dependencies (Neo4j, sandbox) stay running if unchanged. |
-| 5 | **Update proxy config** | Compares `repo/infra/deploy/knecta.conf` with the proxy's copy. If changed, copies it and reloads nginx. Tests the config first and restores the previous file if the test fails. |
+| 5 | **Update proxy config** | Compares the source `knecta.conf` with the proxy's copy: the local `/opt/infra/apps/knecta/knecta.conf` when the directory is git-managed, otherwise `repo/infra/deploy/knecta.conf`. If they are equal nothing is done; if changed, copies it, tests the config and reloads nginx, restoring the previous file (backed up to `.knecta.conf.proxy.bak` next to `compose.yml`, never in `conf.d`) if the test fails. |
 | 6 | **Verify health** | Checks API (`/health/ready`), web container, container count and that the running API reports the commit just built. Only if all pass is the commit written to `.deployed-commit`; otherwise the script exits with status 1. |
 
 ### Key design decisions

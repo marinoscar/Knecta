@@ -7,7 +7,9 @@
 # This script updates a running Knecta installation:
 #   1. Pulls latest code from origin/main
 #      and syncs compose.yml, rollback.sh and update.sh from repo/infra/deploy
-#      into this directory (re-running itself once if update.sh changed)
+#      into this directory (re-running itself once if update.sh changed).
+#      If this directory is tracked by git (an infrastructure repo), nothing
+#      is copied: it warns about files that differ and uses the local copies.
 #   2. Rebuilds Docker images
 #   3. Runs database migrations (Prisma)
 #   4. Restarts all services (zero-downtime for dependencies)
@@ -132,6 +134,16 @@ find_deployed_commit() {
     fi
 }
 
+# True when ${KNECTA_DIR} is itself tracked by git (e.g. /opt/infra is a
+# checkout of an infrastructure repo). Its deploy files are then owned by that
+# repo: never copy over them, or its checkout becomes dirty.
+deploy_dir_is_git_managed() {
+    local top repo_top
+    top=$(git -C "${KNECTA_DIR}" rev-parse --show-toplevel 2>/dev/null) || return 1
+    repo_top=$(git -C "${REPO_DIR}" rev-parse --show-toplevel 2>/dev/null || true)
+    [ -n "${top}" ] && [ "${top}" != "${repo_top}" ]
+}
+
 # =============================================================================
 # Pre-flight checks
 # =============================================================================
@@ -239,26 +251,49 @@ log ""
 log "  Code updated to ${NEW_COMMIT}."
 
 # The deploy files in ${KNECTA_DIR} are copies of repo/infra/deploy (DEPLOY.md);
-# git does not update them. Sync them now so this build uses the new compose.yml
-# (build args) and the next run uses the new scripts. .env and knecta.conf are
-# never touched here (knecta.conf is handled by the proxy step).
-UPDATE_SCRIPT_CHANGED=false
-for f in compose.yml rollback.sh update.sh; do
-    src="${REPO_DIR}/infra/deploy/${f}"
-    dest="${KNECTA_DIR}/${f}"
-    [ -f "${src}" ] || continue
-    if [ -f "${dest}" ] && cmp -s "${src}" "${dest}"; then
-        continue
+# git does not update them. .env is never touched here.
+DEPLOY_DIR_GIT=false
+if deploy_dir_is_git_managed; then
+    DEPLOY_DIR_GIT=true
+    # Owned by the infrastructure repo: only report drift, never copy.
+    DRIFTED=""
+    for f in compose.yml rollback.sh update.sh knecta.conf; do
+        src="${REPO_DIR}/infra/deploy/${f}"
+        [ -f "${src}" ] || continue
+        if [ ! -f "${KNECTA_DIR}/${f}" ] || ! cmp -s "${src}" "${KNECTA_DIR}/${f}"; then
+            DRIFTED="${DRIFTED} ${f}"
+        fi
+    done
+    if [ -n "${DRIFTED}" ]; then
+        log ""
+        log "  WARNING: These deploy files differ from the Knecta repo:${DRIFTED}"
+        log "  ${KNECTA_DIR} is managed by git: update them in the infrastructure repo"
+        log "  (git pull in its checkout) — using the local copies."
+        log ""
     fi
-    [ -f "${dest}" ] && cp -p "${dest}" "${dest}.bak"
-    # Write a new file and rename it over the old one: the running bash keeps
-    # reading the old update.sh inode instead of a half-overwritten file.
-    cp "${src}" "${dest}.new"
-    case "${f}" in *.sh) chmod +x "${dest}.new" ;; esac
-    mv -f "${dest}.new" "${dest}"
-    log "  Synced ${f} from repo/infra/deploy (previous copy: ${f}.bak)"
-    [ "${f}" = "update.sh" ] && UPDATE_SCRIPT_CHANGED=true
-done
+fi
+
+# Not git-managed: sync compose.yml (build args) and the scripts from the repo,
+# then re-run once if update.sh itself changed. knecta.conf: proxy step.
+UPDATE_SCRIPT_CHANGED=false
+if [ "${DEPLOY_DIR_GIT}" != "true" ]; then
+    for f in compose.yml rollback.sh update.sh; do
+        src="${REPO_DIR}/infra/deploy/${f}"
+        dest="${KNECTA_DIR}/${f}"
+        [ -f "${src}" ] || continue
+        if [ -f "${dest}" ] && cmp -s "${src}" "${dest}"; then
+            continue
+        fi
+        [ -f "${dest}" ] && cp -p "${dest}" "${dest}.bak"
+        # Write a new file and rename it over the old one: the running bash keeps
+        # reading the old update.sh inode instead of a half-overwritten file.
+        cp "${src}" "${dest}.new"
+        case "${f}" in *.sh) chmod +x "${dest}.new" ;; esac
+        mv -f "${dest}.new" "${dest}"
+        log "  Synced ${f} from repo/infra/deploy (previous copy: ${f}.bak)"
+        [ "${f}" = "update.sh" ] && UPDATE_SCRIPT_CHANGED=true
+    done
+fi
 
 if [ "${UPDATE_SCRIPT_CHANGED}" = "true" ]; then
     if [ "${KNECTA_UPDATE_REEXEC:-}" = "1" ]; then
@@ -360,10 +395,17 @@ elif [ ! -d "${PROXY_CONF_DIR}" ]; then
     log "  Proxy config directory not found at ${PROXY_CONF_DIR}."
     log "  Skipping proxy update. Update manually if needed."
 else
-    # Compare against the repository's copy (the copy in ${KNECTA_DIR} is not
-    # updated by git); fall back to the local copy if the repo has none.
-    SOURCE_CONF="${REPO_DIR}/infra/deploy/knecta.conf"
-    [ -f "${SOURCE_CONF}" ] || SOURCE_CONF="${KNECTA_DIR}/knecta.conf"
+    # Not git-managed: compare against the Knecta repo's copy (git does not
+    # update the copy in ${KNECTA_DIR}). Git-managed: conf.d is tracked by the
+    # infrastructure repo too, so use the local copy it owns. Either way, if
+    # conf.d/knecta.conf already equals the source, nothing is done.
+    if [ "${DEPLOY_DIR_GIT}" = "true" ] || [ ! -f "${REPO_DIR}/infra/deploy/knecta.conf" ]; then
+        SOURCE_CONF="${KNECTA_DIR}/knecta.conf"
+    else
+        SOURCE_CONF="${REPO_DIR}/infra/deploy/knecta.conf"
+    fi
+    # Backup kept outside conf.d so it never shows up there (or gets loaded).
+    PROXY_BAK="${KNECTA_DIR}/.knecta.conf.proxy.bak"
     DEST_CONF="${PROXY_CONF_DIR}/knecta.conf"
 
     if [ ! -f "${SOURCE_CONF}" ]; then
@@ -376,7 +418,7 @@ else
         log "  Proxy updated."
     elif ! diff -q "${SOURCE_CONF}" "${DEST_CONF}" >/dev/null 2>&1; then
         log "  Proxy config changed. Updating..."
-        cp -p "${DEST_CONF}" "${DEST_CONF}.bak"
+        cp -p "${DEST_CONF}" "${PROXY_BAK}"
         cp "${SOURCE_CONF}" "${DEST_CONF}"
         log "  Testing nginx config..."
         if docker exec proxy-nginx nginx -t 2>&1; then
@@ -384,7 +426,7 @@ else
             log "  Proxy reloaded."
         else
             log "  WARNING: nginx config test failed! Restoring previous config."
-            mv -f "${DEST_CONF}.bak" "${DEST_CONF}"
+            cp -p "${PROXY_BAK}" "${DEST_CONF}"
             log "  Check the knecta.conf for errors."
         fi
     else
