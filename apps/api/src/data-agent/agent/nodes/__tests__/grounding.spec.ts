@@ -210,6 +210,7 @@ describe('Grounding — no LLM call between the Planner and the SQL Builder', ()
       bindTools: jest.fn(() => model),
     };
     const discoveryService = {
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: { elapsedMs: 1 } }),
       executeQuery: jest.fn().mockResolvedValue({
         data: { rowCount: 1, columns: ['segment', 'category', 'units'], rows: [['retail', 'toys', 3]] },
       }),
