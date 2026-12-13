@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
@@ -12,6 +12,13 @@ import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import {
+  buildConversationContext,
+  DEFAULT_CONVERSATION_BUDGET_TOKENS,
+} from './conversation/conversation-context';
+import { buildTurnSummary } from './conversation/turn-summary';
 
 export interface AgentStreamEvent {
   type: string;
@@ -30,6 +37,7 @@ export class DataAgentAgentService {
     private readonly discoveryService: DiscoveryService,
     private readonly sandboxService: SandboxService,
     private readonly dataAgentService: DataAgentService,
+    @Optional() private readonly systemSettingsService?: SystemSettingsService,
   ) {}
 
   /**
@@ -101,27 +109,19 @@ export class DataAgentAgentService {
       (m) => m.status === 'clarification_needed'
     ).length;
 
-    const conversationContext = previousMessages
-      .map((m) => {
-        const role = m.role === 'user' ? 'User' : 'Assistant';
-        const contentPreview = m.content.substring(0, 500);
-
-        let toolSummary = '';
-        if (m.metadata && typeof m.metadata === 'object') {
-          const meta = m.metadata as any;
-          if (meta.toolCalls && Array.isArray(meta.toolCalls)) {
-            const summaries = meta.toolCalls.map((tc: any) => {
-              const argsStr = tc.args ? JSON.stringify(tc.args).substring(0, 200) : '';
-              const resultStr = tc.result ? tc.result.substring(0, 200) : 'no result';
-              return `  - Tool: ${tc.name}(${argsStr}) → ${resultStr}`;
-            });
-            toolSummary = '\n' + summaries.join('\n');
-          }
-        }
-
-        return `${role}: ${contentPreview}${toolSummary}`;
-      })
-      .join('\n\n');
+    // Conversation context v2 (DA2.16): the last data turns as structured
+    // summaries (full SQL of the most recent one), message text, clarification
+    // exchanges in full, all within a token budget.
+    const conversation = buildConversationContext(
+      previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
+      await this.conversationBudgetTokens(),
+    );
+    const conversationContext = conversation.text;
+    const previousTurn = conversation.previousTurn;
+    this.logger.log(
+      `Conversation context: ${conversation.stats.dataTurns} data turns, ${conversation.stats.messages} messages, ` +
+        `~${conversation.stats.estimatedTokens}/${conversation.stats.budgetTokens} tokens`,
+    );
 
     // ── Step 3: Load user preferences for this ontology ──
     const effectivePreferences = await this.dataAgentService.getEffectivePreferences(
@@ -217,6 +217,7 @@ export class DataAgentAgentService {
         databaseName,
         databaseType,
         conversationContext,
+        previousTurn,
         relevantDatasets: datasetNames,
         relevantDatasetDetails,
         semanticContext,
@@ -337,6 +338,19 @@ export class DataAgentAgentService {
         discovery: discoveryResult,
       };
 
+      // Structured summary of this turn for the next question's context (DA2.16).
+      // SQL and names only, never result rows.
+      const turnSummary = buildTurnSummary({
+        question: userQuestion,
+        plan: finalState.plan,
+        joinPlan: finalState.joinPlan,
+        querySpecs: finalState.querySpecs,
+        stepResults: finalState.stepResults,
+        dataLineage: explainerOutput?.dataLineage,
+        metrics: contextPack.metrics,
+      });
+      if (turnSummary) metadata.turnSummary = turnSummary;
+
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         finalContent,
@@ -424,6 +438,18 @@ export class DataAgentAgentService {
         type: 'message_error',
         message: errorMessage,
       });
+    }
+  }
+
+  /** `dataAgent.conversation.contextBudgetTokens`, or the default when unavailable. */
+  private async conversationBudgetTokens(): Promise<number> {
+    if (!this.systemSettingsService) return DEFAULT_CONVERSATION_BUDGET_TOKENS;
+    try {
+      const settings: any = await this.systemSettingsService.getSettings();
+      return resolveDataAgentSettings(settings?.dataAgent).conversation.contextBudgetTokens;
+    } catch (error) {
+      this.logger.warn(`Could not read conversation settings, using defaults: ${(error as Error).message}`);
+      return DEFAULT_CONVERSATION_BUDGET_TOKENS;
     }
   }
 

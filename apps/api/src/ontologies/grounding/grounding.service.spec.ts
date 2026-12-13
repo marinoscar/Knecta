@@ -365,4 +365,18 @@ describe('lineageDatasets', () => {
     expect(lineageDatasets([{ role: 'assistant', metadata: { error: 'x' } }])).toEqual([]);
     expect(lineageDatasets([])).toEqual([]);
   });
+
+  it('prefers the turn summary datasets of the last data answer (DA2.16)', () => {
+    expect(
+      lineageDatasets([
+        {
+          role: 'assistant',
+          metadata: { turnSummary: { datasets: ['orders', 'customers'] }, dataLineage: { datasets: ['orders'] } },
+        },
+      ]),
+    ).toEqual(['orders', 'customers']);
+    expect(
+      lineageDatasets([{ role: 'assistant', metadata: { turnSummary: { datasets: [] }, dataLineage: { datasets: ['x'] } } }]),
+    ).toEqual(['x']);
+  });
 });

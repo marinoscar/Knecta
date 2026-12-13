@@ -13,6 +13,7 @@ import {
 } from './types';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import type { TurnSummary } from './conversation/turn-summary';
 
 export const DataAgentState = Annotation.Root({
   // ─── Inputs (set once at invocation) ───
@@ -27,6 +28,11 @@ export const DataAgentState = Annotation.Root({
   conversationContext: Annotation<string>({
     reducer: (_, next) => next,
     default: () => '',
+  }),
+  // ─── Summary of the most recent data turn (DA2.16); null when none ───
+  previousTurn: Annotation<TurnSummary | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
   relevantDatasets: Annotation<string[]>({
     reducer: (_, next) => next,

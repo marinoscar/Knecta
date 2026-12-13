@@ -10,6 +10,7 @@
 6. [Sub-Task Decomposition](#sub-task-decomposition)
 7. [Conditional Routing](#conditional-routing)
 8. [Clarifying Questions](#clarifying-questions)
+8. [Follow-up Questions and Conversation Context](#follow-up-questions-and-conversation-context)
 9. [User Preferences / Memory](#user-preferences--memory)
 10. [Chat Sharing](#chat-sharing)
 11. [State Schema](#state-schema)
@@ -286,6 +287,14 @@ Types: `apps/api/src/ontologies/grounding/grounding.types.ts`.
 | `maxDatasets` | 12 | 1-50 | Retrieved datasets that become candidates (metric-linked, lineage and bridge datasets are added on top) |
 | `schemaTokenBudget` | 30000 | 1000-200000 | Estimated tokens (characters / 4) of dataset YAML before trimming starts |
 
+`dataAgent.conversation` (DA2.16):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `contextBudgetTokens` | 6000 | 1000-50000 | Estimated tokens (characters / 4) of the conversation context (previous turn summaries and messages); the oldest content is dropped first. See [Follow-up Questions](#follow-up-questions-and-conversation-context) |
+
+**Lineage datasets.** The datasets of the most recent data answer join the candidate set: `metadata.turnSummary.datasets` when present (DA2.16), else `metadata.dataLineage.datasets`.
+
 ### SSE Events
 
 The pipeline emits two SSE events to enable frontend progress display:
@@ -420,7 +429,8 @@ Settings: `agentConfigs.dataAgent[provider].phases` (`docs/specs/SETTINGS.md`). 
 
 **Inputs**:
 - `userQuestion`: Raw user query
-- `conversationContext`: Summarized history from last 10 messages
+- `conversationContext`: Conversation context v2 (DA2.16): the last 3 data turns as structured summaries with the full SQL of the most recent one, plus recent message text, within a token budget (see [Follow-up Questions](#follow-up-questions-and-conversation-context))
+- `previousTurn`: The most recent data turn's `TurnSummary`, or null; drives the follow-up prompt section
 - `relevantDatasets`: Names of the context pack's datasets (candidates and bridges)
 - `relevantDatasetDetails`: The context pack's dataset schemas (YAML, possibly trimmed)
 
@@ -436,6 +446,7 @@ Settings: `agentConfigs.dataAgent[provider].phases` (`docs/specs/SETTINGS.md`). 
   grain: string,
   ambiguities: Array<{ question: string; assumption: string }>,
   acceptanceChecks: string[],
+  followUpOf: 'previous' | null,   // DA2.16: the question builds on the previous data answer
   steps: Array<{
     id: number,
     description: string,
@@ -1530,6 +1541,61 @@ interface ClarificationCardProps {
 
 ---
 
+## Follow-up Questions and Conversation Context
+
+Follow-up questions ("now by region", "only last year", "what about New York?") build on the previous query instead of starting over (DA2.16, #124).
+
+### Turn summary
+
+When an answer completes, `agent.service.ts` stores a compact `turnSummary` in the assistant message metadata (`agent/conversation/turn-summary.ts`, built from `plan`, `joinPlan`, `querySpecs`, `stepResults`, `dataLineage` and the context pack's metrics):
+
+```typescript
+interface TurnSummary {
+  version: 1;
+  question: string;
+  route: 'simple' | 'analytical' | 'conversational' | null;   // plan.complexity
+  followUpOf: 'previous' | null;
+  datasets: string[];
+  relationshipsUsed: string[];
+  metrics: string[];
+  metricDefinitions: Array<{ name: string; expression: string }>;  // ontology metrics the turn used
+  filters: string[];
+  timeWindow: string | null;
+  grain: string | null;
+  sql: string[];               // executed SQL per step (repaired SQL when repaired), each capped at 4,000 characters
+  resultShape: { columns: string[]; rowCount: number | null };
+  assumptions: string[];       // plan.ambiguities[].assumption
+  verifiedQueryId?: string;
+  derived?: boolean;           // rebuilt from older metadata on read
+}
+```
+
+A conversational answer, a clarification or a turn with neither datasets nor SQL has no summary. **Privacy:** the summary holds SQL, dataset and column names, never result rows.
+
+**Old chats.** A message without `turnSummary` gets one rebuilt on read from `plan`, `stepResults`, `dataLineage` and the executor's tracked `query_database` calls (the last non-pilot call per step). If that is not possible, only the message text is used.
+
+### Conversation context, version 2
+
+`buildConversationContext` (`agent/conversation/conversation-context.ts`) replaces the old string (500 characters per message, 200 per tool call's arguments and result). From the last 10 complete or clarification messages it builds:
+
+- **the last 3 data turns** as summary blocks: question, route, datasets, relationships, metrics and their definitions, filters, time window, grain, result shape, assumptions and SQL. The most recent turn always carries its full SQL;
+- **the messages' text**, each capped at 500 characters;
+- **clarification questions and the answers to them, in full**;
+- a **total budget** (`dataAgent.conversation.contextBudgetTokens`, default 6,000 estimated tokens). Over budget, content is dropped in this order: the SQL of older turns (oldest first), the oldest messages, older turn summaries (oldest first). Only as a last resort is the most recent turn's SQL cut, earliest steps first, with a marker.
+
+It returns the text (the Planner's and Explainer's `conversationContext`) and the most recent summary (`previousTurn` in the graph state).
+
+### Prompt rules
+
+The follow-up sections live in `agent/prompts/follow-up.prompt.ts` and are appended by the nodes:
+
+- **Planner** (the router until DA2.13): when the question refers to the previous result, set `followUpOf: 'previous'`, start from the previous query and change only what the user asked to change; keep metric definitions, filters, time window and datasets unless told otherwise (a replaced value replaces its filter); list each change in `ambiguities` ("What changed from the previous query?"). For a new topic, set `followUpOf: null` and ignore the previous SQL. Without a previous data turn the node forces `followUpOf` to null.
+- **SQL Builder**: only when `plan.followUpOf === 'previous'` and the previous turn has SQL, the prompt adds a "Previous Query" section with the previous question, filters, time window, metric definitions and full SQL, and tells the model to keep the metric expressions, joins, filters and time window unless the plan changes them and to state its changes in `notes`.
+
+`plan.followUpOf` is stored in message metadata and in the next turn's summary, so the behaviour is visible and testable. The benchmark's `follow_up` category measures it.
+
+---
+
 ## User Preferences / Memory
 
 ### Overview
@@ -2373,6 +2439,9 @@ interface DataAgentMessageMetadata {
     assumption: string;
   }>;
 
+  // Structured summary of this data turn for the next question (DA2.16)
+  turnSummary?: TurnSummary;   // see "Follow-up Questions and Conversation Context"
+
   // Dataset discovery results (NEW)
   discovery?: {
     embeddingDurationMs: number;
@@ -2387,7 +2456,7 @@ interface DataAgentMessageMetadata {
 
 ### Metadata Usage
 
-1. **Conversation Context**: Last 10 messages' metadata used to build context for Planner
+1. **Conversation Context**: Last 10 messages' `turnSummary` (or a summary rebuilt from older metadata) and text build the context for the Planner and Explainer (DA2.16)
 2. **Data Lineage Display**: Frontend shows `dataLineage` in message footer
 3. **Verification Badge**: Frontend shows checkmark or warning icon based on `verificationReport.passed`
 4. **Tool Call Inspection**: ToolCallAccordion groups tools by `phase` and `stepId`
