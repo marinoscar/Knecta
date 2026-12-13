@@ -573,12 +573,18 @@ export function valueMatchDatasets(matches: ValueMatch[]): string[] {
   return out;
 }
 
-/** Datasets of the last assistant answer's lineage (`metadata.dataLineage.datasets`). */
+/**
+ * Datasets of the last assistant data answer: its turn summary
+ * (`metadata.turnSummary.datasets`, DA2.16), else its lineage
+ * (`metadata.dataLineage.datasets`).
+ */
 export function lineageDatasets(conversation: GroundingConversationMessage[]): string[] {
   for (let i = conversation.length - 1; i >= 0; i--) {
     const m = conversation[i];
     if (m.role !== 'assistant') continue;
-    const datasets = (m.metadata as any)?.dataLineage?.datasets;
+    const meta = m.metadata as any;
+    const summarised = meta?.turnSummary?.datasets;
+    const datasets = Array.isArray(summarised) && summarised.length > 0 ? summarised : meta?.dataLineage?.datasets;
     if (Array.isArray(datasets) && datasets.length > 0) {
       return datasets.filter((d: unknown): d is string => typeof d === 'string');
     }

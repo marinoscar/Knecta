@@ -57,12 +57,13 @@ describe('dataAgent settings schema (DA2.6)', () => {
     maxFieldsPerOntology: 200,
     denyPatterns: [...DEFAULT_VALUE_INDEX_DENY_PATTERNS],
   };
-  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 }, valueIndex };
+  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 }, conversation: { contextBudgetTokens: 6000 }, valueIndex };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
     expect(resolveDataAgentSettings(undefined)).toEqual(defaults);
     expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } })).toEqual({
       grounding: { maxDatasets: 5, schemaTokenBudget: 30000 },
+      conversation: { contextBudgetTokens: 6000 },
       valueIndex,
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
@@ -79,7 +80,11 @@ describe('dataAgent settings schema (DA2.6)', () => {
       features: {},
       dataAgent: { grounding: { maxDatasets: 20 } },
     });
-    expect(parsed.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 }, valueIndex });
+    expect(parsed.dataAgent).toEqual({
+      grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
+      conversation: { contextBudgetTokens: 6000 },
+      valueIndex,
+    });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
   });
 
@@ -91,5 +96,13 @@ describe('dataAgent settings schema (DA2.6)', () => {
     expect(dataAgentSettingsSchema.safeParse({ valueIndex: { maxValuesPerField: 0 } }).success).toBe(false);
     expect(dataAgentSettingsSchema.safeParse({ valueIndex: { maxFieldsPerOntology: 2001 } }).success).toBe(false);
     expect(dataAgentSettingsSchema.safeParse({ valueIndex: { denyPatterns: ['(unclosed'] } }).success).toBe(false);
+  });
+
+  it('holds the conversation context budget (DA2.16)', () => {
+    expect(resolveDataAgentSettings({ conversation: { contextBudgetTokens: 2000 } }).conversation).toEqual({
+      contextBudgetTokens: 2000,
+    });
+    expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 999 } })).toThrow();
+    expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 50001 } })).toThrow();
   });
 });

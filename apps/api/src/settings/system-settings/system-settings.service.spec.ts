@@ -241,7 +241,8 @@ describe('SystemSettingsService', () => {
       const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
       expect(written.dataAgent.grounding).toEqual({ maxDatasets: 20, schemaTokenBudget: 30000 });
       expect(result.dataAgent.grounding).toEqual({ maxDatasets: 20, schemaTokenBudget: 30000 });
-      // The value index block keeps its defaults
+      // The conversation and value index blocks keep their defaults
+      expect(result.dataAgent.conversation).toEqual({ contextBudgetTokens: 6000 });
       expect(result.dataAgent.valueIndex).toMatchObject({ enabled: true, maxValuesPerField: 1000, maxFieldsPerOntology: 200 });
       expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();
     });
@@ -296,6 +297,23 @@ describe('SystemSettingsService', () => {
         await expect(
           service.patchSettings({ dataAgent: { valueIndex: { denyPatterns: ['(unclosed'] } } } as any, mockUserId),
         ).rejects.toThrow();
+      });
+    });
+
+    it('should merge a partial dataAgent.conversation block over the resolved defaults (DA2.16)', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      await service.patchSettings({ dataAgent: { conversation: { contextBudgetTokens: 3000 } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent).toMatchObject({
+        grounding: { maxDatasets: 12, schemaTokenBudget: 30000 },
+        conversation: { contextBudgetTokens: 3000 },
       });
     });
 

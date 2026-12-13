@@ -156,8 +156,17 @@ export const valueIndexSettingsSchema = z.object({
 
 export type ValueIndexSettings = z.infer<typeof valueIndexSettingsSchema>;
 
+/**
+ * Conversation context (DA2.16): total budget, in estimated tokens, of the
+ * previous turns and messages passed to the agent with a new question.
+ */
+export const conversationSettingsSchema = z.object({
+  contextBudgetTokens: z.number().int().min(1000).max(50000).default(6000),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
+  conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
 });
 
@@ -166,6 +175,7 @@ export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
 /** Partial form used by PATCH /api/system-settings. */
 export const dataAgentSettingsPatchSchema = z.object({
   grounding: groundingSettingsSchema.partial().optional(),
+  conversation: conversationSettingsSchema.partial().optional(),
   valueIndex: valueIndexSettingsSchema.partial().optional(),
 });
 

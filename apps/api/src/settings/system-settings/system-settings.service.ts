@@ -199,6 +199,7 @@ export class SystemSettingsService {
         ...current.dataAgent,
         ...dto.dataAgent,
         grounding: { ...current.dataAgent.grounding, ...(dto.dataAgent.grounding ?? {}) },
+        conversation: { ...current.dataAgent.conversation, ...(dto.dataAgent.conversation ?? {}) },
         valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
       };
     } else if (current.dataAgent) {
