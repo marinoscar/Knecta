@@ -191,6 +191,11 @@ export class DiscoveryService {
    * Get distinct text values for a single column, optionally preferring values
    * from recent rows by ordering an auxiliary timestamp/sequence column DESC
    * before de-duplicating.
+   *
+   * By default only the first 100 rows are read (`sampleRows`). Pass
+   * `sampleRows: null` to read the distinct values of the whole column, up to
+   * `limit` (the value index, DA2.14); `orderByColumn` is then ignored.
+   * Values are never logged, only their count.
    */
   async getDistinctColumnValues(
     connectionId: string,
@@ -200,6 +205,7 @@ export class DiscoveryService {
     column: string,
     orderByColumn?: string,
     limit: number = 5,
+    sampleRows: number | null = 100,
   ): Promise<string[]> {
     const { params, dbType } = await this.getConnectionParams(connectionId);
     const driver = getDiscoveryDriver(dbType);
@@ -262,12 +268,21 @@ export class DiscoveryService {
     const castedCol = castCol(column);
     let sql: string;
 
-    if (dbType === 'mssql') {
+    if (sampleRows === null) {
+      sql = dbType === 'mssql'
+        ? `SELECT DISTINCT TOP ${limit} ${castedCol} AS value
+FROM ${tableRef}
+WHERE ${quotedCol} IS NOT NULL`
+        : `SELECT DISTINCT ${castedCol} AS value
+FROM ${tableRef}
+WHERE ${quotedCol} IS NOT NULL
+LIMIT ${limit}`;
+    } else if (dbType === 'mssql') {
       if (orderByColumn) {
         const quotedOrderBy = quote(orderByColumn);
         sql = `SELECT DISTINCT TOP ${limit} ${castCol(column)} AS value
 FROM (
-  SELECT TOP 100 ${quotedCol}, ${quotedOrderBy}
+  SELECT TOP ${sampleRows} ${quotedCol}, ${quotedOrderBy}
   FROM ${tableRef}
   WHERE ${quotedCol} IS NOT NULL
   ORDER BY ${quotedOrderBy} DESC
@@ -275,7 +290,7 @@ FROM (
       } else {
         sql = `SELECT DISTINCT TOP ${limit} ${castCol(column)} AS value
 FROM (
-  SELECT TOP 100 ${quotedCol}
+  SELECT TOP ${sampleRows} ${quotedCol}
   FROM ${tableRef}
   WHERE ${quotedCol} IS NOT NULL
 ) sub`;
@@ -289,7 +304,7 @@ FROM (
   FROM ${tableRef}
   WHERE ${quotedCol} IS NOT NULL
   ORDER BY ${quotedOrderBy} DESC
-  LIMIT 100
+  LIMIT ${sampleRows}
 ) sub
 LIMIT ${limit}`;
       } else {
@@ -298,7 +313,7 @@ FROM (
   SELECT ${quotedCol}
   FROM ${tableRef}
   WHERE ${quotedCol} IS NOT NULL
-  LIMIT 100
+  LIMIT ${sampleRows}
 ) sub
 LIMIT ${limit}`;
       }

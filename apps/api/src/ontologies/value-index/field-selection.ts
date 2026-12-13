@@ -1,0 +1,216 @@
+/**
+ * Which fields the value index reads (DA2.14). Pure; no I/O.
+ *
+ * Static rules (`selectFieldCandidates`) run on the semantic model alone: a
+ * field is a candidate when it is a plain text column that is not a key, not
+ * a time field, not marked sensitive and whose name matches no deny pattern.
+ * The cardinality rules (`applyCardinality`) run after the build has counted
+ * the candidates' distinct values: at most `maxValuesPerField` values, at most
+ * `maxFieldsPerOntology` fields, lowest distinct count first.
+ */
+import type { OSIAIContextValue, OSICustomExtension, OSIDataset, OSIField, OSISemanticModel } from '../../semantic-models/agent/osi/types';
+import type { SkippedField, ValueFieldCandidate } from './value-index.types';
+
+/** Column types (from `ai_context.data_type`) that hold text. */
+const TEXT_TYPE = /^(character varying|varchar|nvarchar|text|ntext|citext|character|char|nchar|bpchar|string|user-defined|enum|tinytext|mediumtext|longtext|varchar2|nvarchar2)\b/i;
+const TIME_TYPE = /date|time/i;
+const KEY_NAME = /(^id$|_id$|^key$|_key$|uuid|guid)/i;
+const PLAIN_IDENTIFIER = /^["`[]?([A-Za-z_][A-Za-z0-9_$]*)["`\]]?$/;
+const SENSITIVE_FLAG_KEYS = new Set(['sensitive', 'is_sensitive', 'pii', 'is_pii', 'contains_pii', 'personal_data', 'confidential']);
+const SENSITIVE_LABEL_KEYS = new Set(['sensitivity', 'classification', 'data_classification', 'privacy', 'tags', 'labels']);
+const SENSITIVE_WORD = /sensitive|pii|confidential|restricted|secret|personal/i;
+
+export interface FieldSelectionSettings {
+  maxValuesPerField: number;
+  maxFieldsPerOntology: number;
+  denyPatterns: string[];
+}
+
+export interface FieldSelectionResult {
+  candidates: ValueFieldCandidate[];
+  skipped: SkippedField[];
+}
+
+/** The datasets of an OSI model (`semantic_model[0].datasets`), or none. */
+export function modelDefinition(model: unknown): { datasets: OSIDataset[]; relationships: NonNullable<OSISemanticModel['semantic_model'][number]['relationships']> } {
+  const def = (model as OSISemanticModel | null)?.semantic_model?.[0];
+  return {
+    datasets: Array.isArray(def?.datasets) ? def!.datasets : [],
+    relationships: Array.isArray(def?.relationships) ? def!.relationships! : [],
+  };
+}
+
+/** Compile deny patterns; an invalid pattern is ignored. */
+export function compileDenyPatterns(patterns: string[]): RegExp[] {
+  const out: RegExp[] = [];
+  for (const p of patterns) {
+    try {
+      out.push(new RegExp(p, 'i'));
+    } catch {
+      // ignored: the settings schema already rejects invalid patterns
+    }
+  }
+  return out;
+}
+
+/**
+ * Split a dataset source (`db.schema.table`, `schema.table` or `table`) into
+ * its parts; quotes are removed. The connection's database fills a missing
+ * database part.
+ */
+export function parseSource(source: string, defaultDatabase: string): { database: string; schema: string; table: string } | null {
+  const parts = (source || '').replace(/["`[\]]/g, '').split('.').map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  const table = parts[parts.length - 1];
+  const schema = parts.length >= 2 ? parts[parts.length - 2] : '';
+  const database = parts.length >= 3 ? parts[parts.length - 3] : defaultDatabase;
+  return { database, schema, table };
+}
+
+function aiContextObject(value: OSIAIContextValue | undefined): Record<string, unknown> {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function marksSensitive(obj: Record<string, unknown>): boolean {
+  for (const [key, value] of Object.entries(obj)) {
+    const k = key.toLowerCase();
+    if (SENSITIVE_FLAG_KEYS.has(k) && (value === true || value === 'true' || value === 'yes')) return true;
+    if (SENSITIVE_LABEL_KEYS.has(k)) {
+      const labels = Array.isArray(value) ? value : [value];
+      if (labels.some((l) => typeof l === 'string' && SENSITIVE_WORD.test(l))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when `ai_context` or a custom extension marks the object sensitive:
+ * a flag such as `sensitive: true` / `pii: true`, or a `sensitivity`,
+ * `classification` or `tags` value naming sensitive, PII, confidential,
+ * restricted, secret or personal data.
+ */
+export function isMarkedSensitive(node: { ai_context?: OSIAIContextValue; custom_extensions?: OSICustomExtension[] }): boolean {
+  if (marksSensitive(aiContextObject(node.ai_context))) return true;
+  for (const ext of node.custom_extensions ?? []) {
+    let data: unknown = ext?.data;
+    if (typeof data === 'string') {
+      try {
+        data = JSON.parse(data);
+      } catch {
+        continue;
+      }
+    }
+    if (data && typeof data === 'object' && !Array.isArray(data) && marksSensitive(data as Record<string, unknown>)) return true;
+  }
+  return false;
+}
+
+function columnOf(field: OSIField): string | null {
+  const expression = field.expression?.dialects?.[0]?.expression?.trim() || field.name;
+  const m = PLAIN_IDENTIFIER.exec(expression);
+  return m ? m[1] : null;
+}
+
+/** The static reason a field is not indexed, or null when it is a candidate. */
+export function staticSkipReason(
+  dataset: OSIDataset,
+  field: OSIField,
+  keyColumns: Set<string>,
+  deny: RegExp[],
+): SkippedField['reason'] | null {
+  const ctx = aiContextObject(field.ai_context);
+  const dataType = typeof ctx.data_type === 'string' ? ctx.data_type : '';
+  if (isMarkedSensitive(dataset) || isMarkedSensitive(field)) return 'sensitive';
+  if (deny.some((re) => re.test(field.name) || (field.label ? re.test(field.label.replace(/\s+/g, '_')) : false))) return 'deny_pattern';
+  const column = columnOf(field);
+  if (!column) return 'calculated';
+  if (
+    ctx.is_primary_key === true ||
+    keyColumns.has(field.name.toLowerCase()) ||
+    keyColumns.has(column.toLowerCase()) ||
+    KEY_NAME.test(field.name)
+  ) {
+    return 'key';
+  }
+  if (field.dimension?.is_time === true || (dataType && TIME_TYPE.test(dataType) && !TEXT_TYPE.test(dataType))) return 'time';
+  if (!dataType) return 'type_unknown';
+  if (!TEXT_TYPE.test(dataType.trim())) return 'not_text';
+  return null;
+}
+
+/** Key columns of a dataset: primary key, single-column unique keys and relationship columns. */
+function keyColumnsOf(dataset: OSIDataset, relationships: ReturnType<typeof modelDefinition>['relationships']): Set<string> {
+  const keys = new Set<string>();
+  for (const k of dataset.primary_key ?? []) keys.add(String(k).toLowerCase());
+  for (const uk of dataset.unique_keys ?? []) {
+    if (Array.isArray(uk) && uk.length === 1) keys.add(String(uk[0]).toLowerCase());
+  }
+  for (const rel of relationships) {
+    if (rel.from === dataset.name) for (const c of rel.from_columns ?? []) keys.add(String(c).toLowerCase());
+    if (rel.to === dataset.name) for (const c of rel.to_columns ?? []) keys.add(String(c).toLowerCase());
+  }
+  return keys;
+}
+
+/**
+ * Apply the static rules to every field of the model. Returns the candidates
+ * to count, in model order, and the skipped fields with their reason.
+ */
+export function selectFieldCandidates(
+  model: unknown,
+  defaultDatabase: string,
+  settings: Pick<FieldSelectionSettings, 'denyPatterns'>,
+): FieldSelectionResult {
+  const { datasets, relationships } = modelDefinition(model);
+  const deny = compileDenyPatterns(settings.denyPatterns);
+  const candidates: ValueFieldCandidate[] = [];
+  const skipped: SkippedField[] = [];
+
+  for (const dataset of datasets) {
+    if (!dataset?.name) continue;
+    const location = parseSource(dataset.source, defaultDatabase);
+    const keys = keyColumnsOf(dataset, relationships);
+    for (const field of dataset.fields ?? []) {
+      if (!field?.name) continue;
+      const reason = location ? staticSkipReason(dataset, field, keys, deny) : 'no_source';
+      if (reason) {
+        skipped.push({ dataset: dataset.name, field: field.name, reason });
+        continue;
+      }
+      candidates.push({
+        dataset: dataset.name,
+        field: field.name,
+        database: location!.database,
+        schema: location!.schema,
+        table: location!.table,
+        column: columnOf(field)!,
+      });
+    }
+  }
+  return { candidates, skipped };
+}
+
+/**
+ * Choose the fields to index from counted candidates: a distinct count of 1
+ * to `maxValuesPerField`, then the `maxFieldsPerOntology` lowest counts (ties
+ * in model order). Everything else is skipped with its reason.
+ */
+export function applyCardinality(
+  counted: Array<{ candidate: ValueFieldCandidate; distinctCount: number }>,
+  settings: Pick<FieldSelectionSettings, 'maxValuesPerField' | 'maxFieldsPerOntology'>,
+): { selected: Array<{ candidate: ValueFieldCandidate; distinctCount: number }>; skipped: SkippedField[] } {
+  const skipped: SkippedField[] = [];
+  const eligible: Array<{ candidate: ValueFieldCandidate; distinctCount: number; order: number }> = [];
+  counted.forEach((c, order) => {
+    const base = { dataset: c.candidate.dataset, field: c.candidate.field, distinctCount: c.distinctCount };
+    if (!Number.isFinite(c.distinctCount) || c.distinctCount <= 0) skipped.push({ ...base, reason: 'no_values' });
+    else if (c.distinctCount > settings.maxValuesPerField) skipped.push({ ...base, reason: 'too_many_values' });
+    else eligible.push({ ...c, order });
+  });
+  eligible.sort((a, b) => a.distinctCount - b.distinctCount || a.order - b.order);
+  const selected = eligible.slice(0, settings.maxFieldsPerOntology).map(({ candidate, distinctCount }) => ({ candidate, distinctCount }));
+  for (const c of eligible.slice(settings.maxFieldsPerOntology)) {
+    skipped.push({ dataset: c.candidate.dataset, field: c.candidate.field, distinctCount: c.distinctCount, reason: 'field_cap' });
+  }
+  return { selected, skipped };
+}

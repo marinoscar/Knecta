@@ -1,0 +1,89 @@
+/**
+ * Types of the value index (DA2.14, epic #108 finding F13).
+ *
+ * Stored values are warehouse data copied into Knecta: they are read only
+ * through the ontology's permissions and are never written to logs, audit
+ * entries or the discovery event. LLM traces store prompts, which contain the
+ * values the context pack put there.
+ */
+
+export type ValueMatchType = 'exact' | 'prefix' | 'trigram';
+
+/** A phrase of the question that matched a stored value. */
+export interface ValueMatch {
+  /** Normalised phrase of the question. */
+  phrase: string;
+  dataset: string;
+  field: string;
+  /** The value exactly as the column stores it (the literal to filter on). */
+  value: string;
+  matchType: ValueMatchType;
+  /** Trigram similarity (0–1) for `trigram` matches. */
+  similarity?: number;
+}
+
+/** Every stored value of a small field of a pack dataset. */
+export interface FieldValueList {
+  dataset: string;
+  field: string;
+  values: string[];
+  distinctCount: number;
+}
+
+/** Why a field is not in the value index. */
+export type ValueSkipReason =
+  | 'not_text'
+  | 'type_unknown'
+  | 'calculated'
+  | 'key'
+  | 'time'
+  | 'sensitive'
+  | 'deny_pattern'
+  | 'no_source'
+  | 'stats_failed'
+  | 'no_values'
+  | 'too_many_values'
+  | 'field_cap'
+  | 'values_failed';
+
+/** A field the build will count and maybe index. */
+export interface ValueFieldCandidate {
+  dataset: string;
+  field: string;
+  /** Warehouse location of the column. */
+  database: string;
+  schema: string;
+  table: string;
+  column: string;
+}
+
+export interface SkippedField {
+  dataset: string;
+  field: string;
+  reason: ValueSkipReason;
+  distinctCount?: number | null;
+}
+
+export type ValueIndexJobState = 'idle' | 'running';
+
+/** `GET /api/ontologies/:id/values`: the index's state, never its values. */
+export interface ValueIndexStatus {
+  ontologyId: string;
+  enabled: boolean;
+  state: ValueIndexJobState;
+  /** Progress of the running build. */
+  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  lastRefreshedAt: string | null;
+  fieldsIndexed: number;
+  fieldsSkipped: number;
+  valuesStored: number;
+  /** The last build's outcome per field. */
+  fields: Array<{
+    dataset: string;
+    field: string;
+    indexed: boolean;
+    distinctCount: number | null;
+    reasonSkipped: string | null;
+    refreshedAt: string;
+  }>;
+}
