@@ -4,6 +4,7 @@ import { extractTokenUsage } from './token-tracker';
 import { EmitFn } from '../graph';
 import { LlmTraceInput, CollectedTrace } from '../types';
 import { extractTextContent } from './content-extractor';
+import { PhaseModelInfoMap, phaseForTrace } from '../phase-models';
 
 export class DataAgentTracer {
   private callCounter = 0;
@@ -15,7 +16,26 @@ export class DataAgentTracer {
     private readonly model: string,
     private readonly temperature: number | undefined,
     private readonly emit: EmitFn,
+    /** DA2.9: model, effort and temperature each phase's model sends. */
+    private readonly phaseInfo?: PhaseModelInfoMap,
   ) {}
+
+  /** Model, effort and temperature of the model that makes this call. */
+  private callSettings(input: LlmTraceInput): {
+    model: string;
+    temperature: number | undefined;
+    reasoningEffort: string | null;
+  } {
+    const info = this.phaseInfo?.[phaseForTrace(input)] ?? this.phaseInfo?.default;
+    if (!info) {
+      return { model: this.model, temperature: this.temperature, reasoningEffort: null };
+    }
+    return {
+      model: info.model || this.model,
+      temperature: info.temperature,
+      reasoningEffort: info.reasoningEffort,
+    };
+  }
 
   async trace<T>(
     input: LlmTraceInput,
@@ -25,6 +45,7 @@ export class DataAgentTracer {
   ): Promise<{ response: T; trace: CollectedTrace }> {
     const callIndex = this.callCounter++;
     const startedAt = Date.now();
+    const settings = this.callSettings(input);
 
     // Serialize prompt messages
     const promptMessages = messages.map((msg) => ({
@@ -40,7 +61,8 @@ export class DataAgentTracer {
       stepId: input.stepId,
       purpose: input.purpose,
       provider: this.provider,
-      model: this.model,
+      model: settings.model,
+      ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
       structuredOutput: input.structuredOutput,
       promptSummary: {
         messageCount: promptMessages.length,
@@ -69,8 +91,9 @@ export class DataAgentTracer {
         stepId: input.stepId,
         purpose: input.purpose,
         provider: this.provider,
-        model: this.model,
-        temperature: this.temperature,
+        model: settings.model,
+        temperature: settings.temperature,
+        reasoningEffort: settings.reasoningEffort,
         structuredOutput: input.structuredOutput,
         promptMessages,
         responseContent: extracted.content,
@@ -113,8 +136,9 @@ export class DataAgentTracer {
         stepId: input.stepId,
         purpose: input.purpose,
         provider: this.provider,
-        model: this.model,
-        temperature: this.temperature,
+        model: settings.model,
+        temperature: settings.temperature,
+        reasoningEffort: settings.reasoningEffort,
         structuredOutput: input.structuredOutput,
         promptMessages,
         responseContent: '',
@@ -163,6 +187,7 @@ export class DataAgentTracer {
   ): Promise<{ response: any; text: string; trace: CollectedTrace }> {
     const callIndex = this.callCounter++;
     const startedAt = Date.now();
+    const settings = this.callSettings(input);
 
     const promptMessages = messages.map((msg) => ({
       role: msg._getType(),
@@ -176,7 +201,8 @@ export class DataAgentTracer {
       stepId: input.stepId,
       purpose: input.purpose,
       provider: this.provider,
-      model: this.model,
+      model: settings.model,
+      ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
       structuredOutput: input.structuredOutput,
       streaming: true,
       promptSummary: {
@@ -209,8 +235,9 @@ export class DataAgentTracer {
         stepId: input.stepId,
         purpose: input.purpose,
         provider: this.provider,
-        model: this.model,
-        temperature: this.temperature,
+        model: settings.model,
+        temperature: settings.temperature,
+        reasoningEffort: settings.reasoningEffort,
         structuredOutput: input.structuredOutput,
         promptMessages,
         responseContent: text,
@@ -253,8 +280,9 @@ export class DataAgentTracer {
         stepId: input.stepId,
         purpose: input.purpose,
         provider: this.provider,
-        model: this.model,
-        temperature: this.temperature,
+        model: settings.model,
+        temperature: settings.temperature,
+        reasoningEffort: settings.reasoningEffort,
         structuredOutput: input.structuredOutput,
         promptMessages,
         responseContent: text,
