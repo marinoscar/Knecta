@@ -48,7 +48,7 @@ The Data Agent feature enables natural language querying and analysis of data th
 - **Intelligent Dataset Discovery**: Vector similarity search + graph relationship navigation for join path discovery
 - **Semantic Model as Source of Truth**: Full YAML schemas from the semantic model are injected into every phase, ensuring column names, types, and expressions match the authoritative model
 - **Mandatory Verification Gate**: Python-based validation of SQL results with automatic revision loops
-- **Progressive SQL Execution**: Pilot queries (10 rows) followed by full queries to catch errors early
+- **Validate then execute**: each query is checked with a warehouse dry run (`EXPLAIN`), repaired once if it fails, then run once on a pooled connection with the row cap pushed to the warehouse (DA2.11)
 - **Python Analysis Sandbox**: Isolated Docker environment for data analysis and chart generation
 - **Conversational History**: Persistent chat threads with full context retrieval and metadata
 - **Real-Time Phase Progress**: SSE streaming of phase transitions, sub-task execution, and tool calls
@@ -201,7 +201,7 @@ The Data Agent uses a multi-service architecture combining NestJS backend, Neo4j
 
 ## Dataset Discovery Pipeline
 
-Before the multi-phase LangGraph StateGraph is invoked, the `DataAgentAgentService` runs a **Dataset Discovery** pre-fetch pipeline. This pipeline is executed on **every user question** and provides the context that all subsequent phases rely on.
+Before the multi-phase LangGraph StateGraph is invoked, the `DataAgentAgentService` grounds the question: it calls `GroundingService.buildContextPack` (`apps/api/src/ontologies/grounding/`, DA2.6), which returns one **context pack** that the LLM phases read. Grounding runs on **every user question** and makes **no LLM call**.
 
 ### Pipeline Steps
 
@@ -209,29 +209,82 @@ Before the multi-phase LangGraph StateGraph is invoked, the `DataAgentAgentServi
 User Question
       |
       v
-[1. Embedding Generation]  ── OpenAI text-embedding-3-small (1536 dims)
-      |                        ~200-500ms, calls OpenAI API
+[1. History + preferences]  ── last 10 messages (PostgreSQL), effective preferences
+      |
       v
-[2. Neo4j Vector Search]   ── db.index.vector.queryNodes, top-10, cosine similarity
-      |                        ~50-200ms, ALWAYS calls Neo4j
+[2. Embed the question]     ── 1 embedding call (OpenAI text-embedding-3-small)
+      |                        on failure: lexical match only (warning question_embedding_failed)
       v
-[3. YAML Schema Fetch]     ── NeoOntologyService.getDatasetsByNames()
-      |                        ~50-150ms, ALWAYS calls Neo4j (second call)
+[3. Scoped retrieval]       ── this ontology only:
+      |                        - exact cosine over Field, Metric, Dataset embeddings
+      |                          (NeoVectorService.searchScoped, vector.similarity.cosine)
+      |                        - lexical match of words and 2-3 word phrases against
+      |                          names, labels and synonyms (cached name list)
+      |                        - reciprocal rank fusion per node type
+      |                        - field and metric hits roll up to datasets
       v
-[4. Preferences Loading]   ── DataAgentService.getEffectivePreferences()
-      |                        ~10-50ms, PostgreSQL query
+[4. Candidates]             ── top datasets (dataAgent.grounding.maxDatasets, default 12)
+      |                        + datasets USES-linked from matched metrics
+      |                        + datasets in the previous answer's lineage
       v
- Context Ready → graph.invoke()
+[5. Join resolution]        ── JoinPathResolverService over the candidates;
+      |                        bridge datasets added with role "bridge"
+      v
+[6. YAML fetch + trimming]  ── schemas of candidates and bridges; trimmed to matched
+      |                        fields, keys, time fields and join columns when over
+      |                        dataAgent.grounding.schemaTokenBudget (default 30,000)
+      v
+ Context pack → graph.invoke()
 ```
+
+### The context pack
+
+```typescript
+interface ContextPack {
+  datasets: Array<{ name, source, description, yaml, role: 'candidate' | 'bridge',
+                    matchedFields: string[], score, reasons, trimmed }>;
+  joins: { status: 'ok' | 'ambiguous' | 'not_connected' | 'unknown_dataset' | 'single',
+           tree?, alternatives?, disconnected?, groups? };
+  relationships: TopologyEdge[];   // every declared edge among pack datasets; from = many side
+  metrics: Array<OntologyMetric & { expression: string; matched: boolean }>;
+  modelContext: string | null;     // model description + ai_context (graph v2)
+  model: OntologyModelContext | null;
+  valueMatches: [];                // filled by DA2.14
+  verifiedExamples: [];            // filled by DA2.15
+  preferences;                     // passed through
+  timings: { embeddingMs, retrievalMs, resolveMs, yamlFetchMs, totalMs };
+  retrieval: Array<{ node, type: 'dataset' | 'field' | 'metric', score, source: 'vector' | 'lexical' | 'both' }>;
+  retrievalMode: 'fields' | 'datasets' | 'lexical';
+  trimming: { applied, budgetTokens, estimatedTokensBefore, estimatedTokensAfter, trimmedDatasets };
+  ontologyDatasetCount: number;
+  warnings: string[];              // question_embedding_failed, field_embeddings_missing,
+                                   // vector_search_failed, schemas_trimmed
+}
+```
+
+Types: `apps/api/src/ontologies/grounding/grounding.types.ts`.
 
 ### Key Points
 
-- **Neo4j is called at minimum twice per question**: once for vector similarity search (finding relevant datasets), once for YAML schema fetch (loading full schemas). If vector search returns zero results, a third Neo4j call (`listDatasets`) may occur as fallback.
-- **Embedding generation** calls the OpenAI API externally (text-embedding-3-small, 1536 dimensions) and is typically the slowest step in the pipeline.
-- **Vector search** returns up to 10 datasets with cosine similarity scores. Dataset names are passed to the Planner as `relevantDatasets`.
-- **YAML schema fetch** retrieves full semantic model YAML for each matched dataset. These are passed as `relevantDatasetDetails` and flow through the entire pipeline — injected into Planner, carried in JoinPlanArtifact for Navigator/SQL Builder, and used by Executor for SQL repair.
+- **Scoped, exact retrieval.** Each search matches nodes by label and `ontologyId` and scores them with `vector.similarity.cosine` (Neo4j 5.18+). No approximate index is used, so another ontology's nodes can never crowd out or leak into the result (the old shared-index `searchSimilar` returned at most 40 hits for all ontologies, then filtered).
+- **Columns are searchable.** `Field` and `Metric` nodes have embeddings, so a question about one column of a wide table finds that table.
+- **Fusion and roll-up.** Reciprocal rank fusion (k = 60) combines the vector and lexical rankings per node type. A dataset's score is its best hit (its own, one of its fields, or a matched metric) plus a small bonus per extra hit (at most 5).
+- **Matched metrics** are those that matched lexically or are among the two best vector hits. The datasets they use join the candidates beyond the cap. The pack's `metrics` lists matched metrics first, then metrics whose datasets are all in the pack, with the expression for the connection's dialect.
+- **Bridges.** The resolver adds intermediate datasets needed to join the candidates; they enter the pack with `role: 'bridge'` and their YAML. Candidates that cannot be joined stay in the pack; `joins.status` is `not_connected` and `joins.groups` gives each connected group's own resolution.
+- **Fallback for version 1 graphs.** An ontology without field embeddings (graph version 1, or not embedded) uses dataset-level scoped search and logs a hint to rebuild the ontology (`POST /api/ontologies/:id/rebuild`).
+- **Caching.** The name catalog (datasets, fields, metrics, model context; no YAML) and the join topology are cached per ontology and dropped on rebuild and delete.
+- **Wiring.** The Planner receives the pack's datasets (`relevantDatasets`, `relevantDatasetDetails`), metrics and model context (`semanticContext`). The whole pack is in the graph state as `contextPack` for later phases (DA2.7 replaces the Navigator with it).
+- If the ontology has no datasets the agent answers with the `no_datasets` error. If it has datasets but nothing matched, the graph still runs and the Navigator's tools discover tables.
 - **Preferences** include both global and ontology-scoped user preferences, resolved via override logic (ontology-scoped overrides global for same key).
-- All operations happen **synchronously before the graph is built**. The Planner receives pre-fetched data in its system prompt — it does not call tools to discover tables.
+
+### Settings
+
+`dataAgent.grounding` in system settings (`PATCH /api/system-settings`):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `maxDatasets` | 12 | 1-50 | Retrieved datasets that become candidates (metric-linked, lineage and bridge datasets are added on top) |
+| `schemaTokenBudget` | 30000 | 1000-200000 | Estimated tokens (characters / 4) of dataset YAML before trimming starts |
 
 ### SSE Events
 
@@ -240,7 +293,7 @@ The pipeline emits two SSE events to enable frontend progress display:
 | Event Type | Payload | Description |
 |------------|---------|-------------|
 | `discovery_start` | `{}` | Pre-fetch pipeline started |
-| `discovery_complete` | `{ embeddingDurationMs, vectorSearchDurationMs, yamlFetchDurationMs, matchedDatasets, datasetsWithYaml, preferencesLoaded }` | Pre-fetch complete with timing and results |
+| `discovery_complete` | `{ embeddingDurationMs, vectorSearchDurationMs, yamlFetchDurationMs, matchedDatasets, datasetsWithYaml, preferencesLoaded, timings, retrieval, retrievalMode, packDatasets, joinStatus, trimmed, warnings }` | Grounding complete. The first six fields are kept for the web panel: `vectorSearchDurationMs` is retrieval time, `matchedDatasets` the candidates with their rolled-up score, `datasetsWithYaml` the number of pack datasets |
 
 **Example events**:
 
@@ -266,13 +319,21 @@ discovery?: {
   matchedDatasets: Array<{ name: string; score: number }>;
   datasetsWithYaml: number;
   preferencesLoaded: number;
+  // DA2.6 (optional; absent on older messages)
+  timings?: { embeddingMs; retrievalMs; resolveMs; yamlFetchMs; totalMs };
+  retrieval?: Array<{ node; type; score; source }>;
+  retrievalMode?: 'fields' | 'datasets' | 'lexical';
+  packDatasets?: Array<{ name; source; role: 'candidate' | 'bridge'; trimmed: boolean }>;
+  joinStatus?: string;
+  trimmed?: boolean;
+  warnings?: string[];
 }
 ```
 
 ### Frontend Display
 
 The `AgentInsightsPanel` displays a "Dataset Discovery" section at the top of the panel showing:
-- Matched datasets with cosine similarity scores (displayed as percentages)
+- Candidate datasets with their retrieval score (a reciprocal rank fusion score since DA2.6, not a cosine similarity)
 - Number of YAML schemas loaded
 - Number of user preferences applied
 - Timing breakdown for each pipeline step (embedding, vector search, YAML fetch)
@@ -326,7 +387,7 @@ START
 4. **Clarification Early Exit**: When the Planner detects critical unresolvable ambiguity, it returns `__end__` before running any expensive phases; conversation resumes with context on the next invocation
 5. **User Preferences Injection**: Global and ontology-scoped preferences are loaded before graph execution and injected into Planner and Explainer prompts; ontology-scoped overrides global for the same key
 6. **Mandatory Verification**: All analytical queries require Python validation; failures trigger Navigator or SQL Builder revision
-7. **Progressive Execution**: SQL steps run pilot query (10 rows) before full query to catch errors early
+7. **Validate then execute**: SQL steps are dry-run (`EXPLAIN`) before the single full execution; a failed dry run gets one repair
 8. **Join Path Discovery**: Navigator uses Neo4j `shortestPath` algorithm to find RELATES_TO paths between datasets
 9. **No ReAct Loop in Main Graph**: Only Navigator uses mini-ReAct (max 8 iterations); other phases are single LLM calls with structured output
 10. **Semantic Model YAML as First-Class Data**: The YAML from the semantic model (stored on Neo4j Dataset nodes) is the authoritative schema. It flows through the entire pipeline: pre-fetched for Planner, carried in JoinPlanArtifact for Navigator/SQL Builder, and passed to Executor repair and Python generation prompts. No phase guesses column names.
@@ -360,8 +421,8 @@ Settings: `agentConfigs.dataAgent[provider].phases` (`docs/specs/SETTINGS.md`). 
 **Inputs**:
 - `userQuestion`: Raw user query
 - `conversationContext`: Summarized history from last 10 messages
-- `relevantDatasets`: Top 10 datasets from vector search
-- `relevantDatasetDetails`: Pre-fetched YAML schemas for vector-matched datasets (from `NeoOntologyService.getDatasetsByNames`)
+- `relevantDatasets`: Names of the context pack's datasets (candidates and bridges)
+- `relevantDatasetDetails`: The context pack's dataset schemas (YAML, possibly trimmed)
 
 **Output**: `PlanArtifact`
 ```typescript
@@ -490,7 +551,7 @@ LIMIT 3
 
 ### Phase 3: SQL Builder
 
-**Purpose**: Generate pilot + full SQL for each SQL-involving sub-task.
+**Purpose**: Generate the SQL for each SQL-involving sub-task (one query per step; `pilotSql` was removed in DA2.11).
 
 **Inputs**:
 - `plan.steps`: Sub-task list (filters for `strategy: 'sql'` or `'sql_then_python'`)
@@ -503,8 +564,7 @@ LIMIT 3
   {
     stepId: number,
     description: string,
-    pilotSql: string,  // LIMIT 10
-    fullSql: string,   // Full query
+    fullSql: string,   // Full query (no artificial LIMIT)
     expectedColumns: string[],
     notes: string,
   },
@@ -518,8 +578,7 @@ LIMIT 3
 **Key Behavior**:
 - Generates SQL per sub-task in `plan.steps` order
 - Uses `joinPlan.joinPaths` to build correct JOIN clauses
-- Pilot SQL always includes `LIMIT 10` for fast validation
-- Full SQL has no LIMIT (executor will add row limit dynamically)
+- Full SQL has no artificial LIMIT: the executor dry-runs it and the driver caps the rows at the warehouse (500 rows, `truncated` when more exist)
 - Validates expected columns match plan requirements
 - Receives full YAML schema via `joinPlan.relevantDatasets[].yaml` — prompts instruct the LLM to use ONLY column names from the semantic model YAML
 - On revision (from Verifier failure), re-fetches dataset details with YAML preserved
@@ -540,7 +599,6 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
   {
     stepId: 1,
     description: "Get monthly revenue per store",
-    pilotSql: "SELECT s.store_id, s.city, DATE_TRUNC('month', o.order_date) AS month, SUM(o.total_amount) AS revenue FROM stores s JOIN orders o ON s.store_id = o.store_id WHERE o.order_date >= CURRENT_DATE - INTERVAL '6 months' GROUP BY s.store_id, s.city, month LIMIT 10",
     fullSql: "SELECT s.store_id, s.city, DATE_TRUNC('month', o.order_date) AS month, SUM(o.total_amount) AS revenue FROM stores s JOIN orders o ON s.store_id = o.store_id WHERE o.order_date >= CURRENT_DATE - INTERVAL '6 months' GROUP BY s.store_id, s.city, month",
     expectedColumns: ["store_id", "city", "month", "revenue"],
     notes: "Join stores → orders via store_id FK",
@@ -570,7 +628,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
       rowCount: number,
       columns: string[],
       data: string,  // Truncated to first 100 rows for metadata storage
-      truncated?: boolean,  // rowCount reached the 500-row cap; more rows may exist
+      truncated?: boolean,  // more rows existed than the 500-row cap (reported by the driver, DA2.11)
       rowCap?: number,      // the cap the full query ran with (500)
     },
     pythonResult?: {
@@ -578,7 +636,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
       charts: string[],  // base64-encoded PNG images
     },
     error?: string,
-    repaired?: boolean,    // the pilot failed and the full query was repaired
+    repaired?: boolean,    // the dry run failed and the full query was repaired
     originalSql?: string,  // the SQL Builder's fullSql (when repaired)
     repairedSql?: string,  // the repaired full SQL that ran (when repaired)
   },
@@ -586,7 +644,7 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 ```
 
 **Tools**:
-- `query_database`: Execute SQL queries (pilot → full)
+- `query_database`: Dry-run, then execute SQL queries
 - `run_python`: Execute Python analysis code with prior step results as data
 - `get_sample_data`: Inspect schemas if SQL errors occur
 - `get_dataset_details`: Schema lookup for error recovery
@@ -594,36 +652,37 @@ function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explaine
 **Key Behavior**:
 - Iterates `plan.steps` in dependency order (respects `dependsOn`)
 - For `strategy: 'sql'`:
-  1. Run `pilotSql` via `query_database` (fast validation)
-  2. If pilot succeeds, run `fullSql` (500-row cap)
-  3. If pilot fails, attempt ONE repair of the **full** query: the repair prompt gets `fullSql` (never the `LIMIT 10` pilot) and the database error, and is told not to reduce the result set. A trailing `LIMIT` the repair adds is removed. The repaired query runs once; if it fails, the step fails with the database error. If the repair call fails or returns nothing, the step fails with the pilot's database error. The step records `repaired`, `originalSql` and `repairedSql`.
-  4. Store result in `stepResults[stepId]`
+  1. Dry-run `fullSql` (`DiscoveryService.validateQuery`: `EXPLAIN`, `EXPLAIN USING TEXT` on Snowflake; the read-only validator runs first)
+  2. If the dry run fails, attempt ONE repair of the full query (DA2.2 rules): the repair prompt gets `fullSql` and the warehouse error and is told not to reduce the result set; a trailing `LIMIT` the repair adds is removed. The repaired SQL is dry-run again; if that fails too (or the repair call fails or returns nothing), the step fails with the warehouse error and nothing runs unvalidated. The step records `repaired`, `originalSql` and `repairedSql`.
+  3. Run the SQL once (`DiscoveryService.executeQuery`, 500-row cap pushed to the warehouse, pooled connection)
+  4. Store result in `stepResults[stepId]`; `sqlResult.truncated` (from the driver) becomes a caveat ("showing the first 500 rows")
+  The flow lives in `runValidatedQuery` (`apps/api/src/data-agent/agent/utils/validated-query.ts`).
 - For `strategy: 'python'`:
   1. Build Python script that references prior step results (e.g., `step_1_data`, `step_2_data`)
   2. Run via `run_python` sandbox
   3. Store stdout + charts
 - For `strategy: 'sql_then_python'`:
-  1. Run SQL first (pilot → full)
+  1. Run SQL first (dry run → full)
   2. Pass SQL result to Python as `current_data`
   3. Run Python analysis
 - Each step result is available to subsequent steps with `dependsOn` dependency
 - SQL repair prompt receives dataset YAML schemas so the LLM can fix column name/type errors using authoritative schema
 - Python generation prompt receives dataset YAML schemas for reference when generating analysis code
 
-**Progressive SQL Execution**:
+**Validate then full** (DA2.11):
 ```
-Pilot Query (LIMIT 10) → Success → Full Query
-                      ↓ Failure
-                LLM Repair of fullSql (1 attempt) → Repaired Full Query (once)
-                                                    ↓ Failure
-                                              Step fails with the database error
+Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
+                  ↓ Failure
+            LLM Repair (1 attempt) → Dry run → OK → Full query, once
+                                             ↓ Failure
+                                       step fails with the warehouse error
 ```
 
 **Emits SSE Events**:
 - `step_start`: `{ stepId, description, strategy }`
 - `step_complete`: `{ stepId }`
 - `tool_start`: `{ phase: 'executor', stepId, name, args }`
-- `tool_end`: `{ phase: 'executor', stepId, name, result }`
+- `tool_end`: `{ phase: 'executor', stepId, name, result, warehouse? }`. For `query_database`, `warehouse` is `{ validateMs, connectMs, executeMs, rows, truncated, reused, validateSkipped, repaired }`: dry-run time, time opening sessions (0 when pooled sessions were reused, null without a pool), execution time, rows returned and truncation. `tool_error` carries it too when a step fails. The benchmark reports it as the `warehouse` pseudo-phase, apart from LLM time
 - `step_result`: `{ stepId, columns, rows (first 50), rowCount, truncated }` right after a successful SQL query (DA2.10)
 
 ---
@@ -813,7 +872,7 @@ Each phase node captures tokens from every `llm.invoke()` call:
 
 4. **Executor**:
    - Accumulates tokens from:
-     - SQL repair LLM calls (when pilot query fails)
+     - SQL repair LLM calls (when the dry run fails)
      - Python code generation calls (for python/sql_then_python strategies)
    - Emits `token_update` with phase='executor'
 
@@ -1301,7 +1360,7 @@ The Data Agent enforces the ontology as the absolute source of truth for all dat
 
 ### Core Principle
 
-The Navigator is the **sole ontology gatekeeper**. Only the Navigator queries Neo4j and can authoritatively determine whether the ontology supports a query. The Planner sees only pre-fetched vector search results which may be incomplete.
+The Navigator is the **sole ontology gatekeeper**. Only the Navigator queries Neo4j and can authoritatively determine whether the ontology supports a query. The Planner sees only the context pack, which may be incomplete.
 
 ### Guardrail Chain
 
@@ -1923,7 +1982,8 @@ export type DataAgentStateType = typeof DataAgentState.State;
 | Field | Type | Purpose |
 |-------|------|---------|
 | `plan` | `PlanArtifact` | Planner output: sub-task decomposition |
-| `relevantDatasetDetails` | `Array<{name, description, source, yaml}>` | Pre-fetched YAML schemas for vector-matched datasets |
+| `relevantDatasetDetails` | `Array<{name, description, source, yaml}>` | Schemas of the context pack's datasets |
+| `contextPack` | `ContextPack \| null` | The full context pack from `GroundingService` (DA2.6) |
 | `joinPlan` | `JoinPlanArtifact` | Navigator output: datasets + join paths |
 | `querySpecs` | `QuerySpec[]` | SQL Builder output: SQL per sub-task |
 | `stepResults` | `StepResult[]` | Executor output: results per sub-task |
@@ -2042,7 +2102,7 @@ All tools rebuilt from scratch for multi-phase architecture. Each tool is alloca
 
 **Phase**: Executor
 
-**Purpose**: Execute SQL query (pilot or full) with 30s timeout and SELECT-only enforcement.
+**Purpose**: Execute SQL query with 30s timeout and SELECT-only enforcement (read-only by construction).
 
 **Arguments**:
 ```typescript
@@ -2117,7 +2177,7 @@ The agent streams execution progress via Server-Sent Events (SSE) using the same
 |------------|---------|------------|-------------|
 | `message_start` | `{ messageId, chatId }` | Stream controller | Message generation started |
 | `discovery_start` | `{}` | Agent service | Dataset discovery pipeline started |
-| `discovery_complete` | `{ embeddingDurationMs, vectorSearchDurationMs, yamlFetchDurationMs, matchedDatasets, datasetsWithYaml, preferencesLoaded }` | Agent service | Dataset discovery complete with timing and results |
+| `discovery_complete` | `{ embeddingDurationMs, vectorSearchDurationMs, yamlFetchDurationMs, matchedDatasets, datasetsWithYaml, preferencesLoaded, timings, retrieval, retrievalMode, packDatasets, joinStatus, trimmed, warnings }` | Agent service | Grounding (context pack) complete with timing and results |
 | `message_chunk` | `{ content: string }` | Explainer | A text delta of the answer (data narrative and conversational answer). Only text blocks are forwarded (no reasoning or web search blocks). Concatenated in order, the deltas equal the `text` event that follows. |
 | `text` | `{ content: string }` | Explainer | The full answer, always sent after the deltas. If the stream fails mid-way the Explainer falls back to one non-streaming call and this event carries its answer; clients replace any partial text with it. |
 | `step_result` | `{ stepId, columns, rows, rowCount, truncated }` | Executor | Early result: sent as soon as a SQL step's full query returns. `rows` is the first 50 rows (JSON-safe values), `rowCount` the full count. The web client shows it as a table under the phase indicator until `message_complete`. |
@@ -2974,48 +3034,34 @@ const embedding = await embeddingService.generateEmbedding(text);
 
 ### Integration
 
-1. **Ontology Creation**: When semantic model is converted to ontology, dataset descriptions are embedded
-2. **Vector Index**: Embeddings stored in Neo4j Dataset nodes with vector index
-3. **Query Time**: User question is embedded and vector similarity search finds top 10 relevant datasets
-4. **Context Injection**: Relevant dataset names passed to Planner as `relevantDatasets`; full YAML schemas pre-fetched via `NeoOntologyService.getDatasetsByNames()` and passed as `relevantDatasetDetails`
+1. **Ontology creation and rebuild**: every `Dataset`, `Field` and `Metric` node gets an embedding of a short text (batched, 256 texts per request; see `docs/specs/ONTOLOGY.md`, "Embeddings")
+2. **Query time**: the user question is embedded once and `GroundingService` searches the ontology's own nodes (see "Dataset Discovery Pipeline")
+3. **Context injection**: the context pack's datasets, metrics and model context are passed to the Planner (`relevantDatasets`, `relevantDatasetDetails`, `semanticContext`)
 
 ---
 
 ## Neo4j Vector Search
 
-The `NeoVectorService` manages vector indexes and performs similarity search on ontology graphs.
+The `NeoVectorService` performs similarity search on ontology graphs.
 
-### Vector Index Creation
+### Scoped search (DA2.6)
 
-When an ontology is created, a vector index is created on Dataset nodes:
-
-```cypher
-CREATE VECTOR INDEX dataset_embedding_idx IF NOT EXISTS
-FOR (d:Dataset)
-ON d.embedding
-OPTIONS {
-  indexConfig: {
-    `vector.dimensions`: 1536,
-    `vector.similarity_function`: 'cosine'
-  }
-}
-```
-
-### Similarity Search
-
-At query time, the user question is embedded and top-K similar datasets are retrieved:
+`searchScoped(ontologyId, label, queryEmbedding, topK)` scores every node of one label (`Dataset`, `Field` or `Metric`) in one ontology exactly; no index is involved:
 
 ```cypher
-CALL db.index.vector.queryNodes(
-  'dataset_embedding_idx',
-  $topK,
-  $queryEmbedding
-)
-YIELD node, score
-WHERE node.ontologyId = $ontologyId
-RETURN node.name, node.description, node.source, score
-ORDER BY score DESC
+MATCH (n:Field {ontologyId: $ontologyId})
+WHERE n.embedding IS NOT NULL AND size(n.embedding) = size($queryEmbedding)
+WITH n, vector.similarity.cosine(n.embedding, $queryEmbedding) AS score
+RETURN n.name AS name, n.datasetName AS datasetName, score
+ORDER BY score DESC, name ASC
+LIMIT $topK
 ```
+
+An ontology has on the order of a thousand nodes, so exact scoring takes milliseconds and never returns another ontology's nodes.
+
+### Deprecated: index search
+
+`searchSimilar` queries the `dataset_embedding` vector index shared by all ontologies and filters by `ontologyId` afterwards, so an ontology can get few or no hits. It has no callers in the agent any more and is kept until removed. The index is still created on ontology creation (1536 dimensions, cosine).
 
 ### Relationship Navigation (NEW)
 
@@ -4153,7 +4199,7 @@ The `maxUses: 5` limit on Anthropic prevents runaway search costs per request.
 - Graph-based join path discovery
 - Mandatory Python verification with revision loops
 - Rich observability (phase/step/tool events + metadata)
-- Progressive SQL execution (pilot → full)
+- Validate then execute (dry run → full, row cap at the warehouse, pooled connections)
 - Data lineage tracking
 
 ### Migration Impact

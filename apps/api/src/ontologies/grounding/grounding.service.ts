@@ -1,0 +1,540 @@
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { EmbeddingService } from '../../embedding/embedding.service';
+import { NeoVectorService, ScopedSearchHit } from '../../neo-graph/neo-vector.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import {
+  dataAgentSettingsSchema,
+  resolveDataAgentSettings,
+} from '../../common/schemas/settings.schema';
+import { JoinPathResolverService } from '../join-paths/join-path-resolver.service';
+import type { JoinResolution, JoinTree, OntologyTopology } from '../join-paths/join-path-resolver';
+import {
+  GroundingCatalogDataset,
+  NeoOntologyService,
+  OntologyMetric,
+  OntologyModelContext,
+} from '../neo-ontology.service';
+import {
+  ONTOLOGY_GRAPH_VERSION,
+  osiDialectForDatabaseType,
+  pickExpression,
+} from '../utils/graph-v2.util';
+import { FusedHit, reciprocalRankFusion, rollUpToDatasets, selectCandidates } from './fusion';
+import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
+import { trimToBudget } from './trim';
+import type {
+  ContextPack,
+  ContextPackDataset,
+  ContextPackJoinGroup,
+  ContextPackJoins,
+  ContextPackMetric,
+  GroundingConversationMessage,
+  GroundingOptions,
+  GroundingPreference,
+  RetrievalHit,
+  RetrievalMode,
+} from './grounding.types';
+
+/** Nodes asked from each scoped vector search. */
+export const VECTOR_TOP_K = { Dataset: 20, Field: 50, Metric: 10 } as const;
+/** Lexical hits kept per node type before fusion. */
+export const LEXICAL_TOP_K = 50;
+/**
+ * A metric counts as matched (its datasets join the candidates, beyond the
+ * cap) when it matched lexically or is among this many best vector hits.
+ */
+export const MATCHED_METRIC_VECTOR_RANK = 2;
+/** Matched field names reported per dataset. */
+export const MAX_MATCHED_FIELDS = 10;
+/** Hits per type reported in `retrieval`. */
+export const RETRIEVAL_REPORT_LIMIT = { dataset: 15, field: 25, metric: 10 } as const;
+/** Ontology catalogs kept in memory (least recently used evicted). */
+export const CATALOG_CACHE_SIZE = 50;
+
+const DEFAULT_GROUNDING = dataAgentSettingsSchema.parse({}).grounding;
+const FIELD_KEY_SEP = '\u0000';
+
+/** What grounding caches per ontology: names and metrics, no YAML. */
+export interface GroundingCatalog {
+  datasets: GroundingCatalogDataset[];
+  fieldCount: number;
+  embeddedFieldCount: number;
+  metrics: OntologyMetric[];
+  model: OntologyModelContext | null;
+}
+
+/**
+ * Builds the context pack for a question (DA2.6, epic #108 section 6.6).
+ *
+ * Retrieval is scoped to the question's ontology: exact cosine similarity over
+ * the ontology's Field, Metric and Dataset embeddings (`searchScoped`) fused
+ * with a lexical match on names, labels and synonyms. Field and metric hits
+ * roll up to datasets; the top datasets (setting
+ * `dataAgent.grounding.maxDatasets`), the datasets of matched metrics and of
+ * the previous answer's lineage become candidates; the join path resolver adds
+ * bridge datasets. No LLM call.
+ *
+ * Caches each ontology's name catalog; `invalidate` must be called when the
+ * graph changes (ontology delete and rebuild do).
+ */
+@Injectable()
+export class GroundingService {
+  private readonly logger = new Logger(GroundingService.name);
+  /** Insertion order is recency order. */
+  private readonly catalogCache = new Map<string, Promise<GroundingCatalog>>();
+
+  constructor(
+    private readonly neoOntologyService: NeoOntologyService,
+    private readonly neoVectorService: NeoVectorService,
+    private readonly embeddingService: EmbeddingService,
+    private readonly joinPathResolver: JoinPathResolverService,
+    @Optional() private readonly systemSettingsService?: SystemSettingsService,
+  ) {}
+
+  /** Drop the cached catalog of an ontology (call on delete and rebuild). */
+  invalidate(ontologyId: string): void {
+    this.catalogCache.delete(ontologyId);
+  }
+
+  /** Number of cached catalogs (tests and diagnostics). */
+  get cacheSize(): number {
+    return this.catalogCache.size;
+  }
+
+  /**
+   * Build the context pack for `question` in `ontologyId`.
+   *
+   * @param conversation previous messages, oldest first; the last assistant
+   *   message's `metadata.dataLineage.datasets` become candidates
+   * @param preferences effective user preferences, passed through to the pack
+   * @param options dialect for metric expressions and setting overrides
+   */
+  async buildContextPack(
+    ontologyId: string,
+    question: string,
+    conversation: GroundingConversationMessage[] = [],
+    preferences: GroundingPreference[] = [],
+    options: GroundingOptions = {},
+  ): Promise<ContextPack> {
+    const started = Date.now();
+    const warnings: string[] = [];
+    const settings = await this.resolveSettings(options);
+
+    // ── Embed the question (a failure leaves lexical matching) ──
+    const embeddingStart = Date.now();
+    let queryEmbedding: number[] | null = null;
+    try {
+      queryEmbedding = await this.embeddingService.getProvider().generateEmbedding(question);
+    } catch (error) {
+      warnings.push('question_embedding_failed');
+      this.logger.warn(`Question embedding failed for ontology ${ontologyId}, using lexical match only: ${errorText(error)}`);
+    }
+    const embeddingMs = Date.now() - embeddingStart;
+
+    // ── Retrieve ──
+    const retrievalStart = Date.now();
+    const catalog = await this.getCatalog(ontologyId);
+    const graphVersion = catalog.model?.graphVersion ?? 1;
+    const known = new Set(catalog.datasets.map((d) => d.name));
+
+    let mode: RetrievalMode;
+    if (!queryEmbedding) {
+      mode = 'lexical';
+    } else if (graphVersion >= ONTOLOGY_GRAPH_VERSION && catalog.embeddedFieldCount > 0) {
+      mode = 'fields';
+    } else {
+      mode = 'datasets';
+      warnings.push('field_embeddings_missing');
+      this.logger.warn(
+        `Ontology ${ontologyId} has no field embeddings (graph version ${graphVersion}): using dataset-level retrieval. Rebuild the ontology (POST /api/ontologies/${ontologyId}/rebuild) for field-level retrieval.`,
+      );
+    }
+
+    const vector = await this.vectorSearch(ontologyId, queryEmbedding, mode, catalog, warnings);
+
+    const q = questionTerms(question);
+    const lexDatasets = rankLexical(
+      q,
+      catalog.datasets.map((d) => ({ key: d.name, terms: [d.name, d.label, ...d.synonyms] })),
+    ).slice(0, LEXICAL_TOP_K);
+    const lexFields = rankLexical(
+      q,
+      catalog.datasets.flatMap((d) =>
+        d.fields.map<LexicalCandidate>((f) => ({
+          key: fieldKey(d.name, f.name),
+          terms: [f.name, f.label, ...f.synonyms],
+        })),
+      ),
+    ).slice(0, LEXICAL_TOP_K);
+    const lexMetrics = rankLexical(
+      q,
+      catalog.metrics.map((m) => ({ key: m.name, terms: [m.name, ...m.synonyms] })),
+    ).slice(0, LEXICAL_TOP_K);
+
+    const fusedDatasets = reciprocalRankFusion(
+      vector.datasets.map((h) => h.name).filter((n) => known.has(n)),
+      lexDatasets.map((h) => h.key),
+    );
+    const fusedFields = reciprocalRankFusion(
+      vector.fields.filter((h) => h.datasetName && known.has(h.datasetName)).map((h) => fieldKey(h.datasetName!, h.name)),
+      lexFields.map((h) => h.key),
+    );
+    const metricByName = new Map(catalog.metrics.map((m) => [m.name, m]));
+    const fusedMetrics = reciprocalRankFusion(
+      vector.metrics.map((h) => h.name).filter((n) => metricByName.has(n)),
+      lexMetrics.map((h) => h.key),
+    );
+
+    const topVectorMetrics = new Set(vector.metrics.slice(0, MATCHED_METRIC_VECTOR_RANK).map((h) => h.name));
+    const matchedMetrics = fusedMetrics.filter((h) => h.source !== 'vector' || topVectorMetrics.has(h.key));
+
+    const rollup = rollUpToDatasets({
+      datasets: fusedDatasets,
+      fields: fusedFields.map((h) => {
+        const [dataset, field] = splitFieldKey(h.key);
+        return { ...h, dataset, field };
+      }),
+      metrics: matchedMetrics.map((h) => ({ ...h, datasets: metricByName.get(h.key)?.datasets ?? [] })),
+    });
+    const rollupByName = new Map(rollup.map((r) => [r.name, r]));
+
+    const candidates = selectCandidates({
+      ranked: rollup,
+      maxDatasets: settings.maxDatasets,
+      metricDatasets: matchedMetrics.flatMap((h) => metricByName.get(h.key)?.datasets ?? []),
+      lineageDatasets: lineageDatasets(conversation),
+      known,
+    });
+    const candidateNames = candidates.map((c) => c.name);
+
+    // ── Resolve joins over the candidates ──
+    const resolveStart = Date.now();
+    const topology = await this.joinPathResolver.getTopology(ontologyId);
+    const { joins, bridges } = await this.resolveJoins(ontologyId, candidateNames);
+    const resolveMs = Date.now() - resolveStart;
+
+    // ── Fetch YAML of the pack datasets ──
+    const packNames = [...candidateNames, ...bridges.filter((b) => !candidateNames.includes(b))];
+    const yamlStart = Date.now();
+    const details = packNames.length > 0 ? await this.neoOntologyService.getDatasetsByNames(ontologyId, packNames) : [];
+    const yamlFetchMs = Date.now() - yamlStart;
+    const detailByName = new Map(details.map((d) => [d.name, d]));
+
+    const packSet = new Set(packNames);
+    const relationships = relationshipsAmong(topology, packSet);
+
+    // ── Assemble datasets, then trim to the budget ──
+    const reasonsByName = new Map(candidates.map((c) => [c.name, c.reasons]));
+    let datasets: ContextPackDataset[] = packNames
+      .filter((name) => detailByName.has(name))
+      .map((name) => {
+        const detail = detailByName.get(name)!;
+        const isCandidate = reasonsByName.has(name);
+        return {
+          name,
+          source: detail.source,
+          description: detail.description,
+          yaml: detail.yaml,
+          role: isCandidate ? 'candidate' : 'bridge',
+          matchedFields: (rollupByName.get(name)?.matchedFields ?? []).slice(0, MAX_MATCHED_FIELDS),
+          score: round(rollupByName.get(name)?.score ?? 0),
+          reasons: isCandidate ? [...reasonsByName.get(name)!] : ['bridge'],
+          trimmed: false,
+        };
+      });
+
+    const { yamlByName, trimming } = trimToBudget(
+      datasets.map((d) => ({
+        name: d.name,
+        yaml: d.yaml,
+        score: d.score,
+        role: d.role,
+        keepFields: [...d.matchedFields, ...joinColumns(relationships, d.name)],
+      })),
+      settings.schemaTokenBudget,
+    );
+    if (trimming.applied) {
+      warnings.push('schemas_trimmed');
+      datasets = datasets.map((d) =>
+        yamlByName.has(d.name) ? { ...d, yaml: yamlByName.get(d.name)!, trimmed: true } : d,
+      );
+    }
+
+    // ── Metrics: matched ones, then those whose datasets are all in the pack ──
+    const dialect = osiDialectForDatabaseType(options.databaseType);
+    const matchedNames = new Set(matchedMetrics.map((h) => h.key));
+    const metrics: ContextPackMetric[] = [
+      ...matchedMetrics.map((h) => metricByName.get(h.key)!).filter(Boolean),
+      ...catalog.metrics.filter(
+        (m) => !matchedNames.has(m.name) && m.datasets.length > 0 && m.datasets.every((d) => packSet.has(d)),
+      ),
+    ].map((m) => ({ ...m, expression: pickExpression(m.expressions, dialect), matched: matchedNames.has(m.name) }));
+
+    const retrievalMs = Date.now() - retrievalStart - resolveMs;
+    const model = catalog.model && catalog.model.graphVersion >= ONTOLOGY_GRAPH_VERSION ? catalog.model : null;
+    const modelContext = model ? [model.description, model.aiContext].filter(Boolean).join('\n\n') || null : null;
+
+    const pack: ContextPack = {
+      ontologyId,
+      datasets,
+      joins,
+      relationships,
+      metrics,
+      modelContext,
+      model,
+      graphVersion,
+      valueMatches: [],
+      verifiedExamples: [],
+      preferences,
+      timings: {
+        embeddingMs,
+        retrievalMs,
+        resolveMs,
+        yamlFetchMs,
+        totalMs: Date.now() - started,
+      },
+      retrieval: retrievalReport(fusedDatasets, fusedFields, fusedMetrics),
+      retrievalMode: mode,
+      trimming,
+      ontologyDatasetCount: catalog.datasets.length,
+      warnings,
+    };
+
+    this.logger.log(
+      `Context pack for ontology ${ontologyId}: mode=${mode} ${datasets.length} datasets ` +
+        `(${datasets.filter((d) => d.role === 'bridge').length} bridge), ${metrics.length} metrics, ` +
+        `joins=${joins.status}${trimming.applied ? `, trimmed ${trimming.trimmedDatasets.length}` : ''} ` +
+        `in ${pack.timings.totalMs} ms`,
+    );
+    return pack;
+  }
+
+  /** The ontology's name catalog, cached (empty catalogs are not kept). */
+  async getCatalog(ontologyId: string): Promise<GroundingCatalog> {
+    const cached = this.catalogCache.get(ontologyId);
+    if (cached) {
+      this.catalogCache.delete(ontologyId);
+      this.catalogCache.set(ontologyId, cached);
+      return cached;
+    }
+    const pending = this.loadCatalog(ontologyId);
+    this.catalogCache.set(ontologyId, pending);
+    while (this.catalogCache.size > CATALOG_CACHE_SIZE) {
+      this.catalogCache.delete(this.catalogCache.keys().next().value as string);
+    }
+    try {
+      const catalog = await pending;
+      if (catalog.datasets.length === 0 && this.catalogCache.get(ontologyId) === pending) {
+        this.catalogCache.delete(ontologyId);
+      }
+      return catalog;
+    } catch (error) {
+      if (this.catalogCache.get(ontologyId) === pending) this.catalogCache.delete(ontologyId);
+      throw error;
+    }
+  }
+
+  private async loadCatalog(ontologyId: string): Promise<GroundingCatalog> {
+    const [names, model] = await Promise.all([
+      this.neoOntologyService.getGroundingCatalog(ontologyId),
+      this.neoOntologyService.getModelContext(ontologyId),
+    ]);
+    const metrics =
+      model && model.graphVersion >= ONTOLOGY_GRAPH_VERSION
+        ? await this.neoOntologyService.listMetrics(ontologyId)
+        : [];
+    return { ...names, metrics, model };
+  }
+
+  private async resolveSettings(options: GroundingOptions): Promise<{ maxDatasets: number; schemaTokenBudget: number }> {
+    let grounding = DEFAULT_GROUNDING;
+    if (this.systemSettingsService && (options.maxDatasets === undefined || options.schemaTokenBudget === undefined)) {
+      try {
+        const settings: any = await this.systemSettingsService.getSettings();
+        grounding = resolveDataAgentSettings(settings?.dataAgent).grounding;
+      } catch (error) {
+        this.logger.warn(`Could not read grounding settings, using defaults: ${errorText(error)}`);
+      }
+    }
+    return {
+      maxDatasets: options.maxDatasets ?? grounding.maxDatasets,
+      schemaTokenBudget: options.schemaTokenBudget ?? grounding.schemaTokenBudget,
+    };
+  }
+
+  private async vectorSearch(
+    ontologyId: string,
+    embedding: number[] | null,
+    mode: RetrievalMode,
+    catalog: GroundingCatalog,
+    warnings: string[],
+  ): Promise<{ datasets: ScopedSearchHit[]; fields: ScopedSearchHit[]; metrics: ScopedSearchHit[] }> {
+    const empty = { datasets: [], fields: [], metrics: [] };
+    if (!embedding || mode === 'lexical') return empty;
+    try {
+      const [datasets, fields, metrics] = await Promise.all([
+        this.neoVectorService.searchScoped(ontologyId, 'Dataset', embedding, VECTOR_TOP_K.Dataset),
+        mode === 'fields'
+          ? this.neoVectorService.searchScoped(ontologyId, 'Field', embedding, VECTOR_TOP_K.Field)
+          : Promise.resolve([]),
+        mode === 'fields' && catalog.metrics.length > 0
+          ? this.neoVectorService.searchScoped(ontologyId, 'Metric', embedding, VECTOR_TOP_K.Metric)
+          : Promise.resolve([]),
+      ]);
+      return { datasets, fields, metrics };
+    } catch (error) {
+      warnings.push('vector_search_failed');
+      this.logger.warn(`Scoped vector search failed for ontology ${ontologyId}, using lexical match only: ${errorText(error)}`);
+      return empty;
+    }
+  }
+
+  /**
+   * Resolve the join tree over the candidates. When some candidates cannot be
+   * joined, the connected groups are resolved one by one so bridges are still
+   * found; the group of the best candidate gives `tree` / `alternatives`.
+   */
+  private async resolveJoins(
+    ontologyId: string,
+    candidates: string[],
+  ): Promise<{ joins: ContextPackJoins; bridges: string[] }> {
+    if (candidates.length < 2) return { joins: { status: 'single' }, bridges: [] };
+
+    const resolution = await this.joinPathResolver.resolve(ontologyId, candidates);
+    if (resolution.status !== 'not_connected') {
+      return { joins: fromResolution(resolution), bridges: bridgesOf([resolution]) };
+    }
+
+    const groups = connectedGroups(candidates, resolution.disconnected ?? []);
+    const resolvedGroups: ContextPackJoinGroup[] = [];
+    for (const group of groups) {
+      const groupResolution: JoinResolution =
+        group.length < 2
+          ? { status: 'ok', tree: { datasets: group, bridgeDatasets: [], edges: [] } }
+          : await this.joinPathResolver.resolve(ontologyId, group);
+      resolvedGroups.push({ datasets: group, resolution: groupResolution });
+    }
+    const primary = resolvedGroups.find((g) => g.datasets.includes(candidates[0]))?.resolution;
+    return {
+      joins: {
+        status: 'not_connected',
+        disconnected: resolution.disconnected,
+        groups: resolvedGroups,
+        ...(primary?.tree ? { tree: primary.tree } : {}),
+        ...(primary?.alternatives ? { alternatives: primary.alternatives } : {}),
+        ...(primary?.alternativesTruncated ? { alternativesTruncated: true } : {}),
+      },
+      bridges: bridgesOf(resolvedGroups.map((g) => g.resolution)),
+    };
+  }
+}
+
+// ─── helpers ────────────────────────────────────────────────────────────────
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function round(n: number): number {
+  return Math.round(n * 1e6) / 1e6;
+}
+
+function fieldKey(dataset: string, field: string): string {
+  return `${dataset}${FIELD_KEY_SEP}${field}`;
+}
+
+function splitFieldKey(key: string): [string, string] {
+  const i = key.indexOf(FIELD_KEY_SEP);
+  return [key.slice(0, i), key.slice(i + 1)];
+}
+
+function fromResolution(r: JoinResolution): ContextPackJoins {
+  return {
+    status: r.status,
+    ...(r.tree ? { tree: r.tree } : {}),
+    ...(r.alternatives ? { alternatives: r.alternatives } : {}),
+    ...(r.alternativesTruncated ? { alternativesTruncated: true } : {}),
+    ...(r.disconnected ? { disconnected: r.disconnected } : {}),
+  };
+}
+
+/** Bridge datasets of every tree and alternative, sorted, de-duplicated. */
+function bridgesOf(resolutions: JoinResolution[]): string[] {
+  const trees: JoinTree[] = resolutions.flatMap((r) => [...(r.tree ? [r.tree] : []), ...(r.alternatives ?? [])]);
+  return [...new Set(trees.flatMap((t) => t.bridgeDatasets))].sort();
+}
+
+/**
+ * Group candidates that can reach each other: every pair not reported as
+ * disconnected is connected. Groups keep candidate order.
+ */
+export function connectedGroups(candidates: string[], disconnected: Array<[string, string]>): string[][] {
+  const blocked = new Set(disconnected.map(([a, b]) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`)));
+  const parent = new Map(candidates.map((c) => [c, c]));
+  const find = (x: string): string => {
+    while (parent.get(x) !== x) x = parent.get(x)!;
+    return x;
+  };
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      const a = candidates[i];
+      const b = candidates[j];
+      if (blocked.has(a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`)) continue;
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent.set(rb, ra);
+    }
+  }
+  const groups = new Map<string, string[]>();
+  for (const c of candidates) {
+    const root = find(c);
+    groups.set(root, [...(groups.get(root) ?? []), c]);
+  }
+  return [...groups.values()];
+}
+
+/** Every declared edge whose two datasets are in the pack. */
+function relationshipsAmong(topology: OntologyTopology, names: Set<string>) {
+  return topology.edges.filter((e) => names.has(e.fromDataset) && names.has(e.toDataset));
+}
+
+function joinColumns(relationships: OntologyTopology['edges'], dataset: string): string[] {
+  return relationships.flatMap((e) => [
+    ...(e.fromDataset === dataset ? e.fromColumns : []),
+    ...(e.toDataset === dataset ? e.toColumns : []),
+  ]);
+}
+
+/** Datasets of the last assistant answer's lineage (`metadata.dataLineage.datasets`). */
+export function lineageDatasets(conversation: GroundingConversationMessage[]): string[] {
+  for (let i = conversation.length - 1; i >= 0; i--) {
+    const m = conversation[i];
+    if (m.role !== 'assistant') continue;
+    const datasets = (m.metadata as any)?.dataLineage?.datasets;
+    if (Array.isArray(datasets) && datasets.length > 0) {
+      return datasets.filter((d: unknown): d is string => typeof d === 'string');
+    }
+  }
+  return [];
+}
+
+function retrievalReport(datasets: FusedHit[], fields: FusedHit[], metrics: FusedHit[]): RetrievalHit[] {
+  return [
+    ...datasets.slice(0, RETRIEVAL_REPORT_LIMIT.dataset).map<RetrievalHit>((h) => ({
+      node: h.key,
+      type: 'dataset',
+      score: round(h.score),
+      source: h.source,
+    })),
+    ...fields.slice(0, RETRIEVAL_REPORT_LIMIT.field).map<RetrievalHit>((h) => {
+      const [dataset, field] = splitFieldKey(h.key);
+      return { node: `${dataset}.${field}`, type: 'field', score: round(h.score), source: h.source, dataset, field };
+    }),
+    ...metrics.slice(0, RETRIEVAL_REPORT_LIMIT.metric).map<RetrievalHit>((h) => ({
+      node: h.key,
+      type: 'metric',
+      score: round(h.score),
+      source: h.source,
+    })),
+  ];
+}

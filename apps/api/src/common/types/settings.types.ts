@@ -1,4 +1,4 @@
-import type { McpSettings } from '../schemas/settings.schema';
+import type { DataAgentSettings, McpSettings } from '../schemas/settings.schema';
 import { AgentPhasesConfig } from './agent-phases';
 
 // =============================================================================
@@ -59,6 +59,7 @@ export interface SystemSettingsValue {
     sms?: { enabled: boolean };
   };
   mcp?: McpSettings;
+  dataAgent?: DataAgentSettings;
 }
 
 /**

@@ -90,7 +90,37 @@ export interface ColumnValueOverlapResult {
 export interface QueryResult {
   columns: string[];
   rows: unknown[][];
+  /** Number of rows returned (never more than the row cap). */
   rowCount: number;
+  /** True when the statement had more rows than the cap; only the first `maxRows` are returned. */
+  truncated: boolean;
+}
+
+/**
+ * Result of a dry run: the warehouse parsed and planned the statement
+ * without running it. `error` is the warehouse's message. `skipped` is true
+ * when the statement cannot be dry-run (EXPLAIN, SHOW, DESCRIBE) and was
+ * accepted without one.
+ */
+export type QueryValidationResult =
+  | { ok: true; skipped?: boolean }
+  | { ok: false; error: string };
+
+/**
+ * A live warehouse session that the connection pool can keep and reuse
+ * (connections/pool). It is set up read-only where the engine allows it and
+ * with the statement timeout before it is handed out. Every method that sends
+ * agent SQL runs the shared read-only validator first.
+ */
+export interface WarehouseSession {
+  /** Runs one read-only statement, reading at most `maxRows + 1` rows from the warehouse. */
+  query(sql: string, maxRows: number): Promise<QueryResult>;
+  /** Dry run: compiles and plans the statement without running it. */
+  validate(sql: string): Promise<QueryValidationResult>;
+  /** True while the session can still run statements (cheap round trip). */
+  isAlive(): Promise<boolean>;
+  /** Closes the session. Never throws. */
+  close(): Promise<void>;
 }
 
 export interface DiscoveryDriver extends DatabaseDriver {
@@ -112,5 +142,10 @@ export interface DiscoveryDriver extends DatabaseDriver {
     parentColumn: string,
     sampleSize?: number,
   ): Promise<ColumnValueOverlapResult>;
+  /** Opens a session, runs one read-only statement with the row cap, closes the session. */
   executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number): Promise<QueryResult>;
+  /** Opens a session, dry-runs the statement, closes the session. */
+  validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult>;
+  /** Opens a reusable read-only session (used by the warehouse connection pool). */
+  openSession(params: ConnectionParams): Promise<WarehouseSession>;
 }

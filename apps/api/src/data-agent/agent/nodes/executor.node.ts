@@ -8,6 +8,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { runValidatedQuery } from '../utils/validated-query';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
 import { z } from 'zod';
@@ -137,24 +138,19 @@ export function createExecutorNode(
             stepResult.error = 'No SQL query was generated for this step (SQL Builder may have failed)';
             emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: stepResult.error });
           } else {
-            let fullSql = querySpec.fullSql;
-            // Error to report if the step cannot run a full query at all
-            let blockingError: string | null = null;
-
-            // Run pilot query first
-            try {
-              emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.pilotSql } });
-              const pilotResult = await discoveryService.executeQuery(connectionId, querySpec.pilotSql, 10, databaseName);
-              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `Pilot OK: ${pilotResult.data.rowCount} rows` });
-              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.pilotSql }, result: `Pilot OK: ${pilotResult.data.rowCount} rows` });
-            } catch (pilotError) {
-              // Pilot failed — repair the FULL query (never the LIMITed pilot), once per step
-              const errMsg = pilotError instanceof Error ? pilotError.message : String(pilotError);
-              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg });
-
-              try {
+            // Validate then full (DA2.11): dry run, one repair on failure (DA2.2 rules), then execute once.
+            emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.fullSql } });
+            const outcome = await runValidatedQuery({
+              discoveryService,
+              connectionId,
+              databaseName,
+              sql: querySpec.fullSql,
+              maxRows: FULL_QUERY_ROW_CAP,
+              onValidationError: (errMsg) =>
+                emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
+              repair: async (failedSql, errMsg) => {
                 const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
-                const repairPrompt = buildExecutorRepairPrompt(step.description, querySpec.fullSql, errMsg, dialectType, datasetSchemas);
+                const repairPrompt = buildExecutorRepairPrompt(step.description, failedSql, errMsg, dialectType, datasetSchemas);
                 const repairMessages = [
                   new SystemMessage('You are a SQL repair expert. Fix the broken SQL query and return ONLY the corrected SQL.'),
                   new HumanMessage(repairPrompt),
@@ -166,58 +162,49 @@ export function createExecutorNode(
                 );
                 nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(repairResponse));
                 const repairedSql = stripAddedLimit(
-                  querySpec.fullSql,
+                  failedSql,
                   stripSqlFences(extractTextContent(repairResponse.content)),
                 );
-                if (repairedSql) {
-                  fullSql = repairedSql;
-                  stepResult.repaired = true;
-                  stepResult.originalSql = querySpec.fullSql;
-                  stepResult.repairedSql = repairedSql;
-                } else {
-                  blockingError = errMsg;
-                }
-              } catch {
-                // Repair call failed — the step fails with the database error
-                blockingError = errMsg;
-              }
+                if (!repairedSql) return null;
+                emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: repairedSql } });
+                return repairedSql;
+              },
+            });
+
+            if (outcome.repaired) {
+              stepResult.repaired = true;
+              stepResult.originalSql = querySpec.fullSql;
+              stepResult.repairedSql = outcome.sql;
             }
 
-            if (blockingError !== null) {
-              stepResult.error = `SQL Error: ${blockingError}`;
+            if (outcome.ok) {
+              const data = outcome.result;
+
+              // Format as pipe-separated table (truncate to 100 rows for state)
+              const header = data.columns.join(' | ');
+              const separator = data.columns.map(() => '---').join(' | ');
+              const rows = data.rows
+                .slice(0, STATE_ROW_LIMIT)
+                .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
+                .join('\n');
+
+              stepResult.sqlResult = {
+                rowCount: data.rowCount,
+                columns: data.columns,
+                data: `${header}\n${separator}\n${rows}`,
+                rowCap: FULL_QUERY_ROW_CAP,
+                // Reported by the driver: it reads maxRows + 1 rows at the warehouse
+                truncated: data.truncated,
+              };
+              structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
+
+              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: outcome.metrics });
+              // Early result: the client can render the table before the narrative starts
+              emit(buildStepResultEvent(step.id, data));
+              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: outcome.sql }, result: `${data.rowCount} rows` });
             } else {
-              // Run full query (the repaired one, if a repair happened) exactly once
-              try {
-                emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql } });
-                const fullResult = await discoveryService.executeQuery(connectionId, fullSql, FULL_QUERY_ROW_CAP, databaseName);
-                const { data } = fullResult;
-
-                // Format as pipe-separated table (truncate to 100 rows for state)
-                const header = data.columns.join(' | ');
-                const separator = data.columns.map(() => '---').join(' | ');
-                const rows = data.rows
-                  .slice(0, STATE_ROW_LIMIT)
-                  .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
-                  .join('\n');
-
-                stepResult.sqlResult = {
-                  rowCount: data.rowCount,
-                  columns: data.columns,
-                  data: `${header}\n${separator}\n${rows}`,
-                  rowCap: FULL_QUERY_ROW_CAP,
-                  truncated: data.rowCount >= FULL_QUERY_ROW_CAP,
-                };
-                structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
-
-                emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned` });
-                // Early result: the client can render the table before the narrative starts
-                emit(buildStepResultEvent(step.id, data));
-                trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: fullSql }, result: `${data.rowCount} rows` });
-              } catch (sqlError) {
-                const sqlMsg = sqlError instanceof Error ? sqlError.message : String(sqlError);
-                stepResult.error = `SQL Error: ${sqlMsg}`;
-                emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: sqlMsg });
-              }
+              stepResult.error = `SQL Error: ${outcome.error}`;
+              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: outcome.error, warehouse: outcome.metrics });
             }
           }
         }

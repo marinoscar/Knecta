@@ -60,3 +60,47 @@ describe('OntologiesService.rebuild', () => {
     expect(resolver.invalidate).not.toHaveBeenCalled();
   });
 });
+
+describe('OntologiesService grounding cache (DA2.6)', () => {
+  const ontologyId = 'ont-1';
+  const model = { semantic_model: [{ name: 'M', datasets: [{ name: 'a', source: 'db.s.a' }] }] };
+
+  it('drops the grounding catalog on rebuild and on delete', async () => {
+    const prisma: any = {
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ontologyId, name: 'O', ...data })),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const neo: any = {
+      deleteGraph: jest.fn().mockResolvedValue(undefined),
+      createGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
+    };
+    const grounding: any = { invalidate: jest.fn() };
+    const service = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, grounding);
+
+    await service.rebuild(ontologyId, 'user-1');
+    expect(grounding.invalidate).toHaveBeenCalledWith(ontologyId);
+    expect(grounding.invalidate.mock.invocationCallOrder[0]).toBeGreaterThan(neo.createGraph.mock.invocationCallOrder[0]);
+
+    grounding.invalidate.mockClear();
+    await service.delete(ontologyId, 'user-1');
+    expect(grounding.invalidate).toHaveBeenCalledWith(ontologyId);
+  });
+
+  it('works without a grounding service (optional dependency)', async () => {
+    const prisma: any = {
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O' }),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const service = new OntologiesService(prisma, { deleteGraph: jest.fn() } as any, { invalidate: jest.fn() } as any);
+    await expect(service.delete(ontologyId, 'user-1')).resolves.toBeUndefined();
+  });
+});

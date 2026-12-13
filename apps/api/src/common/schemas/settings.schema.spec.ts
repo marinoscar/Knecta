@@ -1,4 +1,10 @@
-import { mcpSettingsSchema, resolveMcpSettings, systemSettingsSchema } from './settings.schema';
+import {
+  dataAgentSettingsSchema,
+  mcpSettingsSchema,
+  resolveDataAgentSettings,
+  resolveMcpSettings,
+  systemSettingsSchema,
+} from './settings.schema';
 
 describe('mcp settings schema', () => {
   const defaults = {
@@ -40,5 +46,32 @@ describe('mcp settings schema', () => {
     ['askQuestionTimeoutSeconds', 221, false],
   ])('%s = %i valid: %s', (key, value, ok) => {
     expect(mcpSettingsSchema.safeParse({ [key]: value }).success).toBe(ok);
+  });
+});
+
+describe('dataAgent settings schema (DA2.6)', () => {
+  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 } };
+
+  it('fills defaults, and old settings rows without dataAgent still parse', () => {
+    expect(resolveDataAgentSettings(undefined)).toEqual(defaults);
+    expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } })).toEqual({
+      grounding: { maxDatasets: 5, schemaTokenBudget: 30000 },
+    });
+    expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
+  });
+
+  it('an invalid stored block falls back to defaults', () => {
+    expect(resolveDataAgentSettings({ grounding: { maxDatasets: 0 } })).toEqual(defaults);
+    expect(resolveDataAgentSettings({ grounding: { schemaTokenBudget: 'big' } })).toEqual(defaults);
+  });
+
+  it('is kept by the system settings schema', () => {
+    const parsed = systemSettingsSchema.parse({
+      ui: { allowUserThemeOverride: true },
+      features: {},
+      dataAgent: { grounding: { maxDatasets: 20 } },
+    });
+    expect(parsed.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 } });
+    expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
   });
 });

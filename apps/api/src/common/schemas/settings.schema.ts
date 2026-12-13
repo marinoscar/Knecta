@@ -102,6 +102,36 @@ export function resolveMcpSettings(raw: unknown): McpSettings {
   return parsed.success ? parsed.data : mcpSettingsSchema.parse({});
 }
 
+/**
+ * Data Agent settings (epic #108). `grounding` tunes how the context pack is
+ * built (DA2.6): how many retrieved datasets become candidates and the token
+ * budget for their schemas before they are trimmed.
+ */
+export const groundingSettingsSchema = z.object({
+  maxDatasets: z.number().int().min(1).max(50).default(12),
+  schemaTokenBudget: z.number().int().min(1000).max(200000).default(30000),
+});
+
+export const dataAgentSettingsSchema = z.object({
+  grounding: groundingSettingsSchema.default({}),
+});
+
+export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const dataAgentSettingsPatchSchema = z.object({
+  grounding: groundingSettingsSchema.partial().optional(),
+});
+
+/**
+ * Resolve a stored (possibly missing or partial) `dataAgent` block to full
+ * settings. An invalid stored block falls back to the defaults.
+ */
+export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
+  const parsed = dataAgentSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : dataAgentSettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -120,6 +150,7 @@ export const systemSettingsSchema = z.object({
     })
     .optional(),
   mcp: mcpSettingsSchema.optional(),
+  dataAgent: dataAgentSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

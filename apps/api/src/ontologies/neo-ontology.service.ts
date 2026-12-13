@@ -11,6 +11,27 @@ import {
   flattenAiContext,
   resolveMetricDatasets,
 } from './utils/graph-v2.util';
+import {
+  datasetEmbeddingText,
+  fieldEmbeddingText,
+  metricEmbeddingText,
+} from './utils/embedding-text.util';
+
+/** Texts per embedding request. */
+export const EMBEDDING_BATCH_SIZE = 256;
+
+/** What `generateAndStoreEmbeddings` needs from each node. */
+interface EmbeddingInput {
+  datasets: Array<{ name: string; label: string; description: string; synonyms: string[] }>;
+  fields: Array<{
+    datasetName: string;
+    name: string;
+    label: string;
+    description: string;
+    synonyms: string[];
+  }>;
+  metrics: Array<{ name: string; description: string; synonyms: string[] }>;
+}
 
 export interface GraphNode {
   id: string;
@@ -76,6 +97,19 @@ function parseJson<T>(value: unknown, fallback: T): T {
 
 function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** A dataset as the grounding service sees it (no YAML). */
+export interface GroundingCatalogDataset {
+  name: string;
+  label: string;
+  source: string;
+  description: string;
+  synonyms: string[];
+  primaryKey: string[];
+  /** True when the Dataset node has an embedding. */
+  embedded: boolean;
+  fields: Array<{ name: string; label: string; synonyms: string[]; isTime: boolean }>;
 }
 
 export interface GraphEdge {
@@ -363,8 +397,12 @@ export class NeoOntologyService {
       `Created graph v${ONTOLOGY_GRAPH_VERSION} for ontology ${ontologyId}: ${nodeCount} nodes, ${relationshipCount} relationships, ${metricNodes.length} metrics`,
     );
 
-    // Step 6: Generate and store embeddings for Dataset nodes
-    await this.generateAndStoreEmbeddings(ontologyId, datasetNodes);
+    // Step 6: Generate and store embeddings for Dataset, Field and Metric nodes
+    await this.generateAndStoreEmbeddings(ontologyId, {
+      datasets: datasetNodes,
+      fields: fieldNodes,
+      metrics: metricNodes,
+    });
 
     return { nodeCount, relationshipCount };
   }
@@ -389,35 +427,62 @@ export class NeoOntologyService {
   }
 
   /**
-   * Generate embeddings for Dataset nodes and store them in Neo4j.
-   * Creates a vector index if it doesn't exist.
+   * Generate embeddings for Dataset, Field and Metric nodes (DA2.6) and store
+   * them in Neo4j, in batches. Each node gets a short text naming it the way
+   * a question would (see `utils/embedding-text.util.ts`); datasets no longer
+   * embed their full YAML. A failure is logged and does not fail the graph:
+   * retrieval then falls back to lexical matching.
    */
   private async generateAndStoreEmbeddings(
     ontologyId: string,
-    datasetNodes: Array<{ name: string; yaml: string }>,
+    input: EmbeddingInput,
   ): Promise<void> {
     try {
       const provider = this.embeddingService.getProvider();
+      const labels = new Map(input.datasets.map((d) => [d.name, d.label]));
 
-      // Use the full YAML definition as embedding text for each dataset.
-      // YAML contains rich schema info: column names, types, descriptions,
-      // relationships — producing much better semantic search matches.
-      const embeddingTexts = datasetNodes.map((ds) => ds.yaml);
+      const embedAll = async (texts: string[]): Promise<number[][]> => {
+        const out: number[][] = [];
+        for (let i = 0; i < texts.length; i += EMBEDDING_BATCH_SIZE) {
+          out.push(...(await provider.generateEmbeddings(texts.slice(i, i + EMBEDDING_BATCH_SIZE))));
+        }
+        return out;
+      };
 
-      // Batch generate embeddings
-      this.logger.log(`Generating embeddings for ${embeddingTexts.length} datasets`);
-      const embeddings = await provider.generateEmbeddings(embeddingTexts);
+      this.logger.log(
+        `Generating embeddings for ${input.datasets.length} datasets, ${input.fields.length} fields and ${input.metrics.length} metrics`,
+      );
 
-      // Build update payload
-      const embeddingUpdates = datasetNodes.map((ds, i) => ({
-        name: ds.name,
-        embedding: embeddings[i],
-      }));
+      if (input.datasets.length > 0) {
+        const vectors = await embedAll(input.datasets.map((d) => datasetEmbeddingText(d)));
+        await this.neoVectorService.updateNodeEmbeddings(
+          ontologyId,
+          'Dataset',
+          input.datasets.map((d, i) => ({ name: d.name, embedding: vectors[i] })),
+        );
+      }
 
-      // Store embeddings on Dataset nodes
-      await this.neoVectorService.updateNodeEmbeddings(ontologyId, 'Dataset', embeddingUpdates);
+      for (let i = 0; i < input.fields.length; i += EMBEDDING_BATCH_SIZE) {
+        const chunk = input.fields.slice(i, i + EMBEDDING_BATCH_SIZE);
+        const vectors = await provider.generateEmbeddings(
+          chunk.map((f) => fieldEmbeddingText({ ...f, datasetLabel: labels.get(f.datasetName) })),
+        );
+        await this.neoVectorService.updateFieldEmbeddings(
+          ontologyId,
+          chunk.map((f, j) => ({ datasetName: f.datasetName, name: f.name, embedding: vectors[j] })),
+        );
+      }
 
-      // Ensure vector index exists
+      if (input.metrics.length > 0) {
+        const vectors = await embedAll(input.metrics.map((m) => metricEmbeddingText(m)));
+        await this.neoVectorService.updateNodeEmbeddings(
+          ontologyId,
+          'Metric',
+          input.metrics.map((m, i) => ({ name: m.name, embedding: vectors[i] })),
+        );
+      }
+
+      // Kept for the deprecated NeoVectorService.searchSimilar; scoped search needs no index.
       await this.neoVectorService.ensureVectorIndex(
         'dataset_embedding',
         'Dataset',
@@ -426,7 +491,7 @@ export class NeoOntologyService {
         'cosine',
       );
 
-      this.logger.log(`Embeddings stored for ${embeddingTexts.length} datasets`);
+      this.logger.log(`Embeddings stored for ontology ${ontologyId}`);
     } catch (error) {
       // Log but don't fail graph creation if embedding generation fails
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -438,20 +503,40 @@ export class NeoOntologyService {
 
   /**
    * Backfill embeddings for an existing ontology.
-   * Reads dataset/field info from Neo4j and generates embeddings.
+   * Reads dataset, field and metric info from Neo4j and generates embeddings.
    */
   async backfillEmbeddings(ontologyId: string): Promise<void> {
-    // Read existing datasets and fields from Neo4j
     const graph = await this.getGraph(ontologyId);
+    const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
-    const datasetNodes = graph.nodes
-      .filter((n) => n.label === 'Dataset')
-      .map((n) => ({
-        name: n.properties.name as string,
-        yaml: (n.properties.yaml as string) || '',
-      }));
+    const input: EmbeddingInput = { datasets: [], fields: [], metrics: [] };
+    for (const n of graph.nodes) {
+      const p = n.properties;
+      if (n.label === 'Dataset') {
+        input.datasets.push({
+          name: str(p.name),
+          label: str(p.label),
+          description: str(p.description),
+          synonyms: asStringArray(p.synonyms),
+        });
+      } else if (n.label === 'Field') {
+        input.fields.push({
+          datasetName: str(p.datasetName),
+          name: str(p.name),
+          label: str(p.label),
+          description: str(p.description),
+          synonyms: asStringArray(p.synonyms),
+        });
+      } else if (n.label === 'Metric') {
+        input.metrics.push({
+          name: str(p.name),
+          description: str(p.description),
+          synonyms: asStringArray(p.synonyms),
+        });
+      }
+    }
 
-    await this.generateAndStoreEmbeddings(ontologyId, datasetNodes);
+    await this.generateAndStoreEmbeddings(ontologyId, input);
   }
 
   /**
@@ -725,6 +810,67 @@ export class NeoOntologyService {
             ? version
             : Number((version as { toNumber?: () => number })?.toNumber?.() ?? version ?? 0),
       };
+    });
+  }
+
+  /**
+   * Names, labels, synonyms and embedding presence of every dataset and field
+   * of an ontology, without YAML (DA2.6). Used by the grounding service for
+   * lexical matching and roll-up; small enough to cache per ontology.
+   */
+  async getGroundingCatalog(ontologyId: string): Promise<{
+    datasets: GroundingCatalogDataset[];
+    fieldCount: number;
+    embeddedFieldCount: number;
+  }> {
+    return this.neoGraphService.readTransaction(async (tx) => {
+      const result = await tx.run(
+        `
+        MATCH (d:Dataset {ontologyId: $ontologyId})
+        OPTIONAL MATCH (d)-[:HAS_FIELD]->(f:Field {ontologyId: $ontologyId})
+        WITH d, collect(CASE WHEN f IS NULL THEN null ELSE {
+          name: f.name,
+          label: f.label,
+          synonyms: f.synonyms,
+          isTime: f.isTime,
+          embedded: f.embedding IS NOT NULL
+        } END) AS fields
+        RETURN d.name AS name, d.label AS label, d.source AS source,
+               d.description AS description, d.synonyms AS synonyms,
+               d.primaryKey AS primaryKey, d.embedding IS NOT NULL AS embedded,
+               fields
+        ORDER BY d.name
+        `,
+        { ontologyId },
+      );
+
+      let fieldCount = 0;
+      let embeddedFieldCount = 0;
+      const datasets = result.records.map((record) => {
+        const fields = ((record.get('fields') as Array<Record<string, unknown>>) || [])
+          .filter(Boolean)
+          .map((f) => {
+            fieldCount += 1;
+            if (f.embedded === true) embeddedFieldCount += 1;
+            return {
+              name: (f.name as string) || '',
+              label: (f.label as string) || '',
+              synonyms: asStringArray(f.synonyms),
+              isTime: f.isTime === true,
+            };
+          });
+        return {
+          name: record.get('name') as string,
+          label: (record.get('label') as string) || '',
+          source: (record.get('source') as string) || '',
+          description: (record.get('description') as string) || '',
+          synonyms: asStringArray(record.get('synonyms')),
+          primaryKey: asStringArray(record.get('primaryKey')),
+          embedded: record.get('embedded') === true,
+          fields,
+        };
+      });
+      return { datasets, fieldCount, embeddedFieldCount };
     });
   }
 

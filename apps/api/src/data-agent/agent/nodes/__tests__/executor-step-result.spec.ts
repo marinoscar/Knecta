@@ -17,7 +17,7 @@ function state(overrides: Partial<DataAgentStateType> = {}): DataAgentStateType 
       steps: [{ id: 1, description: 'Revenue by region', strategy: 'sql', dependsOn: [], datasets: ['orders'], expectedOutput: 'table' }],
     },
     joinPlan: null,
-    querySpecs: [{ stepId: 1, description: 'Revenue by region', pilotSql: 'SELECT 1 LIMIT 10', fullSql: 'SELECT region, revenue FROM t', expectedColumns: [], notes: '' }],
+    querySpecs: [{ stepId: 1, description: 'Revenue by region', fullSql: 'SELECT region, revenue FROM t', expectedColumns: [], notes: '' }],
     toolCalls: [],
     tokensUsed: { prompt: 0, completion: 0, total: 0 },
     ...overrides,
@@ -30,10 +30,10 @@ describe('createExecutorNode — early step_result', () => {
   it('emits step_result with columns, the first 50 rows and the row count after the SQL query', async () => {
     const rows = Array.from({ length: 80 }, (_, i) => [`region-${i}`, i * 10]);
     const discovery = {
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: {} }),
       executeQuery: jest
         .fn()
-        .mockResolvedValueOnce({ data: { rowCount: 1, columns: ['x'], rows: [[1]] } })
-        .mockResolvedValueOnce({ data: { rowCount: 80, columns: ['region', 'revenue'], rows } }),
+        .mockResolvedValueOnce({ data: { rowCount: 80, columns: ['region', 'revenue'], rows, truncated: true }, timings: {} }),
     };
     const events: any[] = [];
     const node = createExecutorNode({}, {}, discovery as any, {} as any, 'conn-1', 'db', (e) => events.push(e), tracer);
@@ -54,10 +54,8 @@ describe('createExecutorNode — early step_result', () => {
 
   it('does not emit step_result when the SQL query fails', async () => {
     const discovery = {
-      executeQuery: jest
-        .fn()
-        .mockResolvedValueOnce({ data: { rowCount: 1, columns: ['x'], rows: [[1]] } })
-        .mockRejectedValueOnce(new Error('relation does not exist')),
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: {} }),
+      executeQuery: jest.fn().mockRejectedValueOnce(new Error('relation does not exist')),
     };
     const events: any[] = [];
     const node = createExecutorNode({}, {}, discovery as any, {} as any, 'conn-1', 'db', (e) => events.push(e), tracer);

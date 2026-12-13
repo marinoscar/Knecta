@@ -181,3 +181,23 @@ describe('compareReports', () => {
     expect(text).toContain('Regressed questions (1): j1');
   });
 });
+
+describe('retrieval recall (DA2.6)', () => {
+  it('averages recall over runs that have one and shows it in the report and comparison', () => {
+    const q1 = question('a', 'join_2', [run(1, true, { retrievalRecall: 1 }), run(2, true, { retrievalRecall: 0.5 })]);
+    const q2 = question('b', 'cannot_answer', [run(1, true, { retrievalRecall: null })]);
+    const stats = aggregate([q1, q2]);
+    expect(stats.retrievalRecall).toBe(0.75);
+    expect(aggregate([q2]).retrievalRecall).toBeNull();
+
+    const report = buildReport(settings, [q1, q2], new Date('2026-01-01T00:00:00Z'));
+    const md = renderMarkdown(report);
+    expect(md).toContain('Retrieval recall');
+    expect(md).toMatch(/\| join_2 \|.*\| 75\.0% \|/);
+
+    const older = buildReport(settings, [question('a', 'join_2', [run(1, true)])], new Date('2025-12-01T00:00:00Z'));
+    const cmp = compareReports(older, report);
+    expect(cmp.categories.find((c) => c.category === 'join_2')!.retrievalRecall).toEqual({ before: null, after: 0.75, delta: null });
+    expect(renderComparison(older, report)).toContain('75.0% (new)');
+  });
+});

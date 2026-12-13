@@ -43,7 +43,6 @@ const step = (over: Partial<PlanStep>): PlanStep => ({
 const spec = (over: Partial<QuerySpec>): QuerySpec => ({
   stepId: 1,
   description: 'd',
-  pilotSql: 'SELECT 1 LIMIT 10',
   fullSql: 'SELECT 1',
   expectedColumns: ['month', 'revenue'],
   notes: '',
@@ -70,6 +69,10 @@ describe('executor charts built in code', () => {
 
   beforeEach(() => {
     discovery = {
+      validateQuery: jest.fn().mockResolvedValue({
+        data: { ok: true },
+        timings: { connectMs: 0, elapsedMs: 1, reused: true, pooled: true },
+      }),
       executeQuery: jest.fn().mockResolvedValue({
         data: { rowCount: monthRows.length, columns: ['month', 'revenue'], rows: monthRows },
       }),

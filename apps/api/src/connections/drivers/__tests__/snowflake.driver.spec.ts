@@ -1,0 +1,177 @@
+import { Readable } from 'stream';
+import { ConnectionParams } from '../driver.interface';
+
+// ==========================================
+// Fake snowflake-sdk connection with a streamed result ("fake cursor")
+// ==========================================
+
+interface Executed {
+  sqlText: string;
+  parameters?: Record<string, unknown>;
+  streamResult?: boolean;
+}
+
+const executed: Executed[] = [];
+const streamed: Array<{ start?: number; end?: number; emitted: number }> = [];
+let table: Record<string, unknown>[] = [];
+let failWith: ((sql: string) => Error | null) | null = null;
+const mockDestroy = jest.fn((cb: (err: Error | null) => void) => cb(null));
+const mockIsValidAsync = jest.fn(async () => true);
+
+function makeStatement() {
+  return {
+    getColumns: () => (table[0] ? Object.keys(table[0]) : ['ID']).map((name) => ({ getName: () => name })),
+    getNumRows: () => table.length,
+    streamRows: (opts: { start?: number; end?: number } = {}) => {
+      const start = opts.start ?? 0;
+      const end = opts.end ?? table.length - 1;
+      const record = { ...opts, emitted: 0 };
+      streamed.push(record);
+      let i = start;
+      return new Readable({
+        objectMode: true,
+        read() {
+          if (i > end || i >= table.length) {
+            this.push(null);
+            return;
+          }
+          record.emitted++;
+          this.push(table[i++]);
+        },
+      });
+    },
+  };
+}
+
+const fakeConnection = {
+  connect: (cb: (err: Error | null, conn: unknown) => void) => cb(null, fakeConnection),
+  execute: (opts: Executed & { complete: (err: Error | null, stmt: unknown, rows?: unknown[]) => void }) => {
+    executed.push({ sqlText: opts.sqlText, parameters: opts.parameters, streamResult: opts.streamResult });
+    const err = failWith?.(opts.sqlText) ?? null;
+    if (err) {
+      opts.complete(err, makeStatement());
+      return;
+    }
+    opts.complete(null, makeStatement(), opts.streamResult ? undefined : table);
+  },
+  destroy: mockDestroy,
+  isValidAsync: mockIsValidAsync,
+};
+const mockCreateConnection = jest.fn(() => fakeConnection);
+
+jest.mock('snowflake-sdk', () => ({ createConnection: (...a: unknown[]) => mockCreateConnection(...(a as [])) }));
+
+import { SnowflakeDriver, SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS } from '../snowflake.driver';
+
+const params: ConnectionParams = {
+  host: 'acct.snowflakecomputing.com',
+  port: 443,
+  databaseName: 'DB',
+  username: 'u',
+  password: 'p',
+  useSsl: true,
+  options: { account: 'acct', warehouse: 'WH' },
+};
+
+const rowsOf = (n: number) => Array.from({ length: n }, (_, i) => ({ ID: i, NAME: `n${i}` }));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  executed.length = 0;
+  streamed.length = 0;
+  table = rowsOf(3);
+  failWith = null;
+});
+
+describe('SnowflakeDriver.executeReadOnlyQuery', () => {
+  it('sets the timeout, sends one statement with MULTI_STATEMENT_COUNT = 1 and streams the result', async () => {
+    const result = await new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT ID, NAME FROM T', 2);
+    expect(executed.map((e) => e.sqlText)).toEqual([
+      `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = ${SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS}`,
+      'SELECT ID, NAME FROM T',
+    ]);
+    expect(executed[1]).toMatchObject({ parameters: { MULTI_STATEMENT_COUNT: 1 }, streamResult: true });
+    expect(result).toEqual({ columns: ['ID', 'NAME'], rows: [[0, 'n0'], [1, 'n1']], rowCount: 2, truncated: true });
+    expect(mockDestroy).toHaveBeenCalled();
+  });
+
+  it('never reads more than maxRows + 1 rows from the stream', async () => {
+    table = rowsOf(10_000);
+    const result = await new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT * FROM BIG', 500);
+    expect(streamed).toHaveLength(1);
+    expect(streamed[0]).toMatchObject({ start: 0, end: 500 });
+    expect(streamed[0].emitted).toBeLessThanOrEqual(501);
+    expect(result).toMatchObject({ rowCount: 500, truncated: true });
+  });
+
+  it('reports truncated false when everything fits, and handles an empty result', async () => {
+    table = rowsOf(500);
+    await expect(new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT * FROM T', 500)).resolves.toMatchObject({
+      rowCount: 500,
+      truncated: false,
+    });
+    table = [];
+    await expect(new SnowflakeDriver().executeReadOnlyQuery(params, 'SELECT * FROM T', 500)).resolves.toMatchObject({
+      rows: [],
+      rowCount: 0,
+      truncated: false,
+    });
+  });
+
+  it('keeps the statement\'s own ORDER BY ... LIMIT unchanged', async () => {
+    const sql = 'SELECT ID FROM T ORDER BY ID DESC LIMIT 3';
+    table = [{ ID: 9 }, { ID: 8 }, { ID: 7 }];
+    const result = await new SnowflakeDriver().executeReadOnlyQuery(params, sql, 500);
+    expect(executed[1].sqlText).toBe(sql);
+    expect(result.rows).toEqual([[9], [8], [7]]);
+  });
+
+  it('rejects a write before connecting', async () => {
+    await expect(new SnowflakeDriver().executeReadOnlyQuery(params, 'DELETE FROM T')).rejects.toThrow('read-only');
+    expect(mockCreateConnection).not.toHaveBeenCalled();
+  });
+});
+
+describe('SnowflakeDriver.validateQuery (dry run)', () => {
+  it('accepts a valid query with EXPLAIN USING TEXT and never runs it', async () => {
+    await expect(new SnowflakeDriver().validateQuery(params, 'SELECT ID FROM T')).resolves.toEqual({ ok: true });
+    expect(executed.map((e) => e.sqlText)).toContain('EXPLAIN USING TEXT\nSELECT ID FROM T\n');
+    expect(executed.map((e) => e.sqlText)).not.toContain('SELECT ID FROM T');
+    expect(executed.find((e) => e.sqlText.startsWith('EXPLAIN'))).toMatchObject({
+      parameters: { MULTI_STATEMENT_COUNT: 1 },
+    });
+  });
+
+  it('reports a bad column', async () => {
+    failWith = (sql) => (sql.startsWith('EXPLAIN') ? new Error("SQL compilation error: invalid identifier 'NOPE'") : null);
+    await expect(new SnowflakeDriver().validateQuery(params, 'SELECT NOPE FROM T')).resolves.toEqual({
+      ok: false,
+      error: "SQL compilation error: invalid identifier 'NOPE'",
+    });
+  });
+
+  it('reports a syntax error', async () => {
+    failWith = (sql) => (sql.startsWith('EXPLAIN') ? new Error("SQL compilation error: syntax error line 1 at position 22 unexpected '<EOF>'.") : null);
+    const result = await new SnowflakeDriver().validateQuery(params, 'SELECT ID FROM T WHERE');
+    expect(result.ok).toBe(false);
+  });
+
+  it('skips the dry run for SHOW', async () => {
+    await expect(new SnowflakeDriver().validateQuery(params, 'SHOW TABLES')).resolves.toEqual({ ok: true, skipped: true });
+  });
+});
+
+describe('SnowflakeSession', () => {
+  it('is reused across statements and checks liveness with isValidAsync', async () => {
+    const session = await new SnowflakeDriver().openSession(params);
+    await session.query('SELECT 1', 10);
+    await session.query('SELECT 2', 10);
+    expect(mockCreateConnection).toHaveBeenCalledTimes(1);
+    expect(executed.filter((e) => e.sqlText.startsWith('ALTER SESSION'))).toHaveLength(1);
+    expect(await session.isAlive()).toBe(true);
+    mockIsValidAsync.mockResolvedValueOnce(false);
+    expect(await session.isAlive()).toBe(false);
+    await session.close();
+    expect(await session.isAlive()).toBe(false);
+  });
+});

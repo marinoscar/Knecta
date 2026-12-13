@@ -39,7 +39,7 @@ export function buildResultCaveats(
     if (r.sqlResult?.truncated) {
       const cap = r.sqlResult.rowCap ?? FULL_QUERY_ROW_CAP;
       caveats.push(
-        `Step ${r.stepId}: the result was truncated at the ${cap}-row limit; more rows may exist and anything computed from them may be incomplete.`,
+        `Step ${r.stepId}: showing the first ${cap} rows; the query returned more rows than the ${cap}-row limit, so anything computed from them may be incomplete.`,
       );
     }
     if (r.sqlResult && r.sqlResult.rowCount > STATE_ROW_LIMIT) {

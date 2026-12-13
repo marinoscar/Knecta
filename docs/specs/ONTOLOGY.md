@@ -122,8 +122,8 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 | Label | Properties | Description |
 |-------|-----------|-------------|
 | **Dataset** | `ontologyId`, `name`, `label`, `source`, `description`, `yaml`, `embedding`; v2: `primaryKey`, `uniqueKeys`, `synonyms`, `aiContext` | Represents a table/view from the semantic model |
-| **Field** | `ontologyId`, `datasetName`, `name`, `expression`, `label`, `description`, `yaml`; v2: `synonyms`, `isTime`, `aiContext` | Represents a column/field within a dataset |
-| **Metric** (v2) | `ontologyId`, `name`, `description`, `expressions`, `synonyms`, `aiContext`, `yaml`, `unresolved` | An aggregate measure defined by the semantic model (`OSIMetric`) |
+| **Field** | `ontologyId`, `datasetName`, `name`, `expression`, `label`, `description`, `yaml`, `embedding`; v2: `synonyms`, `isTime`, `aiContext` | Represents a column/field within a dataset |
+| **Metric** (v2) | `ontologyId`, `name`, `description`, `expressions`, `synonyms`, `aiContext`, `yaml`, `unresolved`, `embedding` | An aggregate measure defined by the semantic model (`OSIMetric`) |
 | **OntologyMeta** (v2) | `ontologyId`, `name`, `description`, `aiContext`, `graphVersion` | One per ontology: model-level context and the graph model version |
 
 ### Graph Versions
@@ -145,6 +145,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   source: string;            // Schema-qualified table name (e.g., "public.customers")
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
+  embedding: number[];       // Embedding of name, label, description and synonyms (not the YAML)
   // Graph version 2
   primaryKey: string[];      // OSI primary_key
   uniqueKeys: string;        // JSON-stringified OSI unique_keys (string[][])
@@ -166,6 +167,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   primaryKey?: boolean;      // Is primary key
   nullable?: boolean;        // Is nullable
   yaml: string;              // Full OSI YAML for this field
+  embedding: number[];       // DA2.6: embedding of "<dataset> . <field>: <description>. Synonyms: ..."
   // Graph version 2
   synonyms: string[];        // ai_context.synonyms
   isTime: boolean;           // OSI dimension.is_time
@@ -184,6 +186,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   aiContext: string;         // ai_context instructions + examples, flattened
   yaml: string;              // Full OSI YAML for this metric
   unresolved: boolean;       // true when no dataset could be resolved from the expression
+  embedding: number[];       // DA2.6: embedding of "<name>: <description>. Synonyms: ..."
 }
 ```
 
@@ -237,6 +240,24 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
 
 `createGraph` creates these range indexes if missing (`CREATE INDEX ... IF NOT EXISTS`, once per API process, in their own transaction; a failure is logged and does not stop graph creation): `ontologyId` and `(ontologyId, name)` on `Dataset`, `Field` and `Metric`, and `ontologyId` on `OntologyMeta`. The `dataset_embedding` vector index is unchanged.
 
+### Embeddings
+
+`createGraph` (on create and on rebuild) embeds every `Dataset`, `Field` and `Metric` node (DA2.6), in batches of 256 texts (`EMBEDDING_BATCH_SIZE`). The texts are short and name each object the way a question would (`apps/api/src/ontologies/utils/embedding-text.util.ts`):
+
+| Node | Text |
+|---|---|
+| Dataset | `<name> (<label>): <description>. Synonyms: …` (label only when it differs from the name) |
+| Field | `<dataset label or name> . <field label or name>: <description>. Synonyms: …` |
+| Metric | `<name>: <description>. Synonyms: …` |
+
+Datasets no longer embed their full YAML. Field embeddings are written by `NeoVectorService.updateFieldEmbeddings`, keyed by `(datasetName, name)` because field names repeat across datasets. An embedding failure is logged and does not fail graph creation; the Data Agent then retrieves by lexical match only. `backfillEmbeddings(ontologyId)` regenerates all three from the stored graph.
+
+An ontology created before DA2.6 has dataset embeddings only (from the YAML): the Data Agent falls back to dataset-level search for it and logs a hint to rebuild.
+
+### Retrieval scoped to the ontology
+
+The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, "Dataset Discovery Pipeline". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
+
 ### Read Methods (`NeoOntologyService`)
 
 | Method | Returns |
@@ -246,6 +267,7 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
 | `getModelContext(ontologyId)` | `{ name, description, aiContext, graphVersion }`, or `null` for a v1 graph |
 | `getAllRelationships(ontologyId)` | RELATES_TO edges, now with `aiContext` (`''` for v1) |
 | `getGraph(ontologyId)` | Dataset, Field and Metric nodes (OntologyMeta excluded) and all edges, including USES |
+| `getGroundingCatalog(ontologyId)` | Datasets with label, source, synonyms, primary key and fields (name, label, synonyms, isTime), plus field and embedded-field counts; no YAML (DA2.6) |
 
 ### Example Cypher Queries
 
@@ -727,7 +749,7 @@ Reloads the ontology's graph from its linked semantic model, as graph version 2.
 3. Deletes the ontology's Neo4j graph
 4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates dataset embeddings
 5. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`
-6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`), whether the rebuild worked or not
+6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
 7. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`)
 
 **Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed`
