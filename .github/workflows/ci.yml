@@ -165,6 +165,10 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Record build time
+        id: build-info
+        run: echo "build_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Build API Docker image
         uses: docker/build-push-action@v5
         with:
@@ -174,6 +178,10 @@ jobs:
           tags: enterprise-app-api:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            GIT_REF=${{ github.ref_name }}
+            BUILD_TIME=${{ steps.build-info.outputs.build_time }}
 
       - name: Build Web Docker image
         uses: docker/build-push-action@v5
@@ -184,3 +192,7 @@ jobs:
           tags: enterprise-app-web:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            GIT_REF=${{ github.ref_name }}
+            BUILD_TIME=${{ steps.build-info.outputs.build_time }}

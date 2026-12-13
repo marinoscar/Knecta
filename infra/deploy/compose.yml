@@ -5,6 +5,8 @@
 #
 # Usage:
 #   docker compose up -d --build
+#   (update.sh / install-knecta.sh export GIT_SHA, GIT_REF and BUILD_TIME so the
+#    images record the deployed commit; shown on the admin About page)
 #   docker compose logs -f
 #   docker compose down
 #
@@ -23,6 +25,10 @@ services:
       context: ./repo/apps/api
       dockerfile: Dockerfile
       target: production
+      args:
+        GIT_SHA: ${GIT_SHA:-}
+        GIT_REF: ${GIT_REF:-}
+        BUILD_TIME: ${BUILD_TIME:-}
     container_name: knecta-api
     env_file: .env
     environment:
@@ -53,6 +59,10 @@ services:
       context: ./repo/apps/web
       dockerfile: Dockerfile
       target: production
+      args:
+        GIT_SHA: ${GIT_SHA:-}
+        GIT_REF: ${GIT_REF:-}
+        BUILD_TIME: ${BUILD_TIME:-}
     container_name: knecta-web
     ports:
       - "127.0.0.1:3101:80"
