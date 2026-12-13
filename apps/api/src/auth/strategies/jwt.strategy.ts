@@ -12,6 +12,19 @@ export interface JwtPayload {
   sub: string; // User ID
   email: string;
   roles: string[];
+  /** Set only on MCP access tokens; web tokens never carry it. */
+  token_use?: string;
+  /** Set only on MCP access tokens (audience = the MCP resource). */
+  aud?: string | string[];
+}
+
+/**
+ * True for a token that must never authenticate a web API request:
+ * an MCP access token (`token_use: "mcp"`) or any token with an audience.
+ */
+export function isNonWebToken(payload: Partial<JwtPayload> | null | undefined): boolean {
+  if (!payload) return true;
+  return payload.token_use === 'mcp' || payload.aud !== undefined;
 }
 
 /**
@@ -38,6 +51,11 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
    * This method is called after the JWT signature is verified
    */
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
+    // MCP access tokens work only on the MCP endpoint (MCP.4, #96).
+    if (isNonWebToken(payload)) {
+      throw new UnauthorizedException('Invalid token');
+    }
+
     const user = await this.authService.validateJwtPayload(payload);
 
     if (!user) {
