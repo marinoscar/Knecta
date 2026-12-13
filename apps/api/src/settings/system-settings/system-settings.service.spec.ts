@@ -229,11 +229,11 @@ describe('SystemSettingsService', () => {
     });
 
     it('should merge a partial dataAgent.grounding block over the resolved defaults', async () => {
-      mockPrisma.systemSettings.update.mockImplementation(async ({ data }: any) => ({
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
         ...mockSystemSettings,
         value: data.value,
         version: 2,
-      }) as any);
+      }));
       mockPrisma.auditEvent.create.mockResolvedValue({} as any);
 
       const result = await service.patchSettings({ dataAgent: { grounding: { maxDatasets: 20 } } } as any, mockUserId);
