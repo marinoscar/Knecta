@@ -632,7 +632,7 @@ npm run benchmark:data-agent -- --compare old.json --current new.json
 
 The first run creates a benchmark user, a connection to the fixture database, a semantic model and an ontology (all named "Benchmark Retail Fixture"). Later runs reuse the ontology while the model file is unchanged.
 
-Output goes to `benchmark-results/` (change with `--out`): `benchmark-report.json` (every run of every question) and `benchmark-report.md` (summary). The summary has accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, plus tokens, mean revisions, fallback rate, verifier bypass rate and median time per phase.
+Output goes to `benchmark-results/` (change with `--out`): `benchmark-report.json` (every run of every question) and `benchmark-report.md` (summary). The summary has accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, plus tokens, mean revisions, fallback rate, verifier bypass rate, retrieval recall and median time per phase.
 
 The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent-benchmark.yml`, `workflow_dispatch`) starts PostgreSQL and Neo4j, runs the benchmark and uploads the report as an artifact. It needs the `OPENAI_API_KEY` repository secret (and `ANTHROPIC_API_KEY` for Anthropic).
 
@@ -643,6 +643,17 @@ The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent
 - Comparison ignores column names and column order (columns are matched by their values) and row order unless `orderMatters`. Numbers match within 1e-6 (relative above 1), or the question's `tolerance`. The agent may return extra columns. Empty results match only empty results.
 - `expect: cannot_answer` and `expect: clarification` check the outcome type instead of rows.
 - Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
+- Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `lib/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
+
+### Grounding against a live Neo4j (optional)
+
+`apps/api/test/integration/grounding-neo4j.spec.ts` checks ontology-scoped retrieval and the context pack on a real Neo4j 5.18+. It is skipped unless `GROUNDING_NEO4J_URL` is set (CI has no Neo4j). It creates two throwaway ontologies (`da26-test-<random>-a/-b`) with a deterministic fake embedding, and deletes only their nodes afterwards:
+
+```bash
+cd apps/api
+GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js test/integration/grounding-neo4j
+```
 
 ### Adding a question
 
