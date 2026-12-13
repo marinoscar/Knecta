@@ -18,6 +18,7 @@ import {
 } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
+import { OntologyGraphEventsService } from '../src/ontologies/ontology-graph-events.service';
 
 describe('Ontologies (Integration)', () => {
   let context: TestContext;
@@ -582,6 +583,187 @@ describe('Ontologies (Integration)', () => {
 
       expect(context.prismaMock.ontology.delete).toHaveBeenCalledWith({
         where: { id: '123e4567-e89b-12d3-a456-426614174001' },
+      });
+    });
+  });
+
+  // ==========================================================================
+  // POST /api/ontologies/:id/rebuild
+  // ==========================================================================
+
+  describe('POST /api/ontologies/:id/rebuild', () => {
+    const ontologyId = '123e4567-e89b-12d3-a456-426614174001';
+    const semanticModelId = '11111111-1111-1111-1111-111111111111';
+    const url = `/api/ontologies/${ontologyId}/rebuild`;
+
+    const readyModel = () =>
+      createMockSemanticModel({
+        id: semanticModelId,
+        name: 'Test Model',
+        connectionId: '33333333-3333-3333-3333-333333333333',
+        status: 'ready',
+        model: { semantic_model: [{ name: 'Test', datasets: [{ name: 'users', source: 'db.public.users' }] }] },
+      });
+
+    const neo = () => context.module.get(NeoOntologyService) as any;
+
+    beforeEach(() => {
+      neo().deleteGraph.mockClear();
+      neo().createGraph.mockClear();
+    });
+
+    it('should return 401 if not authenticated', async () => {
+      await request(context.app.getHttpServer()).post(url).expect(401);
+    });
+
+    it('should return 403 for viewer without write permission', async () => {
+      const viewer = await createMockViewerUser(context);
+      await request(context.app.getHttpServer()).post(url).set(authHeader(viewer.accessToken)).expect(403);
+      expect(neo().deleteGraph).not.toHaveBeenCalled();
+    });
+
+    it('should return 404 for non-existent ontology', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(null);
+      await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(404);
+    });
+
+    it('should return 400 when the linked semantic model is not ready', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(
+        createMockOntology({ id: ontologyId, semanticModelId, status: 'ready' }),
+      );
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue({ ...readyModel(), status: 'generating' });
+
+      await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(400);
+      expect(context.prismaMock.ontology.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('should return 409 when the graph is already being built', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.ontology.findUnique.mockResolvedValue(
+        createMockOntology({ id: ontologyId, semanticModelId, status: 'creating' }),
+      );
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(readyModel());
+      context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 0 });
+
+      await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(409);
+      expect(neo().deleteGraph).not.toHaveBeenCalled();
+    });
+
+    it('should delete and reload the graph, set ready and audit ontology.rebuilt', async () => {
+      const contributor = await createMockContributorUser(context);
+      const existing = createMockOntology({
+        id: ontologyId,
+        name: 'Sales',
+        semanticModelId,
+        status: 'ready',
+        nodeCount: 5,
+        relationshipCount: 3,
+      });
+      context.prismaMock.ontology.findUnique.mockResolvedValue(existing);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(readyModel());
+      context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 1 });
+      context.prismaMock.ontology.update.mockResolvedValue({
+        ...existing,
+        status: 'ready',
+        nodeCount: 12,
+        relationshipCount: 10,
+        semanticModel: { name: 'Test Model', status: 'ready' },
+      });
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      neo().deleteGraph.mockResolvedValue(undefined);
+      neo().createGraph.mockResolvedValue({ nodeCount: 12, relationshipCount: 10 });
+
+      const response = await request(context.app.getHttpServer())
+        .post(url)
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.body.data).toMatchObject({ id: ontologyId, status: 'ready', nodeCount: 12, relationshipCount: 10 });
+
+      // Claimed atomically, then delete before create
+      expect(context.prismaMock.ontology.updateMany).toHaveBeenCalledWith({
+        where: { id: ontologyId, status: { not: 'creating' } },
+        data: { status: 'creating', errorMessage: null },
+      });
+      expect(neo().deleteGraph).toHaveBeenCalledWith(ontologyId);
+      expect(neo().createGraph).toHaveBeenCalledWith(ontologyId, readyModel().model);
+      expect(neo().deleteGraph.mock.invocationCallOrder[0]).toBeLessThan(
+        neo().createGraph.mock.invocationCallOrder[0],
+      );
+
+      // Same row is kept (chats and preferences reference it)
+      expect(context.prismaMock.ontology.delete).not.toHaveBeenCalled();
+      expect(context.prismaMock.ontology.create).not.toHaveBeenCalled();
+
+      expect(context.prismaMock.auditEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          actorUserId: contributor.id,
+          action: 'ontology.rebuilt',
+          targetType: 'ontology',
+          targetId: ontologyId,
+          meta: expect.objectContaining({ status: 'ready', nodeCount: 12, relationshipCount: 10 }),
+        }),
+      });
+    });
+
+    it('should notify graph change listeners after rebuild and delete', async () => {
+      const contributor = await createMockContributorUser(context);
+      const existing = createMockOntology({ id: ontologyId, semanticModelId, status: 'ready' });
+      context.prismaMock.ontology.findUnique.mockResolvedValue(existing);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(readyModel());
+      context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 1 });
+      context.prismaMock.ontology.update.mockResolvedValue({ ...existing, semanticModel: null });
+      context.prismaMock.ontology.delete.mockResolvedValue(existing);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      neo().createGraph.mockResolvedValue({ nodeCount: 1, relationshipCount: 0 });
+
+      const listener = jest.fn();
+      const off = context.module.get(OntologyGraphEventsService).onGraphChanged(listener);
+      try {
+        await request(context.app.getHttpServer()).post(url).set(authHeader(contributor.accessToken)).expect(200);
+        await request(context.app.getHttpServer())
+          .delete(`/api/ontologies/${ontologyId}`)
+          .set(authHeader(contributor.accessToken))
+          .expect(204);
+      } finally {
+        off();
+      }
+
+      expect(listener.mock.calls.map((c) => c[0])).toEqual([
+        { ontologyId, reason: 'rebuilt' },
+        { ontologyId, reason: 'deleted' },
+      ]);
+    });
+
+    it('should set failed and still audit when reloading fails', async () => {
+      const contributor = await createMockContributorUser(context);
+      const existing = createMockOntology({ id: ontologyId, semanticModelId, status: 'ready' });
+      context.prismaMock.ontology.findUnique.mockResolvedValue(existing);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(readyModel());
+      context.prismaMock.ontology.updateMany.mockResolvedValue({ count: 1 });
+      context.prismaMock.ontology.update.mockResolvedValue({
+        ...existing,
+        status: 'failed',
+        errorMessage: 'Neo4j down',
+        semanticModel: { name: 'Test Model', status: 'ready' },
+      });
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      neo().deleteGraph.mockResolvedValue(undefined);
+      neo().createGraph.mockRejectedValue(new Error('Neo4j down'));
+
+      const response = await request(context.app.getHttpServer())
+        .post(url)
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.body.data).toMatchObject({ status: 'failed', errorMessage: 'Neo4j down' });
+      expect(context.prismaMock.ontology.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: 'failed', errorMessage: 'Neo4j down' } }),
+      );
+      expect(context.prismaMock.auditEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ action: 'ontology.rebuilt', meta: expect.objectContaining({ status: 'failed' }) }),
       });
     });
   });

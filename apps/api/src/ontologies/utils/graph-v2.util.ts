@@ -95,8 +95,9 @@ const BARE_IDENT = /\b[A-Za-z_][\w$]*\b/g;
  *
  * 1. Qualified references: an identifier chain whose qualifier (everything
  *    before the last part) matches a dataset's name, its source, or a suffix of
- *    its source (`schema.table`, `table`). A qualifier that matches several
- *    datasets is ambiguous and ignored.
+ *    its source (`schema.table`, `table`). An exact dataset name wins over a
+ *    source suffix; a qualifier that matches several datasets is ambiguous and
+ *    ignored.
  * 2. Unqualified references: a bare identifier (not a function call, not part
  *    of a chain) that is a field name of exactly one dataset.
  *
@@ -104,6 +105,7 @@ const BARE_IDENT = /\b[A-Za-z_][\w$]*\b/g;
  * names in model order; an empty list means the metric is unresolved.
  */
 export function resolveMetricDatasets(expressions: string[], datasets: OSIDataset[]): string[] {
+  const nameToDataset = new Map<string, string>();
   const aliasToDatasets = new Map<string, Set<string>>();
   const fieldToDatasets = new Map<string, Set<string>>();
   const add = (map: Map<string, Set<string>>, key: string, name: string) => {
@@ -115,7 +117,7 @@ export function resolveMetricDatasets(expressions: string[], datasets: OSIDatase
 
   for (const ds of datasets) {
     if (!ds?.name) continue;
-    add(aliasToDatasets, ds.name, ds.name);
+    nameToDataset.set(ds.name.toLowerCase(), ds.name);
     const sourceParts = (ds.source || '').replace(QUOTE_CHARS, '').split('.').filter(Boolean);
     for (let i = 0; i < sourceParts.length; i++) {
       add(aliasToDatasets, sourceParts.slice(i).join('.'), ds.name);
@@ -137,7 +139,13 @@ export function resolveMetricDatasets(expressions: string[], datasets: OSIDatase
       // Try the longest qualifier first: a.b.c.d → a.b.c, then b.c, then c
       const qualifier = parts.slice(0, -1);
       for (let i = 0; i < qualifier.length; i++) {
-        const candidates = aliasToDatasets.get(qualifier.slice(i).join('.').toLowerCase());
+        const key = qualifier.slice(i).join('.').toLowerCase();
+        const byName = nameToDataset.get(key);
+        if (byName) {
+          found.add(byName);
+          break;
+        }
+        const candidates = aliasToDatasets.get(key);
         if (candidates && candidates.size === 1) {
           found.add([...candidates][0]);
           break;

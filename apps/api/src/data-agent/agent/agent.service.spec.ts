@@ -561,9 +561,35 @@ describe('DataAgentAgentService', () => {
             yaml: expect.any(String),
           }),
         ]),
+        semanticContext: null,
         userPreferences: expect.any(Array),
         clarificationRound: 0,
       });
+    });
+
+    it('should pass metrics and model context for a version 2 ontology', async () => {
+      const modelContext = { name: 'Sales', description: '', aiContext: 'Fiscal year starts in April.', graphVersion: 2 };
+      const metrics = [
+        { name: 'total_revenue', description: '', expressions: { ANSI_SQL: 'SUM(x)' }, synonyms: [], aiContext: '', datasets: ['Dataset1'], unresolved: false },
+      ];
+      (mockNeoOntologyService as any).getModelContext = jest.fn().mockResolvedValue(modelContext);
+      (mockNeoOntologyService as any).listMetrics = jest.fn().mockResolvedValue(metrics);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is total revenue?', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ semanticContext: { metrics, modelContext } }),
+      );
+    });
+
+    it('should treat metrics as absent for a version 1 ontology (no OntologyMeta)', async () => {
+      (mockNeoOntologyService as any).getModelContext = jest.fn().mockResolvedValue(null);
+      (mockNeoOntologyService as any).listMetrics = jest.fn();
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      expect((mockNeoOntologyService as any).listMetrics).not.toHaveBeenCalled();
+      expect(mockGraph.invoke).toHaveBeenCalledWith(expect.objectContaining({ semanticContext: null }));
     });
 
     it('should handle chat not found error', async () => {
