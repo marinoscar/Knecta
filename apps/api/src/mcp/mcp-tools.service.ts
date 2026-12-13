@@ -135,6 +135,7 @@ const askQuestionOutput = {
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
   caveats: z.array(z.string()).optional(),
+  verifiedQueryUsed: z.object({ id: z.string(), question: z.string() }).optional(),
   clarificationQuestions: z
     .array(z.object({ question: z.string(), assumption: z.string() }))
     .optional(),
@@ -728,12 +729,18 @@ export class McpToolsService {
       structured.lineage = metadata.dataLineage as unknown as Record<string, unknown>;
     }
     if (caveats.length) structured.caveats = caveats;
+    // DA2.15: the answer's SQL matched a verified query of the ontology
+    const verified = metadata.verifiedQueryUsed;
+    if (verified && typeof verified.id === 'string') {
+      structured.verifiedQueryUsed = { id: verified.id, question: String(verified.question ?? '') };
+    }
 
     this.fitAnswer(structured);
 
     const text = [
       structured.answer as string,
       caveats.length ? `Caveats: ${caveats.join('; ')}` : '',
+      structured.verifiedQueryUsed ? 'Based on a verified query.' : '',
       structured.charts ? JSON.stringify({ charts: structured.charts }) : '',
       structured.lineage ? JSON.stringify({ lineage: structured.lineage }) : '',
       `Chat id: ${chatId}`,
