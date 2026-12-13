@@ -903,7 +903,9 @@ describe('SnowflakeDriver (mocked integration)', () => {
       );
 
       expect(result.rows.length).toBe(3);
-      expect(result.rowCount).toBe(5); // total before limit
+      // DA2.11: rowCount is the number of rows returned; truncated says more existed
+      expect(result.rowCount).toBe(3);
+      expect(result.truncated).toBe(true);
     });
 
     it('should throw for INSERT queries', async () => {

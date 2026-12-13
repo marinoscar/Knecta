@@ -630,18 +630,27 @@ export class SnowflakeSession implements WarehouseSession {
     validateReadOnly(sql, { dialect: 'snowflake' });
     const cap = Math.max(0, Math.floor(maxRows));
 
-    const stmt = await new Promise<SnowflakeStatement>((resolve, reject) => {
+    const { stmt, buffered } = await new Promise<{
+      stmt: SnowflakeStatement;
+      buffered: Record<string, unknown>[] | undefined;
+    }>((resolve, reject) => {
       this.connection.execute({
         sqlText: sql,
         parameters: { MULTI_STATEMENT_COUNT: 1 },
         streamResult: true,
-        complete: (err, statement) => (err ? reject(err) : resolve(statement)),
+        complete: (err, statement, rows) => (err ? reject(err) : resolve({ stmt: statement, buffered: rows })),
       });
     });
 
     const columns = stmt.getColumns().map((col) => col.getName());
     const total = typeof stmt.getNumRows === 'function' ? stmt.getNumRows() : undefined;
-    const rawRows = total === 0 ? [] : await readCappedRows(stmt, cap + 1, total);
+    let rawRows: Record<string, unknown>[];
+    if (typeof stmt.streamRows === 'function') {
+      rawRows = total === 0 ? [] : await readCappedRows(stmt, cap + 1, total);
+    } else {
+      // A statement without a row stream (older SDKs) delivers its rows in the callback.
+      rawRows = (buffered ?? []).slice(0, cap + 1);
+    }
 
     const truncated = rawRows.length > cap || (total !== undefined && total > cap);
     const rows = rawRows.slice(0, cap).map((row) => columns.map((col) => row[col]));
