@@ -112,7 +112,7 @@ describe('settingsCardForPath and settingsPageTitle', () => {
 describe('the app registries', () => {
   it('declare the per-user groups and cards', () => {
     expect(titles(USER_SETTINGS_SECTIONS)).toEqual([
-      ['Account', ['Profile', 'Appearance']],
+      ['Account', ['Profile', 'Appearance', 'Access tokens']],
       ['AI', ['Default AI provider', 'Connected apps']],
     ]);
     expect(USER_SETTINGS_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/settings/'))).toBe(true);
@@ -129,7 +129,7 @@ describe('the app registries', () => {
 
   it('show a plain viewer every user card and no admin card', () => {
     const plain = viewer(['user_settings:read', 'user_settings:write', 'llm_providers:read']);
-    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(4);
+    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(5);
     expect(visibleSettingsSections(ADMIN_SECTIONS, plain)).toEqual([]);
   });
 
@@ -181,5 +181,21 @@ describe('the MCP hosted-clients cards (#101)', () => {
     expect(viewer(['oauth_clients:read'], true)(card)).toBe(true);
     expect(titles(visibleSettingsSections(ADMIN_SECTIONS, viewer(['oauth_clients:read']), 'mcp'))).toEqual([['AI', ['AI clients (MCP)']]]);
     expect(settingsPageTitle(ADMIN_SECTIONS, '/admin/settings', 'Administration', '/admin/settings/ai-clients')).toBe('AI clients (MCP)');
+  });
+});
+
+describe('the Access tokens card (#153)', () => {
+  it('shows to every viewer, ungated, in the Account group at /settings/tokens', () => {
+    const account = USER_SETTINGS_SECTIONS.find((s) => s.label === 'Account')!;
+    const card = account.cards.find((c) => c.title === 'Access tokens')!;
+    expect(card).toMatchObject({
+      description: 'Personal access tokens for the API, CLI and scripts.',
+      path: '/settings/tokens',
+    });
+    expect(card.permission).toBeUndefined();
+    expect(card.adminOnly).toBeUndefined();
+    expect(viewer()(card)).toBe(true);
+    expect(settingsCardForPath(USER_SETTINGS_SECTIONS, '/settings/tokens')).toBe(card);
+    expect(settingsPageTitle(USER_SETTINGS_SECTIONS, '/settings', 'Settings', '/settings/tokens')).toBe('Access tokens');
   });
 });

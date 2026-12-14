@@ -50,6 +50,7 @@ vi.mock('../pages/settings/ProfileSettingsPage', () => stub('profile'));
 vi.mock('../pages/settings/AppearanceSettingsPage', () => stub('appearance'));
 vi.mock('../pages/settings/AiProviderSettingsPage', () => stub('ai-provider'));
 vi.mock('../pages/settings/ConnectedAppsPage', () => stub('connected-apps'));
+vi.mock('../pages/settings/AccessTokensPage', () => stub('tokens'));
 vi.mock('../pages/admin/AiClientsPage', () => stub('ai-clients'));
 vi.mock('../pages/oauth/OAuthConsentPage', () => stub('consent'));
 vi.mock('../pages/oauth/OAuthErrorPage', () => stub('oauth-error'));
@@ -89,6 +90,7 @@ describe('settings routes', () => {
     ['/settings/appearance', 'appearance'],
     ['/settings/ai-provider', 'ai-provider'],
     ['/settings/connected-apps', 'connected-apps'],
+    ['/settings/tokens', 'tokens'],
   ])('routes %s to its card page', async (route, name) => {
     await visit(route, mockUser);
     expect(await screen.findByTestId('page')).toHaveTextContent(`${name} ${route}`);

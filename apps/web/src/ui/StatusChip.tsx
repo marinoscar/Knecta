@@ -14,7 +14,7 @@ export type StatusColor = 'default' | 'info' | 'warning' | 'success' | 'error';
  * Every status the app's resources report (semantic models, their runs,
  * ontologies, data imports and their runs), in one table, so the same word
  * looks the same on every page. The in-progress phases of a run ("parsing",
- * "uploading") read as running.
+ * "uploading") read as running. Access tokens report active, expired and revoked.
  */
 export type KnownStatus =
   | 'draft'
@@ -38,7 +38,10 @@ export type KnownStatus =
   | 'partial'
   | 'failed'
   | 'error'
-  | 'cancelled';
+  | 'cancelled'
+  | 'active'
+  | 'expired'
+  | 'revoked';
 
 type Tone = 'waiting' | 'live' | 'done' | 'partial' | 'failed' | 'stopped' | 'draft';
 
@@ -65,6 +68,9 @@ const TONE: Record<KnownStatus, Tone> = {
   failed: 'failed',
   error: 'failed',
   cancelled: 'stopped',
+  active: 'done',
+  expired: 'stopped',
+  revoked: 'failed',
 };
 
 const TONE_COLOR: Record<Tone, StatusColor> = {

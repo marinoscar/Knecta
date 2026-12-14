@@ -1,6 +1,7 @@
 // The per-user settings hub (`/settings`): its groups and cards, declared once.
 // The hub, the app bar's drill-down title and the route table read this array.
 // Imports only icons and types, so the shell navigation can import it without a cycle.
+import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
@@ -26,6 +27,13 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
         description: 'Light, dark or follow your system.',
         Icon: PaletteOutlinedIcon,
         path: '/settings/appearance',
+      },
+      {
+        // Everyone: /api/pat acts only on the viewer's own tokens.
+        title: 'Access tokens',
+        description: 'Personal access tokens for the API, CLI and scripts.',
+        Icon: KeyOutlinedIcon,
+        path: '/settings/tokens',
       },
     ],
   },

@@ -26,6 +26,7 @@ const ProfileSettingsPage = lazy(() => import('./pages/settings/ProfileSettingsP
 const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSettingsPage'));
 const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
 const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
+const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
@@ -95,6 +96,7 @@ function AppRoutes() {
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
                 <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
+                <Route path="/settings/tokens" element={<AccessTokensPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
                 <Route path="/semantic-models" element={<SemanticModelsPage />} />
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
