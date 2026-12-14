@@ -18,6 +18,7 @@ import type {
 } from '../../ontologies/grounding/grounding.types';
 import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
+import type { FanOutClass } from './utils/fan-out';
 
 // ─── Planner Artifacts ───
 
@@ -34,6 +35,10 @@ export interface PlanStep {
    * null/undefined for non-visualization steps
    */
   chartType?: 'bar' | 'line' | 'pie' | 'scatter' | null;
+  /** Datasets whose columns the step aggregates (fan-out guard, DA2.8). Optional so older plans parse. */
+  measureDatasets?: string[];
+  /** Datasets whose columns the step groups by (DA2.8). */
+  groupByDatasets?: string[];
 }
 
 export interface PlanArtifact {
@@ -121,6 +126,8 @@ export interface GroundedStep {
   warnings: string[];
   /** Relationship names the generated query used (set by the SQL Builder's join check). */
   relationshipsUsed?: string[];
+  /** Fan-out guard (DA2.8): how the step's joins treat its measure datasets. Absent on older plans. */
+  fanOut?: { classification: FanOutClass; measureDatasets: string[]; reasons: string[] };
 }
 
 export interface GroundingTimings {
@@ -167,6 +174,16 @@ export interface QuerySpec {
   relationshipsUsed?: string[];
   /** Datasets the query reads. */
   datasetsUsed?: string[];
+  /** Datasets whose columns the query aggregates (DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that define one result row (the query's group-by, as result names; DA2.8). Empty for a single total. */
+  groupByColumns: string[];
+  /**
+   * Required when the step's fan-out classification is not safe (DA2.8): one
+   * query returning one row with each additive measure column of the main
+   * query (same aliases), aggregated on its own dataset with the same filters.
+   */
+  reconcileSql?: string;
 }
 
 // ─── Executor Artifacts ───
