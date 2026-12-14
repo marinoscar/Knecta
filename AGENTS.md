@@ -376,6 +376,14 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `POST /api/auth/logout-all` - Logout from all devices
 - `GET /api/auth/me` - Get current user
 
+### Personal Access Tokens (any signed-in user, own tokens only)
+- `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
+- `GET /api/pat` - List own tokens (newest first, never the token or hash)
+- `DELETE /api/pat/{id}` - Revoke (204; 404 if unknown, not yours or already revoked)
+- `DELETE /api/pat/{id}/permanent` - Delete a revoked or expired token (204; 409 while active)
+
+Use as `Authorization: Bearer pat_...` on the web API. Settings → Access tokens (`/settings/tokens`). Spec: `docs/API.md`, `docs/SECURITY-ARCHITECTURE.md`.
+
 ### Device Authorization (RFC 8628)
 - `POST /api/auth/device/code` - Generate device code (Public)
 - `POST /api/auth/device/token` - Poll for authorization (Public)
@@ -568,6 +576,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `refresh_tokens` - JWT refresh tokens (hashed)
 - `allowed_emails` - Allowlist for access control
 - `device_codes` - Device authorization codes (RFC 8628)
+- `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
@@ -598,6 +607,7 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 
 - **Tokens are separate.** MCP access tokens carry `token_use: "mcp"` and `aud` = the MCP address. The web `JwtStrategy` rejects them, and `McpAuthGuard` accepts nothing else. Never accept a web token on the MCP endpoint or the reverse.
 - **Every MCP tool needs three things:** a scope (same name as an RBAC permission), explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` (plus a `title` and `_meta.securitySchemes`), and an `mcp.tool_called` audit entry through `McpToolsService.run`. No tool mixes reading and writing. A new tool needs its scope added to `MCP_TOOL_SCOPES`.
+- **A personal access token (`pat_…`) authenticates the web API only.** `McpAuthGuard` never accepts one, and `POST /api/oauth/requests/:id/decision` refuses it with 403: consent stays with the signed-in user's web session. Never log or audit a PAT or its hash.
 - **Consent and grants only through the consent API.** `POST /api/oauth/requests/:id/decision`, called with the signed-in user's web token in a header, is the only place a grant is created or widened. No other route, job or tool may create or widen one.
 - **Never hard-code vendor redirect addresses as an allowlist.** Redirects are accepted only when they match a registered client exactly (loopback ignores the port). Vendor addresses belong in docs, tests and the admin page's reference list only.
 - **Never log or audit a token, code, secret or question text.** Audit meta holds ids, tool names and outcomes.

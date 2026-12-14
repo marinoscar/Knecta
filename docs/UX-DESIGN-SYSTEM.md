@@ -707,6 +707,7 @@ User settings (`USER_SETTINGS_SECTIONS`; hub `/settings`, title "Settings", subt
 |---|---|---|---|---|---|
 | Account | Profile | Your display name and profile image. | `PersonOutline` | `/settings/profile` | none |
 | Account | Appearance | Light, dark or follow your system. | `PaletteOutlined` | `/settings/appearance` | none |
+| Account | Access tokens | Personal access tokens for the API, CLI and scripts. | `KeyOutlined` | `/settings/tokens` | none (own tokens only) |
 | AI | Default AI provider | The provider new conversations and agent runs use. | `SmartToyOutlined` | `/settings/ai-provider` | none |
 | AI | Connected apps | AI apps you allowed to use your account, such as ChatGPT, Claude or Copilot. | `LinkOutlined` | `/settings/connected-apps` | none (acts only on the viewer's own grants) |
 
