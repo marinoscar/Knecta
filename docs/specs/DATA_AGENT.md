@@ -42,42 +42,74 @@ The agent is a LangGraph `StateGraph` (`apps/api/src/data-agent/agent/graph.ts`)
 ```mermaid
 flowchart TD
   Q["Question"] --> G0["Grounding (no LLM)<br/>retrieval, joins, values, verified examples"]
-  G0 --> P["Planner (LLM, structured)<br/>plan, complexity, clarification"]
-  P -->|"clarification needed"| C["Ask the user<br/>(status clarification_needed)"]
+  G0 --> R["Router (LLM, structured)<br/>route, and the SQL for a simple question"]
+  R -->|"clarify"| C["Ask the user<br/>(status clarification_needed)"]
+  R -->|"conversational"| E
+  R -->|"simple"| V["Validate (no LLM)<br/>datasets, joins, columns, fan-out, dry run"]
+  V -->|"failed once"| RP["One repair call"]
+  RP --> V
+  V -->|"passed"| X
+  V -->|"failed twice"| P
+  R -->|"analytical, or router failed"| P["Planner (LLM, structured)<br/>plan, clarification"]
+  P -->|"clarification needed"| C
   P -->|"conversational"| E
-  P -->|"data question"| G["Grounding per step (no LLM)<br/>validate datasets, resolve join tree, fan-out class"]
+  P -->|"data question"| G["Grounding per step (no LLM)<br/>resolve join tree, fan-out class"]
   G -->|"cannot answer"| E
   G --> S["SQL Builder (LLM, structured)<br/>join check, one regeneration"]
   S -->|"cannot answer"| E
   S --> X["Executor<br/>read-only check, dry run, one repair,<br/>run with row cap, chart in code"]
-  X --> V["Verifier<br/>checks, status"]
-  V -->|"failed, fewer than 3 revisions"| S
-  V --> E["Explainer (LLM, streamed)<br/>caveats, lineage"]
+  X --> VF["Verifier<br/>code checks; LLM checks on analytical"]
+  VF -->|"failed, fewer than 3 revisions"| S
+  VF --> E["Explainer (LLM, streamed)<br/>caveats, lineage"]
   E --> A["Answer"]
 ```
 
-> PENDING #121: the routing in this diagram (the Planner as the only router, every data question through the same nodes) is the code on `epic/108-data-agent-v2` plus #142. #121 adds a router and a simple tier; this diagram, section 2 and the sequence diagram below are rewritten from the merged code.
-
-Everything above the Planner (the first Grounding box) is `GroundingService.buildContextPack` and runs before the graph starts; the second Grounding box is the graph's `grounding` node, which uses the Planner's chosen datasets. Both are described in sections 3 and 4.
+The first Grounding box is `GroundingService.buildContextPack`; it runs before the graph starts. The second is the graph's `grounding` node, which resolves the join tree of each step the Planner defined. With `dataAgent.fastPath.enabled` off, the graph starts at the Planner and the Router and Validate nodes do not exist. Both grounding stages are described in sections 3 and 4.
 
 ---
 
 ## 2. Tiers and routing
 
-> PENDING #121: this section describes the code before the router and the simple tier. It is replaced with the router, the tiers, the escalation rule and the LLM call counts after #121 merges.
+With `dataAgent.fastPath.enabled` on (the default), the graph starts at the **Router** (`nodes/router.node.ts`). One structured LLM call (phase `router`, purpose `route`, retried once as `route_retry`) receives the whole context pack and returns a route, the intent, ambiguities, clarification questions and, for a simple question, the SQL with the relationships, datasets and measure datasets it used. Routing is recorded in `metadata.routing`.
 
-Today routing is decided by the Planner (`nodes/planner.node.ts`) and the conditional edges in `graph.ts`:
+| Tier (route) | When | Path | LLM calls |
+|---|---|---|---|
+| `conversational` | No data needed | Router, Explainer | 2 |
+| `clarify` | A critical ambiguity | Router, then the answer is a clarification (section 10) | 1 |
+| `simple` | One SQL statement answers it, any number of joins | Router (with SQL), Validate, Executor, Verifier (code checks), Explainer | 2 (`route`, `narrative`); 3 with one repair |
+| `analytical` | Several queries, Python or statistics | Router, Planner, grounding, SQL Builder, Executor, Verifier, Explainer | 4 or more |
 
-| Planner result | Route |
-|---|---|
-| Planning failed after one retry (`plan` null, `error` set) | End. The service stores the message as failed (`planning_failed`). |
-| `shouldClarify` with at least one question | End. The service stores a clarification (section 10). |
-| `complexity: conversational` | Straight to the Explainer. No data is queried. |
-| `complexity: simple` or `analytical` | Grounding node, then SQL Builder, Executor, Verifier, Explainer. |
+Rules that follow from the code:
 
-`complexity: analytical` also decides whether the Verifier may run LLM-written Python for acceptance checks the code checks do not cover (section 7).
+- **Clarification.** The router uses the Planner's clarification rules (`prompts/clarification.prompt.ts`). `clarify` without questions, or at clarification round 3 or later, does not ask: the router's query is used when there is one, otherwise the question goes to the Planner.
+- **No query, no simple tier.** A `simple` route without a query escalates to `analytical` (`route_escalated`). If both router attempts fail, the run escalates to the Planner.
+- **Validate** (`nodes/validate.node.ts`, `utils/simple-query-check.ts`) checks the router's query in code before anything runs:
+  - every dataset in `datasetsUsed` belongs to the ontology and every table the SQL names is listed;
+  - every relationship in `relationshipsUsed` is declared and the datasets are connected by them (a missing bridge dataset is named with the resolver's path);
+  - every quoted column exists in the dataset YAML (unquoted names are left to the dry run);
+  - the join tree is classified with `classifyFanOut` over `measureDatasets`; a `fan_out` or `multi_fact` tree needs a `reconcileSql`;
+  - the warehouse dry run passes (a connection failure is not blamed on the SQL; the Executor reports it). When it passed, the Executor skips its own dry run (`QuerySpec.dryRunPassed`).
+- **One repair, then escalate.** On a failed check Validate emits `simple_check_failed` (`attempt` 1) and makes one repair call (phase `validate`, purpose `simple_query_repair`, the `repair` phase model, the router's prompt reused so the cached prefix is the same). If the repaired query fails again (`attempt` 2), or the repair returns nothing, `route_escalated` is emitted and the **Planner** runs, with an "Escalated from the fast path" section that carries the reason. Escalation happens once.
+- **Nothing is hidden.** Escalation, repairs and first-attempt violations are in `metadata.routing`, and the Insights panel shows them.
 
-A simple question ("How many customers are in California?") on the current code makes three LLM calls (Planner, SQL Builder, Explainer), plus one for a SQL repair:
+After the Planner, routing is as before: planning failure ends the run (`planning_failed`); `shouldClarify` ends with a clarification; `conversational` goes to the Explainer; anything else goes to the grounding node. After grounding and after the SQL Builder, a `cannotAnswer` goes to the Explainer. The Verifier returns the run to the SQL Builder only for `failed` with fewer than 3 revisions used.
+
+With the setting off, START goes to the Planner and every question takes the Planner path (the behaviour before the fast path). `routing` then records `fastPath: false`.
+
+```typescript
+metadata.routing?: {
+  fastPath: boolean;           // false when the setting was off
+  route: 'simple' | 'analytical' | 'conversational' | 'clarify' | null;  // the router's answer; null: router failed or fast path off
+  tier: 'simple' | 'analytical' | 'conversational';  // where the question was answered
+  escalated: boolean;
+  escalationReason?: string;
+  repairs: number;             // 0 or 1
+  violations?: string[];       // the first attempt's check failures
+  fanOut?: string;             // classification of the simple query's join tree
+}
+```
+
+A simple question ("How many customers are in California?") end to end:
 
 ```mermaid
 sequenceDiagram
@@ -92,11 +124,10 @@ sequenceDiagram
   A->>G: buildContextPack (1 embedding call, Neo4j, PostgreSQL)
   G-->>A: context pack (datasets, joins, metrics, values)
   A-->>U: discovery_complete
-  A->>L: Planner (structured): complexity simple, 1 step
-  A->>A: grounding node: resolve the step's join tree, fan-out class
-  A->>L: SQL Builder (structured): QuerySpec
-  A->>A: join check
-  A->>W: dry run (EXPLAIN), then run with row cap
+  A->>L: Router (structured): route simple, SQL, relationships
+  A->>A: Validate: datasets, joins, columns, fan-out class
+  A->>W: dry run (EXPLAIN)
+  A->>W: run with row cap
   W-->>A: rows
   A-->>U: step_result (table)
   A->>A: Verifier: code checks
@@ -104,10 +135,6 @@ sequenceDiagram
   L-->>U: message_chunk x N
   A-->>U: text, message_complete
 ```
-
-> PENDING #121: the same question after #121 is expected to take the simple tier (a router call that also writes the SQL, then the Explainer: 2 LLM calls). This diagram is redrawn from the merged code.
-
-After the grounding node, two more exits go to the Explainer: `cannotAnswer` set by grounding (datasets that do not exist, or datasets with no declared join path) and `cannotAnswer` set by the SQL Builder (no query could be generated, or the join check failed twice). The Verifier can send the run back to the SQL Builder only when its status is `failed` and fewer than 3 revisions have been used.
 
 ---
 
@@ -226,6 +253,7 @@ The pack is passed to the Planner. The `discovery_complete` event and `metadata.
 | `dataAgent.verifiedQueries.threshold` | 0.75 | Similarity a verified query needs |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | Examples per prompt; 0 turns them off |
 | `dataAgent.valueIndex.*` | see [ONTOLOGY.md](ONTOLOGY.md) | Value index |
+| `dataAgent.fastPath.enabled` | true | Start at the Router (section 2); off starts at the Planner |
 
 ---
 
@@ -270,8 +298,6 @@ The benchmark fixture (`apps/api/test/benchmark/fixture/`, 13 datasets, 18 relat
 
 ### Fan-out guard
 
-> PENDING #116: written from the tip of `origin/epic/108/issue/116-fan-out-guard` (`f60ba3d`). Checked again against the merged code after #116 merges.
-
 `from` is the many side of a relationship. Aggregating a measure after a one-to-many step multiplies it, and joining two fact tables through a shared dimension does the same. The guard classifies each step's join tree **before any SQL is written**, from the datasets whose columns the step aggregates (`utils/fan-out.ts`, `classifyFanOut`):
 
 | Class | Meaning |
@@ -287,6 +313,8 @@ Inputs and outputs:
 - For a non-safe step the SQL Builder prompt gets a **required pattern**: aggregate each measure dataset to the join grain in its own CTE, join the CTEs on the grain keys, apply the same filters in every CTE, never aggregate a measure after joining it to a table on the many side, and supply `reconcileSql`. The prompt includes a worked example (shipping cost and revenue per store).
 - The SQL Builder's structured output carries `measureDatasets`, `groupByColumns` (the output columns that identify one result row) and `reconcileSql` (a query returning one row with each additive measure column of the main query under the same alias, aggregated on its own dataset with the same filters; empty for a top-N, a HAVING or non-additive measures).
 - After execution the code checks in section 7 compare the result's totals with the reconcile query's totals. A mismatch is a `failed` check and sends the run back to the SQL Builder with the message as diagnosis.
+
+The simple tier uses the same classification: the Validate node calls `classifyFanOut` over the router's `measureDatasets` and requires a `reconcileSql` for a non-safe tree (section 2).
 
 The guard is a classification and a check, not a rewrite: the SQL is still written by the model, and what protects the answer is the reconciliation, not the prompt.
 
@@ -333,9 +361,9 @@ The Executor (`nodes/executor.node.ts`) runs the plan's steps in dependency orde
 
 **Connection reuse.** `DiscoveryService` runs on pooled sessions (`WarehouseConnectionPool`, `apps/api/src/connections/pool/`): up to 4 per connection, idle expiry 5 minutes, a ping before reuse after 10 seconds idle, eviction when the connection is edited or deleted. Session setup is paid once per pooled session, not twice per step. Settings and driver details: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md).
 
-**Timings.** Each query step's `tool_end` event carries a `warehouse` object: `validateMs`, `connectMs` (0 when reused), `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`.
+**Timings.** Each query step's `tool_end` event carries a `warehouse` object: `validateMs`, `connectMs` (0 when reused), `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`. `validateSkipped` is true when Validate already ran the dry run for a simple-tier query (`QuerySpec.dryRunPassed`).
 
-**Reconcile query (#116, pending).** For a step whose fan-out class is not `safe` and whose `QuerySpec` has `reconcileSql`, the Executor runs that query once after the main query (validated and dry-run like any other, `maxRows` 2, **no repair**) and stores it on the step result as `reconcile` (`sql`, `columns`, `row`, `error`). A failing reconcile query only makes the check not applicable. It is recorded as a `reconcile_query` tool call. The full result rows (up to the row cap) are also kept in the graph state as `resultData` for the code checks; they are not stored in the message metadata.
+**Reconcile query.** For a step whose fan-out class is not `safe` and whose `QuerySpec` has `reconcileSql`, the Executor runs that query once after the main query (validated and dry-run like any other, `maxRows` 2, **no repair**) and stores it on the step result as `reconcile` (`sql`, `columns`, `row`, `error`). A failing reconcile query only makes the check not applicable. It is recorded as a `reconcile_query` tool call. The full result rows (up to the row cap) are also kept in the graph state as `resultData` for the code checks; they are not stored in the message metadata.
 
 **Early results.** As soon as a SQL step returns, the Executor emits `step_result` (`{ stepId, columns, rows (at most 50), rowCount, truncated }`) so the UI can show a table while the Explainer is still writing.
 
@@ -346,8 +374,6 @@ A step that fails records its `error` and the other steps still run; every failu
 ---
 
 ## 7. Verification
-
-> PENDING #116: written from the tip of `origin/epic/108/issue/116-fan-out-guard` (`f60ba3d`). Rewritten against the merged code after #116 merges. The tier names used here are the Planner's `complexity` until #121 lands.
 
 ### Statuses
 
@@ -491,6 +517,8 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `tool_end` | as above plus `result`; `query_database` also `warehouse` (`validateMs`, `connectMs`, `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`) and charts emit `create_chart` | changed |
 | `tool_error` | `name`, `error`, `warehouse` for queries | kept |
 | `join_check_failed` | `phase: 'sql_builder'`, `attempt` (1 or 2), `violations[]` | new |
+| `simple_check_failed` | `phase: 'validate'`, `attempt` (1 or 2), `violations[]` | new |
+| `route_escalated` | `phase` (`router` or `validate`), `reason` | new |
 | `llm_call_start` | `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `reasoningEffort` (when sent), `structuredOutput`, `streaming` (streamed calls), `promptSummary` | changed (model, effort) |
 | `llm_call_end` | `phase`, `callIndex`, `durationMs`, `promptTokens`, `completionTokens`, `totalTokens`, `responsePreview`, `toolCallCount`, `timeToFirstTokenMs` (streamed calls), or `error` | changed |
 | `token_update` | `phase`, `tokensUsed` (`prompt`, `completion`, `total`) | kept |
@@ -502,7 +530,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `message_complete` | `content`, `metadata`, optional `status` (`clarification_needed`) | kept |
 | `message_error` | `message`, optional `code` (`planning_failed`) | kept |
 
-Phases are `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
+Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
 
 ### Message metadata
 
@@ -510,14 +538,15 @@ Phases are `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `expla
 
 | Field | Content | Status |
 |---|---|---|
-| `toolCalls` | `query_database`, `run_python`, `create_chart` and (#116) `reconcile_query` calls with arguments and a short result | kept |
+| `toolCalls` | `query_database`, `run_python`, `create_chart` and `reconcile_query` calls with arguments and a short result | kept |
 | `tokensUsed` | summed `prompt`, `completion`, `total` | kept |
 | `datasetsUsed` | names of the datasets in the context pack | kept |
 | `plan` | `PlanArtifact` (complexity, intent, metrics, dimensions, time window, filters, grain, steps with `chartType`, ambiguities, clarification fields, `followUpOf`) | kept |
 | `joinPlan` | `JoinPlanArtifact` version 2: `steps` (grounded steps: status, tree or alternatives, warnings, `relationshipsUsed`), `warnings`, `timings`; older messages have the earlier shape (`relevantDatasets`, `joinPaths`) | changed |
-| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile` (#116, pending) | changed |
+| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile` | changed |
 | `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` (code checks add `outcome`, `stepId`, `source`) | changed (`status`, code checks) |
-| `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` (#116, pending) | new |
+| `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` | new |
+| `routing` | the tier, route, escalation and repairs (section 2); absent on older messages | new |
 | `caveats` | the limitations the answer must state (section 8) | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, available datasets | changed |
@@ -538,19 +567,17 @@ Each phase calls its own model with its own reasoning effort, set under `agentCo
 
 | Phase key | Used by | Default effort |
 |---|---|---|
-| `router` | the router (#121) | lowest |
+| `router` | the router, and the Validate node's repair call (traces of phase `validate` map to `repair`) | lowest |
 | `planner` | Planner | the provider's `reasoningLevel`, else `medium` on OpenAI |
 | `sql` | SQL Builder, and the Executor's Python generation | the provider's, else `medium` on OpenAI |
-| `repair` | the Executor's SQL repair | lowest |
+| `repair` | the Executor's SQL repair and the simple-tier repair in Validate | lowest |
 | `verifier` | Verifier's code generation | low |
 | `explainer` | Explainer | lowest |
 | `chart` | nothing: no call uses it any more | lowest |
 
 - A phase with no entry, or a field left out, uses the provider-level value; with none, the code default above applies. "Lowest" and "low" are mapped to the provider's own values through the capability table `llm/model-capabilities.ts`, checked against OpenAI's documentation on 2026-12-13. The effort is always sent explicitly to OpenAI; the default of a model is never relied on.
 - On Anthropic, thinking is off for the structured-output phases (router, planner, sql, chart) and no effort default is applied elsewhere.
-- Each trace records the model, temperature and effort actually sent (`phaseForTrace` maps a trace's phase and purpose to a phase key: `sql_repair*` to `repair`, other Executor calls to `sql`), so the Insights panel and the benchmark show what ran.
-
-> PENDING #121: `router` is a settings key and a model in `resolveGraphModels` today; no node calls it yet. This table is updated when #121 merges.
+- Each trace records the model, temperature and effort actually sent (`phaseForTrace` maps a trace's phase and purpose to a phase key: `sql_repair*` and the `validate` phase to `repair`, the `router` phase to `router`, other Executor calls to `sql`), so the Insights panel and the benchmark show what ran.
 
 ---
 
@@ -598,6 +625,32 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 **The rule.** A change to the agent's prompts, routing, grounding or verification runs the benchmark before merge, and the pull request states the result: accuracy by category, LLM calls and latency against the last accepted report. No category may fall below the last accepted run without an explanation. The baseline taken before Data Agent v2 is in `apps/api/test/benchmark/reports/baseline/` and its numbers are in [the research record](../research/data-agent-v2.md#benchmark-results).
 
+**Results.** Both runs: gpt-5.5, temperature 1, one run per question, no verified queries. The baseline is the agent before Data Agent v2 (`reports/baseline/`); the final run is the epic with the fast path on (`reports/da2-13-fast-path-on/`, commit `1473ff3`).
+
+| | Baseline | Final (fast path on) |
+|---|---|---|
+| Accuracy | 71.1% (54/76) | 86.8% (66/76) |
+| Total time, p50 / p90 | 54.4 s / 77.5 s | 6.9 s / 34.8 s |
+| Time to first text, p50 | 57.0 s | 5.5 s |
+| LLM calls, p50 / p90 | 7 / 8 | 2 / 2 |
+
+| Category | Baseline | Final |
+|---|---|---|
+| `single_table` | 100% | 100% |
+| `join_2` | 57.1% | 100% |
+| `join_3_4` | 62.5% | 100% |
+| `metric` | 87.5% | 100% |
+| `filter_literal` | 87.5% | 100% |
+| `time` | 87.5% | 100% |
+| `fan_out` | 42.9% | 100% |
+| `ambiguous_join` | 75.0% | 62.5% |
+| `follow_up` | 85.7% | 100% |
+| `cannot_answer` | 14.3% | 0.0% |
+
+`reports/da2-13-comparison.md` compares the fast path off and on over the 50 questions both runs completed: 98.0% against 100%, median LLM calls 4 against 2, median total time 38.8 s against 6.2 s, median time to first text 37.4 s against 5.4 s. The fast-path-off run was stopped at 50 of 76 questions to control cost, so there is no full 76-question run with it off. In the final run 74 questions took 2 LLM calls and 2 took 3 (one repair); the fallback rate and the Verifier bypass rate were 0%.
+
+**Two categories are below the baseline** with the fast path on: `ambiguous_join` (62.5% against 75.0%) and `cannot_answer` (0.0% against 14.3%). The failures are questions that expect a clarification or a refusal and get an answer, plus one result mismatch (`aj_orders_shipped_by_month_2024`). The rule above ("no category may fall below the last accepted run without an explanation") is therefore not met; these are known gaps, not explained away (section 15). The p90 durations include runs that stalled on the network for more than 290 s (2 in the final run), so the p50 values describe the typical question better.
+
 ---
 
 ## 15. Limits and known gaps
@@ -615,6 +668,8 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **The fan-out reconciliation is limited.** It compares totals of additive measures against a query the model wrote; it does not run for top-N or HAVING queries, non-additive measures, truncated results, or when the reconcile query fails (each is `not_applicable`, not `passed`).
 - **Dead code left in place.** The `ChartSpecSchema` export in `executor.node.ts`, the Executor's unused `structuredLlm` parameter, the `chart` phase-model key and `TurnSummary.verifiedQueryId` (which nothing sets) are vestigial.
 - **The graph endpoint returns embeddings.** `GET /api/ontologies/:id/graph` includes each node's embedding vector.
+- **Fast path regressions.** With the fast path on, the router answers some questions that should be clarified or refused: `ambiguous_join` is 62.5% (baseline 75.0%) and `cannot_answer` is 0.0% (baseline 14.3%) in the benchmark. Switching `dataAgent.fastPath.enabled` off restores the Planner entry for every question.
+- **Benchmark coverage.** One run per question with a single model; the fast-path-off run is partial (50 of 76 questions); p90 durations include stalled network runs.
 - **Not built.** `Field.dataType` (planned in the epic) is not in the graph. There is no deep-research tier (parallel sub-questions).
 
 ---

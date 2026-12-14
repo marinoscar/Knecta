@@ -71,7 +71,9 @@ Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's
 
 | Stage | Done by | What it does |
 |-------|---------|--------------|
-| **Plan** | LLM | Understands the question, asks a clarifying question when it is critically ambiguous, and decides whether it needs one query or several steps. |
+| **Route** | LLM | Reads the grounded context, asks a clarifying question when it is critically ambiguous, and for a simple question writes the single query. A simple question takes 2 LLM calls in total. Switch off with `dataAgent.fastPath.enabled`. |
+| **Check** | Code | Checks the simple query (datasets, declared joins, columns, fan-out, dry run) and repairs it once; otherwise the question goes to the Planner. |
+| **Plan** | LLM | For analytical questions (several queries, Python or statistics): decides the steps. |
 | **Ground** | Code, no LLM call | Retrieves the matching fields, metrics and datasets for this ontology, resolves the join tree (including bridge tables) between them, matches filter words to stored values, and finds similar verified queries. The result is a small context pack. |
 | **SQL Builder** | LLM | Writes SQL using only the pack's columns and declared joins. A join that is not a declared relationship is rejected and regenerated once. |
 | **Executor** | Code | Validates the SQL read-only, dry-runs it on the warehouse, repairs it once if the dry run fails, then runs it on a pooled connection with the row cap applied at the warehouse. Charts are built from the result rows. |

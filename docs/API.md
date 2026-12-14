@@ -2133,6 +2133,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 |---|---|---|---|
 | `dataAgent.grounding.maxDatasets` | 12 | 1 to 50 | Retrieved datasets that become candidates in the context pack |
 | `dataAgent.grounding.schemaTokenBudget` | 30000 | 1000 to 200000 | Estimated tokens of schema text before the pack is trimmed |
+| `dataAgent.fastPath.enabled` | true | boolean | On starts each question at the Router, which answers simple questions with one query. Off starts at the Planner |
 | `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
 | `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
 | `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |

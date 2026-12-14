@@ -690,6 +690,7 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 
 **Data Agent system settings** (`PUT`/`PATCH /api/system-settings`, not environment variables; defaults in `apps/api/src/common/schemas/settings.schema.ts`):
 - `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
+- `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
 - `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts

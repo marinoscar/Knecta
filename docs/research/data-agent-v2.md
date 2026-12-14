@@ -25,19 +25,19 @@ Each finding below has a "Fixed in" column naming the child issue. This table ma
 | #112 | DA2.4 metrics and model context | #131 | merged |
 | #113 | DA2.5 join path resolver | #128 | merged |
 | #114 | DA2.6 scoped retrieval and context pack | #137 | merged |
-| #115 | DA2.7 deterministic grounding | #142 | open |
-| #116 | DA2.8 fan-out guard and code checks | pending | in progress |
+| #115 | DA2.7 deterministic grounding | #142 | merged |
+| #116 | DA2.8 fan-out guard and code checks | #143 | merged |
 | #117 | DA2.9 model and effort per phase | #133 | merged |
 | #118 | DA2.10 stream the answer | #135 | merged |
 | #119 | DA2.11 connection reuse, row cap, dry run | #136 | merged |
 | #120 | DA2.12 charts in code | #130 | merged |
-| #121 | DA2.13 fast path | pending | in progress |
+| #121 | DA2.13 fast path | #144 | merged |
 | #122 | DA2.14 value index | #139 | merged |
 | #123 | DA2.15 verified queries | #140 | merged |
 | #124 | DA2.16 follow-up context | #138 | merged |
 | #125 | DA2.17 documentation | this change | in progress |
 
-A finding is fixed when every issue in its "Fixed in" column is merged. Findings that name DA2.7, DA2.8 or DA2.13 are not yet fixed on the epic branch while those pull requests are open or pending.
+A finding is fixed when every issue in its "Fixed in" column is merged. Every child pull request is merged; the exceptions to "fixed" are the benchmark regressions below.
 
 ## Abstract
 
@@ -289,4 +289,28 @@ The after-run is reported below.
 
 ### Final (after Data Agent v2)
 
-Pending. The final run is made after the last child pull request merges and is posted on epic #108 before the epic pull request (#127) merges. The numbers are added here at that point, with the commit they were measured at.
+Measured at commit `1473ff3bed13688b758a2970458b42030c9a82f3` (2026-12-14), gpt-5.5, temperature 1, one run per question, no verified queries, fast path on (`apps/api/test/benchmark/reports/da2-13-fast-path-on/`), against the baseline in `reports/baseline/`.
+
+| | Baseline | Final |
+|---|---|---|
+| Accuracy | 71.1% (54/76) | 86.8% (66/76) |
+| Total time, p50 / p90 | 54.4 s / 77.5 s | 6.9 s / 34.8 s |
+| Time to first text, p50 | 57.0 s | 5.5 s |
+| LLM calls, p50 / p90 | 7 / 8 | 2 / 2 |
+
+| Category | Baseline | Final |
+|---|---|---|
+| `single_table` | 100% | 100% |
+| `join_2` | 57.1% | 100% |
+| `join_3_4` | 62.5% | 100% |
+| `metric` | 87.5% | 100% |
+| `filter_literal` | 87.5% | 100% |
+| `time` | 87.5% | 100% |
+| `fan_out` | 42.9% | 100% |
+| `ambiguous_join` | 75.0% | 62.5% |
+| `follow_up` | 85.7% | 100% |
+| `cannot_answer` | 14.3% | 0.0% |
+
+Against the targets: time to first text for a simple question and LLM calls (2, or 3 with a repair; 74 of 76 questions took 2) are met; `join_3_4`, `fan_out` and `cannot_answer` were expected to improve most, and the first two did. **The accuracy target is not met:** `ambiguous_join` (62.5%) and `cannot_answer` (0.0%) are below the baseline. The failures are questions that expect a clarification or a refusal and got an answer (`aj_orders_per_month_unspecified`, `aj_revenue_by_weekday_unspecified` and the `cannot_answer` questions) and one result mismatch (`aj_orders_shipped_by_month_2024`). These need a follow-up.
+
+The comparison with the fast path off (`reports/da2-13-comparison.md`) covers only the 50 questions that run completed (it was stopped to control cost): 98.0% off against 100% on, median 4 against 2 LLM calls, 38.8 s against 6.2 s total, 37.4 s against 5.4 s to first text. The p90 durations include runs that stalled on the network for over 290 s (6 with the fast path off, 2 on). Fixed audit findings are those whose child issues are merged; the benchmark does not show a regression in them except in the two categories above.
