@@ -36,6 +36,7 @@ model User {
   allowlistEntriesAdded     AllowedEmail[]   @relation("AllowlistAddedBy")
   allowlistEntry            AllowedEmail?    @relation("AllowlistClaimedBy")
   deviceCodes               DeviceCode[]     @relation("UserDeviceCodes")
+  personalAccessTokens      PersonalAccessToken[] @relation("UserPersonalAccessTokens")
   storageObjects            StorageObject[]  @relation("UserStorageObjects")
   dataConnections           DataConnection[] @relation("UserDataConnections")
   semanticModels            SemanticModel[]  @relation("UserSemanticModels")
@@ -247,6 +248,37 @@ model DeviceCode {
   @@index([status, expiresAt])
   @@index([userId])
   @@map("device_codes")
+}
+
+// =============================================================================
+// Personal Access Tokens
+// =============================================================================
+
+enum PatDurationUnit {
+  minutes
+  days
+  months
+}
+
+model PersonalAccessToken {
+  id            String          @id @default(uuid()) @db.Uuid
+  userId        String          @map("user_id") @db.Uuid
+  name          String
+  tokenHash     String          @unique @map("token_hash")
+  tokenPrefix   String          @map("token_prefix")
+  durationValue Int             @map("duration_value")
+  durationUnit  PatDurationUnit @map("duration_unit")
+  expiresAt     DateTime        @map("expires_at") @db.Timestamptz
+  lastUsedAt    DateTime?       @map("last_used_at") @db.Timestamptz
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  revokedAt     DateTime?       @map("revoked_at") @db.Timestamptz
+
+  // Relations
+  user User @relation("UserPersonalAccessTokens", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("personal_access_tokens")
 }
 
 // =============================================================================
