@@ -132,6 +132,8 @@ export interface ReportSettings {
   filter: string | null;
   fixtureFingerprint: string;
   gitSha: string | null;
+  /** DA2.15: verified queries loaded into the benchmark ontology for this run (0 or absent: none). */
+  verifiedQueries?: number;
 }
 
 export interface BenchmarkReport {

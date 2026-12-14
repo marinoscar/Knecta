@@ -1,0 +1,101 @@
+# Verified queries for the benchmark ontology (DA2.15, epic #108).
+#
+# Loaded with `npm run benchmark:data-agent -- --verified-queries` (or
+# `--verified-queries <file>`); a run without the flag removes them, so the
+# two runs compare the agent with and without verified examples.
+#
+# Each entry is a PARAPHRASE or a sibling of benchmark questions (another
+# grouping, literal or time window), never the same question: the run measures
+# whether the examples generalise, not whether the agent can copy an answer.
+# `__tests__/verified-queries.spec.ts` checks that no question here matches a
+# benchmark question and that every SQL statement runs on the fixture.
+#
+# Fields: question, sql (schema knecta_bench, PostgreSQL and DuckDB), notes (optional)
+
+verifiedQueries:
+  - question: What was net revenue in each quarter of 2023, by order date?
+    notes: Net revenue is the sum of order item line totals on orders that are not Cancelled. Use dim_date for calendar parts of the order date.
+    sql: |
+      SELECT d.calendar_quarter, SUM(oi.line_total) AS net_revenue
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.dim_date d ON d.date_key = o.order_date
+      WHERE o.status <> 'Cancelled' AND d.calendar_year = 2023
+      GROUP BY d.calendar_quarter
+      ORDER BY d.calendar_quarter
+
+  - question: Gross sales by region of the store that sold them
+    notes: Gross revenue is the sum of line_total over all orders, cancelled included. A store reaches its region through its state.
+    sql: |
+      SELECT r.region_name, SUM(oi.line_total) AS gross_revenue
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.stores st ON st.store_id = o.store_id
+      JOIN knecta_bench.states s ON s.state_code = st.state_code
+      JOIN knecta_bench.regions r ON r.region_id = s.region_id
+      GROUP BY r.region_name
+
+  - question: Average order value per store, to two decimals
+    notes: Average order value is net revenue divided by the number of distinct non-cancelled orders.
+    sql: |
+      SELECT st.store_name, ROUND(SUM(oi.line_total) / COUNT(DISTINCT o.order_id), 2) AS average_order_value
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.stores st ON st.store_id = o.store_id
+      WHERE o.status <> 'Cancelled'
+      GROUP BY st.store_name
+
+  - question: Gross margin in dollars for each customer segment, to two decimals
+    notes: Gross margin is line_total minus quantity times the product's unit_cost, on orders that are not Cancelled.
+    sql: |
+      SELECT c.segment, ROUND(SUM(oi.line_total - oi.quantity * p.unit_cost), 2) AS gross_margin
+      FROM knecta_bench.order_items oi
+      JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+      JOIN knecta_bench.products p ON p.product_id = oi.product_id
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE o.status <> 'Cancelled'
+      GROUP BY c.segment
+
+  - question: Number of customers per state in the South region, with the state's full name
+    notes: Customers reach their region through states.region_id.
+    sql: |
+      SELECT s.state_name, COUNT(*) AS customers
+      FROM knecta_bench.customers c
+      JOIN knecta_bench.states s ON s.state_code = c.state_code
+      JOIN knecta_bench.regions r ON r.region_id = s.region_id
+      WHERE r.region_name = 'South'
+      GROUP BY s.state_name
+
+  - question: For each customer segment, total shipping cost and gross revenue
+    notes: Shipping cost is per order and revenue per order item. Aggregate each to the order first, then join, so shipping is not counted once per item.
+    sql: |
+      WITH order_revenue AS (
+        SELECT oi.order_id, SUM(oi.line_total) AS revenue
+        FROM knecta_bench.order_items oi
+        GROUP BY oi.order_id
+      )
+      SELECT c.segment, SUM(o.shipping_cost) AS shipping_cost, SUM(COALESCE(r.revenue, 0)) AS gross_revenue
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      LEFT JOIN order_revenue r ON r.order_id = o.order_id
+      GROUP BY c.segment
+
+  - question: Units on hand per product category on 2024-06-30
+    notes: Inventory is a daily snapshot; always filter one snapshot_date, never sum across dates.
+    sql: |
+      SELECT c.category_name, SUM(i.units_on_hand) AS units_on_hand
+      FROM knecta_bench.inventory i
+      JOIN knecta_bench.products p ON p.product_id = i.product_id
+      JOIN knecta_bench.categories c ON c.category_id = p.category_id
+      WHERE i.snapshot_date = DATE '2024-06-30'
+      GROUP BY c.category_name
+
+  - question: How many orders shipped in each quarter of 2023, by ship date?
+    notes: Use the ship date (orders.ship_date) through dim_date when the question says shipped; cancelled orders have no ship date.
+    sql: |
+      SELECT d.calendar_quarter, COUNT(*) AS orders_shipped
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.dim_date d ON d.date_key = o.ship_date
+      WHERE d.calendar_year = 2023
+      GROUP BY d.calendar_quarter
+      ORDER BY d.calendar_quarter

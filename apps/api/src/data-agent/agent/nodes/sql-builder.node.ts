@@ -9,6 +9,7 @@ import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
+import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 
 const QuerySpecSchema = z.object({
   queries: z.array(z.object({
@@ -100,7 +101,7 @@ export function createSqlBuilderNode(
         state.revisionDiagnosis,
         !!webSearchTool,
         state.semanticContext,
-      ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn);
+      ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and

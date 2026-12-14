@@ -949,6 +949,40 @@ describe('DataAgentAgentService', () => {
     });
 
 
+    it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {
+      const example = {
+        id: 'vq-1',
+        question: 'Orders in 2023',
+        sql: "SELECT COUNT(*) FROM public.dataset1 WHERE year = 2023",
+        notes: null,
+        score: 0.9,
+        datasets: ['Dataset1'],
+      };
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ verifiedExamples: [example] }));
+      const finalState = {
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: { narrative: 'Answer', dataLineage: null, caveats: [], charts: [] },
+        querySpecs: [{ stepId: 1, fullSql: 'select count(*)\nfrom public.dataset1 where year = 2024;' }],
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      };
+      mockGraph.invoke.mockResolvedValue(finalState);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.verifiedQueryUsed).toEqual({ id: 'vq-1', question: 'Orders in 2023' });
+      expect(metadata.verifiedExamples).toEqual([{ id: 'vq-1', score: 0.9 }]);
+
+      // A different structure is not labelled
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue({
+        ...finalState,
+        querySpecs: [{ stepId: 1, fullSql: 'SELECT COUNT(DISTINCT id) FROM public.dataset1 WHERE year = 2024' }],
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      expect((mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).verifiedQueryUsed).toBeUndefined();
+    });
+
     it('should proceed with the graph when the pack is empty but the ontology has datasets', async () => {
       mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 3 }));
 

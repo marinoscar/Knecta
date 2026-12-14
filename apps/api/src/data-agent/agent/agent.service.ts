@@ -12,6 +12,7 @@ import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import { detectVerifiedQueryUsed } from './utils/verified-query-label';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import {
@@ -314,6 +315,12 @@ export class DataAgentAgentService {
           .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
       }
 
+      // Label the answer when its SQL matches a retrieved verified query (DA2.15)
+      const verifiedQueryUsed = detectVerifiedQueryUsed(contextPack.verifiedExamples, [
+        ...(finalState.querySpecs ?? []).map((q: { fullSql?: string }) => q.fullSql),
+        ...(finalState.stepResults ?? []).map((r: { repairedSql?: string }) => r.repairedSql),
+      ]);
+
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
@@ -336,6 +343,10 @@ export class DataAgentAgentService {
         startedAt,
         llmCallCount: traces.length,
         discovery: discoveryResult,
+        ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
+        ...(contextPack.verifiedExamples?.length
+          ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
+          : {}),
       };
 
       // Structured summary of this turn for the next question's context (DA2.16).

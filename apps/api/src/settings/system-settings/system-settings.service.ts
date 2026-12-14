@@ -201,6 +201,7 @@ export class SystemSettingsService {
         grounding: { ...current.dataAgent.grounding, ...(dto.dataAgent.grounding ?? {}) },
         conversation: { ...current.dataAgent.conversation, ...(dto.dataAgent.conversation ?? {}) },
         valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
+        verifiedQueries: { ...current.dataAgent.verifiedQueries, ...(dto.dataAgent.verifiedQueries ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

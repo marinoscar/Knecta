@@ -126,13 +126,15 @@ export interface CandidateSelectionInput {
   lineageDatasets: string[];
   /** Datasets whose stored values the question names exactly (value index, added beyond the cap). */
   valueDatasets?: string[];
+  /** Datasets referenced by retrieved verified queries (DA2.15, added beyond the cap). */
+  verifiedDatasets?: string[];
   /** Datasets that exist in the ontology; anything else is ignored. */
   known: Set<string>;
 }
 
 export interface SelectedCandidate {
   name: string;
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified'>;
 }
 
 /**
@@ -158,5 +160,6 @@ export function selectCandidates(input: CandidateSelectionInput): SelectedCandid
   for (const name of [...input.metricDatasets].sort()) add(name, 'metric');
   for (const name of input.lineageDatasets) add(name, 'lineage');
   for (const name of input.valueDatasets ?? []) add(name, 'value');
+  for (const name of input.verifiedDatasets ?? []) add(name, 'verified');
   return [...out.values()];
 }

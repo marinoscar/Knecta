@@ -483,6 +483,7 @@ Output:
   charts?: ChartSpec[],
   lineage?: object,
   caveats?: string[],                                   // the message's caveats: SQL repair, verification failed/skipped/inconclusive, truncation, assumptions (older messages: failed checks)
+  verifiedQueryUsed?: { id: string, question: string }, // set when the answer's SQL matches a verified query of the ontology (DA2.15); the text adds "Based on a verified query."
   clarificationQuestions?: { question: string, assumption: string }[],
   truncated?: boolean
 }

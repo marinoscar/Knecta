@@ -221,6 +221,12 @@ import type {
   Ontology,
   CreateOntologyPayload,
   OntologyGraph,
+  OntologyRebuildResult,
+  VerifiedQuery,
+  VerifiedQueriesResponse,
+  VerifiedQueryPayload,
+  VerifiedQueryStatus,
+  VerifiedQueryValidation,
   OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
@@ -536,8 +542,44 @@ export async function deleteOntology(id: string): Promise<void> {
   await api.delete<void>(`/ontologies/${id}`);
 }
 
-export async function rebuildOntology(id: string): Promise<Ontology> {
-  return api.post<Ontology>(`/ontologies/${id}/rebuild`);
+export async function rebuildOntology(id: string): Promise<OntologyRebuildResult> {
+  return api.post<OntologyRebuildResult>(`/ontologies/${id}/rebuild`);
+}
+
+// Verified queries (DA2.15): listing needs ontologies:read, changes ontologies:write
+
+export async function getVerifiedQueries(
+  ontologyId: string,
+  status?: VerifiedQueryStatus,
+): Promise<VerifiedQueriesResponse> {
+  return api.get<VerifiedQueriesResponse>(
+    `/ontologies/${ontologyId}/verified-queries${status ? `?status=${status}` : ''}`,
+  );
+}
+
+export async function createVerifiedQuery(ontologyId: string, data: VerifiedQueryPayload): Promise<VerifiedQuery> {
+  return api.post<VerifiedQuery>(`/ontologies/${ontologyId}/verified-queries`, data);
+}
+
+export async function updateVerifiedQuery(
+  ontologyId: string,
+  queryId: string,
+  data: Partial<VerifiedQueryPayload>,
+): Promise<VerifiedQuery> {
+  return api.patch<VerifiedQuery>(`/ontologies/${ontologyId}/verified-queries/${queryId}`, data);
+}
+
+export async function deleteVerifiedQuery(ontologyId: string, queryId: string): Promise<void> {
+  await api.delete<void>(`/ontologies/${ontologyId}/verified-queries/${queryId}`);
+}
+
+export async function validateVerifiedQuery(
+  ontologyId: string,
+  queryId: string,
+): Promise<{ validation: VerifiedQueryValidation; item: VerifiedQuery }> {
+  return api.post<{ validation: VerifiedQueryValidation; item: VerifiedQuery }>(
+    `/ontologies/${ontologyId}/verified-queries/${queryId}/validate`,
+  );
 }
 
 export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {

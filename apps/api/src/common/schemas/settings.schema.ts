@@ -164,10 +164,20 @@ export const conversationSettingsSchema = z.object({
   contextBudgetTokens: z.number().int().min(1000).max(50000).default(6000),
 });
 
+/**
+ * Verified queries (DA2.15): how many similar verified question and SQL pairs
+ * the context pack carries, and the cosine similarity a pair needs.
+ */
+export const verifiedQuerySettingsSchema = z.object({
+  threshold: z.number().min(0).max(1).default(0.75),
+  maxExamples: z.number().int().min(0).max(10).default(3),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
+  verifiedQueries: verifiedQuerySettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -177,6 +187,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   grounding: groundingSettingsSchema.partial().optional(),
   conversation: conversationSettingsSchema.partial().optional(),
   valueIndex: valueIndexSettingsSchema.partial().optional(),
+  verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
 });
 
 /**

@@ -57,7 +57,12 @@ describe('dataAgent settings schema (DA2.6)', () => {
     maxFieldsPerOntology: 200,
     denyPatterns: [...DEFAULT_VALUE_INDEX_DENY_PATTERNS],
   };
-  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 }, conversation: { contextBudgetTokens: 6000 }, valueIndex };
+  const defaults = {
+    grounding: { maxDatasets: 12, schemaTokenBudget: 30000 },
+    conversation: { contextBudgetTokens: 6000 },
+    valueIndex,
+    verifiedQueries: { threshold: 0.75, maxExamples: 3 },
+  };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
     expect(resolveDataAgentSettings(undefined)).toEqual(defaults);
@@ -65,6 +70,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       grounding: { maxDatasets: 5, schemaTokenBudget: 30000 },
       conversation: { contextBudgetTokens: 6000 },
       valueIndex,
+      verifiedQueries: defaults.verifiedQueries,
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -84,8 +90,10 @@ describe('dataAgent settings schema (DA2.6)', () => {
       grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
       conversation: { contextBudgetTokens: 6000 },
       valueIndex,
+      verifiedQueries: defaults.verifiedQueries,
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
+    expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
   });
 
   it('validates the value index block (DA2.14)', () => {

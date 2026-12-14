@@ -24,6 +24,9 @@ import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
 import { trimToBudget } from './trim';
 import { ValueIndexService } from '../value-index/value-index.service';
 import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
+import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
+import { datasetsReferencedBySql } from '../verified-queries/verified-query-match';
+import type { VerifiedExample } from '../verified-queries/verified-query.types';
 import type {
   ContextPack,
   ContextPackDataset,
@@ -56,7 +59,15 @@ export const MAX_VALUE_DATASETS = 3;
 export const CATALOG_CACHE_SIZE = 50;
 
 const DEFAULT_GROUNDING = dataAgentSettingsSchema.parse({}).grounding;
+const DEFAULT_VERIFIED = dataAgentSettingsSchema.parse({}).verifiedQueries;
 const FIELD_KEY_SEP = '\u0000';
+
+interface ResolvedGroundingSettings {
+  maxDatasets: number;
+  schemaTokenBudget: number;
+  verifiedQueryThreshold: number;
+  maxVerifiedExamples: number;
+}
 
 /** What grounding caches per ontology: names and metrics, no YAML. */
 export interface GroundingCatalog {
@@ -94,6 +105,7 @@ export class GroundingService {
     private readonly joinPathResolver: JoinPathResolverService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
     @Optional() private readonly valueIndexService?: ValueIndexService,
+    @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
   ) {}
 
   /** Drop the cached catalog of an ontology (call on delete and rebuild). */
@@ -156,6 +168,7 @@ export class GroundingService {
     }
 
     const vector = await this.vectorSearch(ontologyId, queryEmbedding, mode, catalog, warnings);
+    const verifiedExamples = await this.retrieveVerifiedExamples(ontologyId, queryEmbedding, catalog, settings, warnings);
 
     const q = questionTerms(question);
     const lexDatasets = rankLexical(
@@ -225,6 +238,7 @@ export class GroundingService {
       metricDatasets: matchedMetrics.flatMap((h) => metricByName.get(h.key)?.datasets ?? []),
       lineageDatasets: lineageDatasets(conversation),
       valueDatasets: valueMatchDatasets(allValueMatches),
+      verifiedDatasets: [...new Set(verifiedExamples.flatMap((e) => e.datasets))],
       known,
     });
     const candidateNames = candidates.map((c) => c.name);
@@ -326,7 +340,7 @@ export class GroundingService {
       graphVersion,
       valueMatches,
       ...(fieldValues.length > 0 ? { fieldValues } : {}),
-      verifiedExamples: [],
+      verifiedExamples,
       preferences,
       timings: {
         embeddingMs,
@@ -347,7 +361,8 @@ export class GroundingService {
       `Context pack for ontology ${ontologyId}: mode=${mode} ${datasets.length} datasets ` +
         `(${datasets.filter((d) => d.role === 'bridge').length} bridge), ${metrics.length} metrics, ` +
         `joins=${joins.status}${trimming.applied ? `, trimmed ${trimming.trimmedDatasets.length}` : ''}` +
-        `${valueIndexOn ? `, ${valueMatches.length} value matches, ${fieldValues.length} value lists` : ''} ` +
+        `${valueIndexOn ? `, ${valueMatches.length} value matches, ${fieldValues.length} value lists` : ''}` +
+        `, ${verifiedExamples.length} verified examples ` +
         `in ${pack.timings.totalMs} ms`,
     );
     return pack;
@@ -390,12 +405,20 @@ export class GroundingService {
     return { ...names, metrics, model };
   }
 
-  private async resolveSettings(options: GroundingOptions): Promise<{ maxDatasets: number; schemaTokenBudget: number }> {
+  private async resolveSettings(options: GroundingOptions): Promise<ResolvedGroundingSettings> {
     let grounding = DEFAULT_GROUNDING;
-    if (this.systemSettingsService && (options.maxDatasets === undefined || options.schemaTokenBudget === undefined)) {
+    let verified = DEFAULT_VERIFIED;
+    const needsStored =
+      options.maxDatasets === undefined ||
+      options.schemaTokenBudget === undefined ||
+      options.verifiedQueryThreshold === undefined ||
+      options.maxVerifiedExamples === undefined;
+    if (this.systemSettingsService && needsStored) {
       try {
         const settings: any = await this.systemSettingsService.getSettings();
-        grounding = resolveDataAgentSettings(settings?.dataAgent).grounding;
+        const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
+        grounding = dataAgent.grounding;
+        verified = dataAgent.verifiedQueries;
       } catch (error) {
         this.logger.warn(`Could not read grounding settings, using defaults: ${errorText(error)}`);
       }
@@ -403,7 +426,36 @@ export class GroundingService {
     return {
       maxDatasets: options.maxDatasets ?? grounding.maxDatasets,
       schemaTokenBudget: options.schemaTokenBudget ?? grounding.schemaTokenBudget,
+      verifiedQueryThreshold: options.verifiedQueryThreshold ?? verified.threshold,
+      maxVerifiedExamples: options.maxVerifiedExamples ?? verified.maxExamples,
     };
+  }
+
+  /**
+   * Similar verified queries (DA2.15): the question embedding against the
+   * ontology's active verified queries, in process. Each example carries the
+   * datasets its SQL references, which join the candidate set. A failure is
+   * a warning, never an error: the pack is built without examples.
+   */
+  private async retrieveVerifiedExamples(
+    ontologyId: string,
+    embedding: number[] | null,
+    catalog: GroundingCatalog,
+    settings: ResolvedGroundingSettings,
+    warnings: string[],
+  ): Promise<VerifiedExample[]> {
+    if (!this.verifiedQueriesService || !embedding || settings.maxVerifiedExamples <= 0) return [];
+    try {
+      const similar = await this.verifiedQueriesService.findSimilar(ontologyId, embedding, {
+        threshold: settings.verifiedQueryThreshold,
+        limit: settings.maxVerifiedExamples,
+      });
+      return similar.map((e) => ({ ...e, datasets: datasetsReferencedBySql(e.sql, catalog.datasets) }));
+    } catch (error) {
+      warnings.push('verified_queries_failed');
+      this.logger.warn(`Verified query retrieval failed for ontology ${ontologyId}: ${errorText(error)}`);
+      return [];
+    }
   }
 
   /** Whether value matching runs: the service is wired and the setting is on. */

@@ -427,6 +427,28 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).toContain('repaired automatically');
     });
 
+    it('carries the verified query flag when the answer used one (DA2.15)', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Revenue is 3.',
+          metadata: { verifiedQueryUsed: { id: 'vq-1', question: 'Revenue by region' } },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.structuredContent.verifiedQueryUsed).toEqual({ id: 'vq-1', question: 'Revenue by region' });
+      expect(result.content[0].text).toContain('Based on a verified query.');
+    });
+
+    it('has no verified query flag otherwise', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'Revenue is 3.', metadata: {} });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.structuredContent).not.toHaveProperty('verifiedQueryUsed');
+    });
+
     it('caps a huge answer at 100,000 characters', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({ type: 'message_complete', status: 'complete', content: 'a'.repeat(250_000), metadata: {} });

@@ -1,3 +1,4 @@
+import type { VerifiedQueryUsed } from '../../ontologies/verified-queries/verified-query.types';
 /**
  * Multi-phase Data Agent type definitions.
  *
@@ -295,6 +296,10 @@ export interface DataAgentMessageMetadata {
   discovery?: DiscoveryResult;
   /** Structured summary of this data turn, read by the next question's context (DA2.16) */
   turnSummary?: TurnSummary;
+  /** Set when the generated SQL matches a retrieved verified query after normalization (DA2.15). */
+  verifiedQueryUsed?: VerifiedQueryUsed;
+  /** Verified examples the context pack carried: ids and scores only (DA2.15). */
+  verifiedExamples?: Array<{ id: string; score: number }>;
 }
 
 // ─── LLM Tracing ───

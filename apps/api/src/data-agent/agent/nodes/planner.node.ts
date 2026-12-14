@@ -8,6 +8,7 @@ import { buildPlannerFollowUpSection } from '../prompts/follow-up.prompt';
 import { z } from 'zod';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -99,7 +100,7 @@ export function createPlannerNode(
         !!webSearchTool,
         state.semanticContext,
         state.databaseType,
-      ) + buildPlannerFollowUpSection(state.previousTurn);
+      ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
