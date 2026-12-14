@@ -1,4 +1,5 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
+import { buildValuesSection } from './values.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 
 /** Maximum names listed for ontology datasets outside the context pack. */
@@ -39,6 +40,8 @@ export function buildPlannerPrompt(
     databaseType,
     'any',
   );
+  // Stored column values for filter literals (value index, DA2.14)
+  const valuesSection = buildValuesSection(semanticContext?.values);
 
   let datasetsSection: string;
   if (relevantDatasetDetails && relevantDatasetDetails.length > 0) {
@@ -160,7 +163,7 @@ ${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is 
 ## Available Datasets
 
 ${datasetsSection}
-${relationshipsSection}${semanticSection}
+${relationshipsSection}${semanticSection}${valuesSection}
 ## Previous Conversation
 ${conversationContext || 'This is the start of the conversation.'}`;
 }

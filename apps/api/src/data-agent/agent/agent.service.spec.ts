@@ -581,6 +581,80 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('should store a turnSummary with the executed SQL on a completed answer (DA2.16)', async () => {
+      mockGraph.invoke.mockResolvedValueOnce({
+        ...(await mockGraph.invoke()),
+        querySpecs: [{ stepId: 1, description: 'Count', fullSql: 'SELECT COUNT(*) FROM dataset1', expectedColumns: ['count'], notes: '' }],
+        stepResults: [{ stepId: 1, description: 'Count', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['count'], data: 'count\n42' } }],
+      });
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.turnSummary).toEqual(
+        expect.objectContaining({
+          version: 1,
+          question: 'What is the count?',
+          route: 'simple',
+          datasets: ['Dataset1', 'Dataset2'],
+          metrics: ['count'],
+          sql: ['SELECT COUNT(*) FROM dataset1'],
+          resultShape: { columns: ['count'], rowCount: 1 },
+        }),
+      );
+      // Privacy: no result rows in the summary
+      expect(JSON.stringify(metadata.turnSummary)).not.toContain('42');
+    });
+
+    it('should pass the previous turn summary and its full SQL to the graph (DA2.16)', async () => {
+      const previousSql = "SELECT status, COUNT(*) FROM orders WHERE status <> 'Cancelled' GROUP BY status";
+      // findMany returns newest first
+      mockPrisma.dataChatMessage.findMany.mockResolvedValueOnce([
+        {
+          id: 'a1', chatId: mockChatId, role: 'assistant', content: 'Orders by status ...', status: 'complete', createdAt: new Date('2024-01-02'),
+          metadata: {
+            turnSummary: {
+              version: 1, question: 'Orders by status, without cancelled', route: 'simple', followUpOf: null,
+              datasets: ['orders'], relationshipsUsed: [], metrics: ['order count'], metricDefinitions: [],
+              filters: ["status <> 'Cancelled'"], timeWindow: null, grain: 'per status',
+              sql: [previousSql], resultShape: { columns: ['status', 'count'], rowCount: 3 }, assumptions: [],
+            },
+          },
+        },
+        { id: 'u1', chatId: mockChatId, role: 'user', content: 'Orders by status, without cancelled', status: 'complete', metadata: {}, createdAt: new Date('2024-01-01') },
+      ] as any);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Now only for 2024', mockUserId, jest.fn());
+
+      const input = mockGraph.invoke.mock.calls[0][0];
+      expect(input.previousTurn).toEqual(expect.objectContaining({ datasets: ['orders'], sql: [previousSql] }));
+      expect(input.conversationContext).toContain(previousSql);
+      expect(input.conversationContext).toContain("Filters: status <> 'Cancelled'");
+    });
+
+    it('should read the conversation budget from system settings', async () => {
+      const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { conversation: { contextBudgetTokens: 1000 } } }) };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+      const longAnswer = 'x'.repeat(400);
+      mockPrisma.dataChatMessage.findMany.mockResolvedValueOnce(
+        Array.from({ length: 10 }, (_, i) => ({
+          id: `m${i}`, chatId: mockChatId, role: i % 2 ? 'user' : 'assistant', content: `m${i} ${longAnswer}`,
+          status: 'complete', metadata: {}, createdAt: new Date(),
+        })) as any,
+      );
+
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      expect(settings.getSettings).toHaveBeenCalled();
+      const ctx: string = mockGraph.invoke.mock.calls[0][0].conversationContext;
+      expect(Math.ceil(ctx.length / 4)).toBeLessThanOrEqual(1000);
+      expect(ctx).toContain('m0 '); // newest message kept (list is reversed to oldest first)
+      expect(ctx).not.toContain('m9 ');
+    });
+
     it('should build and invoke graph with correct parameters', async () => {
       const onEvent = jest.fn();
 
@@ -618,6 +692,7 @@ describe('DataAgentAgentService', () => {
         connectionId: mockConnectionId,
         databaseType: 'postgresql',
         conversationContext: expect.any(String),
+        previousTurn: null,
         relevantDatasets: ['Dataset1', 'Dataset2'],
         relevantDatasetDetails: expect.arrayContaining([
           expect.objectContaining({
@@ -660,6 +735,20 @@ describe('DataAgentAgentService', () => {
 
       expect(mockGraph.invoke).toHaveBeenCalledWith(
         expect.objectContaining({ semanticContext: { metrics, modelContext } }),
+      );
+    });
+
+    it('should pass the value index matches and small-field values to the prompts, also for a version 1 ontology', async () => {
+      const valueMatches = [{ phrase: 'california', dataset: 'Dataset1', field: 'state', value: 'CA', matchType: 'exact' as const }];
+      const fieldValues = [{ dataset: 'Dataset1', field: 'status', values: ['open'], distinctCount: 1 }];
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ valueMatches, fieldValues }));
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in California', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          semanticContext: { metrics: [], modelContext: null, values: { matches: valueMatches, fieldValues } },
+        }),
       );
     });
 
@@ -869,6 +958,40 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+
+    it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {
+      const example = {
+        id: 'vq-1',
+        question: 'Orders in 2023',
+        sql: "SELECT COUNT(*) FROM public.dataset1 WHERE year = 2023",
+        notes: null,
+        score: 0.9,
+        datasets: ['Dataset1'],
+      };
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ verifiedExamples: [example] }));
+      const finalState = {
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: { narrative: 'Answer', dataLineage: null, caveats: [], charts: [] },
+        querySpecs: [{ stepId: 1, fullSql: 'select count(*)\nfrom public.dataset1 where year = 2024;' }],
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      };
+      mockGraph.invoke.mockResolvedValue(finalState);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.verifiedQueryUsed).toEqual({ id: 'vq-1', question: 'Orders in 2023' });
+      expect(metadata.verifiedExamples).toEqual([{ id: 'vq-1', score: 0.9 }]);
+
+      // A different structure is not labelled
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue({
+        ...finalState,
+        querySpecs: [{ stepId: 1, fullSql: 'SELECT COUNT(DISTINCT id) FROM public.dataset1 WHERE year = 2024' }],
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      expect((mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).verifiedQueryUsed).toBeUndefined();
+    });
 
     it('should proceed with the graph when the pack is empty but the ontology has datasets', async () => {
       mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 3 }));

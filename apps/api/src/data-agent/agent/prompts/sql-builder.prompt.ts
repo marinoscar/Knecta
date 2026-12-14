@@ -1,5 +1,6 @@
 import { PlanArtifact, JoinPlanArtifact, GroundedStep, GroundedJoinTree, PlanStep } from '../types';
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
+import { buildValuesSection } from './values.prompt';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 
 /** One join edge as an ordered line: tables, ON condition, relationship name, direction and context. */
@@ -73,6 +74,11 @@ export function buildSqlBuilderPrompt(
     databaseType,
     'all',
   );
+  // Stored column values for filter literals (value index, DA2.14)
+  const valuesSection = buildValuesSection(
+    semanticContext?.values,
+    joinPlan.relevantDatasets.map((ds) => ds.name),
+  );
 
   // Grounding per step (join plan version 2); absent for older join plans
   const groundedSteps = new Map((joinPlan.steps ?? []).map((g) => [g.stepId, g]));
@@ -119,7 +125,7 @@ The YAML below is the **authoritative schema** for each dataset. Use ONLY column
 
 ${schemaSection || 'No datasets specified.'}
 
-${groundedSteps.size > 0 ? '' : `## Join Paths (from ontology)\n${joinSection || 'No join paths available.'}\n`}${semanticSection}
+${groundedSteps.size > 0 ? '' : `## Join Paths (from ontology)\n${joinSection || 'No join paths available.'}\n`}${semanticSection}${valuesSection}
 ## Steps to Generate SQL For
 
 Each step lists its datasets and the joins resolved from the ontology (dataset names; use each dataset's \`source\` as the table name). "many → one" gives each relationship's direction.

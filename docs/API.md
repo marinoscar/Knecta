@@ -1981,7 +1981,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action, the value index and verified queries.
 
 #### POST /ontologies/:id/rebuild
 Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
@@ -2012,11 +2012,93 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
 
 A rebuild whose graph load failed still answers 200, with `status: "failed"` and `errorMessage`.
 
+After a successful rebuild every active verified query of the ontology is dry-run again; failures are disabled and listed in an extra field (absent when there is nothing to check):
+
+```json
+"verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
+```
+
 **Error Cases:**
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
 - 409 Conflict - The ontology's graph is already being built (create or another rebuild)
+
+#### GET /ontologies/:id/values
+The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
+
+**Permission:** `ontologies:read`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "enabled": true,
+    "state": "running",
+    "progress": { "fieldsDone": 14, "fieldsTotal": 52, "startedAt": "2026-12-14T10:00:00.000Z" },
+    "lastRefreshedAt": "2026-12-13T09:00:00.000Z",
+    "fieldsIndexed": 12,
+    "fieldsSkipped": 40,
+    "valuesStored": 830,
+    "fields": [
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z" }
+    ]
+  }
+}
+```
+
+**Error Cases:**
+- 404 Not Found - Ontology not found
+
+#### POST /ontologies/:id/values/refresh
+Start a background build of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Builds also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (202):** the status, with `state: "running"`
+
+**Error Cases:**
+- 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+- 409 Conflict - A build already runs for this ontology
+
+#### Verified queries (DA2.15)
+
+A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-queries-da215)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids and field names only.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ontologies/:id/verified-queries?status=active\|disabled` | `ontologies:read` | `{ data: { items, total } }` |
+| POST | `/ontologies/:id/verified-queries` | `ontologies:write` | 201, the stored query |
+| PATCH | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | Any of the create fields; at least one |
+| DELETE | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | 204 |
+| POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | 200, `{ data: { validation, item } }`; a failing active query is disabled |
+
+**Create body:**
+```json
+{
+  "question": "Net revenue by quarter for 2023",
+  "sql": "SELECT ...",
+  "notes": "Net = gross - discounts",
+  "sourceMessageId": "uuid of an assistant message in a chat on this ontology (optional)",
+  "status": "active"
+}
+```
+`question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`.
+
+**Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
+
+**Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain", skipped? }` (`skipped` when the driver cannot dry-run) or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology
+- 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
+- 404 Not Found - Ontology or verified query not found
+- 502 Bad Gateway - The question could not be embedded
 
 ---
 

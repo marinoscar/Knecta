@@ -7,6 +7,7 @@ import { INestApplicationContext } from '@nestjs/common';
 import { PrismaService } from '../../../src/prisma/prisma.service';
 import { ConnectionsService } from '../../../src/connections/connections.service';
 import { OntologiesService } from '../../../src/ontologies/ontologies.service';
+import { ValueIndexService } from '../../../src/ontologies/value-index/value-index.service';
 import { buildOsiModel, osiModelFingerprint } from '../fixture/osi-model';
 import { WarehouseConfig } from './warehouse';
 
@@ -98,4 +99,29 @@ export async function ensureBenchmarkOntology(
   }
   log(`created ontology ${ontology.id} (${ontology.nodeCount} nodes, ${ontology.relationshipCount} relationships)`);
   return { userId: user.id, ontologyId: ontology.id, fingerprint, reused: false };
+}
+
+/**
+ * Make sure the value index (DA2.14) of the benchmark ontology is built before
+ * questions run: wait for the build ontology creation started, and build it
+ * when it has never been built. Does nothing when the index is switched off.
+ * Logs counts only, never values.
+ */
+export async function ensureValueIndex(
+  app: INestApplicationContext,
+  ontologyId: string,
+  log: (msg: string) => void,
+): Promise<void> {
+  const valueIndex = app.get(ValueIndexService, { strict: false });
+  if (!(await valueIndex.getSettings()).enabled) {
+    log('value index: switched off');
+    return;
+  }
+  while (valueIndex.isRunning(ontologyId)) await new Promise((r) => setTimeout(r, 500));
+  let status = await valueIndex.getStatus(ontologyId);
+  if (!status.lastRefreshedAt) {
+    await valueIndex.build(ontologyId);
+    status = await valueIndex.getStatus(ontologyId);
+  }
+  log(`value index: ${status.fieldsIndexed} fields indexed, ${status.fieldsSkipped} skipped, ${status.valuesStored} values`);
 }

@@ -130,6 +130,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
   lines.push(`- Runs per question: ${s.runsPerQuestion}`);
   lines.push(`- Questions: ${s.questionCount}${s.filter ? ` (filter: ${s.filter})` : ''}`);
   lines.push(`- Fixture fingerprint: ${s.fixtureFingerprint}`);
+  lines.push(`- Verified queries: ${s.verifiedQueries ? s.verifiedQueries : 'none'}`);
   if (s.gitSha) lines.push(`- Git commit: ${s.gitSha}`);
   lines.push('');
   lines.push('## Accuracy and latency per category');

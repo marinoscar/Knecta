@@ -4,9 +4,11 @@ import { DataAgentStateType } from '../state';
 import { PlanArtifact } from '../types';
 import { EmitFn } from '../graph';
 import { buildPlannerPrompt } from '../prompts/planner.prompt';
+import { buildPlannerFollowUpSection } from '../prompts/follow-up.prompt';
 import { z } from 'zod';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -52,6 +54,10 @@ const PlanArtifactSchema = z.object({
     '"low" = critical ambiguity that would significantly change the analysis'
   ),
   steps: z.array(PlanStepSchema).describe('Ordered sub-tasks to execute'),
+  followUpOf: z.enum(['previous']).nullable().describe(
+    '"previous" when the question refers to the previous data answer and the plan starts from its query; ' +
+    'null when the question is a new topic or there is no previous data answer'
+  ),
 });
 
 /** Ontology dataset names that are not in the context pack (listed by name only). */
@@ -104,7 +110,7 @@ export function createPlannerNode(
         state.databaseType,
         state.contextPack?.relationships ?? [],
         otherDatasetNames(state),
-      );
+      ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
@@ -152,6 +158,9 @@ export function createPlannerNode(
       if (!result) {
         return planningFailed(lastFailure, nodeTokens);
       }
+
+      // A follow-up needs a previous data turn to follow (DA2.16)
+      result.followUpOf = result.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
 
       // Round-limit backstop: if >= 3 clarification rounds already, force proceed
       if (state.clarificationRound >= 3 && result.shouldClarify) {

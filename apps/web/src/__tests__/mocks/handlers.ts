@@ -490,6 +490,23 @@ metrics:
     return new HttpResponse(null, { status: 204 });
   }),
 
+  // Value index status (DA2.14): counts only, never values
+  http.get(`${API_BASE}/ontologies/:id/values`, ({ params }) => {
+    return HttpResponse.json({
+      data: {
+        ontologyId: params.id,
+        enabled: true,
+        state: 'idle',
+        progress: null,
+        lastRefreshedAt: '2026-02-10T00:00:00Z',
+        fieldsIndexed: 4,
+        fieldsSkipped: 6,
+        valuesStored: 120,
+        fields: [],
+      },
+    });
+  }),
+
   http.get(`${API_BASE}/ontologies/:id/graph`, () => {
     return HttpResponse.json({
       data: {

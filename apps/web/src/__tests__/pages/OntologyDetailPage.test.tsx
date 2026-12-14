@@ -135,3 +135,60 @@ describe('OntologyDetailPage — Rebuild', () => {
     expect(screen.queryByTestId('node-9')).not.toBeInTheDocument();
   });
 });
+
+describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
+  beforeEach(() => {
+    mockCanWrite = true;
+  });
+
+  it('has a Verified queries tab that lists the ontology\'s verified queries', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get('*/api/ontologies/:id/verified-queries', () =>
+        HttpResponse.json({
+          data: {
+            items: [
+              {
+                id: 'vq-1',
+                ontologyId: 'onto-1',
+                question: 'Revenue by region',
+                sql: 'SELECT 1',
+                notes: null,
+                sourceMessageId: null,
+                createdByUserId: null,
+                status: 'active',
+                lastValidatedAt: null,
+                lastValidationError: null,
+                createdAt: '2026-12-01T00:00:00Z',
+                updatedAt: '2026-12-01T00:00:00Z',
+              },
+            ],
+            total: 1,
+          },
+        }),
+      ),
+    );
+    renderPage();
+    await user.click(await screen.findByRole('tab', { name: /verified queries/i }));
+    expect((await screen.findAllByText('Revenue by region')).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Show Fields')).not.toBeInTheDocument();
+  });
+
+  it('reports verified queries a rebuild disabled', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post('*/api/ontologies/:id/rebuild', () =>
+        HttpResponse.json({
+          data: {
+            ...rebuilt,
+            verifiedQueries: { checked: 3, disabled: [{ id: 'vq-2', question: 'Orders by channel', error: 'column gone' }] },
+          },
+        }),
+      ),
+    );
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^rebuild$/i }));
+    expect(await screen.findByText(/1 verified query no longer runs and was disabled/i)).toBeInTheDocument();
+  });
+});

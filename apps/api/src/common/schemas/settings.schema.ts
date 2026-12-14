@@ -112,8 +112,72 @@ export const groundingSettingsSchema = z.object({
   schemaTokenBudget: z.number().int().min(1000).max(200000).default(30000),
 });
 
+/**
+ * Field-name patterns never indexed by the value index (DA2.14): contact
+ * details, credentials, addresses and names of people. Case-insensitive
+ * regular expressions matched against the field name.
+ */
+export const DEFAULT_VALUE_INDEX_DENY_PATTERNS = [
+  'e_?mail',
+  'phone|mobile|fax',
+  'ssn|social_?security|national_?id|passport|tax_?id',
+  'password|passwd|pwd',
+  'token|secret|api_?key|credential',
+  'address|street',
+  '(first|last|middle|full|given|family|sur|maiden|contact|person|customer|employee|patient|user)_?name',
+  'birth|dob',
+  'credit_?card|card_?number|iban|account_?number',
+  'ip_?addr',
+];
+
+function isValidRegex(source: string): boolean {
+  try {
+    new RegExp(source, 'i');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The value index (DA2.14): distinct values of low-cardinality text columns,
+ * used to map filter terms to stored literals. Turning `enabled` off deletes
+ * every stored value.
+ */
+export const valueIndexSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  maxValuesPerField: z.number().int().min(1).max(10000).default(1000),
+  maxFieldsPerOntology: z.number().int().min(1).max(2000).default(200),
+  denyPatterns: z
+    .array(z.string().min(1).max(200).refine(isValidRegex, 'Must be a valid regular expression'))
+    .max(100)
+    .default(DEFAULT_VALUE_INDEX_DENY_PATTERNS),
+});
+
+export type ValueIndexSettings = z.infer<typeof valueIndexSettingsSchema>;
+
+/**
+ * Conversation context (DA2.16): total budget, in estimated tokens, of the
+ * previous turns and messages passed to the agent with a new question.
+ */
+export const conversationSettingsSchema = z.object({
+  contextBudgetTokens: z.number().int().min(1000).max(50000).default(6000),
+});
+
+/**
+ * Verified queries (DA2.15): how many similar verified question and SQL pairs
+ * the context pack carries, and the cosine similarity a pair needs.
+ */
+export const verifiedQuerySettingsSchema = z.object({
+  threshold: z.number().min(0).max(1).default(0.75),
+  maxExamples: z.number().int().min(0).max(10).default(3),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
+  conversation: conversationSettingsSchema.default({}),
+  valueIndex: valueIndexSettingsSchema.default({}),
+  verifiedQueries: verifiedQuerySettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -121,6 +185,9 @@ export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
 /** Partial form used by PATCH /api/system-settings. */
 export const dataAgentSettingsPatchSchema = z.object({
   grounding: groundingSettingsSchema.partial().optional(),
+  conversation: conversationSettingsSchema.partial().optional(),
+  valueIndex: valueIndexSettingsSchema.partial().optional(),
+  verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
 });
 
 /**
