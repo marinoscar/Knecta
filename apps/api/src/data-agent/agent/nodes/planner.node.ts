@@ -17,6 +17,12 @@ const PlanStepSchema = z.object({
   dependsOn: z.array(z.number()).describe('IDs of steps this depends on'),
   datasets: z.array(z.string()).describe('Dataset names needed for this step'),
   expectedOutput: z.string().describe('What this step produces'),
+  measureDatasets: z.array(z.string()).describe(
+    'Datasets (from this step\'s datasets) whose columns are aggregated (SUM, COUNT, AVG, ...). Empty when nothing is aggregated.'
+  ),
+  groupByDatasets: z.array(z.string()).describe(
+    'Datasets (from this step\'s datasets) whose columns the result is grouped by. Empty for a single total.'
+  ),
   chartType: z.enum(['bar', 'line', 'pie', 'scatter'])
     .nullable()
     .optional()

@@ -43,11 +43,60 @@ export function buildStepGroundingSection(grounded: GroundedStep): string {
       lines.push(formatTree(alt, '      '));
     });
   }
+  if (grounded.fanOut) {
+    const measures = grounded.fanOut.measureDatasets.join(', ') || 'none';
+    lines.push(`  Fan-out classification: ${grounded.fanOut.classification} (measure datasets: ${measures})`);
+  }
   if (grounded.warnings.length > 0) {
     lines.push('  Warnings:');
     for (const w of grounded.warnings) lines.push(`    - ${w}`);
   }
   return lines.join('\n');
+}
+
+/**
+ * The required pre-aggregation pattern (DA2.8) for steps whose fan-out
+ * classification is not safe. Empty when every step is safe.
+ */
+export function buildFanOutPatternSection(steps: GroundedStep[]): string {
+  const risky = steps.filter((g) => g.fanOut && g.fanOut.classification !== 'safe');
+  if (risky.length === 0) return '';
+  const list = risky
+    .map((g) => `- Step ${g.stepId} (${g.fanOut!.classification}; measure datasets: ${g.fanOut!.measureDatasets.join(', ') || 'none'})`)
+    .join('\n');
+  return `
+## REQUIRED: Pre-aggregate Before Joining (fan-out guard)
+
+These steps join a measure dataset in a way that repeats its rows (a one-to-many join, or two fact tables joined through a shared dimension). A plain JOIN followed by SUM/COUNT/AVG double counts:
+${list}
+
+For each of these steps you MUST:
+1. Aggregate each measure dataset to the join grain (the keys you will join or group on) in its OWN CTE, joining only what that measure needs, many-to-one outward (dimensions and filters).
+2. Join the CTEs (and the dimension tables for labels) on those keys. Never aggregate a measure after joining it to a table on the many side, and never join two fact tables row by row.
+3. Apply the same filters inside every CTE that needs them.
+4. Supply \`reconcileSql\`: one query returning ONE row with each additive measure column (SUM or COUNT) of the main query, under the same column alias, aggregated on its own dataset with the same filters and no join to the other fact. Leave it empty when the main query has a LIMIT/top-N, a HAVING, or only non-additive measures (averages, ratios, distinct counts). The system compares its totals with the main result.
+5. Set \`groupByColumns\` to the output columns that identify one row.
+
+Worked example: "shipping cost and revenue per store", where orders (shipping_cost) is the one side of order_items (line_total):
+
+WRONG (shipping_cost is repeated once per order item):
+  SELECT s.store_name, SUM(o.shipping_cost), SUM(oi.line_total)
+  FROM orders o JOIN order_items oi ON oi.order_id = o.order_id JOIN stores s ON s.store_id = o.store_id
+  GROUP BY s.store_name
+
+RIGHT:
+  WITH ship AS (
+    SELECT o.store_id, SUM(o.shipping_cost) AS shipping_total FROM orders o GROUP BY o.store_id
+  ), rev AS (
+    SELECT o.store_id, SUM(oi.line_total) AS revenue_total
+    FROM order_items oi JOIN orders o ON o.order_id = oi.order_id GROUP BY o.store_id
+  )
+  SELECT s.store_name, ship.shipping_total, rev.revenue_total
+  FROM stores s LEFT JOIN ship ON ship.store_id = s.store_id LEFT JOIN rev ON rev.store_id = s.store_id
+
+  groupByColumns: ["store_name"]
+  reconcileSql: SELECT (SELECT SUM(shipping_cost) FROM orders) AS shipping_total, (SELECT SUM(oi.line_total) FROM order_items oi) AS revenue_total
+`;
 }
 
 function buildStepLine(s: PlanStep, grounded: GroundedStep | undefined): string {
@@ -131,7 +180,7 @@ ${groundedSteps.size > 0 ? '' : `## Join Paths (from ontology)\n${joinSection ||
 Each step lists its datasets and the joins resolved from the ontology (dataset names; use each dataset's \`source\` as the table name). "many → one" gives each relationship's direction.
 
 ${stepsSection || 'No SQL steps found.'}
-${planWarnings}${revisionSection}
+${planWarnings}${buildFanOutPatternSection(joinPlan.steps ?? [])}${revisionSection}
 ## Rules
 
 1. Use ONLY the column names from the semantic model YAML above and the joins listed for each step. Do NOT guess column names or join keys.
@@ -148,8 +197,9 @@ ${planWarnings}${revisionSection}
 9. CRITICAL: You are FORBIDDEN from guessing or inventing column names not in the YAML schemas above.
 10. CRITICAL: You are FORBIDDEN from fabricating join conditions. Join only through the relationships listed for the step (its join tree, or the one alternative you chose), including every bridge table on the path, with exactly the listed ON columns.
 11. For every query report \`relationshipsUsed\` (the relationship names you joined through, exactly as listed; empty for a one-dataset query) and \`datasetsUsed\` (every dataset the query reads, by dataset name, bridge tables included). The relationships must connect all datasets used. A query that joins through anything else is rejected and must be regenerated.
-12. If a needed column or join is not available in the schemas, generate a query using only what IS available and add a note explaining what is missing.
-13. **Charts**: for a step marked "Chart requested", set \`chart\` to name which output columns to plot. The chart is drawn in code from the full result, so do NOT write any data values.
+12. For every query report \`measureDatasets\` (datasets whose columns it aggregates) and \`groupByColumns\` (the output column names that identify one result row; empty for a single total). The result is checked: each combination of the group-by columns must appear once.
+13. If a needed column or join is not available in the schemas, generate a query using only what IS available and add a note explaining what is missing.
+14. **Charts**: for a step marked "Chart requested", set \`chart\` to name which output columns to plot. The chart is drawn in code from the full result, so do NOT write any data values.
    - \`type\`: the requested chart type. \`x\`: the category or time column (scatter: a numeric column). \`y\`: one or more numeric measure columns (pie and scatter use the first).
    - \`series\` (optional): for bar/line, a column whose distinct values become separate series (e.g. region over month); for scatter, a point label column.
    - \`title\` (max 60 chars), optional \`xAxisLabel\`/\`yAxisLabel\` with units, \`layout: "horizontal"\` for rankings or long bar labels.
