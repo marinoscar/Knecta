@@ -491,6 +491,57 @@ Executor step ──► runValidatedQuery (data-agent/agent/utils/validated-quer
 
 Details: `docs/specs/DATABASE-CONNECTIONS.md` ("Read-only by construction", "Agent queries: dry run, row cap and connection pool") and `docs/specs/DATA_AGENT.md` (Executor).
 
+### 5.6 Data Agent and Ontology
+
+The Data Agent answers questions over a warehouse using an ontology: an OSI semantic model projected into Neo4j as a graph. Ontology navigation is **deterministic code**; the LLM maps the question to the objects the code returns and writes SQL around them. The full behaviour is in `docs/specs/DATA_AGENT.md`; the graph model is in `docs/specs/ONTOLOGY.md`. Why it looks like this: `docs/research/data-agent-v2.md`.
+
+```mermaid
+flowchart LR
+  Web["Web UI / MCP client"] -->|"SSE: POST .../stream"| Ctl["DataAgentController<br/>AgentStreamController"]
+  Ctl --> Agent["AgentService<br/>(LangGraph StateGraph)"]
+  Agent --> Ground["GroundingService<br/>(no LLM)"]
+  Agent --> LLM["LlmService<br/>per-phase model + effort"]
+  Agent --> Disc["DiscoveryService"]
+  Agent --> Sandbox["SandboxService<br/>(Python steps)"]
+  Ground --> Resolver["JoinPathResolverService<br/>cached topology"]
+  Ground --> NeoO["NeoOntologyService / NeoVectorService"]
+  Ground --> PG[("PostgreSQL<br/>value index, verified queries,<br/>chats, traces")]
+  Ground --> Emb["Embedding provider"]
+  Resolver --> NeoO
+  NeoO --> Neo[("Neo4j<br/>ontology graph v2")]
+  Disc --> Pool["WarehouseConnectionPool"]
+  Pool --> WH[("Warehouse<br/>read-only")]
+  LLM --> Prov["OpenAI / Anthropic / Azure"]
+```
+
+| Component | Location | Role |
+|---|---|---|
+| Agent graph | `apps/api/src/data-agent/agent/` | LangGraph nodes (planner, grounding, SQL builder, executor, verifier, explainer), prompts, charts, conversation context |
+| Grounding service | `apps/api/src/ontologies/grounding/` | Builds the context pack for a question: retrieval, join resolution, value matches, verified examples |
+| Join path resolver | `apps/api/src/ontologies/join-paths/` | Pure algorithm over a cached topology, plus the service that loads and caches it per ontology |
+| Ontology graph | `apps/api/src/ontologies/neo-ontology.service.ts`, `apps/api/src/neo-graph/` | Writes and reads the Neo4j graph; scoped exact vector search |
+| Value index | `apps/api/src/ontologies/value-index/` | Distinct values of low-cardinality text columns, matched to filter words |
+| Verified queries | `apps/api/src/ontologies/verified-queries/` | Approved question and SQL pairs, retrieved as examples |
+| Warehouse access | `apps/api/src/discovery/`, `apps/api/src/connections/drivers/`, `apps/api/src/connections/pool/` | Read-only validation, dry run, pooled sessions, row cap (section 5.5) |
+| Benchmark | `apps/api/test/benchmark/` | 76-question harness that measures accuracy, latency and LLM calls |
+
+**Data flow for a question**
+
+1. The web UI creates a message pair (`POST /api/data-agent/chats/:id/messages`) and opens the SSE stream for the pending assistant message.
+2. `AgentService.executeAgent` builds the conversation context from earlier turns, loads the user's preferences and calls `GroundingService.buildContextPack`. The question is embedded once; fields, metrics and datasets of the ontology are retrieved by exact cosine similarity fused with a lexical match; the join tree between the candidates (with bridge tables) comes from the resolver. No LLM call is made.
+3. The LangGraph runs. Each node emits SSE events (`phase_start`, `llm_call_start`, `step_result`, `message_chunk`, and so on). Each LLM call goes through `DataAgentTracer`, which records provider, model, reasoning effort, tokens and timing into `llm_traces`.
+4. The executor sends SQL to the warehouse through `DiscoveryService` (dry run, then run with the row cap at the warehouse).
+5. The final message, its metadata (plan, join plan, results, verification report, caveats, lineage, turn summary) and the traces are stored in PostgreSQL.
+
+**Ontology lifecycle.** An ontology is created from a semantic model (`POST /api/ontologies`), which writes the graph and embeddings and schedules a value index build. It is immutable until `POST /api/ontologies/:id/rebuild` reloads it from the semantic model, which also clears the join topology and grounding caches and re-validates the ontology's verified queries.
+
+**Design decisions**
+
+- **Neo4j stays the source of truth for structure**, but join resolution runs in process over a cached topology. The tree over several datasets, ambiguity detection and direction labelling are simple in code and awkward in Cypher; the topology is small (names and edges, no YAML).
+- **Exact vector search, no vector index per ontology.** An ontology is about a thousand nodes. Exact cosine similarity scoped by `ontologyId` is fast at that size and avoids the shared-index problem where hits from other ontologies crowd out the right one.
+- **Embeddings are optional at runtime.** If embedding fails or an ontology was built before field embeddings existed, grounding degrades to dataset-level or lexical retrieval and records a warning, instead of failing.
+- **PostgreSQL holds Knecta's own data**; the warehouse is never written to. Value index rows and verified queries are warehouse-derived or user-authored data stored in PostgreSQL, with the access rules in `docs/SECURITY-ARCHITECTURE.md`.
+
 ---
 
 ## 6. Data Architecture
