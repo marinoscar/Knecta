@@ -1,0 +1,768 @@
+# AGENTS.md
+
+Shared instructions for all coding agents in this repository (Claude Code, OpenCode, Codex and others). This is the single source of truth: `CLAUDE.md` imports it, and other agents read it natively. Edit this file, not copies of it.
+
+## Project Overview
+
+Web Application Foundation with React UI + Node API + PostgreSQL. Production-grade foundation with OAuth authentication, RBAC authorization, and flexible settings framework.
+
+## Technology Stack
+
+- **Backend**: Node.js + TypeScript, NestJS with Fastify adapter
+- **Frontend**: React + TypeScript, Material UI (MUI)
+- **Database**: PostgreSQL with Prisma ORM (external server, not containerized)
+- **Auth**: Passport strategies (Google OAuth required, Microsoft Azure AD optional)
+- **Testing**: Jest + Supertest (backend), React Testing Library + Jest (frontend)
+- **Observability**: OpenTelemetry, Uptrace, Pino structured logging
+- **Containerization**: Docker + Docker Compose
+- **Reverse Proxy**: Nginx (same-origin routing)
+
+## Repository Structure
+
+```
+/
+  AGENTS.md                 # Shared agent rules (this file)
+  CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
+  .claude/                  # Claude Code subagents and commands
+  scripts/                  # Repo scripts (check-agent-sync.mjs, ux-screens/, brand/)
+  apps/
+    api/                    # Backend API
+      src/
+      test/
+      prisma/
+        schema.prisma
+        migrations/
+      Dockerfile            # API container (near its code)
+    web/                    # Frontend React app
+      src/
+      src/__tests__/
+      Dockerfile            # Web container (near its code)
+  docs/                     # Documentation
+  infra/                    # Infrastructure configuration
+    compose/
+      base.compose.yml       # Core services: api, web, nginx (no DB container — external PostgreSQL required)
+      dev.compose.yml        # Development overrides (hot reload, volumes)
+      prod.compose.yml       # Production overrides (resource limits)
+      otel.compose.yml       # Observability: uptrace, clickhouse, otel-collector
+      .env.example           # Environment variables template
+    nginx/
+      nginx.conf             # Nginx routing configuration
+    otel/
+      otel-collector-config.yaml   # OTEL Collector config
+      uptrace.yml            # Uptrace configuration
+  tests/e2e/                # Optional E2E tests
+```
+
+
+## Work tracking
+
+The backlog lives in GitHub issues on `marinoscar/knecta`. `gh` infers the repo from the git remote.
+
+- **Epics** are `epic`-labelled issues titled `[EPIC <CODE>] <title>` (for example `[EPIC DA2] Data Agent v2 …`, #108; `[EPIC MCP] …`, #92). An epic is written as a reference: background, findings, design, then the plan.
+- **Child issues** are titled `[<CODE>.<n>] <imperative title>` (for example `[DA2.5] Add the join path resolver`) and linked to the epic as native sub-issues.
+- **Labels**: one type label (`enhancement`, `bug`, `security`, `documentation`) plus an area label where one exists (`data-agent`, `mcp`). Epics also get `epic`.
+- A closed issue means "code merged", not "capability works in production". When a capability matters, an end-to-end test or a benchmark run proves it.
+
+## MANDATORY: Issue-driven development
+
+All work is tracked in GitHub issues. Nothing is implemented, and no branch or worktree is created, until an issue exists.
+
+- **Find first.** Search existing issues (`gh issue list --state all --search "<terms>"`) and reuse a matching one rather than filing a duplicate. If the user names an issue, work that issue.
+- **No issue? Create one, sized to the work:**
+  - Small, single-PR change or bug → one issue.
+  - Multi-PR or multi-step work → an `epic` issue plus child issues, linked as native sub-issues:
+    ```bash
+    CHILD_ID=$(gh api repos/marinoscar/knecta/issues/<child#> --jq .id)   # the id, not the number
+    gh api repos/marinoscar/knecta/issues/<epic#>/sub_issues -F sub_issue_id=$CHILD_ID
+    ```
+  - Match the existing issue format (see #108 and its children, #146):
+    - Header: **Phase**, **Parent** (`#<epic>` or none), **Sequence**, **Prerequisites**.
+    - `## Objective` — one or two sentences.
+    - `## Why` (optional) — the evidence: benchmark numbers, a bug report, an audit finding.
+    - `## Implementation contract` — files, interfaces, behaviour and what is out of scope, written so an agent can build it without the conversation that produced it.
+    - `## Acceptance criteria` — testable checkboxes. Always include typecheck and tests, and the docs/specs to update.
+    - `## Verification / completion evidence` — what will prove it (commands, benchmark subset, screenshots).
+  - Ask the user before filing if scope is ambiguous or it would need a new epic.
+- **Respect prerequisites.** Don't start an issue whose prerequisites aren't merged; say so instead.
+- **Update the issue as you go and when done:** comment with what changed, the exact commands run and their real pass/fail output, and tick the acceptance checkboxes that are actually met. Never claim a test passed that you did not run. A benchmark that was not run is reported as not run, with the reason.
+- **Finish through a PR to `main`:**
+  - PR body: `Fixes #<n>` (plus `Part of Epic #<epic>`), a summary with implementation paths, design decisions, and the tests and benchmark actually run (see PR #144 for the shape).
+  - When checks pass, squash-merge it (`gh pr merge <pr> --squash`), confirm the issue closed, and tick it off in the parent epic.
+  - Never push work directly to `main`. If checks fail or review is requested, fix them; don't merge around them.
+- **Report status** after each issue as a table with columns Issue # | Issue Name | PR (full URL) | Status, where Status is one of `Not started`, `In progress`, `Open — awaiting review`, `Changes requested`, `Merged`, `Blocked — <reason>`. For an epic, show the whole epic's set, not only the last issue.
+- Only an explicit user instruction (for example "commit and push to main") overrides this for a given change, and only for that change.
+
+## MANDATORY: Worktree-based development
+
+Every issue is developed in its own Git worktree, on its own branch. **The main checkout stays on `main` at all times.**
+
+- **Branch:** `<type>/<issue#>-<slug>` (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`), always created from an up-to-date `main`. Example: `feat/113-join-path-resolver`.
+- **Worktree:** `worktrees/<issue#>-<slug>` under the repo root (git-ignored, never committed).
+
+```bash
+git fetch origin && git pull --ff-only                                        # from the main checkout, on main
+git worktree add worktrees/113-join-path-resolver -b feat/113-join-path-resolver origin/main
+cd worktrees/113-join-path-resolver
+# ...work, commit (see Commits), push...
+git push -u origin feat/113-join-path-resolver
+gh pr create --base main --fill   # body must contain "Fixes #113"
+# after the squash-merge, from the main checkout:
+git worktree remove worktrees/113-join-path-resolver
+git pull --ff-only
+git branch -D feat/113-join-path-resolver && git push origin --delete feat/113-join-path-resolver
+```
+
+Rules:
+- NEVER check out a feature branch in the main checkout, and never work on a feature there.
+- One issue → one branch → one worktree → one PR. Never combine issues in a PR.
+- If the worktree or branch already exists for the issue, work inside it; don't recreate it.
+- Run builds and tests from the worktree. Commands that read `infra/compose/.env` resolve it relative to the worktree root.
+- Rebase or merge `main` into a long-running branch rather than cherry-picking.
+- An epic may use an integration branch `epic/<code>-<slug>` (CI runs on `epic/**`); its child PRs target it, and the epic merges to `main` in one PR.
+- Remove the worktree and the branch once the PR is merged. `git worktree list` and `git branch -a` show what exists.
+
+## MANDATORY: Commits
+
+Commit early and often while implementing an issue. Each commit is small, coherent and reviewable.
+
+### Core Commit Rules (MANDATORY)
+1. **Commit early, commit often.** Do not leave large uncommitted change sets.
+2. Each commit must be **small, coherent, and reviewable**.
+3. **One intent per commit** (no "misc fixes" bundles).
+4. **Do not include unrelated refactors** unless explicitly requested.
+5. If you change behavior, you must add/adjust tests in the same commit or the next immediate commit.
+6. Reference the issue (`#<n>`) in the PR, and in commit bodies where useful.
+
+### Commit Message Standard (MANDATORY: Conventional Commits)
+Use this format:
+
+`<type>(<scope>): <short imperative summary>`
+
+Allowed types:
+- `feat:` new functionality
+- `fix:` bug fix
+- `refactor:` internal change, no behavior change
+- `test:` add/adjust tests only
+- `docs:` documentation only
+- `chore:` tooling, deps, formatting, build, CI
+
+Scopes (pick one relevant area):
+- `api`, `web`, `db`, `infra`, `auth`, `chat`, `ui`, `core`, `jobs`, `docs`, `tests`
+
+Examples:
+- `feat(chat): add permit search prompt builder`
+- `fix(api): handle missing location gracefully`
+- `test(api): cover permit filter edge cases`
+- `chore(web): run formatter`
+
+
+### Commit Cadence (MANDATORY)
+Make commits at these checkpoints:
+
+1) **Scaffold / wiring**
+- New files, routes, handlers, basic plumbing (even if incomplete).
+- Example: `feat(api): scaffold permit lookup endpoint`
+
+2) **Core functionality**
+- Implement the smallest working slice end-to-end.
+- Example: `feat(core): implement permit filtering by location radius`
+
+3) **Edge cases + validation**
+- Input validation, error handling, fallback behavior.
+- Example: `fix(api): validate lat/lng inputs and return 400`
+
+4) **Tests**
+- Unit/integration tests for the new behavior and critical edge cases.
+- Example: `test(api): add coverage for location filter and empty results`
+
+5) **Cleanup**
+- Remove dead code, rename for clarity, small refactors strictly related to the change.
+- Example: `refactor(core): extract permit query builder`
+
+6) **Docs (if needed)**
+- Only if the task requires it.
+- Example: `docs(api): document permit endpoint parameters`
+
+
+### What to Include / Exclude (MANDATORY)
+#### Include
+- Code + tests for the same feature area
+- Minimal config changes needed to run/build/test
+- Small, related refactors that reduce complexity for the feature
+
+#### Exclude
+- Repo-wide formatting changes unless required
+- Dependency upgrades unless required
+- Unrelated cleanup in neighboring modules
+
+
+### Commit Command Sequence (MANDATORY)
+Before committing:
+1. `git status`
+2. `git diff`
+3. Stage intentionally:
+   - `git add <files>` (or `git add -p` in an interactive shell); never `git add -A` blindly
+
+Commit:
+- `git commit -m "<type>(<scope>): <summary>"`
+
+After commit:
+- `git status`
+
+Repeat until the next checkpoint is complete, then commit again.
+
+### Handling Mixed Changes (MANDATORY)
+If you accidentally made unrelated edits:
+- Revert them before committing, or
+- Split into separate commits (preferred). Only keep the unrelated commit if explicitly requested.
+
+
+### If Tests Cannot Be Run (MANDATORY)
+If you cannot run tests for a valid reason (missing env, tool not available):
+- Still commit, but include a clear note in the commit body.
+
+Example:
+- Subject: `feat(api): implement permit search by address`
+- Body: `Notes: tests not run (DB env not available).`
+
+
+### Golden Rule (MANDATORY)
+If the diff feels “big,” you waited too long. **Split the work and commit sooner.**
+
+
+## MANDATORY: Never a headless browser
+
+Screenshots, UI checks and E2E tests run a real, headful browser. A headless browser does not render the page as a person sees it, so a headless check proves nothing about the UI.
+
+- On a machine without a desktop (CI, a container, a cloud session), run under a virtual display: `xvfb-run -a <command>`.
+- With Playwright or Puppeteer, pass `headless: false`: both default to headless.
+- Never add `--headless` in any form, `headless: true`/`'new'`, a `chrome-headless-shell` binary, or `playwright install --only-shell`.
+- Existing users of this rule: `scripts/ux-screens/web.mjs` and `cli.mjs` (see "UI and UX").
+
+## Architecture Principles
+
+1. **Separation of Concerns**: UI handles presentation only; API handles all business logic and authorization
+2. **Same-Origin Hosting**: UI at `/`, API at `/api`, Swagger at `/api/docs`
+3. **Security by Default**: All API endpoints require authentication unless explicitly public
+4. **API-First**: All business logic resides in the API layer
+
+## UI and UX
+
+The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). Read it before changing how anything looks or behaves.
+
+- **Web pages** compose the kit in `apps/web/src/ui` (`PageContainer` → `PageHeader` → content; `ResponsiveList`, `StatusChip`, `EmptyState`, `ErrorBanner`, skeletons, `useConfirm`). No hex colours in components: use the theme (`apps/web/src/theme/brand.ts`).
+- **Navigation** lives in one table, `NAVIGATION` in `apps/web/src/components/shell/navigation.ts`. Add destinations there only.
+- **Settings and admin cards** are declared in `apps/web/src/config/userSettingsSections.ts` and `apps/web/src/config/adminSections.ts` (the hub, console rail, drill-down title and route guard all read them). Add a card there, add its page and route; use the permission the API enforces. See §7.5 of the design doc.
+- **CLI** output uses `tools/app/src/utils/brand.ts` (tokens, banner, colour rules) and `tools/app/src/utils/output.ts` (helpers); menus use `tools/app/src/interactive/prompt-theme.ts`. Never colour with chalk or ANSI codes directly.
+- **Screenshots** in `docs/ux/screenshots/` are regenerated with `scripts/ux-screens/web.mjs` and `cli.mjs` (headful Chromium under `xvfb-run -a`, never headless).
+
+## Key Commands
+
+```bash
+# Check AGENTS.md / CLAUDE.md are in sync (also runs in CI)
+node scripts/check-agent-sync.mjs
+
+# Setup: copy environment template
+cp infra/compose/.env.example infra/compose/.env
+
+# NOTE: An external PostgreSQL server is required. There is no DB container in compose.
+# Set POSTGRES_HOST (and related vars) in infra/compose/.env to point to your PostgreSQL server
+# before starting any compose stack.
+#
+# The API container joins an external Docker network called "devnet" to reach the
+# PostgreSQL server. This network must exist before starting the stack:
+#   docker network create devnet
+
+# Start development (from infra/compose folder)
+cd infra/compose && docker compose -f base.compose.yml -f dev.compose.yml up
+
+# Start development with observability (Uptrace UI at http://localhost:14318)
+cd infra/compose && docker compose -f base.compose.yml -f dev.compose.yml -f otel.compose.yml up
+
+# Start production mode
+cd infra/compose && docker compose -f base.compose.yml -f prod.compose.yml up
+
+# Run API tests
+cd apps/api && npm test
+
+# Run frontend tests
+cd apps/web && npm test
+
+# Generate Prisma client after schema changes
+cd apps/api && npm run prisma:generate
+
+# Create a new migration (development)
+cd apps/api && npm run prisma:migrate:dev -- --name <migration_name>
+
+# Apply migrations (production)
+cd apps/api && npm run prisma:migrate
+
+# Note: Use npm scripts (prisma:*) instead of direct npx commands
+# They automatically construct DATABASE_URL from individual env vars
+```
+
+## Service URLs (Development)
+
+**Local:**
+- **Application**: http://localhost:8319 (via Nginx)
+- **Swagger UI**: http://localhost:8319/api/docs
+- **Neo4j Browser**: http://localhost:7474 (direct, dev only)
+- **Uptrace**: http://localhost:14318 (when otel stack running)
+
+**VPS (via wildcard reverse proxy):**
+- **Application**: https://knecta.dev.marin.cr
+- **Swagger UI**: https://knecta.dev.marin.cr/api/docs
+
+## VPS Deployment with HTTPS
+
+When deploying to a VPS (e.g. `dev.marin.cr`), the app must be served over HTTPS because Google OAuth requires it for sensitive scopes. The setup uses a **wildcard subdomain pattern** — each project gets its own subdomain (e.g. `knecta.dev.marin.cr`) instead of a port number.
+
+### Prerequisites
+
+1. **Wildcard DNS record**: `*.dev.marin.cr → <VPS IP>` (A record in Route 53)
+2. **Wildcard SSL certificate**: Obtained via Certbot with the Route 53 DNS-01 challenge:
+   ```bash
+   sudo certbot certonly --dns-route53 -d "*.dev.marin.cr" -d "dev.marin.cr"
+   ```
+   Requires AWS credentials with Route 53 permissions on the VPS (`/root/.aws/credentials`).
+3. **External Docker network**: The API container joins `devnet` to reach the host PostgreSQL:
+   ```bash
+   docker network create devnet
+   ```
+
+### Host Nginx Wildcard Config
+
+A single Nginx config (`/etc/nginx/sites-available/dev-wildcard`) handles all `*.dev.marin.cr` subdomains. To add a new project, add one line to the `map` block:
+
+```nginx
+map $host $backend_port {
+    knecta.dev.marin.cr    8319;
+    app2.dev.marin.cr      8320;
+    # add new projects here
+}
+```
+
+Then reload Nginx: `sudo systemctl reload nginx`
+
+### Environment Configuration for VPS
+
+In `infra/compose/.env`, set:
+```
+APP_URL=https://knecta.dev.marin.cr
+GOOGLE_CALLBACK_URL=https://knecta.dev.marin.cr/api/auth/google/callback
+```
+
+The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/google/callback` as an authorized redirect URI.
+
+## API Endpoints (MVP)
+
+### Authentication
+- `GET /api/auth/providers` - List enabled OAuth providers
+- `GET /api/auth/google` - Initiate Google OAuth
+- `GET /api/auth/google/callback` - OAuth callback
+- `GET /api/auth/microsoft` - Initiate Microsoft OAuth
+- `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `POST /api/auth/refresh` - Refresh access token
+- `POST /api/auth/logout` - Logout and invalidate session
+- `POST /api/auth/logout-all` - Logout from all devices
+- `GET /api/auth/me` - Get current user
+
+### Device Authorization (RFC 8628)
+- `POST /api/auth/device/code` - Generate device code (Public)
+- `POST /api/auth/device/token` - Poll for authorization (Public)
+- `GET /api/auth/device/activate` - Get activation info
+- `POST /api/auth/device/authorize` - Approve/deny device
+- `GET /api/auth/device/sessions` - List device sessions
+- `DELETE /api/auth/device/sessions/{id}` - Revoke device session
+
+### Users (Admin-only)
+- `GET /api/users` - List users (paginated)
+- `GET /api/users/{id}` - Get user by ID
+- `PATCH /api/users/{id}` - Update user (roles, activation)
+- `PUT /api/users/{id}/roles` - Update user roles
+
+### Settings
+- `GET /api/user-settings` - Get current user's settings
+- `PUT /api/user-settings` - Replace user settings
+- `PATCH /api/user-settings` - Partial update user settings
+- `GET /api/system-settings` - Get system settings
+- `PUT /api/system-settings` - Replace system settings (Admin)
+- `PATCH /api/system-settings` - Partial update system settings (Admin)
+
+### Allowlist (Admin-only)
+- `GET /api/allowlist` - List allowlisted emails (paginated, filterable)
+- `POST /api/allowlist` - Add email to allowlist
+- `DELETE /api/allowlist/{id}` - Remove email from allowlist
+
+### Storage Objects
+- `POST /api/storage/objects/upload/init` - Initialize resumable upload
+- `GET /api/storage/objects/:id/upload/status` - Get upload progress
+- `POST /api/storage/objects/:id/upload/complete` - Complete multipart upload
+- `DELETE /api/storage/objects/:id/upload/abort` - Abort upload
+- `POST /api/storage/objects` - Simple file upload
+- `GET /api/storage/objects` - List objects (paginated)
+- `GET /api/storage/objects/:id` - Get object metadata
+- `GET /api/storage/objects/:id/download` - Get signed download URL
+- `DELETE /api/storage/objects/:id` - Delete object
+- `PATCH /api/storage/objects/:id/metadata` - Update metadata
+
+### Database Connections
+- `GET /api/connections` - List connections (paginated)
+- `GET /api/connections/:id` - Get connection by ID
+- `POST /api/connections` - Create new connection
+- `PATCH /api/connections/:id` - Update connection
+- `DELETE /api/connections/:id` - Delete connection
+- `POST /api/connections/test` - Test new connection params
+- `POST /api/connections/:id/test` - Test existing connection
+
+### Semantic Models
+- `GET /api/semantic-models` - List semantic models (paginated)
+- `GET /api/semantic-models/:id` - Get semantic model by ID
+- `PATCH /api/semantic-models/:id` - Update semantic model
+- `DELETE /api/semantic-models/:id` - Delete semantic model
+- `GET /api/semantic-models/:id/yaml` - Export as YAML
+- `GET /api/semantic-models/:id/runs` - List runs for model
+- `POST /api/semantic-models/runs` - Create agent run
+- `GET /api/semantic-models/runs/:runId` - Get run status
+- `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
+
+### Ontologies
+- `GET /api/ontologies` - List ontologies (paginated)
+- `GET /api/ontologies/:id` - Get ontology by ID
+- `POST /api/ontologies` - Create ontology from semantic model
+- `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
+- `GET /api/ontologies/:id/graph` - Get graph data for visualization
+- `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
+- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures)
+- `GET /api/ontologies/:id/values` - Value index status: progress, last refresh, per-field outcome, never values (`ontologies:read`)
+- `POST /api/ontologies/:id/values/refresh` - Rebuild the value index in the background (`ontologies:write`; 202)
+- `GET /api/ontologies/:id/verified-queries` - List verified queries (`ontologies:read`)
+- `POST /api/ontologies/:id/verified-queries` - Create a verified query (`ontologies:write`; read-only check plus dry run)
+- `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
+- `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
+- `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+
+A verified query is created or changed only by a signed-in user with `ontologies:write` through these endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`).
+
+### Schema Discovery
+- `GET /api/connections/:id/databases` - List databases
+- `GET /api/connections/:id/databases/:db/schemas` - List schemas
+- `GET /api/connections/:id/databases/:db/schemas/:schema/tables` - List tables
+- `GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns` - List columns
+
+### LLM Providers
+- `GET /api/llm/providers` - List enabled LLM providers
+- `POST /api/llm/providers` - Create provider (Admin)
+- `GET /api/llm/providers/:id` - Get provider details (Admin)
+- `PATCH /api/llm/providers/:id` - Update provider (Admin)
+- `DELETE /api/llm/providers/:id` - Delete provider (Admin)
+- `POST /api/llm/providers/:id/test` - Test provider connection (Admin)
+
+### Data Agent
+- `GET /api/data-agent/chats` - List chats (paginated)
+- `POST /api/data-agent/chats` - Create chat
+- `GET /api/data-agent/chats/:id` - Get chat with messages
+- `PATCH /api/data-agent/chats/:id` - Update chat name
+- `DELETE /api/data-agent/chats/:id` - Delete chat
+- `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
+- `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger)
+- `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
+- `POST /api/data-agent/chats/:id/share` - Create public share link
+- `GET /api/data-agent/chats/:id/share` - Get share status
+- `DELETE /api/data-agent/chats/:id/share` - Revoke share link
+- `GET /api/data-agent/share/:shareToken` - View shared chat (Public)
+- `GET /api/data-agent/preferences` - List user preferences
+- `POST /api/data-agent/preferences` - Create/update preference
+- `PATCH /api/data-agent/preferences/:id` - Update preference
+- `DELETE /api/data-agent/preferences/:id` - Delete preference
+- `DELETE /api/data-agent/preferences` - Clear all preferences
+
+### Data Imports
+- `POST /api/data-imports/upload` - Upload CSV/Excel file
+- `GET /api/data-imports` - List imports (paginated)
+- `GET /api/data-imports/:id` - Get import by ID
+- `GET /api/data-imports/:id/preview` - Get parse result
+- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist)
+- `PATCH /api/data-imports/:id` - Update import config
+- `DELETE /api/data-imports/:id` - Delete import
+- `POST /api/data-imports/runs` - Create import run
+- `GET /api/data-imports/:id/runs` - List runs for import
+- `GET /api/data-imports/runs/:runId` - Get run status
+- `POST /api/data-imports/runs/:runId/cancel` - Cancel run
+- `DELETE /api/data-imports/runs/:runId` - Delete run (failed/cancelled only)
+- `POST /api/data-imports/runs/:runId/stream` - SSE stream (execute import)
+
+### OAuth and MCP (hosted AI clients)
+Discovery (Public; nginx maps `/.well-known/*` to `/api/oauth/.well-known/*`):
+- `GET /.well-known/oauth-protected-resource[/api/data-agent/mcp]` - Protected resource metadata (RFC 9728)
+- `GET /.well-known/oauth-authorization-server` and `/.well-known/openid-configuration` - Authorization server metadata (RFC 8414)
+
+OAuth server:
+- `GET /api/oauth/authorize` - Authorization endpoint (Public, browser, PKCE S256)
+- `POST /api/oauth/token` - Token endpoint (client auth; form or JSON)
+- `POST /api/oauth/revoke` - Revoke a refresh token (RFC 7009)
+- `POST /api/oauth/register` - Dynamic client registration (Public, rate limited; setting-controlled)
+- `GET /api/oauth/requests/:id` - Consent page data (web JWT)
+- `POST /api/oauth/requests/:id/decision` - Approve or deny (web JWT)
+- `GET /api/oauth/grants` - Own connected apps (web JWT)
+- `DELETE /api/oauth/grants/:id` - Disconnect an app (web JWT)
+- `GET /api/oauth/mcp-info` - MCP URL, scopes, switches (web JWT)
+- `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
+
+MCP (MCP access token only, not a web JWT):
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`)
+- `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
+- `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
+
+Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide).
+
+### System
+- `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
+
+### Health
+- `GET /api/health/live` - Liveness check
+- `GET /api/health/ready` - Readiness check (includes DB)
+
+## RBAC Model
+
+### Roles
+- **Admin**: Full access, manage users and system settings
+- **Contributor**: Standard capabilities, manage own settings (default for new users)
+- **Viewer**: Least privilege, manage own settings
+
+### Key Permissions
+- `system_settings:read/write` - System settings access
+- `user_settings:read/write` - User settings access
+- `users:read/write` - User management
+- `rbac:manage` - Role assignment
+- `allowlist:read/write` - Allowlist management (Admin only)
+- `storage:read/write/delete` - Storage object access (own objects)
+- `storage:read_any/write_any/delete_any` - Storage object access (all objects, Admin only)
+- `connections:read/write/delete/test` - Database connection management
+- `semantic_models:read/write/delete/generate` - Semantic model management
+- `ontologies:read/write/delete` - Ontology management
+- `data_agent:read/write/delete` - Data Agent chat management
+- `data_imports:read/write/delete` - Data import management
+- `llm_providers:read/write/delete` - LLM provider management
+- `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
+
+## Database Tables
+
+- `users` - User accounts with profile info
+- `user_identities` - OAuth provider identities (provider + subject)
+- `roles` / `permissions` / `role_permissions` - RBAC
+- `user_roles` - User-to-role assignments
+- `system_settings` - Global app settings (JSONB)
+- `user_settings` - Per-user settings (JSONB)
+- `audit_events` - Action audit log
+- `refresh_tokens` - JWT refresh tokens (hashed)
+- `allowed_emails` - Allowlist for access control
+- `device_codes` - Device authorization codes (RFC 8628)
+- `storage_objects` - File metadata, status, storage references
+- `storage_object_chunks` - Multipart upload chunk tracking
+- `data_connections` - Database connection configurations (system-level, encrypted credentials)
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress)
+- `ontologies` - Graph ontology metadata (status, counts, link to semantic model)
+- `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
+- `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
+- `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)
+- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
+- `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
+- `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
+- `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
+- `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
+- `data_imports` - Data import metadata (source file, config, output tables, status)
+- `data_import_runs` - Import execution tracking (status, progress, phases)
+- `llm_providers` - LLM provider configurations (type, encrypted credentials, test status)
+- `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
+- `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)
+- `oauth_authorization_codes` - Single-use codes (60 seconds), linked to a grant
+- `oauth_grants` - A user's approved scopes per client (one row per user and client)
+- `oauth_refresh_tokens` - Hashed, rotating refresh tokens per grant
+- `mcp_sessions` - MCP sessions (user, client, grant, idle expiry)
+
+## MCP and OAuth rules
+
+Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or `apps/api/src/mcp/`.
+
+- **Tokens are separate.** MCP access tokens carry `token_use: "mcp"` and `aud` = the MCP address. The web `JwtStrategy` rejects them, and `McpAuthGuard` accepts nothing else. Never accept a web token on the MCP endpoint or the reverse.
+- **Every MCP tool needs three things:** a scope (same name as an RBAC permission), explicit `readOnlyHint`, `destructiveHint` and `openWorldHint` (plus a `title` and `_meta.securitySchemes`), and an `mcp.tool_called` audit entry through `McpToolsService.run`. No tool mixes reading and writing. A new tool needs its scope added to `MCP_TOOL_SCOPES`.
+- **Consent and grants only through the consent API.** `POST /api/oauth/requests/:id/decision`, called with the signed-in user's web token in a header, is the only place a grant is created or widened. No other route, job or tool may create or widen one.
+- **Never hard-code vendor redirect addresses as an allowlist.** Redirects are accepted only when they match a registered client exactly (loopback ignores the port). Vendor addresses belong in docs, tests and the admin page's reference list only.
+- **Never log or audit a token, code, secret or question text.** Audit meta holds ids, tool names and outcomes.
+- **The redirect host allowlist (`mcp.redirectHostAllowlist`) applies only to dynamic registration and client metadata documents**, not to admin-created clients or `OAUTH_PRECONFIGURED_CLIENTS`. Loopback passes only if `localhost` or `127.0.0.1` is on a non-empty list.
+- **A metadata-document client authenticates with exactly the method its document declares** (`none` or `private_key_jwt`). `private_key_jwt` and its algorithms are advertised only while metadata documents are on; with them off, cached document clients are refused too. Admins can disable such a client but not edit its name or return addresses.
+- **A scope the user's role lacks is a final 403 `forbidden`**, with no step-up challenge.
+- **`jose` stays on v5** (CommonJS); v6 is ESM only.
+- **Every redirect back to a client carries `iss`** (RFC 9207).
+- **Step-up lists all needed scopes**, granted ones included.
+- Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
+
+## Data Agent rules
+
+Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/data-agent/` or `apps/api/src/ontologies/grounding/`, and `docs/specs/ONTOLOGY.md` before changing the graph. Data Agent v2 (epic #108, `docs/research/data-agent-v2.md`) rests on these rules. Do not break them.
+
+- **No LLM call navigates the ontology.** Datasets, joins and metric formulas reach a prompt only through the grounding service (`GroundingService.buildContextPack`) and the join path resolver. Do not add a tool, node or prompt that lets a model list datasets, explore relationships or write Cypher.
+- **A join in generated SQL must be a declared relationship** that the resolver returned for that step. `checkAllQueryJoins` enforces it; do not bypass or loosen it.
+- **Never fabricate a join, a column or a metric.** If the ontology cannot answer, the agent says "cannot answer" and gives the reason (`cannotAnswer`). Do not add a fallback that answers a different question.
+- **Nothing fails silently.** A fallback, a skipped or inconclusive verification, a repair or a truncated result is recorded in message metadata and shown to the user as a caveat (`utils/result-caveats.ts`). A check that cannot run is `inconclusive`, never `passed`.
+- **Warehouse access is read-only by construction**, not by keyword match alone: `validateReadOnly` before any connection, an engine layer in each driver, and a read-only warehouse role. Agent SQL always goes through `runValidatedQuery` (read-only validator, dry run, at most one repair). Never add a path that sends agent SQL to a warehouse around it.
+- **Value-index values follow the ontology's access rules and are never logged or audited.** Log ids, field names, counts and timings only. `GET /api/ontologies/:id/values` never returns values. Traces store prompts and so can hold them; treat them as sensitive.
+- **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
+- **Charts are built in code** from the result rows (`charts/build-chart-spec.ts`). The model chooses a chart type and columns; it never re-types numbers.
+- **A change to prompts, routing, grounding or verification runs the benchmark before merge** and the PR states the result (accuracy by category, LLM calls, latency). No category may fall below the last accepted run without an explanation.
+
+Benchmark (needs a running PostgreSQL and Neo4j, and an LLM key; it spends tokens; details in `docs/TESTING.md`, "Data Agent Benchmark"):
+
+```bash
+cd apps/api
+npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
+npm run benchmark:data-agent -- --runs 1                    # all 76 questions, once (default is 3 runs)
+npm run benchmark:data-agent -- --runs 1 --category join_2  # one category (--id and --limit also narrow)
+npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
+```
+
+## Access Control: Email Allowlist
+
+The application uses an **email allowlist** to restrict access to pre-authorized users only.
+
+### How It Works
+1. Admins add email addresses to the allowlist before users can login
+2. During OAuth login, the user's email is checked against the allowlist
+3. If the email is not in the allowlist, login is denied with a clear error message
+4. Exception: `INITIAL_ADMIN_EMAIL` always bypasses the allowlist check
+
+### Configuration
+- `INITIAL_ADMIN_EMAIL` environment variable grants initial admin access
+- This email is automatically added to the allowlist during database seeding
+
+### Admin Management
+- Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
+- Two admin cards cover access:
+  - **Users** (`/admin/settings/users`): Manage existing registered users
+  - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
+- The old addresses `/admin` and `/admin/users` redirect to the new ones
+
+### Status Tracking
+- **Pending**: Email added to allowlist but user hasn't logged in yet
+- **Claimed**: User has successfully logged in and created an account
+- Claimed entries cannot be removed (prevents accidentally removing existing user access)
+
+## Security Guidelines
+
+- Secrets via environment variables only (see `.env.example`)
+- JWT access tokens are short-lived (15 min default)
+- Refresh tokens in HttpOnly cookies with rotation
+- Input validation on all endpoints
+- File uploads: images only, size/type limits, randomized filenames
+- Email allowlist restricts application access to pre-authorized users
+
+## Testing Requirements
+
+- Unit tests: isolated logic (services, guards, validators)
+- Integration tests: API + DB + RBAC flows with test DB
+- Mock OAuth in CI (no real Google dependency)
+- Frontend: component and hook tests
+
+## Environment Variables
+
+Key variables (see `infra/compose/.env.example` for full list):
+
+**Application:**
+- `NODE_ENV` - Environment (development/production)
+- `PORT` - API port (default: 3000)
+- `APP_URL` - Base URL (default: http://localhost:8319)
+
+**Database (individual connection parameters):**
+- `POSTGRES_HOST` - Database hostname (**required**, no default — an external PostgreSQL server must be provided)
+- `POSTGRES_PORT` - Database port (default: 5432)
+- `POSTGRES_USER` - Database user (default: postgres)
+- `POSTGRES_PASSWORD` - Database password (default: postgres)
+- `POSTGRES_DB` - Database name (default: appdb)
+- `POSTGRES_SSL` - Enable SSL connection (default: false)
+
+Note: `DATABASE_URL` is constructed automatically from these variables at runtime.
+
+**Graph Database (Neo4j):**
+- `NEO4J_USER` - Neo4j username (default: neo4j)
+- `NEO4J_PASSWORD` - Neo4j password (default: neo4j)
+
+**Authentication:**
+- `JWT_SECRET` - JWT signing secret (min 32 chars)
+- `JWT_ACCESS_TTL_MINUTES` - Access token TTL (default: 15)
+- `JWT_REFRESH_TTL_DAYS` - Refresh token TTL (default: 14)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials
+- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials
+- `MICROSOFT_TENANT_ID` - Azure AD tenant (default: common)
+- `MICROSOFT_CALLBACK_URL` - Microsoft OAuth callback URL
+- `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
+- `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
+- `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
+- `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
+- `OAUTH_PRECONFIGURED_CLIENTS` - Optional one-line JSON array of `{clientId, name, redirectUris, type}`: public OAuth clients created at startup with source `admin`. A confidential entry is refused with a startup warning (no `clientSecret` field). See `.env.example`
+
+Both OAuth variables are passed to the API container by `infra/compose/base.compose.yml`.
+
+`APP_URL` is also the OAuth issuer for MCP clients: it must be the exact public address. MCP settings (on/off, dynamic registration, client documents, redirect host allowlist, session idle, ask-question timeout) live in the `mcp` block of system settings.
+
+**Encryption:**
+- `ENCRYPTION_KEY` - 32-byte key for AES-256-GCM encryption of connection credentials
+
+**LLM Providers:**
+- `LLM_DEFAULT_PROVIDER` - Default LLM provider fallback (openai|anthropic|azure) — used only when no DB provider is configured
+- `LLM_MAX_RETRIES` - Max retry attempts for transient LLM failures (default: 3, set 0 to disable)
+- `OPENAI_API_KEY` / `OPENAI_MODEL` - OpenAI configuration (env var fallback)
+- `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` - Anthropic configuration (env var fallback)
+- `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` / `AZURE_OPENAI_API_VERSION` - Azure OpenAI configuration (env var fallback)
+
+Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback).
+
+**Warehouse connection pool (Data Agent queries):**
+- `WAREHOUSE_POOL_MAX_PER_KEY` - Sessions per connection (default: 4)
+- `WAREHOUSE_POOL_IDLE_MS` - Idle session lifetime (default: 300000)
+- `WAREHOUSE_POOL_VALIDATE_AFTER_MS` - Ping a session idle longer than this before reuse (default: 10000)
+- `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` - Wait for a free session (default: 60000)
+
+`base.compose.yml` passes only `WAREHOUSE_POOL_MAX_PER_KEY` and `WAREHOUSE_POOL_IDLE_MS` to the API container; add the other two to the `api` environment to set them in Docker.
+
+**Data Agent system settings** (`PUT`/`PATCH /api/system-settings`, not environment variables; defaults in `apps/api/src/common/schemas/settings.schema.ts`):
+- `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
+- `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
+- `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
+- `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
+- `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
+- `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
+
+**Build info (build args, not runtime env):**
+- `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".
+
+**Observability:**
+- `OTEL_ENABLED` - Enable OpenTelemetry (default: true)
+- `OTEL_EXPORTER_OTLP_ENDPOINT` - OTEL Collector endpoint
+- `UPTRACE_DSN` - Uptrace connection string
+
+## Common Patterns
+
+### Adding a New API Endpoint
+1. Create controller method with decorators for auth/RBAC
+2. Add service method with business logic
+3. Update OpenAPI annotations
+4. Add unit + integration tests
+5. Update API.md if needed
+
+### Adding a New Setting
+1. Update Zod schema for validation
+2. Add migration if schema structure changes
+3. Update TypeScript types
+4. Add frontend UI if user-facing
+
+
+## Working with multiple agents
+
+- Keep shared instructions in `AGENTS.md`. Put only tool-specific notes in `CLAUDE.md` (or the equivalent file of another tool). Never paste `AGENTS.md` content into `CLAUDE.md`: `node scripts/check-agent-sync.mjs` verifies it and runs in CI.
+- Claude Code delegates by domain to the subagents in `.claude/agents/` (backend, frontend, database, testing, docs, ops); the rules are in `CLAUDE.md`. Other agents follow the same domain docs (`docs/specs/*`, `docs/UX-DESIGN-SYSTEM.md`) directly.
+- Slash commands are not shared between tools (`.claude/commands/` is Claude-only); keep them thin and put real procedures in a script under `scripts/` so any agent can run them.
+- Agents work in separate worktrees on separate branches (see above), so concurrent agents don't collide.
+- Git operations that change state (pull, merge, push, commit, worktree and branch management, PRs) are done by the agent that owns the issue, never by a helper agent.
