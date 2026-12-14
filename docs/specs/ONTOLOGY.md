@@ -43,7 +43,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 ### Current Limitations
 
-- **PostgreSQL Only**: Ontologies can only be created from semantic models built on PostgreSQL connections
+- **Graph payload**: `GET /api/ontologies/:id/graph` returns every node's stored properties, including embedding vectors, so it is large for big ontologies
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
 - **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
@@ -476,6 +476,8 @@ GET /api/ontologies
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
 
 **Permission:** `ontologies:read`
+
+**Payload note:** `properties` is the node's property map as stored, so each node also carries its `embedding` vector and its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
 
 **Response (200):**
 ```json
