@@ -101,6 +101,12 @@ describe('McpAuthGuard', () => {
     await expectStatus(guard.canActivate(ctx({ authorization: `Bearer ${web}` }).context), 401);
   });
 
+  it('401 for a personal access token (pat_), never resolved as a user', async () => {
+    const pat = `pat_${'ab'.repeat(32)}`;
+    await expectStatus(guard.canActivate(ctx({ authorization: `Bearer ${pat}` }).context), 401);
+    expect(authService.validateJwtPayload).not.toHaveBeenCalled();
+  });
+
   it('401 for a right-audience token without token_use mcp', async () => {
     const t = await sign({ token_use: 'web' });
     await expectStatus(guard.canActivate(ctx({ authorization: `Bearer ${t}` }).context), 401);

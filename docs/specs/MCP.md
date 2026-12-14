@@ -288,7 +288,7 @@ A JWT signed with HS256 and `jwt.secret`.
 | `gid` | Grant id |
 | `exp` | 15 minutes (`JWT_ACCESS_TTL_MINUTES`) |
 
-Separation from web tokens: the web `JwtStrategy` rejects any payload with `token_use === "mcp"` or with an `aud`. `McpAuthGuard` accepts only `token_use === "mcp"` and `aud === MCP_RESOURCE`. A token for one cannot be used on the other.
+Separation from web tokens: the web `JwtStrategy` rejects any payload with `token_use === "mcp"` or with an `aud`. `McpAuthGuard` accepts only `token_use === "mcp"` and `aud === MCP_RESOURCE`. A token for one cannot be used on the other. A personal access token (`pat_…`, web API only) is a third kind: it is not an MCP token, and `McpAuthGuard` rejects it.
 
 ### McpAuthGuard
 
@@ -642,6 +642,7 @@ Permissions: `oauth_clients:read` and `oauth_clients:write`, Admin only.
 - **PKCE S256 required** for every authorization request.
 - **User consent** for every grant. Approved scopes only appear in tokens.
 - **Tokens bound to the MCP endpoint** by `aud`, and separate from web tokens by `token_use`.
+- **Personal access tokens stay on the web API.** A `pat_` token is never accepted on the MCP endpoint (`McpAuthGuard` accepts only MCP access tokens) and is refused with 403 on the consent decision, so it cannot create or widen a grant.
 - **RBAC intersection** on every request: removing a role permission takes effect at once.
 - **Rotation and reuse detection** for refresh tokens. Codes are single use. Code reuse revokes the grant.
 - **Consent API uses a header token**, never a cookie, so a cross-site request cannot approve.

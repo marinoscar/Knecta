@@ -145,6 +145,26 @@ flowchart TD
 - **Token rotation** limits refresh token reuse and enables reuse detection
 - **Database storage** allows server-side revocation (logout, security breach)
 
+### Personal Access Tokens
+
+Personal access tokens (PATs) are long-lived bearer tokens for scripts, CLIs and CI against the web API. Users manage them at Settings → Access tokens (`/settings/tokens`); the endpoints are in [API.md](API.md#personal-access-tokens).
+
+| Aspect | Personal Access Token |
+|--------|-----------------------|
+| **Format** | `pat_` + 64 hex characters (32 random bytes) |
+| **Shown** | Once, at creation |
+| **Storage (Server)** | SHA-256 hash in `personal_access_tokens` (unique); display prefix `pat_` + 4 hex |
+| **Lifetime** | Chosen at creation: 1-999 minutes, days or months (UTC calendar months, clamped to the month's last day) |
+| **Permissions** | The full permissions of the owner; RBAC is unchanged, no scoped tokens |
+| **Authentication** | `JwtAuthGuard` resolves `Authorization: Bearer pat_...` by hash; unknown, revoked, expired or inactive-owner tokens get 401. `lastUsedAt` is updated without blocking the request |
+
+Rules:
+- **Revoke vs delete.** Revoke (`DELETE /api/pat/:id`) is the kill switch. Delete (`DELETE /api/pat/:id/permanent`) works only on revoked or expired tokens and returns 409 on an active one, so a live token never disappears without a `pat:revoked` record.
+- **Web API only.** A PAT is never accepted on the MCP endpoint, and it cannot approve OAuth consent (403 on `POST /api/oauth/requests/:id/decision`): consent stays with the signed-in user's web session.
+- **Audit.** `pat:created`, `pat:revoked`, `pat:deleted`, with the token name only. The token and its hash are never logged or audited.
+- **Cleanup.** A daily job removes expired tokens and tokens revoked more than 30 days ago.
+- Deleting a user cascades to their tokens; deactivating a user stops their tokens working.
+
 ### Token Rotation Mechanism
 
 Refresh tokens are rotated on every use to detect token theft and limit the impact of compromised tokens.

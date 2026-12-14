@@ -12,6 +12,7 @@ import {
   HttpStatus,
   Logger,
   ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -22,6 +23,7 @@ import {
   ApiParam,
   ApiNoContentResponse,
   ApiNotFoundResponse,
+  ApiForbiddenResponse,
 } from '@nestjs/swagger';
 import { FastifyRequest, FastifyReply } from 'fastify';
 import { OAuthService } from './oauth.service';
@@ -123,11 +125,17 @@ export class OAuthController {
   @ApiBody({ type: ConsentDecisionDto })
   @ApiResponse({ status: 200, description: '{ redirectTo }' })
   @ApiNotFoundResponse({ description: 'Unknown, expired or already used request' })
+  @ApiForbiddenResponse({ description: 'A personal access token cannot approve consent; use the web session' })
   async decide(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: ConsentDecisionDto,
     @Req() req: AuthedRequest,
   ) {
+    // Consent stays with the signed-in user's web session: a personal access
+    // token (a script, CLI or CI credential) can never create or widen a grant.
+    if (req.authCredential?.kind === 'pat') {
+      throw new ForbiddenException('A personal access token cannot approve OAuth consent');
+    }
     const result = await this.oauthService.decide(id, req.user.id, body.approve, body.scopes);
     return { redirectTo: this.clientRedirect(result.redirectUri, result.params) };
   }

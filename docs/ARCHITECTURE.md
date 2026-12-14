@@ -955,7 +955,7 @@ The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME
 | Login | `/login` | Public | - | OAuth provider selection |
 | Auth Callback | `/auth/callback` | Public | - | Token handling |
 | Home | `/` | Required | Any | Dashboard |
-| Settings hub | `/settings` | Required | Any | Cards: Profile, Appearance, Default AI provider (`/settings/profile`, `/settings/appearance`, `/settings/ai-provider`) |
+| Settings hub | `/settings` | Required | Any | Cards: Profile, Appearance, Access tokens, Default AI provider (`/settings/profile`, `/settings/appearance`, `/settings/tokens`, `/settings/ai-provider`) |
 | Administration hub | `/admin/settings` | Required | Admin | Cards, each its own page, guarded by its permission (`/admin/settings/users`, `allowlist`, `llm-providers`, `agents`, `interface`, `feature-flags`, `advanced`) |
 | Device Activation | `/activate` | Required | Any | Device auth approval |
 | Test Login | `/testing/login` | Public | - | Test auth bypass (dev only) |

@@ -17,6 +17,9 @@ describe('StatusChip', () => {
     ['failed', 'MuiChip-colorError'],
     ['partial', 'MuiChip-colorWarning'],
     ['importing', 'MuiChip-colorInfo'],
+    ['active', 'MuiChip-colorSuccess'],
+    ['expired', 'MuiChip-colorDefault'],
+    ['revoked', 'MuiChip-colorError'],
   ])('maps %s to %s', (status, cls) => {
     const { container } = render(<StatusChip status={status} />);
     expect(container.querySelector(`.${cls}`)).not.toBeNull();

@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ExecutionContext } from '@nestjs/common';
+import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { PatService } from '../../pat/pat.service';
 
 describe('JwtAuthGuard', () => {
   let guard: JwtAuthGuard;
@@ -159,6 +160,80 @@ describe('JwtAuthGuard', () => {
       // Invalid tokens, expired tokens, and missing tokens are handled
       // by Passport's AuthGuard and tested in integration tests
       expect(true).toBe(true);
+    });
+  });
+
+  describe('personal access tokens', () => {
+    const RAW = `pat_${'cd'.repeat(32)}`;
+    let patService: { resolveToken: jest.Mock };
+    let patGuard: JwtAuthGuard;
+
+    beforeEach(async () => {
+      patService = { resolveToken: jest.fn() };
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          JwtAuthGuard,
+          { provide: Reflector, useValue: reflector },
+          { provide: PatService, useValue: patService },
+        ],
+      }).compile();
+      patGuard = module.get<JwtAuthGuard>(JwtAuthGuard);
+    });
+
+    function patContext(authorization?: string) {
+      const request: any = { headers: authorization ? { authorization } : {} };
+      const context = {
+        switchToHttp: () => ({ getRequest: () => request, getResponse: () => ({}) }),
+        getHandler: () => jest.fn(),
+        getClass: () => jest.fn(),
+      } as unknown as ExecutionContext;
+      return { request, context };
+    }
+
+    it('a valid PAT sets request.user and request.authCredential, without Passport', async () => {
+      reflector.getAllAndOverride.mockReturnValue(false);
+      const user = { id: 'user-1', isActive: true, userRoles: [] };
+      patService.resolveToken.mockResolvedValue({ user, tokenId: 'tok-1' });
+      const superSpy = jest.spyOn(Object.getPrototypeOf(JwtAuthGuard.prototype), 'canActivate');
+      const { request, context } = patContext(`Bearer ${RAW}`);
+
+      await expect(patGuard.canActivate(context)).resolves.toBe(true);
+
+      expect(patService.resolveToken).toHaveBeenCalledWith(RAW);
+      expect(request.user).toBe(user);
+      expect(request.authCredential).toEqual({ kind: 'pat', tokenId: 'tok-1' });
+      expect(superSpy).not.toHaveBeenCalled();
+    });
+
+    it('an invalid, revoked or expired PAT is a 401', async () => {
+      reflector.getAllAndOverride.mockReturnValue(false);
+      patService.resolveToken.mockResolvedValue(null);
+      const { request, context } = patContext(`Bearer ${RAW}`);
+
+      await expect(patGuard.canActivate(context)).rejects.toThrow(
+        new UnauthorizedException('Invalid or expired personal access token'),
+      );
+      expect(request.user).toBeUndefined();
+      expect(request.authCredential).toBeUndefined();
+    });
+
+    it('a public route skips PAT resolution', () => {
+      reflector.getAllAndOverride.mockReturnValue(true);
+      const { context } = patContext(`Bearer ${RAW}`);
+
+      expect(patGuard.canActivate(context)).toBe(true);
+      expect(patService.resolveToken).not.toHaveBeenCalled();
+    });
+
+    it('a non-PAT bearer token goes to the JWT strategy', () => {
+      reflector.getAllAndOverride.mockReturnValue(false);
+      const superSpy = jest.spyOn(Object.getPrototypeOf(JwtAuthGuard.prototype), 'canActivate');
+      const { context } = patContext('Bearer eyJhbGciOiJIUzI1NiJ9.e30.sig');
+
+      patGuard.canActivate(context);
+
+      expect(patService.resolveToken).not.toHaveBeenCalled();
+      expect(superSpy).toHaveBeenCalledWith(context);
     });
   });
 });

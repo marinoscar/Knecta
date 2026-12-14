@@ -16,6 +16,12 @@ Authorization: Bearer <access_token>
 
 Access tokens are short-lived (15 minutes by default). Use the refresh token flow to obtain new access tokens.
 
+For scripts, CLIs and CI, use a **Personal Access Token** (see [Personal Access Tokens](#personal-access-tokens)) in the same header:
+
+```
+Authorization: Bearer pat_<64 hex chars>
+```
+
 ## Response Format
 
 ### Success Response
@@ -209,6 +215,63 @@ Sets new refresh token in HttpOnly cookie (token rotation).
 - Revokes ALL refresh tokens for the current user across all devices
 
 **Use Case:** Security feature to force re-authentication on all sessions (e.g., after password change or suspected compromise).
+
+---
+
+### Personal Access Tokens
+
+Long-lived bearer tokens for the web API. Any signed-in user manages their own tokens; all four endpoints require authentication and only ever touch the caller's tokens. Managed in the UI at **Settings → Access tokens** (`/settings/tokens`).
+
+- **Format:** `pat_` + 64 hex characters. Shown once, at creation. Only the SHA-256 hash is stored. The list shows a display prefix (`pat_` + 4 hex, e.g. `pat_a1b2`).
+- **Permissions:** a PAT carries the full permissions of its owner (the owner's roles, evaluated on every request). There are no scoped or limited tokens.
+- **Lifetime:** `durationValue` 1-999 with `durationUnit` `minutes`, `days` or `months`. Expiry is computed in UTC calendar arithmetic; a month that lacks the day clamps to its last day (Jan 31 + 1 month = Feb 28/29).
+- **Restrictions:** a PAT works on the web API only. It is never accepted on the MCP endpoint (`/api/data-agent/mcp`, 401), and it cannot approve OAuth consent (`POST /api/oauth/requests/:id/decision` returns 403).
+- **Invalid token:** unknown, revoked, expired, or owned by an inactive user returns 401.
+
+#### POST /pat
+
+Create a token.
+
+**Request body:**
+```json
+{ "name": "CI deploy", "durationValue": 30, "durationUnit": "days" }
+```
+`name` is trimmed, 1-100 characters.
+
+**Response:** HTTP 201 (the only time `token` is returned)
+```json
+{
+  "token": "pat_<64 hex chars>",
+  "id": "uuid",
+  "name": "CI deploy",
+  "tokenPrefix": "pat_a1b2",
+  "expiresAt": "2026-01-13T10:00:00.000Z",
+  "createdAt": "2025-12-14T10:00:00.000Z"
+}
+```
+
+#### GET /pat
+
+List the caller's tokens, newest first. Each item has `id`, `name`, `tokenPrefix`, `durationValue`, `durationUnit`, `expiresAt`, `lastUsedAt`, `createdAt`, `revokedAt`. Never the token or its hash.
+
+#### DELETE /pat/:id
+
+Revoke a token. **Response:** HTTP 204. 404 if the token is unknown, not yours, or already revoked.
+
+#### DELETE /pat/:id/permanent
+
+Permanently delete a **revoked or expired** token. **Response:** HTTP 204. 404 if unknown or not yours; **409** if the token is still active (revoke it first).
+
+#### Usage example
+
+```bash
+curl -H "Authorization: Bearer pat_..." http://localhost:8319/api/auth/me
+```
+
+#### Audit and cleanup
+
+- Audit actions: `pat:created`, `pat:revoked`, `pat:deleted` (target type `personal_access_token`; meta holds the token name, and for delete the reason `revoked` or `expired`). The token and its hash are never logged or audited.
+- A daily job (03:00) deletes expired tokens and tokens revoked more than 30 days ago.
 
 ---
 
