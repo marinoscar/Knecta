@@ -25,8 +25,31 @@ const QuerySpecSchema = z.object({
       .describe('Names of the relationships the query joins through, exactly as listed for the step. Empty for a one-dataset query.'),
     datasetsUsed: z.array(z.string())
       .describe('Every dataset the query reads (dataset names, bridge tables included).'),
+    measureDatasets: z.array(z.string())
+      .describe('Datasets whose columns the query aggregates (SUM, COUNT, AVG, ...). Empty when nothing is aggregated.'),
+    groupByColumns: z.array(z.string())
+      .describe('Output column names that identify one result row (the GROUP BY, as result aliases). Empty for a single total.'),
+    reconcileSql: z.string().nullable()
+      .describe('Only for steps that must pre-aggregate (fan-out guard): one row with each additive measure column of the main query, same aliases, aggregated on its own dataset with the same filters. Null otherwise.'),
   })),
 });
+
+/**
+ * Structured output to QuerySpecs: the fan-out fields (DA2.8) default to empty
+ * lists, and an empty or null reconcileSql is dropped.
+ */
+export function normalizeQuerySpecs(queries: any[] | null | undefined): QuerySpec[] {
+  return (queries ?? []).map((q) => {
+    const { reconcileSql, ...rest } = q ?? {};
+    const spec: QuerySpec = {
+      ...rest,
+      measureDatasets: Array.isArray(q?.measureDatasets) ? q.measureDatasets : [],
+      groupByColumns: Array.isArray(q?.groupByColumns) ? q.groupByColumns : [],
+    };
+    if (typeof reconcileSql === 'string' && reconcileSql.trim()) spec.reconcileSql = reconcileSql.trim();
+    return spec;
+  });
+}
 
 /** Reason code set on `cannotAnswer` when no query could be generated */
 export const SQL_GENERATION_FAILED = 'sql_generation_failed';
@@ -146,7 +169,7 @@ export function createSqlBuilderNode(
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
           // Null-safe access: response.parsed can be null when structured output fails
-          querySpecs = response.parsed?.queries ?? [];
+          querySpecs = normalizeQuerySpecs(response.parsed?.queries);
           if (querySpecs.length === 0) {
             lastFailure = 'structured output produced no queries';
           }
@@ -182,7 +205,7 @@ export function createSqlBuilderNode(
             () => structuredLlm.invoke(retryMessages),
           );
           nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
-          regenerated = response.parsed?.queries ?? [];
+          regenerated = normalizeQuerySpecs(response.parsed?.queries);
         } catch (invokeError) {
           violations = [
             ...violations,

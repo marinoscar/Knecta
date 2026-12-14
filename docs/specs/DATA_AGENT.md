@@ -716,12 +716,14 @@ Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
 
 ### Phase 5: Verifier
 
-**Purpose**: Validate combined results with Python checks. Block on failure with revision routing.
+**Purpose**: Check the results in code for every question, and with LLM-written Python only where code cannot decide. Block on failure with revision routing.
 
 **Inputs**:
-- `plan`: Original plan with acceptance checks
-- `stepResults`: All execution results
-- `joinPlan`: Join paths used
+- `plan`: Original plan with acceptance checks and complexity tier
+- `stepResults`: All execution results (with each risky step's reconcile row)
+- `resultData`: each SQL step's columns and rows up to the row cap (DA2.8), held by the Executor in state; not stored in message metadata
+- `querySpecs`: each query's declared `groupByColumns`
+- `joinPlan`: each step's fan-out classification (`steps[].fanOut`)
 - `revisionCount`: Current revision cycle count
 
 **Output**: `VerificationReport`
@@ -733,39 +735,51 @@ Dry run (EXPLAIN) → OK → Full query, once (row cap at the warehouse)
     name: string,
     passed: boolean,
     message: string,
+    stepId?: number,                                    // code checks
+    outcome?: 'ok' | 'finding' | 'failed' | 'not_applicable', // code checks
+    source?: 'code' | 'llm',
   }>,
   diagnosis: string,
   recommendedTarget: 'sql_builder' | null, // stored reports may still say 'navigator'; it is ignored
 }
 ```
 
-**Tools**:
-- `run_python`: Execute validation checks
+**Fan-out guard (DA2.8, before SQL generation)**: the Planner names, per step, `measureDatasets` (datasets whose columns are aggregated) and `groupByDatasets`. Grounding calls `labelDirections(tree, measureDataset)` for each measure dataset (`utils/fan-out.ts`, `classifyFanOut`) and classifies the step:
+- `safe`: every join outward from each measure dataset is many-to-one
+- `fan_out`: a one-to-many join exists (the measure's rows are repeated)
+- `multi_fact`: two or more measure datasets that are not on a single many-to-one chain (for example two facts sharing a dimension)
+
+With join alternatives the most dangerous classification wins. The classification is stored in `joinPlan.steps[].fanOut` and in the message metadata (`fanOut`). For `fan_out` and `multi_fact` the SQL Builder prompt requires the pre-aggregation pattern (one CTE per measure dataset at the join grain, then join the CTEs), with a worked example, and asks for `reconcileSql`: one row with each additive measure column of the main query, aggregated on its own dataset with the same filters. Every query also declares `measureDatasets` and `groupByColumns`.
+
+**Code checks** (`verification/checks.ts`, `runCodeChecks`; pure functions over the full result, no LLM call, every tier):
+
+| Check | Fails when | Otherwise |
+|---|---|---|
+| `row_count` | never | zero rows is a `finding` reported to the Explainer |
+| `grain` | a combination of the declared `groupByColumns` appears more than once | `not_applicable` without declared columns; `finding` when a declared column is not in the result |
+| `null_keys` | never | `finding` when more than 20% of a group-by column is null |
+| `fan_out_reconcile` | classification is not `safe` and the sum of a result column differs from the reconcile query's total by more than 0.5% | `not_applicable` for safe steps, without a reconcile row, or when the result was truncated |
+| `truncated` | never | `finding` when the result hit the row cap |
+
+The Executor runs `reconcileSql` once (dry run, no repair) after the step's main query, only for risky steps; a failed reconcile query only makes the check not applicable.
 
 **Key Behavior**:
-- Generates Python verification script based on `plan.acceptanceChecks`
-- Common checks:
-  - Grain validation (no duplicates at expected grain)
-  - Row count sanity (not empty, not suspiciously large)
-  - NULL value inspection (critical fields should not be NULL)
-  - Join cardinality (detect many-to-many explosions)
-  - Expected columns present
-- Runs checks via `run_python` sandbox
-- Parses JSON output: `{ checks: [...] }`
+- The simple-query bypass is removed (DA2.8): the code checks always run.
+- A failed `grain` or `fan_out_reconcile` check makes the report `failed`, with the check messages as the diagnosis (for example "the total of shipping_total in the result is 2400 but ... 1200 (2.00x) ... aggregate each measure dataset in its own CTE"), and routes to the SQL Builder.
+- LLM-written Python runs only on the `analytical` tier, only when no code check failed, and only for the plan's `acceptanceChecks` the code checks do not cover (row count, grain or uniqueness, null keys, double counting and truncation are filtered out). The sandbox receives every step's full result (up to the row cap) as a JSON file (`RESULT_FILES[stepId]`), not 10 text rows. With nothing left to check there is no LLM call.
+- Findings (zero rows, many null keys, an undeclared grain) become caveats for the Explainer.
 - Statuses (DA2.2, #110):
-  - `passed`: checks ran and all passed
-  - `failed`: checks ran and at least one failed, or no step produced results; triggers a revision
-  - `skipped`: the simple-query bypass; no checks ran
-  - `inconclusive`: no code was generated, the output could not be parsed (or has no `passed` field), or the node threw; no revision
-- Only `failed` triggers a revision. Skipped and inconclusive reports are never reported as passed; the Explainer states them as caveats.
+  - `passed`: code checks ran (and the LLM checks, when they ran) and none failed
+  - `failed`: a code check or an LLM check failed, or no step produced results; triggers a revision
+  - `skipped`: no longer produced (kept for stored messages)
+  - `inconclusive`: no query result to check, or the LLM checks produced no code, unparseable output (or no `passed` field), or an error; no revision
+- Only `failed` triggers a revision. Inconclusive reports are never reported as passed; the Explainer states them as caveats.
 - If `status: 'failed'` and `revisionCount < 3`:
   - `recommendedTarget: 'sql_builder'` (grounding is deterministic, so re-running it would give the same join trees)
   - Graph routes to the SQL Builder (revision loop) with the diagnosis
   - Increments `revisionCount` and sets `revisionDiagnosis`
 - If `status: 'failed'` and `revisionCount >= 3`:
   - Graph routes to Explainer with caveats mode (stop trying)
-- If Python check execution fails (sandbox error):
-  - Status `inconclusive` (the answer is not blocked, but it is not reported as verified)
 
 **Revision Routing Logic** (in `graph.ts`):
 ```typescript

@@ -64,6 +64,14 @@ export function buildResultCaveats(
     }
   }
 
+  // Code check findings (DA2.8): zero rows, many null keys, an undeclared grain.
+  // Truncation is already stated above from the step result.
+  for (const c of verificationReport?.checks ?? []) {
+    if (c.outcome === 'finding' && c.name !== 'truncated' && !caveats.includes(c.message)) {
+      caveats.push(c.message);
+    }
+  }
+
   const status = verificationStatusOf(verificationReport);
   if (status === 'failed') {
     caveats.push(`Verification found issues: ${verificationReport!.diagnosis || 'see the verification checks'}`);

@@ -220,6 +220,19 @@ export interface StepResult {
   originalSql?: string;
   /** The repaired full SQL that was executed (set when repaired) */
   repairedSql?: string;
+  /**
+   * The reconcile query's result (DA2.8), run when the step's fan-out
+   * classification is not safe and the SQL Builder supplied `reconcileSql`.
+   */
+  reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+}
+
+/** A step's query result as data (DA2.8), bounded by the row cap. */
+export interface StepResultData {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated: boolean;
 }
 
 // ─── Chart Specification Types ───
@@ -258,13 +271,19 @@ export interface VerificationCheck {
   name: string;
   passed: boolean;
   message: string;
+  /** The step the check ran on (code checks, DA2.8). */
+  stepId?: number;
+  /** Code checks (DA2.8): ok, finding (a caveat for the Explainer), failed or not_applicable. */
+  outcome?: 'ok' | 'finding' | 'failed' | 'not_applicable';
+  /** Who ran the check: code (no LLM call) or the LLM-written Python. */
+  source?: 'code' | 'llm';
 }
 
 /**
  * Outcome of the Verifier phase.
  * - passed: checks ran and all passed
  * - failed: checks ran and at least one failed (triggers a revision)
- * - skipped: verification was not run (simple-query bypass)
+ * - skipped: verification was not run (no longer produced since DA2.8: code checks always run; kept for stored messages)
  * - inconclusive: checks could not be evaluated (no code, unparseable output, error); no revision
  */
 export type VerificationStatus = 'passed' | 'failed' | 'skipped' | 'inconclusive';
@@ -464,6 +483,8 @@ export interface DataAgentMessageMetadata {
   dataLineage?: DataLineage;
   clarificationQuestions?: Array<{ question: string; assumption: string }>;
   cannotAnswer?: CannotAnswerArtifact;
+  /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
+  fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;

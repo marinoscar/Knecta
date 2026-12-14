@@ -717,38 +717,45 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
     };
   }
 
-  it('should skip verification (status skipped) for a simple single-step query with 1 dataset, even when joinPlan has join paths', async () => {
+  it('runs the code checks for a simple single-step query, with no LLM call and no bypass (DA2.8)', async () => {
     const plan = buildSimplePlan(1);
-    // joinPlan with many join paths — bypass should still apply because isSingleStepSimple is true
     const joinPlan = buildJoinPlanWithPaths(5);
-    const state = buildBaseState({ plan, joinPlan, stepResults: null });
+    const stepResults = [
+      {
+        stepId: 1,
+        description: 'Simple query',
+        strategy: 'sql' as const,
+        sqlResult: { rowCount: 2, columns: ['id', 'n'], data: 'id | n\n--- | ---\n1 | 2' },
+      },
+    ];
+    const state = buildBaseState({
+      plan,
+      joinPlan,
+      stepResults,
+      resultData: { 1: { columns: ['id', 'n'], rows: [[1, 2], [2, 3]], rowCount: 2, truncated: false } },
+    });
 
     const node = createVerifierNode(mockLlm, mockSandboxService, mockEmit, mockTracer, null);
-
     const result = await node(state);
 
-    expect(result.verificationReport).toBeDefined();
-    expect(result.verificationReport!.status).toBe('skipped');
-    expect(result.verificationReport!.passed).toBe(false);
-    expect(result.revisionCount).toBeUndefined();
+    expect(result.verificationReport!.status).toBe('passed');
     const checkNames = result.verificationReport!.checks.map((c) => c.name);
-    expect(checkNames).toContain('simple_query_bypass');
-    // Sandbox should NOT have been called for a bypassed query
+    expect(checkNames).not.toContain('simple_query_bypass');
+    expect(checkNames).toEqual(['row_count', 'grain', 'null_keys', 'fan_out_reconcile', 'truncated']);
+    expect(mockLlm.invoke).not.toHaveBeenCalled();
     expect(mockSandboxService.executeCode).not.toHaveBeenCalled();
   });
 
-  it('should skip verification for a simple single-step query with 2 datasets', async () => {
+  it('no longer bypasses a simple query with no results: it fails and revises (DA2.8)', async () => {
     const plan = buildSimplePlan(2);
     const joinPlan = buildJoinPlanWithPaths(1);
     const state = buildBaseState({ plan, joinPlan, stepResults: null });
 
     const node = createVerifierNode(mockLlm, mockSandboxService, mockEmit, mockTracer, null);
-
     const result = await node(state);
 
-    expect(result.verificationReport).toBeDefined();
-    expect(result.verificationReport!.status).toBe('skipped');
-    expect(result.verificationReport!.checks[0].name).toBe('simple_query_bypass');
+    expect(result.verificationReport!.status).toBe('failed');
+    expect(result.verificationReport!.checks[0].name).toBe('no_results');
     expect(mockSandboxService.executeCode).not.toHaveBeenCalled();
   });
 

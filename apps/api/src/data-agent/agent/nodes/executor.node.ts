@@ -1,6 +1,6 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
-import { StepResult, TrackedToolCall } from '../types';
+import { StepResult, StepResultData, TrackedToolCall } from '../types';
 import { EmitFn } from '../graph';
 import { buildExecutorRepairPrompt, buildPythonGenerationPrompt } from '../prompts/executor.prompt';
 import { DiscoveryService } from '../../../discovery/discovery.service';
@@ -101,13 +101,37 @@ export function createExecutorNode(
     const plan = state.plan!;
     let nodeTokens = { prompt: 0, completion: 0, total: 0 };
     // Structured (capped) query results per step, used to build charts in code
-    const structuredResults = new Map<number, { columns: string[]; rows: unknown[][] }>();
+    // (DA2.8: also returned as `resultData` for the code checks and the Explainer)
+    const structuredResults = new Map<number, StepResultData>();
+    const groundedById = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
+    const resultDataOf = (): Record<number, StepResultData> => Object.fromEntries(structuredResults);
 
     // Build schema reference string from joinPlan YAML for repair/python prompts
     const joinPlan = state.joinPlan;
     const datasetSchemas = joinPlan?.relevantDatasets
       .map((ds) => `### ${ds.name} (${ds.source})\n\`\`\`yaml\n${ds.yaml}\n\`\`\``)
       .join('\n\n') || '';
+
+    // One extra query, no repair: a failure only makes the fan-out check not applicable.
+    const runReconcileQuery = async (sql: string): Promise<NonNullable<StepResult['reconcile']>> => {
+      const outcome = await runValidatedQuery({
+        discoveryService,
+        connectionId,
+        databaseName,
+        sql,
+        maxRows: 2,
+        repair: async () => null,
+      });
+      if (!outcome.ok) return { sql, columns: [], row: null, error: outcome.error };
+      // Stored in message metadata: plain JSON values only
+      const first = (outcome.result.rows[0] as unknown[] | undefined) ?? null;
+      const row = first
+        ? first.map((v) =>
+            typeof v === 'bigint' ? (Number.isSafeInteger(Number(v)) ? Number(v) : v.toString()) : v instanceof Date ? v.toISOString() : v,
+          )
+        : null;
+      return { sql, columns: outcome.result.columns, row };
+    };
 
     try {
       for (const step of plan.steps) {
@@ -198,12 +222,30 @@ export function createExecutorNode(
                 // Reported by the driver: it reads maxRows + 1 rows at the warehouse
                 truncated: data.truncated,
               };
-              structuredResults.set(step.id, { columns: data.columns, rows: data.rows });
+              structuredResults.set(step.id, {
+                columns: data.columns,
+                rows: data.rows,
+                rowCount: data.rowCount,
+                truncated: Boolean(data.truncated),
+              });
 
               emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: outcome.metrics });
               // Early result: the client can render the table before the narrative starts
               emit(buildStepResultEvent(step.id, data));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: outcome.sql }, result: `${data.rowCount} rows` });
+
+              // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──
+              const fanOut = groundedById.get(step.id)?.fanOut;
+              if (fanOut && fanOut.classification !== 'safe' && querySpec.reconcileSql) {
+                stepResult.reconcile = await runReconcileQuery(querySpec.reconcileSql);
+                trackedToolCalls.push({
+                  phase: 'executor',
+                  stepId: step.id,
+                  name: 'reconcile_query',
+                  args: { sql: querySpec.reconcileSql },
+                  result: stepResult.reconcile.error ? `error: ${stepResult.reconcile.error}` : '1 row',
+                });
+              }
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
               emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: outcome.error, warehouse: outcome.metrics });
@@ -328,6 +370,7 @@ export function createExecutorNode(
 
       return {
         stepResults,
+        resultData: resultDataOf(),
         currentPhase: 'executor',
         toolCalls: trackedToolCalls,
         tokensUsed: nodeTokens,
@@ -337,6 +380,7 @@ export function createExecutorNode(
       emit({ type: 'phase_complete', phase: 'executor' });
       return {
         stepResults,
+        resultData: resultDataOf(),
         currentPhase: 'executor',
         error: `Executor error: ${msg}`,
         tokensUsed: nodeTokens,

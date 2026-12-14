@@ -121,6 +121,7 @@ The datasets listed in "Available Datasets" below were selected from the ontolog
 - In each step's \`datasets\`, name every dataset the step reads, using the exact dataset names shown (not table names). Name the datasets that hold the measures, dimensions and filters; you do not need to name tables that only connect them.
 - After planning, the grounding phase resolves the join path between each step's datasets from the ontology (adding bridge tables). A dataset name that is not in the ontology is dropped, and datasets with no declared join path between them make the question unanswerable: no join is ever invented.
 - If no listed dataset can answer a data question, still plan the steps with the closest datasets; do not invent dataset names.
+- For each SQL step also set \`measureDatasets\` (the datasets whose columns are aggregated: summed, counted, averaged) and \`groupByDatasets\` (the datasets whose columns the result is grouped by). Both use names from the step's \`datasets\`. The grounding phase uses them to detect joins that would double count a measure.
 
 ${buildClarificationSection(clarificationRound)}${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is available in other phases of the pipeline (Python analysis, verification, explainer). This planning phase does not have direct web search access. Focus on decomposing the question using the datasets and schemas provided below.\n` : ''}
 ## Available Datasets
