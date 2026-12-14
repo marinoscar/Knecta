@@ -75,6 +75,12 @@ async function main(): Promise<number> {
     return 2;
   }
 
+  // The application context registers the Google OAuth strategy, which refuses to
+  // construct without a client id. The benchmark never signs anyone in.
+  process.env.GOOGLE_CLIENT_ID ||= 'benchmark-unused';
+  process.env.GOOGLE_CLIENT_SECRET ||= 'benchmark-unused';
+  process.env.GOOGLE_CALLBACK_URL ||= 'http://localhost/api/auth/google/callback';
+
   // Loaded late: these modules need the application and its configuration.
   const { NestFactory } = await import('@nestjs/core');
   const { AppModule } = await import('../../src/app.module');
@@ -136,10 +142,30 @@ async function main(): Promise<number> {
     }
 
     const runsByQuestion = new Map<string, RunResult[]>(selected.map((q) => [q.id, []]));
+
+    // Checkpoint: every finished run is appended to a JSONL file, so a killed run
+    // resumes where it stopped (a question is skipped when it and all of its
+    // follow-ups are done for that run number).
+    fs.mkdirSync(opts.outDir, { recursive: true });
+    const checkpointPath = path.join(opts.outDir, 'checkpoint.jsonl');
+    const done = new Map<string, RunResult>();
+    if (fs.existsSync(checkpointPath)) {
+      for (const line of fs.readFileSync(checkpointPath, 'utf8').split('\n').filter(Boolean)) {
+        const rec = JSON.parse(line) as { id: string; result: RunResult };
+        done.set(`${rec.id}:${rec.result.run}`, rec.result);
+      }
+      if (done.size) log(`resuming: ${done.size} finished runs found in ${checkpointPath}`);
+    }
+    const needsRun = (qid: string, run: number): boolean =>
+      !done.has(`${qid}:${run}`) || selected.some((c) => c.followUpOf === qid && needsRun(c.id, run));
     const chatByKey = new Map<string, string>();
 
     for (let run = 1; run <= opts.runs; run++) {
       for (const q of selected) {
+        if (!needsRun(q.id, run)) {
+          runsByQuestion.get(q.id)!.push(done.get(`${q.id}:${run}`)!);
+          continue;
+        }
         const chatId =
           (q.followUpOf && chatByKey.get(`${q.followUpOf}:${run}`)) ||
           (await dataAgent.createChat({ name: `benchmark ${q.id} #${run}`, ontologyId: setup.ontologyId } as any, setup.userId)).id;
@@ -194,7 +220,9 @@ async function main(): Promise<number> {
             ? { correct: false, failureReason: ref }
             : gradeRun(q, metrics, { reference: ref, actual, actualError });
 
-        runsByQuestion.get(q.id)!.push({ run, correct: grade.correct, failureReason: grade.failureReason, metrics });
+        const result: RunResult = { run, correct: grade.correct, failureReason: grade.failureReason, metrics };
+        runsByQuestion.get(q.id)!.push(result);
+        fs.appendFileSync(checkpointPath, JSON.stringify({ id: q.id, result }) + '\n');
         log(
           `run ${run}/${opts.runs} ${q.id}: ${grade.correct ? 'PASS' : 'FAIL'} ${(metrics.durationMs / 1000).toFixed(1)}s ${metrics.llmCalls} calls${grade.failureReason ? ` (${grade.failureReason.slice(0, 100)})` : ''}`,
         );
