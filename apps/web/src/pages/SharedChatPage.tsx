@@ -42,6 +42,8 @@ function formatDuration(ms: number): string {
 }
 
 const PHASE_LABELS: Record<string, string> = {
+  router: 'Router',
+  validate: 'Validate',
   planner: 'Planner',
   grounding: 'Grounding',
   navigator: 'Navigator',
@@ -52,6 +54,8 @@ const PHASE_LABELS: Record<string, string> = {
 };
 
 const PHASE_COLORS: Record<string, 'info' | 'secondary' | 'primary' | 'warning' | 'success' | 'default'> = {
+  router: 'primary',
+  validate: 'warning',
   planner: 'info',
   grounding: 'secondary',
   navigator: 'secondary',

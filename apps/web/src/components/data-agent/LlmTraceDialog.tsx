@@ -41,6 +41,8 @@ interface LlmTraceDialogProps {
 
 // Phase color mapping
 const PHASE_COLORS: Record<string, 'info' | 'secondary' | 'primary' | 'warning' | 'success' | 'default'> = {
+  router: 'primary',
+  validate: 'warning',
   planner: 'info',
   navigator: 'secondary',
   sql_builder: 'primary',

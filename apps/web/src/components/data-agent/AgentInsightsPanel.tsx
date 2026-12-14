@@ -36,6 +36,8 @@ import {
   extractLiveTokens,
   extractJoinPlan,
   extractDiscovery,
+  extractRouting,
+  describeRouting,
   formatDuration,
   formatTokenCount,
   formatDurationMs,
@@ -121,6 +123,7 @@ export function AgentInsightsPanel({
     : insights?.joinPlan ?? extractJoinPlan(streamEvents, metadata, false);
 
   const discovery = extractDiscovery(streamEvents, metadata, isLiveMode);
+  const routing = extractRouting(streamEvents, metadata, isLiveMode);
 
   // State
   const [joinGraphOpen, setJoinGraphOpen] = useState(false);
@@ -453,6 +456,39 @@ export function AgentInsightsPanel({
                 )}
               </Box>
             )}
+          </Box>
+        </>
+      )}
+
+      {/* Route (fast path, DA2.13); absent on older messages */}
+      {routing && (
+        <>
+          <Divider />
+          <Box sx={{ p: 2 }} data-testid="routing-section">
+            <Typography variant="subtitle2" fontWeight={600} mb={1}>
+              Route
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+              <Chip
+                size="small"
+                label={describeRouting(routing)}
+                color={routing.escalated ? 'warning' : routing.tier === 'simple' ? 'success' : 'default'}
+                variant="outlined"
+              />
+              {routing.fanOut && routing.fanOut !== 'safe' && (
+                <Chip size="small" label={`Fan-out: ${routing.fanOut.replace('_', ' ')}`} variant="outlined" />
+              )}
+            </Box>
+            {routing.escalated && routing.escalationReason && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, wordBreak: 'break-word' }}>
+                {routing.escalationReason}
+              </Typography>
+            )}
+            {!routing.escalated && routing.repairs > 0 && routing.violations?.length ? (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, wordBreak: 'break-word' }}>
+                First attempt: {routing.violations.join(' ')}
+              </Typography>
+            ) : null}
           </Box>
         </>
       )}

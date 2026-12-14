@@ -615,6 +615,17 @@ export interface DataChatMessage {
     clarificationQuestions?: Array<{ question: string; assumption: string }>;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
     verifiedQueryUsed?: { id: string; question: string };
+    /** How the fast path routed the question (DA2.13); absent on older messages. */
+    routing?: {
+      fastPath: boolean;
+      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | null;
+      tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+      escalated: boolean;
+      escalationReason?: string | null;
+      repairs: number;
+      violations?: string[];
+      fanOut?: string;
+    };
     cannotAnswer?: {
       reason: string;
       missingDatasets?: string[];
