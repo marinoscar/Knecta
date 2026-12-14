@@ -18,6 +18,7 @@ import type {
 } from '../../ontologies/grounding/grounding.types';
 import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
+import type { FanOutClass } from './utils/fan-out';
 
 // ─── Planner Artifacts ───
 
@@ -34,6 +35,10 @@ export interface PlanStep {
    * null/undefined for non-visualization steps
    */
   chartType?: 'bar' | 'line' | 'pie' | 'scatter' | null;
+  /** Datasets whose columns the step aggregates (fan-out guard, DA2.8). Optional so older plans parse. */
+  measureDatasets?: string[];
+  /** Datasets whose columns the step groups by (DA2.8). */
+  groupByDatasets?: string[];
 }
 
 export interface PlanArtifact {
@@ -121,6 +126,8 @@ export interface GroundedStep {
   warnings: string[];
   /** Relationship names the generated query used (set by the SQL Builder's join check). */
   relationshipsUsed?: string[];
+  /** Fan-out guard (DA2.8): how the step's joins treat its measure datasets. Absent on older plans. */
+  fanOut?: { classification: FanOutClass; measureDatasets: string[]; reasons: string[] };
 }
 
 export interface GroundingTimings {
@@ -167,6 +174,16 @@ export interface QuerySpec {
   relationshipsUsed?: string[];
   /** Datasets the query reads. */
   datasetsUsed?: string[];
+  /** Datasets whose columns the query aggregates (DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that define one result row (the query's group-by, as result names; DA2.8). Empty for a single total. */
+  groupByColumns: string[];
+  /**
+   * Required when the step's fan-out classification is not safe (DA2.8): one
+   * query returning one row with each additive measure column of the main
+   * query (same aliases), aggregated on its own dataset with the same filters.
+   */
+  reconcileSql?: string;
 }
 
 // ─── Executor Artifacts ───
@@ -198,6 +215,19 @@ export interface StepResult {
   originalSql?: string;
   /** The repaired full SQL that was executed (set when repaired) */
   repairedSql?: string;
+  /**
+   * The reconcile query's result (DA2.8), run when the step's fan-out
+   * classification is not safe and the SQL Builder supplied `reconcileSql`.
+   */
+  reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+}
+
+/** A step's query result as data (DA2.8), bounded by the row cap. */
+export interface StepResultData {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated: boolean;
 }
 
 // ─── Chart Specification Types ───
@@ -236,13 +266,19 @@ export interface VerificationCheck {
   name: string;
   passed: boolean;
   message: string;
+  /** The step the check ran on (code checks, DA2.8). */
+  stepId?: number;
+  /** Code checks (DA2.8): ok, finding (a caveat for the Explainer), failed or not_applicable. */
+  outcome?: 'ok' | 'finding' | 'failed' | 'not_applicable';
+  /** Who ran the check: code (no LLM call) or the LLM-written Python. */
+  source?: 'code' | 'llm';
 }
 
 /**
  * Outcome of the Verifier phase.
  * - passed: checks ran and all passed
  * - failed: checks ran and at least one failed (triggers a revision)
- * - skipped: verification was not run (simple-query bypass)
+ * - skipped: verification was not run (no longer produced since DA2.8: code checks always run; kept for stored messages)
  * - inconclusive: checks could not be evaluated (no code, unparseable output, error); no revision
  */
 export type VerificationStatus = 'passed' | 'failed' | 'skipped' | 'inconclusive';
@@ -371,6 +407,8 @@ export interface DataAgentMessageMetadata {
   dataLineage?: DataLineage;
   clarificationQuestions?: Array<{ question: string; assumption: string }>;
   cannotAnswer?: CannotAnswerArtifact;
+  /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
+  fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;

@@ -44,6 +44,8 @@ const spec = (over: Partial<QuerySpec>): QuerySpec => ({
   stepId: 1,
   description: 'd',
   fullSql: 'SELECT 1',
+  measureDatasets: [],
+  groupByColumns: [],
   expectedColumns: ['month', 'revenue'],
   notes: '',
   ...over,

@@ -164,6 +164,8 @@ function query(overrides: Partial<QuerySpec> = {}): QuerySpec {
     stepId: 1,
     description: 'Units by segment and category',
     fullSql: FOUR_TABLE_SQL,
+    measureDatasets: [],
+    groupByColumns: [],
     expectedColumns: ['segment', 'category', 'units'],
     notes: '',
     chart: null,
