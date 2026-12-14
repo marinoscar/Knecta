@@ -37,7 +37,7 @@ export const RouterQuerySchema = z.object({
   reconcileSql: z
     .string()
     .nullable()
-    .describe('Only when the joins fan out (see the rules): each measure total computed on its own dataset with the same filters. Null otherwise.'),
+    .describe('Only when the joins fan out (see the rules): one row with each additive measure column of the main query (same aliases), aggregated on its own dataset with the same filters. Null otherwise.'),
   chart: ChartIntentSchema.nullable().describe('Which output columns to plot, or null for no chart'),
   assumptions: z.array(z.string()).describe('Defaults chosen while writing the query'),
   timeWindow: z.string().nullable().describe('Time range the query applies, or null'),
@@ -68,6 +68,9 @@ export const RouterOutputSchema = z.object({
     .describe('"previous" when the question refers to the previous data answer; null for a new topic'),
   query: RouterQuerySchema.nullable().describe('The query when route is "simple"; null otherwise'),
 });
+
+/** Question label of a query assumption in the synthesized plan's ambiguities. */
+export const QUERY_ASSUMPTION = 'Assumption made while writing the query';
 
 /** Number of structured-output attempts before escalating (first call + one retry). */
 const MAX_ROUTER_ATTEMPTS = 2;
@@ -140,7 +143,7 @@ export function planFromRouterQuery(
     grain: query.groupByColumns.length > 0 ? `per ${query.groupByColumns.join(', ')}` : 'total',
     ambiguities: [
       ...(output.ambiguities ?? []),
-      ...query.assumptions.map((a) => ({ question: 'Assumption made while writing the query', assumption: a })),
+      ...query.assumptions.map((a) => ({ question: QUERY_ASSUMPTION, assumption: a })),
     ],
     acceptanceChecks: [],
     shouldClarify: false,

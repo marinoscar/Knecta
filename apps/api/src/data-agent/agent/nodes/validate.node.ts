@@ -1,0 +1,268 @@
+import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { DataAgentStateType } from '../state';
+import { GroundedStep, JoinPlanArtifact, QuerySpec, RouterQuery, RoutingInfo } from '../types';
+import { EmitFn } from '../graph';
+import { buildRouterPrompt } from '../prompts/router.prompt';
+import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
+import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../utils/simple-query-check';
+import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
+import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
+import type { DiscoveryService } from '../../../discovery/discovery.service';
+
+/**
+ * Simple tier checks (fast path, DA2.13; epic #108 section 6.3 VALIDATE).
+ * No LLM call unless a repair is needed:
+ *
+ *  1. Join check, column check and fan-out classification (`checkSimpleQuery`).
+ *  2. Warehouse dry run (DA2.11), only once the structural checks pass.
+ *  3. Any failure: ONE repair call at the `repair` phase's model with the
+ *     specific violations, then every check again.
+ *  4. A second failure escalates once to the analytical tier with the
+ *     diagnosis (Planner, grounding, SQL Builder...).
+ *
+ * On success the node writes what the rest of the pipeline reads: a one-step
+ * plan, a version 2 join plan with the edges used, and the query spec
+ * (marked `dryRunPassed`, so the Executor does not dry-run it again).
+ */
+
+type DatasetDetail = { name: string; description: string; source: string; yaml: string };
+
+interface AttemptOutcome {
+  check: SimpleCheckResult;
+  violations: string[];
+  /** True when the dry run ran and passed (or was skipped by the driver for this statement). */
+  dryRunPassed: boolean;
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export function createValidateNode(
+  repairLlm: any,
+  joinPathResolver: GroundingJoinResolver,
+  datasetSource: GroundingDatasetSource,
+  discoveryService: Pick<DiscoveryService, 'validateQuery'>,
+  ontologyId: string,
+  connectionId: string,
+  databaseName: string,
+  emit: EmitFn,
+  tracer: DataAgentTracer,
+) {
+  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
+    const started = Date.now();
+    emit({ type: 'phase_start', phase: 'validate', description: 'Checking the query against the ontology' });
+
+    let tokens = { prompt: 0, completion: 0, total: 0 };
+    const baseRouting: RoutingInfo = state.routing ?? {
+      fastPath: true,
+      route: 'simple',
+      tier: 'simple',
+      escalated: false,
+      repairs: 0,
+    };
+
+    const escalate = (reason: string, routing: Partial<RoutingInfo>): Partial<DataAgentStateType> => {
+      const next: RoutingInfo = { ...baseRouting, ...routing, tier: 'analytical', escalated: true, escalationReason: reason };
+      emit({ type: 'route_escalated', phase: 'validate', reason });
+      emit({ type: 'phase_artifact', phase: 'validate', artifact: { routing: next } });
+      emit({ type: 'token_update', phase: 'validate', tokensUsed: tokens });
+      emit({ type: 'phase_complete', phase: 'validate' });
+      return { routing: next, plan: null, routerQuery: null, querySpecs: null, joinPlan: null, currentPhase: 'validate', tokensUsed: tokens };
+    };
+
+    try {
+      let query = state.routerQuery;
+      if (!query?.sql) return escalate('the router returned no query', {});
+
+      const topology = await joinPathResolver.getTopology(ontologyId);
+      const known = new Map<string, DatasetDetail>();
+      const packDetails: DatasetDetail[] = state.contextPack?.datasets?.length
+        ? state.contextPack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml }))
+        : state.relevantDatasetDetails ?? [];
+      for (const d of packDetails) known.set(d.name, d);
+      const resolveName = buildDatasetNameResolver(topology.datasets, packDetails);
+
+      /** Schemas for the check: the pack, plus datasets the query names outside it. */
+      const loadSchemas = async (q: RouterQuery): Promise<Map<string, SimpleCheckDataset>> => {
+        const missing = q.datasetsUsed
+          .map((d) => resolveName(d))
+          .filter((d): d is string => d !== null && !known.has(d));
+        if (missing.length > 0) {
+          const fetched = await datasetSource.getDatasetsByNames(ontologyId, [...new Set(missing)]);
+          for (const d of fetched) known.set(d.name, d);
+        }
+        return new Map([...known.values()].map((d) => [d.name, { name: d.name, source: d.source, yaml: d.yaml }]));
+      };
+
+      const attempt = async (q: RouterQuery): Promise<AttemptOutcome> => {
+        const check = await checkSimpleQuery(q, {
+          topology,
+          resolveName,
+          datasets: await loadSchemas(q),
+          resolve: (datasets) => joinPathResolver.resolve(ontologyId, datasets),
+        });
+        if (check.violations.length > 0) return { check, violations: check.violations, dryRunPassed: false };
+        try {
+          const { data } = await discoveryService.validateQuery(connectionId, q.sql, databaseName);
+          if (data.ok) return { check, violations: [], dryRunPassed: true };
+          return { check, violations: [`The warehouse dry run failed: ${data.error}`], dryRunPassed: false };
+        } catch (err) {
+          if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') {
+            return { check, violations: [`The query is not read-only: ${messageOf(err)}`], dryRunPassed: false };
+          }
+          // Connection failure: the SQL is not at fault. The Executor runs its own dry run and reports the error.
+          return { check, violations: [], dryRunPassed: false };
+        }
+      };
+
+      let outcome = await attempt(query);
+      let repairs = 0;
+      let firstViolations: string[] | undefined;
+
+      if (outcome.violations.length > 0) {
+        firstViolations = outcome.violations;
+        emit({ type: 'simple_check_failed', phase: 'validate', attempt: 1, violations: outcome.violations });
+
+        // ── One repair call with the specific violations ──
+        const routerPrompt = buildRouterPrompt({
+          databaseType: state.databaseType,
+          clarificationRound: state.clarificationRound,
+          datasets: state.relevantDatasetDetails ?? [],
+          otherDatasetNames: [],
+          relationships: state.contextPack?.relationships ?? [],
+          semanticContext: state.semanticContext,
+          verifiedExamples: state.contextPack?.verifiedExamples,
+          userPreferences: state.userPreferences ?? [],
+          previousTurn: state.previousTurn,
+          conversationContext: state.conversationContext,
+        });
+        const messages = [
+          new SystemMessage(routerPrompt),
+          new HumanMessage(state.userQuestion),
+          new AIMessage(`route: simple\nquery: ${JSON.stringify(query)}`),
+          new HumanMessage(
+            'The query was rejected by these checks:\n' +
+              outcome.violations.map((v) => `- ${v}`).join('\n') +
+              '\n\nReturn the corrected query for the same question. Fix every violation; join only through declared relationships, ' +
+              'use only columns from the schemas, and report datasetsUsed, relationshipsUsed and measureDatasets exactly.',
+          ),
+        ];
+        let repaired: RouterQuery | null = null;
+        let repairError: string | null = null;
+        try {
+          const structured = repairLlm.withStructuredOutput(RouterQuerySchema, { name: 'repair_query', includeRaw: true });
+          const { response } = await tracer.trace<any>(
+            { phase: 'validate', purpose: 'simple_query_repair', structuredOutput: true },
+            messages,
+            () => structured.invoke(messages),
+          );
+          tokens = mergeTokenUsage(tokens, extractTokenUsage(response.raw));
+          repaired = response.parsed?.sql ? normalizeRouterQuery(response.parsed as RouterQuery) : null;
+        } catch (err) {
+          repairError = messageOf(err);
+        }
+        repairs = 1;
+        if (!repaired) {
+          return escalate(
+            `the query failed its checks and the repair ${repairError ? `call failed (${repairError})` : 'returned no query'}: ${outcome.violations.join(' ')}`,
+            { repairs, violations: firstViolations },
+          );
+        }
+        query = repaired;
+        outcome = await attempt(query);
+        if (outcome.violations.length > 0) {
+          emit({ type: 'simple_check_failed', phase: 'validate', attempt: 2, violations: outcome.violations });
+          return escalate(`the query failed its checks twice: ${outcome.violations.join(' ')}`, {
+            repairs,
+            violations: firstViolations,
+          });
+        }
+      }
+
+      // ── Passed: plan, join plan and query spec for the Executor ──
+      const { check } = outcome;
+      const datasets = check.datasets;
+      const step: GroundedStep = {
+        stepId: 1,
+        strategy: 'sql',
+        datasets: [...datasets],
+        bridgeDatasets: [],
+        status: datasets.length > 1 ? 'ok' : 'single',
+        tree: check.tree,
+        alternatives: [],
+        droppedDatasets: [],
+        warnings: [],
+        relationshipsUsed: [...query.relationshipsUsed],
+        ...(check.fanOut
+          ? { fanOut: { classification: check.fanOut.classification, measureDatasets: check.measureDatasets, reasons: check.fanOut.reasons } }
+          : {}),
+      };
+      const joinPlan: JoinPlanArtifact = {
+        version: 2,
+        relevantDatasets: datasets
+          .filter((d) => known.has(d))
+          .map((d) => {
+            const k = known.get(d)!;
+            return { name: k.name, description: k.description ?? '', source: k.source ?? '', yaml: k.yaml ?? '' };
+          }),
+        joinPaths: joinPathsFromSteps([step]),
+        notes: '',
+        steps: [step],
+        warnings: [],
+        timings: { resolveMs: 0, totalMs: Date.now() - started },
+      };
+      const querySpec: QuerySpec = {
+        stepId: 1,
+        description: query.description,
+        fullSql: query.sql,
+        expectedColumns: query.expectedColumns,
+        notes: query.assumptions.join('; '),
+        chart: query.chart ?? null,
+        relationshipsUsed: [...query.relationshipsUsed],
+        datasetsUsed: [...datasets],
+        measureDatasets: check.measureDatasets,
+        groupByColumns: [...query.groupByColumns],
+        ...(query.reconcileSql ? { reconcileSql: query.reconcileSql } : {}),
+        ...(outcome.dryRunPassed ? { dryRunPassed: true } : {}),
+      };
+      // The router's own ambiguities, then the (possibly repaired) query's assumptions
+      const base = state.plan;
+      const plan = planFromRouterQuery(
+        {
+          intent: base?.intent || query.description,
+          ambiguities: (base?.ambiguities ?? []).filter((a) => a.question !== QUERY_ASSUMPTION),
+          confidenceLevel: base?.confidenceLevel ?? 'medium',
+          followUpOf: base?.followUpOf ?? null,
+        },
+        query,
+        datasets,
+      );
+      const routing: RoutingInfo = {
+        ...baseRouting,
+        tier: 'simple',
+        repairs,
+        ...(firstViolations ? { violations: firstViolations } : {}),
+        ...(check.fanOut ? { fanOut: check.fanOut.classification } : {}),
+      };
+
+      emit({ type: 'phase_artifact', phase: 'validate', artifact: { ...joinPlan, querySpecs: [querySpec], routing } });
+      emit({ type: 'token_update', phase: 'validate', tokensUsed: tokens });
+      emit({ type: 'phase_complete', phase: 'validate' });
+
+      return {
+        routing,
+        routerQuery: query,
+        plan,
+        joinPlan,
+        querySpecs: [querySpec],
+        currentPhase: 'validate',
+        tokensUsed: tokens,
+      };
+    } catch (error) {
+      // Topology or schema load failed: the analytical tier reports its own grounding error.
+      return escalate(`the query could not be checked (${messageOf(error)})`, {});
+    }
+  };
+}

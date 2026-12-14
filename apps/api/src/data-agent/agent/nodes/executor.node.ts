@@ -146,6 +146,8 @@ export function createExecutorNode(
               databaseName,
               sql: querySpec.fullSql,
               maxRows: FULL_QUERY_ROW_CAP,
+              // Simple tier (DA2.13): the validate phase already dry-ran this SQL
+              skipDryRun: querySpec.dryRunPassed === true,
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               repair: async (failedSql, errMsg) => {

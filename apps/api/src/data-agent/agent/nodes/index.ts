@@ -8,3 +8,5 @@ export { createSqlBuilderNode } from './sql-builder.node';
 export { createExecutorNode } from './executor.node';
 export { createVerifierNode } from './verifier.node';
 export { createExplainerNode } from './explainer.node';
+export { createRouterNode } from './router.node';
+export { createValidateNode } from './validate.node';

@@ -60,7 +60,7 @@ When unsure between simple and analytical, choose **simple** if one statement ca
 3. \`datasetsUsed\`: every dataset the query reads, by dataset name (bridge tables included). \`relationshipsUsed\`: the relationship names you joined through, exactly as listed; empty for a one-dataset query. The relationships must connect all datasets used.
 4. Fan-out: in a relationship "A (many) → B (one)", every row of B matches many rows of A. \`measureDatasets\` lists the datasets whose columns you aggregate (SUM, COUNT, AVG...).
    - Safe: every other dataset is reached from each measure dataset through many → one steps only (for example aggregating order lines and grouping by product category).
-   - Not safe: aggregating a column of the one side after joining to its many side (summing an order's shipping cost after joining its lines), or two measure datasets that meet through a shared dimension (sales and stock per store). Then aggregate each measure dataset to the join grain in its own CTE first, join the CTEs, and set \`reconcileSql\`: one query that returns each measure's grand total computed on its own dataset with the same filters, so the totals can be compared. Otherwise set \`reconcileSql\` to null.
+   - Not safe: aggregating a column of the one side after joining to its many side (summing an order's shipping cost after joining its lines), or two measure datasets that meet through a shared dimension (sales and stock per store). Then aggregate each measure dataset to the join grain in its own CTE first, join the CTEs, and set \`reconcileSql\`: one query returning ONE row with each additive measure column of the main query (same aliases), each aggregated on its own dataset with the same filters, so the totals can be compared. Otherwise set \`reconcileSql\` to null.
 5. \`groupByColumns\`: the output column aliases that make one result row unique (the GROUP BY grain); empty for a single-row result. \`expectedColumns\`: every output column alias, in order.
 6. Write the complete query without an artificial LIMIT unless the question asks for top N; the system applies a row cap and runs a dry run first. Handle NULLs explicitly, use DATE_TRUNC for time groupings, alias every output column, and order the rows as a reader expects (time ascending for trends, value descending for rankings).
 7. Use a metric's expression exactly as defined when the question asks for that metric, and the stored values listed under "Stored Column Values" for filter literals.
@@ -114,4 +114,24 @@ ${buildPlannerRelationshipsSection(input.relationships)}${semanticSection}${valu
 ## Previous Conversation
 ${input.conversationContext || 'This is the start of the conversation.'}`
   );
+}
+
+/**
+ * Planner section when the fast path sent the question to the analytical
+ * tier: the router's choice, or the simple tier's failed checks (the
+ * diagnosis), so the plan avoids the same mistake. Empty otherwise.
+ */
+export function buildPlannerEscalationSection(
+  routing: { fastPath: boolean; escalated: boolean; escalationReason?: string | null; violations?: string[] } | null | undefined,
+): string {
+  if (!routing?.fastPath || !routing.escalated) return '';
+  const violations = routing.violations?.length
+    ? `\nChecks that failed on the first attempt:\n${routing.violations.map((v) => `- ${v}`).join('\n')}\n`
+    : '';
+  return `
+
+## Escalated from the Fast Path
+
+A single-query answer was attempted first and did not pass its checks (${routing.escalationReason ?? 'no reason recorded'}).
+${violations}Plan the question with steps that avoid these problems. Use only the listed datasets and declared relationships.`;
 }

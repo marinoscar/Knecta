@@ -1,6 +1,7 @@
 import {
   DEFAULT_VALUE_INDEX_DENY_PATTERNS,
   dataAgentSettingsSchema,
+  dataAgentSettingsPatchSchema,
   mcpSettingsSchema,
   resolveDataAgentSettings,
   resolveMcpSettings,
@@ -62,6 +63,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     conversation: { contextBudgetTokens: 6000 },
     valueIndex,
     verifiedQueries: { threshold: 0.75, maxExamples: 3 },
+    fastPath: { enabled: true },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -71,6 +73,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       conversation: { contextBudgetTokens: 6000 },
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
+      fastPath: { enabled: true },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -91,9 +94,17 @@ describe('dataAgent settings schema (DA2.6)', () => {
       conversation: { contextBudgetTokens: 6000 },
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
+      fastPath: { enabled: true },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
+  });
+
+  it('holds the fast path switch, on by default (DA2.13)', () => {
+    expect(resolveDataAgentSettings(undefined).fastPath.enabled).toBe(true);
+    expect(resolveDataAgentSettings({ fastPath: { enabled: false } }).fastPath.enabled).toBe(false);
+    expect(dataAgentSettingsPatchSchema.safeParse({ fastPath: { enabled: false } }).success).toBe(true);
+    expect(dataAgentSettingsSchema.safeParse({ fastPath: { enabled: 'no' } }).success).toBe(false);
   });
 
   it('validates the value index block (DA2.14)', () => {

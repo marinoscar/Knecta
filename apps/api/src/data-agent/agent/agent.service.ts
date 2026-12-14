@@ -7,7 +7,7 @@ import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, RoutingInfo } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
@@ -21,6 +21,24 @@ import {
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
 } from './conversation/conversation-context';
 import { buildTurnSummary } from './conversation/turn-summary';
+
+/**
+ * Routing metadata of a message (DA2.13). With the fast path off the Planner
+ * was the entry point and the tier follows the plan.
+ */
+export function routingMetadata(
+  routing: RoutingInfo | null | undefined,
+  plan: { complexity?: string; shouldClarify?: boolean } | null | undefined,
+): RoutingInfo {
+  if (routing) return routing;
+  const tier: RoutingInfo['tier'] = plan?.shouldClarify
+    ? 'clarify'
+    : plan?.complexity === 'conversational'
+      ? 'conversational'
+      : 'analytical';
+  // The router always records routing, so none means the fast path was off
+  return { fastPath: false, route: null, tier, escalated: false, repairs: 0 };
+}
 
 export interface AgentStreamEvent {
   type: string;
@@ -115,9 +133,10 @@ export class DataAgentAgentService {
     // Conversation context v2 (DA2.16): the last data turns as structured
     // summaries (full SQL of the most recent one), message text, clarification
     // exchanges in full, all within a token budget.
+    const agentSettings = await this.agentSettings();
     const conversation = buildConversationContext(
       previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
-      await this.conversationBudgetTokens(),
+      agentSettings.contextBudgetTokens,
     );
     const conversationContext = conversation.text;
     const previousTurn = conversation.previousTurn;
@@ -211,6 +230,8 @@ export class DataAgentAgentService {
       emit: onEvent,
       tracer,
       webSearchTool,
+      // Fast path (DA2.13): router first, simple questions in two LLM calls
+      fastPath: agentSettings.fastPathEnabled,
     });
 
     try {
@@ -261,6 +282,7 @@ export class DataAgentAgentService {
           startedAt,
           llmCallCount: traces.length,
           discovery: discoveryResult,
+          routing: routingMetadata(finalState.routing, finalState.plan),
         };
 
         await this.dataAgentService.updateAssistantMessage(
@@ -350,6 +372,7 @@ export class DataAgentAgentService {
         startedAt,
         llmCallCount: traces.length,
         discovery: discoveryResult,
+        routing: routingMetadata(finalState.routing, finalState.plan),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
@@ -459,15 +482,25 @@ export class DataAgentAgentService {
     }
   }
 
-  /** `dataAgent.conversation.contextBudgetTokens`, or the default when unavailable. */
-  private async conversationBudgetTokens(): Promise<number> {
-    if (!this.systemSettingsService) return DEFAULT_CONVERSATION_BUDGET_TOKENS;
+  /**
+   * `dataAgent.conversation.contextBudgetTokens` and `dataAgent.fastPath.enabled`,
+   * or their defaults when the settings cannot be read.
+   */
+  private async agentSettings(): Promise<{ contextBudgetTokens: number; fastPathEnabled: boolean }> {
+    const defaults = resolveDataAgentSettings(undefined);
+    if (!this.systemSettingsService) {
+      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+    }
     try {
       const settings: any = await this.systemSettingsService.getSettings();
-      return resolveDataAgentSettings(settings?.dataAgent).conversation.contextBudgetTokens;
+      const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
+      return {
+        contextBudgetTokens: dataAgent.conversation.contextBudgetTokens,
+        fastPathEnabled: dataAgent.fastPath.enabled,
+      };
     } catch (error) {
-      this.logger.warn(`Could not read conversation settings, using defaults: ${(error as Error).message}`);
-      return DEFAULT_CONVERSATION_BUDGET_TOKENS;
+      this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
+      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
     }
   }
 
