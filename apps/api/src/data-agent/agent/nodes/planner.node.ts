@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
+import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -17,6 +18,12 @@ const PlanStepSchema = z.object({
   dependsOn: z.array(z.number()).describe('IDs of steps this depends on'),
   datasets: z.array(z.string()).describe('Dataset names needed for this step'),
   expectedOutput: z.string().describe('What this step produces'),
+  measureDatasets: z.array(z.string()).describe(
+    'Datasets (from this step\'s datasets) whose columns are aggregated (SUM, COUNT, AVG, ...). Empty when nothing is aggregated.'
+  ),
+  groupByDatasets: z.array(z.string()).describe(
+    'Datasets (from this step\'s datasets) whose columns the result is grouped by. Empty for a single total.'
+  ),
   chartType: z.enum(['bar', 'line', 'pie', 'scatter'])
     .nullable()
     .optional()
@@ -110,7 +117,8 @@ export function createPlannerNode(
         state.databaseType,
         state.contextPack?.relationships ?? [],
         otherDatasetNames(state),
-      ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
+      ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
+        + buildPlannerEscalationSection(state.routing);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and

@@ -15,6 +15,7 @@ import type {
   OntologyTopology,
 } from '../../../ontologies/join-paths/join-path-resolver';
 import { DEFAULT_MAX_DEPTH } from '../../../ontologies/join-paths/join-path-resolver';
+import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from '../utils/fan-out';
 
 /**
  * Grounding phase (DA2.7, epic #108 sections 6.3 and 6.4). Replaces the
@@ -34,6 +35,8 @@ import { DEFAULT_MAX_DEPTH } from '../../../ontologies/join-paths/join-path-reso
 export interface GroundingJoinResolver {
   getTopology(ontologyId: string): Promise<OntologyTopology>;
   resolve(ontologyId: string, requiredDatasets: string[]): Promise<JoinResolution>;
+  /** Direction labels for the fan-out guard (DA2.8); the pure resolver is used when absent. */
+  labelDirections?: FanOutResolver['labelDirections'];
 }
 
 /** What the node needs from `NeoOntologyService` (YAML of datasets outside the context pack). */
@@ -117,7 +120,41 @@ function stepWarnings(step: GroundedStep): string[] {
     default:
       break;
   }
+  if (step.fanOut && step.fanOut.classification !== 'safe') {
+    warnings.push(
+      `Fan-out risk (${step.fanOut.classification}): ${step.fanOut.reasons.join(' ')} ` +
+        'Use the required pre-aggregation pattern (one CTE per measure dataset at the join grain, then join the CTEs) and supply reconcileSql.',
+    );
+  }
   return warnings;
+}
+
+/**
+ * Fan-out classification of a grounded step (DA2.8): its tree, or the most
+ * dangerous of its alternatives. Measure dataset names are resolved like the
+ * step's datasets.
+ */
+export function classifyStepFanOut(
+  grounded: GroundedStep,
+  measureDatasets: string[],
+  resolver: FanOutResolver = pureFanOutResolver,
+): NonNullable<GroundedStep['fanOut']> {
+  const trees = grounded.tree ? [grounded.tree] : grounded.alternatives;
+  if (trees.length === 0) {
+    return { classification: 'safe', measureDatasets, reasons: ['No join tree: nothing is joined.'] };
+  }
+  let classification = classifyFanOut(trees[0], measureDatasets, resolver).classification;
+  const reasons: string[] = [];
+  trees.forEach((tree, i) => {
+    const r = classifyFanOut(tree, measureDatasets, resolver);
+    classification = worseFanOut(classification, r.classification);
+    const prefix = trees.length > 1 ? `Alternative ${String.fromCharCode(65 + i)}: ` : '';
+    for (const reason of r.reasons) {
+      const line = prefix + reason;
+      if (!reasons.includes(line)) reasons.push(line);
+    }
+  });
+  return { classification, measureDatasets, reasons };
 }
 
 /** Ground one plan step: validate its datasets and resolve its join tree. */
@@ -191,6 +228,18 @@ export async function groundStep(
         grounded.datasets = grounded.datasets.filter((d) => !(resolution.unknown ?? []).includes(d));
         break;
     }
+  }
+
+  if (grounded.status === 'ok' || grounded.status === 'single' || grounded.status === 'ambiguous') {
+    const measures: string[] = [];
+    for (const raw of step.measureDatasets ?? []) {
+      const name = resolveName(raw);
+      if (name !== null && !measures.includes(name)) measures.push(name);
+    }
+    const labeler: FanOutResolver = resolver.labelDirections
+      ? { labelDirections: resolver.labelDirections.bind(resolver) }
+      : pureFanOutResolver;
+    grounded.fanOut = classifyStepFanOut(grounded, measures, labeler);
   }
 
   grounded.warnings = stepWarnings(grounded);

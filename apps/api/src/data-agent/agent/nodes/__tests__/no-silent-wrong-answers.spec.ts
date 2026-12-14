@@ -105,6 +105,8 @@ const querySpecs = [
     fullSql: FULL_SQL,
     expectedColumns: ['region', 'revenue'],
     notes: '',
+    measureDatasets: [],
+    groupByColumns: [],
   },
 ];
 
@@ -376,9 +378,16 @@ describe('Verifier — status and routing', () => {
     };
     const sandbox = { executeCode: jest.fn().mockResolvedValue({ stdout: opts.stdout ?? '', stderr: '', returnCode: 0 }) };
     const node = createVerifierNode(llm, sandbox as any, jest.fn(), buildTracer(), null);
-    const state = buildBaseState({ plan: opts.plan ?? buildPlan(), joinPlan, stepResults, querySpecs });
+    // DA2.8: the LLM-written Python only evaluates acceptance checks the code checks do not cover
+    const state = buildBaseState({
+      plan: opts.plan ?? buildPlan({ acceptanceChecks: ['Revenue values are positive'] }),
+      joinPlan,
+      stepResults,
+      querySpecs,
+      resultData: { 1: { columns: ['region', 'revenue'], rows: [['A', 1], ['B', 2]], rowCount: 2, truncated: false } },
+    });
     const result = await node(state);
-    return { result, state: { ...state, ...result } as DataAgentStateType };
+    return { result, state: { ...state, ...result } as DataAgentStateType, llm, sandbox };
   }
 
   it('passed: checks ran and passed; no revision', async () => {
@@ -402,12 +411,15 @@ describe('Verifier — status and routing', () => {
     expect(routeAfterVerification(state)).toBe('sql_builder');
   });
 
-  it('skipped: simple-query bypass; no revision', async () => {
-    const { result, state } = await runVerifier({
-      plan: buildPlan({ complexity: 'simple' }),
+  it('simple tier: code checks run, no LLM call, no bypass (DA2.8)', async () => {
+    const { result, state, llm, sandbox } = await runVerifier({
+      plan: buildPlan({ complexity: 'simple', acceptanceChecks: ['Revenue values are positive'] }),
     });
-    expect(result.verificationReport!.status).toBe('skipped');
-    expect(result.verificationReport!.passed).toBe(false);
+    expect(llm.invoke).not.toHaveBeenCalled();
+    expect(sandbox.executeCode).not.toHaveBeenCalled();
+    expect(result.verificationReport!.status).toBe('passed');
+    expect(result.verificationReport!.checks.every((c) => c.source === 'code')).toBe(true);
+    expect(result.verificationReport!.checks.map((c) => c.name)).not.toContain('simple_query_bypass');
     expect(result.revisionCount).toBeUndefined();
     expect(routeAfterVerification(state)).toBe('explainer');
   });
@@ -428,7 +440,7 @@ describe('Verifier — status and routing', () => {
   it('inconclusive: no code generated; no revision', async () => {
     const { result, state } = await runVerifier({ code: '' });
     expect(result.verificationReport!.status).toBe('inconclusive');
-    expect(result.verificationReport!.checks[0].name).toBe('no_code');
+    expect(result.verificationReport!.checks.map((c) => c.name)).toContain('no_code');
     expect(result.revisionCount).toBeUndefined();
     expect(routeAfterVerification(state)).toBe('explainer');
   });
@@ -436,7 +448,7 @@ describe('Verifier — status and routing', () => {
   it('inconclusive: the node throws; no revision', async () => {
     const { result, state } = await runVerifier({ invokeError: new Error('LLM down') });
     expect(result.verificationReport!.status).toBe('inconclusive');
-    expect(result.verificationReport!.checks[0].message).toContain('LLM down');
+    expect(result.verificationReport!.checks.map((c) => c.message).join(' ')).toContain('LLM down');
     expect(result.revisionCount).toBeUndefined();
     expect(routeAfterVerification(state)).toBe('explainer');
   });
@@ -526,5 +538,22 @@ describe('Caveats — repair, verification status and truncation', () => {
     expect(caveats).toMatch(/not verified/);
     const systemPrompt: string = llm.invoke.mock.calls[0][0][0].content;
     expect(systemPrompt).toMatch(/repaired automatically/);
+  });
+});
+
+describe('Caveats — code check findings (DA2.8)', () => {
+  it('reports findings except truncation, which the step result already states', () => {
+    const report: VerificationReport = {
+      status: 'passed',
+      passed: true,
+      checks: [
+        { name: 'row_count', passed: true, outcome: 'finding', source: 'code', message: 'Step 1: The query returned no rows.' },
+        { name: 'truncated', passed: true, outcome: 'finding', source: 'code', message: 'Step 1: cap' },
+        { name: 'grain', passed: true, outcome: 'ok', source: 'code', message: 'Step 1: unique' },
+      ],
+      diagnosis: '',
+      recommendedTarget: null,
+    };
+    expect(buildResultCaveats([], report)).toEqual(['Step 1: The query returned no rows.']);
   });
 });

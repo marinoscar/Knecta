@@ -18,6 +18,7 @@ import type {
 } from '../../ontologies/grounding/grounding.types';
 import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
+import type { FanOutClass } from './utils/fan-out';
 
 // ─── Planner Artifacts ───
 
@@ -34,6 +35,10 @@ export interface PlanStep {
    * null/undefined for non-visualization steps
    */
   chartType?: 'bar' | 'line' | 'pie' | 'scatter' | null;
+  /** Datasets whose columns the step aggregates (fan-out guard, DA2.8). Optional so older plans parse. */
+  measureDatasets?: string[];
+  /** Datasets whose columns the step groups by (DA2.8). */
+  groupByDatasets?: string[];
 }
 
 export interface PlanArtifact {
@@ -121,6 +126,8 @@ export interface GroundedStep {
   warnings: string[];
   /** Relationship names the generated query used (set by the SQL Builder's join check). */
   relationshipsUsed?: string[];
+  /** Fan-out guard (DA2.8): how the step's joins treat its measure datasets. Absent on older plans. */
+  fanOut?: { classification: FanOutClass; measureDatasets: string[]; reasons: string[] };
 }
 
 export interface GroundingTimings {
@@ -167,6 +174,21 @@ export interface QuerySpec {
   relationshipsUsed?: string[];
   /** Datasets the query reads. */
   datasetsUsed?: string[];
+  /** Datasets whose columns the query aggregates (DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that define one result row (the query's group-by, as result names; DA2.8). Empty for a single total. */
+  groupByColumns: string[];
+  /**
+   * Required when the step's fan-out classification is not safe (DA2.8): one
+   * query returning one row with each additive measure column of the main
+   * query (same aliases), aggregated on its own dataset with the same filters.
+   */
+  reconcileSql?: string;
+  /**
+   * Simple tier (DA2.13): the query already passed its warehouse dry run in
+   * the `validate` phase, so the Executor runs it without a second dry run.
+   */
+  dryRunPassed?: boolean;
 }
 
 // ─── Executor Artifacts ───
@@ -198,6 +220,19 @@ export interface StepResult {
   originalSql?: string;
   /** The repaired full SQL that was executed (set when repaired) */
   repairedSql?: string;
+  /**
+   * The reconcile query's result (DA2.8), run when the step's fan-out
+   * classification is not safe and the SQL Builder supplied `reconcileSql`.
+   */
+  reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+}
+
+/** A step's query result as data (DA2.8), bounded by the row cap. */
+export interface StepResultData {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated: boolean;
 }
 
 // ─── Chart Specification Types ───
@@ -236,13 +271,19 @@ export interface VerificationCheck {
   name: string;
   passed: boolean;
   message: string;
+  /** The step the check ran on (code checks, DA2.8). */
+  stepId?: number;
+  /** Code checks (DA2.8): ok, finding (a caveat for the Explainer), failed or not_applicable. */
+  outcome?: 'ok' | 'finding' | 'failed' | 'not_applicable';
+  /** Who ran the check: code (no LLM call) or the LLM-written Python. */
+  source?: 'code' | 'llm';
 }
 
 /**
  * Outcome of the Verifier phase.
  * - passed: checks ran and all passed
  * - failed: checks ran and at least one failed (triggers a revision)
- * - skipped: verification was not run (simple-query bypass)
+ * - skipped: verification was not run (no longer produced since DA2.8: code checks always run; kept for stored messages)
  * - inconclusive: checks could not be evaluated (no code, unparseable output, error); no revision
  */
 export type VerificationStatus = 'passed' | 'failed' | 'skipped' | 'inconclusive';
@@ -299,6 +340,10 @@ export interface TrackedToolCall {
 // ─── SSE Event Types ───
 
 export type DataAgentPhase =
+  /** Fast path entry (DA2.13): one structured call routes the question and, on the simple tier, writes the SQL. */
+  | 'router'
+  /** Simple tier checks (DA2.13): join, column and fan-out checks, dry run, one repair. No LLM call unless a repair is needed. */
+  | 'validate'
   | 'planner'
   | 'grounding'
   /** Removed in DA2.7; kept so stored traces and messages still type-check. */
@@ -331,7 +376,74 @@ export type DataAgentEventType =
   | 'discovery_start'
   | 'discovery_complete'
   /** SQL Builder: a query used a join outside its step's tree (DA2.7) */
-  | 'join_check_failed';
+  | 'join_check_failed'
+  /** Simple tier: the router's query failed a check (DA2.13) */
+  | 'simple_check_failed'
+  /** Simple tier: the query failed its checks twice and the question moved to the analytical tier (DA2.13) */
+  | 'route_escalated';
+
+// ─── Routing (fast path, DA2.13) ───
+
+/**
+ * The router's choice:
+ * - `conversational`: no data needed (route, explain)
+ * - `clarify`: a critical ambiguity; stop and ask (existing framework and round limit)
+ * - `simple`: one SQL statement answers the question, any number of joins, no Python
+ * - `analytical`: several queries, Python or statistical work (the full pipeline)
+ */
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical';
+
+/** The query the router writes for the simple tier. */
+export interface RouterQuery {
+  sql: string;
+  description: string;
+  datasetsUsed: string[];
+  relationshipsUsed: string[];
+  /** Datasets whose columns are aggregated (fan-out guard, DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that make one result row unique (grain check, DA2.8). */
+  groupByColumns: string[];
+  expectedColumns: string[];
+  /** Each measure aggregated on its own dataset with the same filters; required when the join tree fans out. */
+  reconcileSql?: string | null;
+  chart?: ChartIntent | null;
+  assumptions: string[];
+  timeWindow?: string | null;
+  filters?: string[];
+}
+
+export interface RouterOutput {
+  route: RouterRoute;
+  intent: string;
+  ambiguities: Array<{ question: string; assumption: string }>;
+  confidenceLevel: 'high' | 'medium' | 'low';
+  clarificationQuestions: Array<{ question: string; assumption: string }>;
+  followUpOf?: 'previous' | null;
+  query?: RouterQuery | null;
+}
+
+/**
+ * How the question was routed, stored in message metadata (DA2.13).
+ * `tier` is the tier that produced the answer: it differs from `route` when
+ * the simple tier escalated to the analytical tier.
+ */
+export interface RoutingInfo {
+  /** False when `dataAgent.fastPath.enabled` is off: the Planner was the entry point. */
+  fastPath: boolean;
+  /** The router's choice; null when the fast path is off or the router failed. */
+  route: RouterRoute | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
+  escalated: boolean;
+  /** Why the question escalated (the checks that failed, or the router error). */
+  escalationReason?: string | null;
+  /** Repair calls made on the simple tier (0 or 1). */
+  repairs: number;
+  /** The check violations of the first attempt, when a repair was needed. */
+  violations?: string[];
+  /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
+  fanOut?: string;
+}
 
 // ─── Discovery Result ───
 
@@ -371,6 +483,8 @@ export interface DataAgentMessageMetadata {
   dataLineage?: DataLineage;
   clarificationQuestions?: Array<{ question: string; assumption: string }>;
   cannotAnswer?: CannotAnswerArtifact;
+  /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
+  fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
@@ -382,6 +496,8 @@ export interface DataAgentMessageMetadata {
   verifiedQueryUsed?: VerifiedQueryUsed;
   /** Verified examples the context pack carried: ids and scores only (DA2.15). */
   verifiedExamples?: Array<{ id: string; score: number }>;
+  /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
+  routing?: RoutingInfo;
 }
 
 // ─── LLM Tracing ───

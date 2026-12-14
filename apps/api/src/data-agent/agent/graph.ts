@@ -7,6 +7,8 @@ import {
   createExecutorNode,
   createVerifierNode,
   createExplainerNode,
+  createRouterNode,
+  createValidateNode,
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
@@ -32,6 +34,32 @@ export interface DataAgentGraphDeps {
   emit: EmitFn;
   tracer: DataAgentTracer;
   webSearchTool: Record<string, unknown> | null; // null = disabled
+  /**
+   * Fast path (DA2.13): the router is the entry point and simple questions
+   * skip the Planner and SQL Builder. The service passes
+   * `dataAgent.fastPath.enabled` (default true); without it the Planner is the
+   * entry point, as before.
+   */
+  fastPath?: boolean;
+}
+
+// ─── Conditional routing after the router (fast path) ───
+function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | 'explainer' | '__end__' {
+  const tier = state.routing?.tier;
+  if (tier === 'clarify' && state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
+    return '__end__';
+  }
+  if (tier === 'conversational' && state.plan?.complexity === 'conversational') return 'explainer';
+  if (tier === 'simple' && state.routerQuery?.sql) return 'validate';
+  // Analytical, an escalation or a router failure: the full pipeline
+  return 'planner';
+}
+
+// ─── Conditional routing after the simple tier's checks ───
+function routeAfterValidate(state: DataAgentStateType): 'executor' | 'planner' {
+  if (state.routing?.tier === 'simple' && (state.querySpecs?.length ?? 0) > 0) return 'executor';
+  // Failed twice: escalate once to the analytical tier with the diagnosis
+  return 'planner';
 }
 
 // ─── Conditional routing after planner ───
@@ -98,15 +126,41 @@ function routeAfterVerification(
 export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   const { neoOntologyService, joinPathResolver, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
   const m = resolveGraphModels(deps);
+  const fastPath = deps.fastPath === true;
 
-  const workflow = new StateGraph(DataAgentState)
+  const base = new StateGraph(DataAgentState)
     .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))
     .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
     .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
     .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool))
-    .addEdge(START, 'planner')
+    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool));
+
+  // The fast path nodes are added on a loosely typed view of the same graph
+  // (addNode mutates it): chaining them onto `base` makes the builder's type
+  // instantiation too deep for the compiler.
+  if (fastPath) {
+    const fast = base as unknown as StateGraph<any, any, any, string>;
+    fast
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool))
+      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
+      .addEdge(START, 'router')
+      .addConditionalEdges('router', routeAfterRouter, {
+        validate: 'validate',
+        planner: 'planner',
+        explainer: 'explainer',
+        __end__: END,
+      })
+      .addConditionalEdges('validate', routeAfterValidate, {
+        executor: 'executor',
+        planner: 'planner',
+      });
+  } else {
+    base.addEdge(START, 'planner');
+  }
+  const workflow = base;
+
+  workflow
     .addConditionalEdges('planner', routeAfterPlanner, {
       grounding: 'grounding',
       explainer: 'explainer',
@@ -131,4 +185,4 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
 }
 
 // Export routing functions for testing
-export { routeAfterPlanner, routeAfterGrounding, routeAfterSqlBuilder, routeAfterVerification };
+export { routeAfterRouter, routeAfterValidate, routeAfterPlanner, routeAfterGrounding, routeAfterSqlBuilder, routeAfterVerification };

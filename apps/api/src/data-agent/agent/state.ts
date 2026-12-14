@@ -4,11 +4,14 @@ import {
   JoinPlanArtifact,
   QuerySpec,
   StepResult,
+  StepResultData,
   VerificationReport,
   ExplainerOutput,
   CannotAnswerArtifact,
   TrackedToolCall,
   DataAgentPhase,
+  RouterQuery,
+  RoutingInfo,
 } from './types';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
@@ -74,6 +77,17 @@ export const DataAgentState = Annotation.Root({
     default: () => 0,
   }),
 
+  // ─── Routing (fast path, DA2.13); null when the Planner is the entry point ───
+  routing: Annotation<RoutingInfo | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // ─── The router's simple-tier query, checked by the validate phase ───
+  routerQuery: Annotation<RouterQuery | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
   // ─── Phase Artifacts ───
   plan: Annotation<PlanArtifact | null>({
     reducer: (_, next) => next,
@@ -90,6 +104,12 @@ export const DataAgentState = Annotation.Root({
   stepResults: Annotation<StepResult[] | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+  // ─── Structured step results (DA2.8): columns and rows up to the row cap, by step id ───
+  // Code checks, charts and the Explainer read the same values. Not stored in message metadata.
+  resultData: Annotation<Record<number, StepResultData>>({
+    reducer: (_, next) => next,
+    default: () => ({}),
   }),
   verificationReport: Annotation<VerificationReport | null>({
     reducer: (_, next) => next,

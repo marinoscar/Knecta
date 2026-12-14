@@ -374,7 +374,7 @@ describe('extractPhaseDetailsFromTraces', () => {
 
     const result = extractPhaseDetailsFromTraces(traces);
 
-    expect(result).toHaveLength(7); // All 7 phases (grounding plus legacy navigator)
+    expect(result).toHaveLength(9); // All 9 phases (fast path router and validate, grounding, legacy navigator)
     expect(result.find((p) => p.phase === 'planner')?.traceCount).toBe(1);
     expect(result.find((p) => p.phase === 'navigator')?.traceCount).toBe(2);
     expect(result.find((p) => p.phase === 'executor')?.traceCount).toBe(1);
@@ -461,15 +461,17 @@ describe('extractPhaseDetailsFromTraces', () => {
     expect(navigatorPhase.traceCount).toBe(0);
   });
 
-  it('should always return all 7 phases in order', () => {
+  it('should always return all 9 phases in order', () => {
     const traces = [makeTrace({ phase: 'executor' })];
 
     const result = extractPhaseDetailsFromTraces(traces);
 
     expect(result.map((p) => p.phase)).toEqual([
+      'router',
       'planner',
       'grounding',
       'navigator',
+      'validate',
       'sql_builder',
       'executor',
       'verifier',
@@ -834,6 +836,15 @@ describe('deriveInsightsFromTraces', () => {
       stepStatuses: [],
       phaseDetails: [
         {
+          phase: 'router',
+          label: 'Router',
+          status: 'pending',
+          toolCalls: [],
+          durationMs: 0,
+          tokens: { prompt: 0, completion: 0, total: 0 },
+          traceCount: 0,
+        },
+        {
           phase: 'planner',
           label: 'Planner',
           status: 'pending',
@@ -854,6 +865,15 @@ describe('deriveInsightsFromTraces', () => {
         {
           phase: 'navigator',
           label: 'Navigator',
+          status: 'pending',
+          toolCalls: [],
+          durationMs: 0,
+          tokens: { prompt: 0, completion: 0, total: 0 },
+          traceCount: 0,
+        },
+        {
+          phase: 'validate',
+          label: 'Validate',
           status: 'pending',
           toolCalls: [],
           durationMs: 0,
@@ -1052,7 +1072,7 @@ describe('deriveInsightsFromTraces', () => {
     ]);
 
     // Phase details
-    expect(result.phaseDetails).toHaveLength(7);
+    expect(result.phaseDetails).toHaveLength(9);
     const plannerPhase = result.phaseDetails.find((p) => p.phase === 'planner')!;
     expect(plannerPhase.status).toBe('complete');
     expect(plannerPhase.tokens.total).toBe(250);

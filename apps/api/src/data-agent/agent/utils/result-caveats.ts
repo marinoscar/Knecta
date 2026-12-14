@@ -1,9 +1,11 @@
-import { StepResult, VerificationReport, VerificationStatus } from '../types';
+import { RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
 
 /** Maximum rows fetched by a step's full query */
 export const FULL_QUERY_ROW_CAP = 500;
 /** Rows of a result kept in state (and shown to later phases, including the Explainer) */
 export const STATE_ROW_LIMIT = 100;
+
+const truncate = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /**
  * The verification status of a report. Reports stored before the status field
@@ -27,8 +29,21 @@ export function verificationStatusOf(
 export function buildResultCaveats(
   stepResults: StepResult[] | null | undefined,
   verificationReport: VerificationReport | null | undefined,
+  routing?: RoutingInfo | null,
 ): string[] {
   const caveats: string[] = [];
+
+  // Fast path (DA2.13): a repair or an escalation is always stated
+  if (routing?.tier === 'simple' && routing.repairs > 0) {
+    caveats.push(
+      'The first query failed its checks and was repaired automatically before it ran; the repaired query may not match the original intent exactly.',
+    );
+  }
+  if (routing?.escalated) {
+    caveats.push(
+      `The fast path could not answer this question with one checked query, so it was answered with the multi-step pipeline (${truncate(routing.escalationReason ?? 'reason not recorded', 300)}).`,
+    );
+  }
 
   for (const r of stepResults || []) {
     if (r.repaired) {
@@ -46,6 +61,14 @@ export function buildResultCaveats(
       caveats.push(
         `Step ${r.stepId}: only the first ${STATE_ROW_LIMIT} of ${r.sqlResult.rowCount} rows were used to write this answer.`,
       );
+    }
+  }
+
+  // Code check findings (DA2.8): zero rows, many null keys, an undeclared grain.
+  // Truncation is already stated above from the step result.
+  for (const c of verificationReport?.checks ?? []) {
+    if (c.outcome === 'finding' && c.name !== 'truncated' && !caveats.includes(c.message)) {
+      caveats.push(c.message);
     }
   }
 
