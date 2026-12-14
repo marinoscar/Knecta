@@ -77,6 +77,36 @@ Today routing is decided by the Planner (`nodes/planner.node.ts`) and the condit
 
 `complexity: analytical` also decides whether the Verifier may run LLM-written Python for acceptance checks the code checks do not cover (section 7).
 
+A simple question ("How many customers are in California?") on the current code makes three LLM calls (Planner, SQL Builder, Explainer), plus one for a SQL repair:
+
+```mermaid
+sequenceDiagram
+  participant U as User (web)
+  participant S as AgentStreamController
+  participant A as executeAgent
+  participant G as GroundingService
+  participant L as LLM
+  participant W as Warehouse
+  U->>S: POST .../messages/:id/stream
+  S->>A: executeAgent
+  A->>G: buildContextPack (1 embedding call, Neo4j, PostgreSQL)
+  G-->>A: context pack (datasets, joins, metrics, values)
+  A-->>U: discovery_complete
+  A->>L: Planner (structured): complexity simple, 1 step
+  A->>A: grounding node: resolve the step's join tree, fan-out class
+  A->>L: SQL Builder (structured): QuerySpec
+  A->>A: join check
+  A->>W: dry run (EXPLAIN), then run with row cap
+  W-->>A: rows
+  A-->>U: step_result (table)
+  A->>A: Verifier: code checks
+  A->>L: Explainer (streamed)
+  L-->>U: message_chunk x N
+  A-->>U: text, message_complete
+```
+
+> PENDING #121: the same question after #121 is expected to take the simple tier (a router call that also writes the SQL, then the Explainer: 2 LLM calls). This diagram is redrawn from the merged code.
+
 After the grounding node, two more exits go to the Explainer: `cannotAnswer` set by grounding (datasets that do not exist, or datasets with no declared join path) and `cannotAnswer` set by the SQL Builder (no query could be generated, or the join check failed twice). The Verifier can send the run back to the SQL Builder only when its status is `failed` and fewer than 3 revisions have been used.
 
 ---
