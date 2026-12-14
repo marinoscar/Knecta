@@ -15,6 +15,21 @@ env:
   NODE_VERSION: '20'
 
 jobs:
+  agent-sync:
+    name: Agent Instructions Sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Check CLAUDE.md imports AGENTS.md without duplication
+        run: node scripts/check-agent-sync.mjs
+
   typecheck:
     name: Type Check
     runs-on: ubuntu-latest
