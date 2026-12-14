@@ -296,6 +296,8 @@ describe('createExecutorNode — missing querySpec error recording', () => {
         fullSql: 'SELECT * FROM products',
         expectedColumns: ['id', 'name'],
         notes: '',
+        measureDatasets: [],
+        groupByColumns: [],
       },
     ];
 
@@ -510,6 +512,8 @@ describe('createSqlBuilderNode — null-safe parsing, retry, no fallback queries
       fullSql: 'SELECT DISTINCT category FROM products',
       expectedColumns: ['category'],
       notes: '',
+      measureDatasets: [],
+      groupByColumns: [],
     };
     const invokeFn = jest
       .fn()
@@ -854,6 +858,8 @@ describe('createVerifierNode — simple query bypass and diagnosis', () => {
         fullSql: 'SELECT revenue FROM sales',
         expectedColumns: ['revenue'],
         notes: '',
+        measureDatasets: [],
+        groupByColumns: [],
       },
     ];
 
