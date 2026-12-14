@@ -257,7 +257,7 @@ An ontology created before DA2.6 has dataset embeddings only (from the YAML): th
 
 ### Retrieval scoped to the ontology
 
-The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, "Dataset Discovery Pipeline". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
+The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, section 3 "Grounding". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
 
 ### Read Methods (`NeoOntologyService`)
 

@@ -418,7 +418,7 @@ Before running queries, the Planner may decide the question is critically ambigu
 
 1. The graph ends after the Planner. `executeAgent` stores the assistant message with status `clarification_needed` and the questions in `metadata.clarificationQuestions`, and emits `clarification_requested` followed by `message_complete`.
 2. The web UI shows a `ClarificationCard`. The user either answers (a new message with the original question and the answers) or proceeds with the assumptions (a new message with the original question and the assumptions).
-3. A conversation has at most 3 clarification rounds: from round 3 on the Planner is forced to proceed.
+3. A conversation has at most 3 clarification rounds: once the chat holds 3 clarification messages, the Planner is forced to proceed even if it would ask again.
 
 ### Preferences
 

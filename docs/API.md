@@ -2068,7 +2068,7 @@ Start a background build of the value index: distinct values of low-cardinality 
 
 #### Verified queries (DA2.15)
 
-A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-queries-da215)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids and field names only.
+A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids and field names only.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -2158,7 +2158,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
 | `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. |
 
-The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, "SSE Streaming". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
+The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
 ---
 

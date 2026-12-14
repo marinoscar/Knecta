@@ -489,7 +489,7 @@ Executor step ──► runValidatedQuery (data-agent/agent/utils/validated-quer
 - **Connection reuse.** Session setup (TCP, TLS, authentication, session settings; for DuckDB, the cloud extension and credentials) is paid once per pooled session instead of twice per step.
 - **Timings.** Each query step emits `validateMs`, `connectMs` (0 when reused), `executeMs`, rows and truncation in its `tool_end` event; the benchmark reports warehouse time separately from LLM time.
 
-Details: `docs/specs/DATABASE-CONNECTIONS.md` ("Read-only by construction", "Agent queries: dry run, row cap and connection pool") and `docs/specs/DATA_AGENT.md` (Executor).
+Details: `docs/specs/DATABASE-CONNECTIONS.md` ("Read-only by construction", "Agent queries: dry run, row cap and connection pool") and `docs/specs/DATA_AGENT.md` (section 6, "Execution").
 
 ### 5.6 Data Agent and Ontology
 
