@@ -4,6 +4,7 @@ import {
   JoinPlanArtifact,
   QuerySpec,
   StepResult,
+  StepResultData,
   VerificationReport,
   ExplainerOutput,
   CannotAnswerArtifact,
@@ -90,6 +91,12 @@ export const DataAgentState = Annotation.Root({
   stepResults: Annotation<StepResult[] | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+  // ─── Structured step results (DA2.8): columns and rows up to the row cap, by step id ───
+  // Code checks, charts and the Explainer read the same values. Not stored in message metadata.
+  resultData: Annotation<Record<number, StepResultData>>({
+    reducer: (_, next) => next,
+    default: () => ({}),
   }),
   verificationReport: Annotation<VerificationReport | null>({
     reducer: (_, next) => next,

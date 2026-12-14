@@ -178,3 +178,46 @@ export function runCodeChecks(input: CodeCheckInput): CodeCheckResult[] {
     checkTruncated(input.truncated, rows.length),
   ];
 }
+
+const toNumber = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'bigint') return Number(v);
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * The totals `fan_out_reconcile` compares, from the reconcile query's one row
+ * and the main result: for every reconcile column that is also a result
+ * column (case-insensitive), the expected total and the sum of the result
+ * column. Returns the column that differs most, or undefined when no column
+ * can be compared.
+ */
+export function reconcileTotals(
+  columns: string[],
+  rows: unknown[][],
+  reconcileColumns: string[],
+  reconcileRow: unknown[] | null | undefined,
+): { expected: number; actual: number; column: string } | undefined {
+  if (!reconcileRow) return undefined;
+  const lower = columns.map((c) => String(c).toLowerCase());
+  let worst: { expected: number; actual: number; column: string; rel: number } | undefined;
+  reconcileColumns.forEach((name, i) => {
+    const idx = lower.indexOf(String(name).toLowerCase());
+    if (idx < 0) return;
+    const expected = toNumber(reconcileRow[i]);
+    if (expected === null) return;
+    let actual = 0;
+    for (const row of rows) {
+      const v = row[idx];
+      if (v === null || v === undefined) continue;
+      const n = toNumber(v);
+      if (n === null) return; // not a numeric column
+      actual += n;
+    }
+    const rel = Math.abs(actual - expected) / Math.max(Math.abs(expected), 1e-9);
+    if (!worst || rel > worst.rel) worst = { expected, actual, column: columns[idx], rel };
+  });
+  if (!worst) return undefined;
+  return { expected: worst.expected, actual: worst.actual, column: worst.column };
+}

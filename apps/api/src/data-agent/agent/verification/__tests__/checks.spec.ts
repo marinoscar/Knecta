@@ -91,3 +91,21 @@ describe('code checks', () => {
     expect(results.every((r) => r.passed)).toBe(true);
   });
 });
+
+describe('reconcileTotals', () => {
+  const { reconcileTotals } = jest.requireActual('../checks');
+  it('compares matching columns and returns the one that differs most', () => {
+    const r = reconcileTotals(
+      ['store', 'shipping_total', 'revenue_total'],
+      [['A', 30, 100], ['B', '20', 50]],
+      ['SHIPPING_TOTAL', 'revenue_total'],
+      [25, 150],
+    );
+    expect(r).toEqual({ expected: 25, actual: 50, column: 'shipping_total' });
+  });
+  it('returns undefined without a row or a matching numeric column', () => {
+    expect(reconcileTotals(['a'], [[1]], ['a'], null)).toBeUndefined();
+    expect(reconcileTotals(['a'], [['x']], ['a'], [1])).toBeUndefined();
+    expect(reconcileTotals(['a'], [[1]], ['b'], [1])).toBeUndefined();
+  });
+});
