@@ -136,24 +136,29 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
     .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool));
 
-  const workflow = (
-    fastPath
-      ? base
-          .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool))
-          .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
-          .addEdge(START, 'router')
-          .addConditionalEdges('router', routeAfterRouter, {
-            validate: 'validate',
-            planner: 'planner',
-            explainer: 'explainer',
-            __end__: END,
-          })
-          .addConditionalEdges('validate', routeAfterValidate, {
-            executor: 'executor',
-            planner: 'planner',
-          })
-      : base.addEdge(START, 'planner')
-  ) as unknown as typeof base;
+  // The fast path nodes are added on a loosely typed view of the same graph
+  // (addNode mutates it): chaining them onto `base` makes the builder's type
+  // instantiation too deep for the compiler.
+  if (fastPath) {
+    const fast = base as unknown as StateGraph<any, any, any, string>;
+    fast
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool))
+      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
+      .addEdge(START, 'router')
+      .addConditionalEdges('router', routeAfterRouter, {
+        validate: 'validate',
+        planner: 'planner',
+        explainer: 'explainer',
+        __end__: END,
+      })
+      .addConditionalEdges('validate', routeAfterValidate, {
+        executor: 'executor',
+        planner: 'planner',
+      });
+  } else {
+    base.addEdge(START, 'planner');
+  }
+  const workflow = base;
 
   workflow
     .addConditionalEdges('planner', routeAfterPlanner, {
