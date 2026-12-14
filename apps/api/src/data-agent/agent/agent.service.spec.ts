@@ -681,6 +681,7 @@ describe('DataAgentAgentService', () => {
         emit: onEvent,
         tracer: expect.any(Object),
         webSearchTool: null,
+        fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({

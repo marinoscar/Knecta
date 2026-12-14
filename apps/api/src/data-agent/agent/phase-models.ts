@@ -18,6 +18,9 @@ export function phaseForTrace(input: Pick<LlmTraceInput, 'phase' | 'purpose'>): 
   switch (input.phase as string) {
     case 'router':
       return 'router';
+    case 'validate':
+      // The simple tier's one repair call (DA2.13)
+      return 'repair';
     case 'planner':
       return 'planner';
     case 'sql_builder':

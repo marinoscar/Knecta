@@ -294,6 +294,12 @@ Types: `apps/api/src/ontologies/grounding/grounding.types.ts`.
 
 **Lineage datasets.** The datasets of the most recent data answer join the candidate set: `metadata.turnSummary.datasets` when present (DA2.16), else `metadata.dataLineage.datasets`.
 
+`dataAgent.fastPath` (DA2.13):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | true | Route each question with one router call and answer simple questions with one checked query. Off: every question starts at the Planner. See [Fast path](#fast-path-router-and-simple-tier-da213) |
+
 `dataAgent.verifiedQueries` (DA2.15):
 
 | Setting | Default | Range | Meaning |
@@ -429,7 +435,8 @@ START
 
 | Graph node / call | Phase key | Default effort (OpenAI) |
 |---|---|---|
-| Router (DA2.13, not yet a node) | `router` | lowest the model accepts |
+| Router (DA2.13) | `router` | lowest the model accepts |
+| Validate: simple query repair (DA2.13) | `repair` | lowest |
 | Planner | `planner` | provider-level, else `medium` |
 | Grounding | none (no LLM call) | n/a |
 | SQL Builder | `sql` | provider-level, else `medium` |
@@ -440,6 +447,48 @@ START
 | Explainer | `explainer` | lowest |
 
 Settings: `agentConfigs.dataAgent[provider].phases` (`docs/specs/SETTINGS.md`). Effort values, the model capability table and the temperature rules: `docs/specs/LLM-PROVIDERS.md`. On Anthropic, thinking stays off for `router`, `planner`, `sql` and `chart` (forced tool calls). The map and the trace-to-phase mapping live in `apps/api/src/data-agent/agent/phase-models.ts`; without a phase map (older callers, tests) the graph keeps the previous `llm` / `structuredLlm` wiring.
+
+### Fast path: router and simple tier (DA2.13)
+
+With `dataAgent.fastPath.enabled` on (the default), the graph starts at the **Router** instead of the Planner. One structured LLM call (phase `router`, purpose `route`, schema `route_question`) gets the whole context pack and returns the route, the intent, the ambiguities, the clarification questions and, for a simple question, the SQL:
+
+| Route | What happens next |
+|---|---|
+| `simple` (with a query) | **Validate** (no LLM unless a repair is needed), then Executor, Verifier (code checks only), Explainer |
+| `analytical` | Planner, then the full pipeline as before |
+| `conversational` | Explainer (direct answer), as before |
+| `clarify` | END with `clarification_needed`, as before (the Planner's clarification rules, shared through `prompts/clarification.prompt.ts`; at round 3 the router does not ask again) |
+
+A simple question therefore makes **2 LLM calls** (`route`, `narrative`); 3 when the query needs one repair. The Verifier's code checks (#116) run on every tier, so a simple-tier answer is checked for grain, join fan-out and the reconcile query like any other.
+
+**Validate** (`nodes/validate.node.ts`, `utils/simple-query-check.ts`) checks the router's query in code before anything runs:
+
+- every dataset in `datasetsUsed` belongs to the ontology, and every table the SQL names is listed;
+- every join in `relationshipsUsed` is a declared relationship, and the datasets are connected by them (a missing bridge dataset is named, with the resolver's path);
+- every quoted column exists in the dataset YAML (conservative: unquoted names are left to the dry run);
+- the join tree is classified with `classifyFanOut` over `measureDatasets`; a fan-out or multi-fact tree needs a `reconcileSql`, which the Executor runs and the Verifier compares;
+- the dry run (`DiscoveryService.validateQuery`) passes; the Executor then skips its own dry run (`QuerySpec.dryRunPassed`).
+
+On a failure Validate emits `simple_check_failed` and makes **one** repair call (phase `validate`, model of the `repair` phase, purpose `simple_query_repair`; the router's system prompt is reused, so the cached prefix is the same). If the repaired query still fails, the question is **escalated**: `route_escalated` is emitted, the Planner runs with an "Escalated from the Fast Path" section that names the violations, and the answer carries the caveat that the multi-step pipeline answered it. A router call that fails twice (purpose `route_retry`) escalates the same way instead of failing the message. A failure found by the Verifier on the simple tier goes to one SQL Builder revision, as on the analytical tier.
+
+With the setting off the graph is the previous one (START goes to the Planner); no router or validate node is added.
+
+`metadata.routing` (every new assistant message; absent on older ones):
+
+```typescript
+routing?: {
+  fastPath: boolean;           // false when the setting was off
+  route: 'simple' | 'analytical' | 'conversational' | 'clarify' | null;  // null: router failed or fast path off
+  tier: 'simple' | 'analytical' | 'conversational';
+  escalated: boolean;
+  escalationReason?: string;
+  repairs: number;             // 0 or 1
+  violations?: string[];       // first attempt's check failures
+  fanOut?: string;             // classification of the simple query's join tree
+}
+```
+
+The web shows a "Route" section in the insights panel (tier, escalation reason, first-attempt violations), the phases `Route` and `Check` in the progress indicator, and the plan, lineage and SQL of a simple-tier message from the router and validate artifacts (or, on reload, their traces). The MCP `ask_question` tool runs the same graph; its progress messages come from `phase_start` descriptions ("Routing the question", "Checking the query against the ontology").
 
 ---
 
@@ -1064,6 +1113,8 @@ Each phase uses descriptive purpose labels to identify why the LLM was called:
 
 | Phase | Purpose Labels | Description |
 |-------|---------------|-------------|
+| **Router** (DA2.13) | `route`, `route_retry` | Route plus the simple-tier SQL in one structured call |
+| **Validate** (DA2.13) | `simple_query_repair` | One repair of the router's query after a failed check |
 | **Planner** | `plan_generation` | Structured sub-task decomposition |
 | **Navigator** (removed in DA2.7; stored traces only) | `tool_exploration_1`, `tool_exploration_2`, ... | ReAct loop iterations (up to 8) |
 | **Grounding** | none | No LLM call (DA2.7) |
@@ -1306,7 +1357,7 @@ step_2_data = pd.read_json(json.loads('''<step 2 result JSON>'''))
 
 ## Conditional Routing
 
-The graph has four conditional routing points:
+The graph has four conditional routing points, plus two on the fast path (DA2.13): `routeAfterRouter` (clarify to END, conversational to the Explainer, simple with SQL to Validate, otherwise the Planner) and `routeAfterValidate` (Executor when the query passed, otherwise the Planner). See [Fast path](#fast-path-router-and-simple-tier-da213).
 
 ### 1. Planner Routing
 

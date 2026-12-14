@@ -10,6 +10,8 @@ import {
   CannotAnswerArtifact,
   TrackedToolCall,
   DataAgentPhase,
+  RouterQuery,
+  RoutingInfo,
 } from './types';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
@@ -73,6 +75,17 @@ export const DataAgentState = Annotation.Root({
   clarificationRound: Annotation<number>({
     reducer: (_, next) => next,
     default: () => 0,
+  }),
+
+  // ─── Routing (fast path, DA2.13); null when the Planner is the entry point ───
+  routing: Annotation<RoutingInfo | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // ─── The router's simple-tier query, checked by the validate phase ───
+  routerQuery: Annotation<RouterQuery | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
 
   // ─── Phase Artifacts ───

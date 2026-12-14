@@ -173,11 +173,21 @@ export const verifiedQuerySettingsSchema = z.object({
   maxExamples: z.number().int().min(0).max(10).default(3),
 });
 
+/**
+ * Fast path (DA2.13): a router call answers a question that one SQL statement
+ * can answer with two LLM calls. Turning it off makes the Planner the entry
+ * point again (rollback).
+ */
+export const fastPathSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
+  fastPath: fastPathSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -188,6 +198,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   conversation: conversationSettingsSchema.partial().optional(),
   valueIndex: valueIndexSettingsSchema.partial().optional(),
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
+  fastPath: fastPathSettingsSchema.partial().optional(),
 });
 
 /**

@@ -62,6 +62,11 @@ export interface RunValidatedQueryOptions {
   repair: (sql: string, error: string) => Promise<string | null>;
   /** Called when a dry run fails, before the repair (for a `tool_error` event). */
   onValidationError?: (error: string, sql: string) => void;
+  /**
+   * The SQL already passed its dry run (the simple tier's `validate` phase,
+   * DA2.13): execute it without a second one.
+   */
+  skipDryRun?: boolean;
 }
 
 function messageOf(err: unknown): string {
@@ -121,7 +126,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   let sql = opts.sql;
   let repaired = false;
   try {
-    const firstError = await dryRun(sql);
+    const firstError = opts.skipDryRun ? null : await dryRun(sql);
     if (firstError !== null) {
       opts.onValidationError?.(firstError, sql);
       let fixed: string | null = null;

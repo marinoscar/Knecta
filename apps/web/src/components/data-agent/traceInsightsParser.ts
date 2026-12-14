@@ -43,7 +43,7 @@ export function extractPlanFromTraces(traces: LlmTraceRecord[]): PlanData | null
   const plannerTrace = traces.find(
     (t) => t.phase === 'planner' && t.structuredOutput && !t.error,
   );
-  if (!plannerTrace) return null;
+  if (!plannerTrace) return extractPlanFromRouterTrace(traces);
 
   try {
     const artifact = JSON.parse(plannerTrace.responseContent);
@@ -62,6 +62,38 @@ export function extractPlanFromTraces(traces: LlmTraceRecord[]): PlanData | null
     console.warn('Failed to parse planner trace responseContent');
     return null;
   }
+}
+
+/** The router's structured output (DA2.13), or null. */
+function parseRouterTrace(traces: LlmTraceRecord[]): any | null {
+  const routerTrace = traces.find((t) => t.phase === 'router' && t.structuredOutput && !t.error);
+  if (!routerTrace) return null;
+  try {
+    const parsed = JSON.parse(routerTrace.responseContent);
+    return parsed && typeof parsed.route === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The plan of a fast path answer (DA2.13): the simple tier is one SQL step
+ * written by the router; a conversational answer has no step.
+ */
+export function extractPlanFromRouterTrace(traces: LlmTraceRecord[]): PlanData | null {
+  const output = parseRouterTrace(traces);
+  if (!output) return null;
+  if (output.route === 'simple' && output.query?.sql) {
+    return {
+      complexity: 'simple',
+      intent: output.intent || '',
+      steps: [{ id: 1, description: output.query.description || output.intent || '', strategy: 'sql' }],
+    };
+  }
+  if (output.route === 'conversational') {
+    return { complexity: 'conversational', intent: output.intent || '', steps: [] };
+  }
+  return null;
 }
 
 /**
@@ -190,7 +222,7 @@ export function extractSqlQueriesFromTraces(
   const sqlBuilderTrace = traces.find(
     (t) => t.phase === 'sql_builder' && t.structuredOutput && !t.error,
   );
-  if (!sqlBuilderTrace) return [];
+  if (!sqlBuilderTrace) return extractSqlFromFastPathTraces(traces);
 
   try {
     const parsed = JSON.parse(sqlBuilderTrace.responseContent);
@@ -206,6 +238,29 @@ export function extractSqlQueriesFromTraces(
     console.warn('Failed to parse sql_builder trace responseContent');
     return [];
   }
+}
+
+/**
+ * The simple tier's query (DA2.13): the validate phase's repair if one was
+ * made, else the router's query.
+ */
+export function extractSqlFromFastPathTraces(traces: LlmTraceRecord[]): SqlQueryInfo[] {
+  const repair = [...traces]
+    .reverse()
+    .find((t) => t.phase === 'validate' && t.structuredOutput && !t.error);
+  if (repair) {
+    try {
+      const q = JSON.parse(repair.responseContent);
+      if (q?.sql) return [{ stepId: 1, sql: q.sql, description: q.description || '' }];
+    } catch {
+      // fall through to the router's query
+    }
+  }
+  const output = parseRouterTrace(traces);
+  if (output?.route === 'simple' && output.query?.sql) {
+    return [{ stepId: 1, sql: output.query.sql, description: output.query.description || '' }];
+  }
+  return [];
 }
 
 /**

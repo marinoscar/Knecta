@@ -466,8 +466,8 @@ describe('insightsUtils', () => {
 
       const result = extractPhaseDetails([], metadata, false);
 
-      // History mode keeps the legacy navigator phase for older messages.
-      expect(result).toHaveLength(7);
+      // History mode keeps the legacy navigator and the fast path phases (the panel hides pending ones).
+      expect(result).toHaveLength(9);
       expect(result.every((p) => p.status === 'pending')).toBe(true);
       expect(result.every((p) => p.toolCalls.length === 0)).toBe(true);
     });

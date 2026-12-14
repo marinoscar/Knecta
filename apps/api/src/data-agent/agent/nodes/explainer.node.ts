@@ -135,7 +135,7 @@ export function createExplainerNode(
       const joinPlan = state.joinPlan;
 
       // What was changed or not checked (repair, verification status, truncation)
-      const resultCaveats = buildResultCaveats(stepResults, verificationReport);
+      const resultCaveats = buildResultCaveats(stepResults, verificationReport, state.routing);
 
       const prompt = buildExplainerPrompt(
         state.userQuestion,

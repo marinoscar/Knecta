@@ -184,6 +184,11 @@ export interface QuerySpec {
    * query (same aliases), aggregated on its own dataset with the same filters.
    */
   reconcileSql?: string;
+  /**
+   * Simple tier (DA2.13): the query already passed its warehouse dry run in
+   * the `validate` phase, so the Executor runs it without a second dry run.
+   */
+  dryRunPassed?: boolean;
 }
 
 // ─── Executor Artifacts ───
@@ -335,6 +340,10 @@ export interface TrackedToolCall {
 // ─── SSE Event Types ───
 
 export type DataAgentPhase =
+  /** Fast path entry (DA2.13): one structured call routes the question and, on the simple tier, writes the SQL. */
+  | 'router'
+  /** Simple tier checks (DA2.13): join, column and fan-out checks, dry run, one repair. No LLM call unless a repair is needed. */
+  | 'validate'
   | 'planner'
   | 'grounding'
   /** Removed in DA2.7; kept so stored traces and messages still type-check. */
@@ -367,7 +376,74 @@ export type DataAgentEventType =
   | 'discovery_start'
   | 'discovery_complete'
   /** SQL Builder: a query used a join outside its step's tree (DA2.7) */
-  | 'join_check_failed';
+  | 'join_check_failed'
+  /** Simple tier: the router's query failed a check (DA2.13) */
+  | 'simple_check_failed'
+  /** Simple tier: the query failed its checks twice and the question moved to the analytical tier (DA2.13) */
+  | 'route_escalated';
+
+// ─── Routing (fast path, DA2.13) ───
+
+/**
+ * The router's choice:
+ * - `conversational`: no data needed (route, explain)
+ * - `clarify`: a critical ambiguity; stop and ask (existing framework and round limit)
+ * - `simple`: one SQL statement answers the question, any number of joins, no Python
+ * - `analytical`: several queries, Python or statistical work (the full pipeline)
+ */
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical';
+
+/** The query the router writes for the simple tier. */
+export interface RouterQuery {
+  sql: string;
+  description: string;
+  datasetsUsed: string[];
+  relationshipsUsed: string[];
+  /** Datasets whose columns are aggregated (fan-out guard, DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that make one result row unique (grain check, DA2.8). */
+  groupByColumns: string[];
+  expectedColumns: string[];
+  /** Each measure aggregated on its own dataset with the same filters; required when the join tree fans out. */
+  reconcileSql?: string | null;
+  chart?: ChartIntent | null;
+  assumptions: string[];
+  timeWindow?: string | null;
+  filters?: string[];
+}
+
+export interface RouterOutput {
+  route: RouterRoute;
+  intent: string;
+  ambiguities: Array<{ question: string; assumption: string }>;
+  confidenceLevel: 'high' | 'medium' | 'low';
+  clarificationQuestions: Array<{ question: string; assumption: string }>;
+  followUpOf?: 'previous' | null;
+  query?: RouterQuery | null;
+}
+
+/**
+ * How the question was routed, stored in message metadata (DA2.13).
+ * `tier` is the tier that produced the answer: it differs from `route` when
+ * the simple tier escalated to the analytical tier.
+ */
+export interface RoutingInfo {
+  /** False when `dataAgent.fastPath.enabled` is off: the Planner was the entry point. */
+  fastPath: boolean;
+  /** The router's choice; null when the fast path is off or the router failed. */
+  route: RouterRoute | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
+  escalated: boolean;
+  /** Why the question escalated (the checks that failed, or the router error). */
+  escalationReason?: string | null;
+  /** Repair calls made on the simple tier (0 or 1). */
+  repairs: number;
+  /** The check violations of the first attempt, when a repair was needed. */
+  violations?: string[];
+  /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
+  fanOut?: string;
+}
 
 // ─── Discovery Result ───
 
@@ -420,6 +496,8 @@ export interface DataAgentMessageMetadata {
   verifiedQueryUsed?: VerifiedQueryUsed;
   /** Verified examples the context pack carried: ids and scores only (DA2.15). */
   verifiedExamples?: Array<{ id: string; score: number }>;
+  /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
+  routing?: RoutingInfo;
 }
 
 // ─── LLM Tracing ───
