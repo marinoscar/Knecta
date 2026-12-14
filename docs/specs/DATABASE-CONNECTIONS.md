@@ -566,6 +566,74 @@ Frontend receives `hasCredential: true/false` to show UI indicators without expo
 - Credentials never logged
 - Connection test timeouts prevent DoS (10s default)
 
+### Read-only by construction (agent SQL)
+
+The Data Agent and the semantic model agent send SQL written by an LLM. The LLM reads user questions and, with web search on, web content, so its SQL is untrusted. Every driver that runs agent SQL (`executeReadOnlyQuery`) enforces read-only access in two layers.
+
+**Layer 1: the shared validator.** `validateReadOnly` in `apps/api/src/connections/drivers/read-only-sql.ts` runs before a connection is opened. It tokenizes the SQL (string literals, quoted identifiers, dollar-quoted strings, line and block comments) and accepts a statement only when:
+
+- it is exactly one statement (a trailing `;` is ignored; `;` inside literals and comments does not count);
+- it starts with `SELECT` or `WITH` (optionally inside parentheses), or with a read-only discovery statement where the dialect supports it: `EXPLAIN`/`SHOW` on PostgreSQL; `EXPLAIN`/`SHOW`/`DESCRIBE` on Snowflake; `FROM`-first, `DESCRIBE`, `SHOW`, `SUMMARIZE` on DuckDB;
+- no write keyword appears outside literals and comments (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPSERT`, `REPLACE`, `DROP`, `CREATE`, `ALTER`, `TRUNCATE`, `RENAME`, `UNDROP`, `GRANT`, `REVOKE`, `COPY`, `CALL`, `EXEC`, `EXECUTE`, `PUT`, `UNLOAD`, `INSTALL`, `ATTACH`, `DETACH`, `PRAGMA`, `VACUUM`, `REINDEX`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `INTO`). A word followed by `(` is a function call (`REPLACE(name, 'a', 'b')` is allowed) and a word after `.` is a qualified column (`t.update` is allowed). `'DELETE'` in a literal and `updated_at` as a column are allowed;
+- it has no locking read (`FOR UPDATE`, `FOR SHARE`, `FOR NO KEY UPDATE`, `FOR KEY SHARE`) and calls none of a short list of functions with side effects outside the data (`pg_terminate_backend`, `pg_read_file`, `lo_import`, `dblink`, `set_config`, `SYSTEM$CANCEL*`, `SYSTEM$ABORT*`, `LOAD_FILE`, `SLEEP`, `BENCHMARK`, and similar);
+- a `WITH` statement's main statement is a `SELECT` (data-modifying CTEs are rejected).
+
+Lexical rules that differ between engines (backslash escapes in strings, `#` and `//` comments, dollar quoting, `[bracket]` and backtick identifiers) are fixed by the driver's dialect where they are certain. Where they are not (for example backslash escapes on PostgreSQL depend on `standard_conforming_strings`), the statement is checked under every interpretation and must pass all of them. A nested block comment opener and MySQL executable comments (`/*! ... */`) are always rejected.
+
+Known false rejections: a bare column named like a write keyword (`update`, `into`) must be quoted or qualified; DuckDB `UNPIVOT ... INTO NAME` and PostgreSQL recursive CTEs with `SEARCH`/`CYCLE` clauses are rejected.
+
+**Errors.** A rejected statement throws `ReadOnlyViolationError` with the message `read-only: statement type not allowed (<reason>)`, where the reason is a keyword or a category (`multiple statements`, `locking read`, `nested comment`). The message never contains the SQL. `DiscoveryService.executeQuery` logs the reason at warn level, without the SQL.
+
+**Layer 2: the engine, per driver.**
+
+| Driver | Engine layer | Statement timeout |
+|---|---|---|
+| PostgreSQL | The session sets `default_transaction_read_only = on`, and each query also runs in `BEGIN TRANSACTION READ ONLY`; the statement is sent over the extended query protocol (as a `DECLARE ... CURSOR FOR <sql>`), which accepts one statement only | `SET statement_timeout = 30000` (30 s), set when the session opens |
+| Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30` |
+| S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | None. DuckDB has no statement timeout setting and `Database.interrupt()` did not stop a running query in `duckdb` 1.4.4 when tested. The row cap bounds what is read |
+| MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
+
+The validator runs before every pooled execution and every dry run as well: `DiscoveryService` calls it before it takes a session from the pool, and each session method calls it again before sending the statement.
+
+`apps/api/src/connections/drivers/__tests__/read-only-drivers.spec.ts` checks that every driver returned by `getDiscoveryDriver` rejects a write before connecting, and that MySQL, SQL Server and Databricks have no agent SQL path.
+
+**Use a read-only role.** The validator and the engine layers are defense in depth, not a replacement for warehouse privileges. Connect with a role or user that can only read the data the agent needs:
+
+- PostgreSQL: a role with `CONNECT`, `USAGE` on the schemas and `SELECT` on the tables (for example a member of `pg_read_all_data` on PostgreSQL 14+), never a superuser (superusers can call server file and admin functions).
+- Snowflake: a role with `USAGE` on the warehouse, database and schemas and `SELECT` on the tables and views; no `OWNERSHIP`, no write privileges, not `ACCOUNTADMIN`/`SYSADMIN`.
+- S3 / Azure Blob: credentials with read and list permissions on the bucket or container only (for example `s3:GetObject` and `s3:ListBucket`; an Azure SAS with read and list).
+- MySQL, SQL Server, Databricks: a login with `SELECT` only (`db_datareader` on SQL Server).
+
+Why: Snowflake and Databricks offer no read-only session mode, and functions with side effects outside the data (cancelling other sessions, reading server files) are not all on the validator's list. Only the role makes them impossible.
+
+### Agent queries: dry run, row cap and connection pool (DA2.11)
+
+Every driver with an agent SQL path (`getDiscoveryDriver`: PostgreSQL, Snowflake, S3, Azure Blob) implements, besides `executeReadOnlyQuery`:
+
+- `validateQuery(params, sql): Promise<{ ok: true; skipped?: boolean } | { ok: false; error: string }>`: a **dry run**. The warehouse parses, binds and plans the statement without running it. `error` is the warehouse's message (a bad column, a syntax error). A statement that is not read-only throws `ReadOnlyViolationError` before any connection is opened.
+- `openSession(params): Promise<WarehouseSession>`: a reusable session (`query(sql, maxRows)`, `validate(sql)`, `isAlive()`, `close()`), set up read-only where the engine allows it and with its statement timeout.
+- `executeReadOnlyQuery` returns `{ columns, rows, rowCount, truncated }`. `rowCount` is the number of rows returned (at most `maxRows`); `truncated` is true when more rows existed.
+
+| Driver | Dry run | Row cap at the warehouse |
+|---|---|---|
+| PostgreSQL | `EXPLAIN <sql>` (no `ANALYZE`: planned, never run) | The statement is declared as a server-side cursor (`DECLARE ... NO SCROLL CURSOR FOR <sql>`) and only `FETCH FORWARD maxRows + 1` rows are read. `EXPLAIN` and `SHOW` statements cannot be a cursor; they run directly (their output is small) |
+| Snowflake | `EXPLAIN USING TEXT <sql>` (compiles the statement, uses no warehouse), with `MULTI_STATEMENT_COUNT = 1` | The result is consumed as a stream (`streamResult: true`) and only rows `0..maxRows` are read (`streamRows({ start: 0, end: maxRows })`) |
+| S3 / Azure Blob (DuckDB) | `EXPLAIN <sql>` after the referenced views are registered | The result stream is read row by row and reading stops after `maxRows + 1` rows |
+
+The statement is never rewritten for the cap, so a query's own `ORDER BY` and `LIMIT` keep their meaning. Statements that cannot be dry-run (`EXPLAIN`, `SHOW`, `DESCRIBE`; `EXPLAIN SHOW` is invalid) return `{ ok: true, skipped: true }`. MySQL, SQL Server and Databricks have no agent SQL path (see above), so they have no dry run either; when one is added it uses `EXPLAIN` (MySQL, Databricks), `sp_describe_first_result_set` or `SET SHOWPLAN_XML ON` (SQL Server), or the fallback `SELECT * FROM (<sql>) AS q WHERE 1 = 0`.
+
+**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions; schema discovery calls still open and close their own connection.
+
+- Key: connection id plus a SHA-256 hash of the database type and the resolved parameters, database included. A changed credential gives a new key.
+- At most `WAREHOUSE_POOL_MAX_PER_KEY` sessions per key (default 4); a query waits up to `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` (default 60 s) for a free one.
+- An idle session is closed after `WAREHOUSE_POOL_IDLE_MS` (default 5 minutes).
+- Before reuse, a session idle longer than `WAREHOUSE_POOL_VALIDATE_AFTER_MS` (default 10 s), or whose last statement failed, is pinged (`SELECT 1`; Snowflake `isValidAsync`) and replaced when dead. A PostgreSQL session also marks itself dead on the client's `error` and `end` events.
+- Updating or deleting a connection evicts its sessions (`ConnectionsService`); sessions in use are closed when released. Module shutdown closes everything.
+- Data lake sessions keep the DuckDB instance (cloud extension loaded, credentials set, locked down) and the views they registered; a view is re-created only when its URI changes.
+- Pooled sessions hold decrypted credentials in memory only, as a live connection always did. Credentials and SQL are never logged; pool logs carry the connection id and counts.
+
+Settings are environment variables (see `infra/compose/.env.example`), read when the API starts.
+
 ---
 
 ## RBAC Permissions

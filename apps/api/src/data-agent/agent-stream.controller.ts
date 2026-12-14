@@ -24,7 +24,10 @@ import { LlmModelConfig } from '../llm/llm.service';
  *
  * Event types:
  * - message_start: Agent execution started
- * - message_chunk: Partial response content
+ * - message_chunk: A text delta of the answer as the Explainer writes it
+ *   (the full answer still follows as `text` and in `message_complete`)
+ * - step_result: Columns, first rows (max 50) and row count of a SQL step,
+ *   sent as soon as the query returns
  * - tool_start: Tool execution started (with tool name and arguments)
  * - tool_end: Tool execution completed (with result)
  * - tool_error: Tool execution failed (with error message)

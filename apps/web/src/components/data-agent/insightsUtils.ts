@@ -2,16 +2,92 @@ import type { DataAgentStreamEvent, OntologyGraph as OntologyGraphType, GraphNod
 
 // Phase configuration
 export const PHASE_ORDER = [
+  // Fast path entry (DA2.13): routes the question; writes the SQL on the simple tier
+  'router',
   'planner',
+  'grounding',
+  // Replaced by grounding (DA2.7); kept so stored messages still render
   'navigator',
+  // Simple tier checks (DA2.13): join, column and fan-out checks, dry run, one repair
+  'validate',
   'sql_builder',
   'executor',
   'verifier',
   'explainer',
 ] as const;
 
+/** Phases that no longer run; shown only when a stored or streamed run has them. */
+export const LEGACY_PHASES: ReadonlySet<string> = new Set(['navigator']);
+
+/** Fast path phases (DA2.13): shown only when the run used them. */
+export const FAST_PATH_PHASES: ReadonlySet<string> = new Set(['router', 'validate']);
+
+/** Analytical tier phases: a simple-tier answer (DA2.13) skips them, so they are hidden unless they ran. */
+export const ANALYTICAL_PHASES: ReadonlySet<string> = new Set(['planner', 'grounding', 'sql_builder']);
+
+/**
+ * Phases to show for a run: legacy and fast path phases only when they ran,
+ * and, once the router ran, analytical phases only when they ran.
+ */
+export function visiblePhaseDetails<T extends { phase: string; status: string }>(details: T[]): T[] {
+  const routerRan = details.some((d) => d.phase === 'router' && d.status !== 'pending');
+  return details.filter((d) => {
+    if (d.status !== 'pending') return true;
+    if (LEGACY_PHASES.has(d.phase) || FAST_PATH_PHASES.has(d.phase)) return false;
+    return !(routerRan && ANALYTICAL_PHASES.has(d.phase));
+  });
+}
+
+/** How the fast path routed a message (DA2.13); absent on older messages. */
+export interface RoutingData {
+  fastPath: boolean;
+  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  escalated: boolean;
+  escalationReason?: string | null;
+  repairs: number;
+  violations?: string[];
+  fanOut?: string;
+}
+
+/** Routing from the router and validate artifacts (live) or message metadata (history). */
+export function extractRouting(
+  streamEvents: DataAgentStreamEvent[],
+  metadata: any,
+  isLive: boolean,
+): RoutingData | null {
+  if (!isLive) return (metadata?.routing as RoutingData | undefined) ?? null;
+  let routing: RoutingData | null = null;
+  for (const e of streamEvents) {
+    if (e.type !== 'phase_artifact' || (e.phase !== 'router' && e.phase !== 'validate')) continue;
+    const r = (e.artifact as any)?.routing;
+    if (r) routing = r as RoutingData;
+  }
+  return routing;
+}
+
+/** One-line description of a routing, for the Insights panel. */
+export function describeRouting(routing: RoutingData): string {
+  const tierLabel: Record<RoutingData['tier'], string> = {
+    conversational: 'Conversational',
+    clarify: 'Clarification',
+    simple: 'Simple (one query)',
+    analytical: 'Analytical (multi-step)',
+  };
+  if (!routing.fastPath) return `${tierLabel[routing.tier]} · fast path off`;
+  if (routing.escalated) {
+    return routing.route
+      ? `Escalated from ${routing.route} to analytical`
+      : 'Analytical (router unavailable)';
+  }
+  return routing.repairs > 0 ? `${tierLabel[routing.tier]} · repaired once` : tierLabel[routing.tier];
+}
+
 export const PHASE_LABELS: Record<string, string> = {
+  router: 'Router',
+  validate: 'Validate',
   planner: 'Planner',
+  grounding: 'Grounding',
   navigator: 'Navigator',
   sql_builder: 'SQL Builder',
   executor: 'Executor',
@@ -58,11 +134,16 @@ export function extractPlan(
   isLive: boolean
 ): PlanData | null {
   if (isLive) {
+    // The Planner's plan (analytical tier, also after an escalation), else the
+    // plan the router synthesized for a simple or conversational answer (DA2.13)
     const plannerArtifact = streamEvents.find(
       (e) => e.type === 'phase_artifact' && e.phase === 'planner'
     );
-    if (!plannerArtifact?.artifact) return null;
-    return plannerArtifact.artifact as unknown as PlanData;
+    if (plannerArtifact?.artifact) return plannerArtifact.artifact as unknown as PlanData;
+    const routerPlan = streamEvents.find(
+      (e) => e.type === 'phase_artifact' && e.phase === 'router' && (e.artifact as any)?.plan,
+    );
+    return routerPlan ? ((routerPlan.artifact as any).plan as PlanData) : null;
   } else {
     return metadata?.plan || null;
   }
@@ -197,7 +278,7 @@ export function extractPhaseDetails(
       }
     });
 
-    return Array.from(phaseMap.values());
+    return visiblePhaseDetails(Array.from(phaseMap.values()));
   } else {
     // History mode: group toolCalls by phase
     const toolCalls = metadata?.toolCalls || [];
@@ -278,6 +359,27 @@ export interface JoinEdgeData {
   relationshipName: string;
 }
 
+export interface GroundedTreeData {
+  datasets: string[];
+  bridgeDatasets: string[];
+  edges: Array<JoinEdgeData & { aiContext?: string }>;
+}
+
+/** One plan step's grounding (join plan version 2, DA2.7). */
+export interface GroundedStepData {
+  stepId: number;
+  strategy: string;
+  datasets: string[];
+  bridgeDatasets: string[];
+  status: 'ok' | 'ambiguous' | 'single' | 'not_connected' | 'no_datasets' | 'not_resolved';
+  tree: GroundedTreeData | null;
+  alternatives: GroundedTreeData[];
+  disconnected?: Array<[string, string]>;
+  droppedDatasets: string[];
+  warnings: string[];
+  relationshipsUsed?: string[];
+}
+
 export interface JoinPlanData {
   relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>;
   joinPaths: Array<{
@@ -285,6 +387,11 @@ export interface JoinPlanData {
     edges: JoinEdgeData[];
   }>;
   notes: string;
+  /** Version 2 (grounding, DA2.7); absent on messages answered by the Navigator. */
+  version?: 2;
+  steps?: GroundedStepData[];
+  warnings?: string[];
+  timings?: { resolveMs: number; totalMs: number };
 }
 
 /**
@@ -296,11 +403,24 @@ export function extractJoinPlan(
   isLive: boolean
 ): JoinPlanData | null {
   if (isLive) {
-    const navigatorArtifact = streamEvents.find(
-      (e) => e.type === 'phase_artifact' && e.phase === 'navigator'
-    );
-    if (!navigatorArtifact?.artifact) return null;
-    return navigatorArtifact.artifact as unknown as JoinPlanData;
+    // 'grounding' since DA2.7; 'navigator' for runs from before; 'validate' for a
+    // simple-tier answer (DA2.13). Grounding wins: it runs after an escalation.
+    const joinPlanArtifact =
+      streamEvents.find(
+        (e) => e.type === 'phase_artifact' && (e.phase === 'grounding' || e.phase === 'navigator')
+      ) ??
+      streamEvents.find(
+        (e) => e.type === 'phase_artifact' && e.phase === 'validate' && Array.isArray((e.artifact as any)?.relevantDatasets),
+      );
+    if (!joinPlanArtifact?.artifact) return null;
+    const artifact = joinPlanArtifact.artifact as unknown as Partial<JoinPlanData>;
+    // A "cannot answer" artifact may carry no datasets or join paths
+    return {
+      ...artifact,
+      relevantDatasets: artifact.relevantDatasets ?? [],
+      joinPaths: artifact.joinPaths ?? [],
+      notes: artifact.notes ?? '',
+    } as JoinPlanData;
   } else {
     return metadata?.joinPlan || null;
   }
@@ -369,6 +489,8 @@ export interface LiveLlmTrace {
   purpose: string;
   provider: string;
   model: string;
+  /** Effort the call was sent with (DA2.9) */
+  reasoningEffort?: string;
   structuredOutput: boolean;
   promptSummary?: { messageCount: number; totalChars: number };
   status: 'running' | 'complete' | 'error';
@@ -398,6 +520,7 @@ export function extractLiveLlmTraces(
         purpose: event.purpose || '',
         provider: event.provider || '',
         model: event.model || '',
+        reasoningEffort: event.reasoningEffort,
         structuredOutput: event.structuredOutput || false,
         promptSummary: event.promptSummary,
         status: 'running',
@@ -430,6 +553,10 @@ export interface DiscoveryData {
   matchedDatasets: Array<{ name: string; score: number }>;
   datasetsWithYaml: number;
   preferencesLoaded: number;
+  /** Context pack timings (DA2.6); absent on older messages. */
+  timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
+  /** Top retrieval hits (DA2.6); absent on older messages. */
+  retrieval?: Array<{ node: string; type: string; score: number; source: string }>;
 }
 
 /**
@@ -451,6 +578,8 @@ export function extractDiscovery(
         matchedDatasets: discoveryComplete.matchedDatasets || [],
         datasetsWithYaml: discoveryComplete.datasetsWithYaml || 0,
         preferencesLoaded: discoveryComplete.preferencesLoaded || 0,
+        timings: discoveryComplete.timings,
+        retrieval: discoveryComplete.retrieval,
       };
     }
     const discoveryStarted = streamEvents.some((e) => e.type === 'discovery_start');
@@ -474,8 +603,20 @@ export function extractDiscovery(
       matchedDatasets: discovery.matchedDatasets || [],
       datasetsWithYaml: discovery.datasetsWithYaml || 0,
       preferencesLoaded: discovery.preferencesLoaded || 0,
+      timings: discovery.timings,
+      retrieval: discovery.retrieval,
     };
   }
+}
+
+/**
+ * A retrieval score for display. Cosine similarities (0 to 1, stored before
+ * DA2.6) read as a percentage; reciprocal rank fusion scores (about 0.01 to
+ * 0.05) read as a plain number.
+ */
+export function formatRetrievalScore(score: number): string {
+  if (score >= 0.1 && score <= 1) return `${(score * 100).toFixed(0)}%`;
+  return score.toFixed(3);
 }
 
 /**

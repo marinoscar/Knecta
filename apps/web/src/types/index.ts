@@ -32,11 +32,31 @@ export interface UserSettings {
   version: number;
 }
 
+/** Data Agent phases that can have their own model and effort (DA2.9). */
+export type DataAgentModelPhase =
+  | 'router'
+  | 'planner'
+  | 'sql'
+  | 'repair'
+  | 'verifier'
+  | 'explainer'
+  | 'chart';
+
+export interface AgentPhaseConfig {
+  model?: string;
+  reasoningLevel?: string;
+  temperature?: number;
+}
+
+export type AgentPhasesConfig = Partial<Record<DataAgentModelPhase, AgentPhaseConfig>>;
+
 export interface AgentProviderConfig {
   temperature?: number;
   model?: string;
   reasoningLevel?: string;
   customBudget?: number;  // Frontend-only for Anthropic UI
+  /** Per-phase model and effort (Data Agent only). */
+  phases?: AgentPhasesConfig;
 }
 
 export interface SystemSettings {
@@ -54,9 +74,25 @@ export interface SystemSettings {
   };
   /** MCP for hosted AI clients (epic #92); absent on rows saved before it. */
   mcp?: McpSystemSettings;
+  /** Data Agent settings (epic #108); the API fills defaults. */
+  dataAgent?: DataAgentSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
+}
+
+/** The value index (DA2.14): distinct values of low-cardinality text columns. */
+export interface ValueIndexSettings {
+  enabled: boolean;
+  maxValuesPerField: number;
+  maxFieldsPerOntology: number;
+  denyPatterns: string[];
+}
+
+export interface DataAgentSystemSettings {
+  grounding?: { maxDatasets: number; schemaTokenBudget: number };
+  valueIndex?: ValueIndexSettings;
+  [key: string]: unknown;
 }
 
 export interface AuthProvider {
@@ -364,6 +400,70 @@ export interface Ontology {
   updatedAt: string;
 }
 
+// Verified queries (DA2.15)
+export type VerifiedQueryStatus = 'active' | 'disabled';
+
+export interface VerifiedQuery {
+  id: string;
+  ontologyId: string;
+  question: string;
+  sql: string;
+  notes: string | null;
+  sourceMessageId: string | null;
+  createdByUserId: string | null;
+  createdByUser?: { id: string; email: string; displayName: string | null } | null;
+  status: VerifiedQueryStatus;
+  lastValidatedAt: string | null;
+  lastValidationError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VerifiedQueriesResponse {
+  items: VerifiedQuery[];
+  total: number;
+}
+
+export interface VerifiedQueryPayload {
+  question: string;
+  sql: string;
+  notes?: string | null;
+  sourceMessageId?: string | null;
+  status?: VerifiedQueryStatus;
+}
+
+export type VerifiedQueryValidation =
+  | { ok: true; stage: 'dry_run'; skipped?: boolean; method: 'explain' }
+  | { ok: false; stage: 'read_only' | 'dry_run' | 'connection'; error: string };
+
+/** The rebuild response: the ontology plus the verified queries re-validated after it. */
+export interface OntologyRebuildResult extends Ontology {
+  verifiedQueries?: {
+    checked: number;
+    disabled: Array<{ id: string; question: string; error: string }>;
+  };
+}
+
+/** `GET /api/ontologies/:id/values`: the value index's state, never its values (DA2.14). */
+export interface OntologyValueIndexStatus {
+  ontologyId: string;
+  enabled: boolean;
+  state: 'idle' | 'running';
+  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  lastRefreshedAt: string | null;
+  fieldsIndexed: number;
+  fieldsSkipped: number;
+  valuesStored: number;
+  fields: Array<{
+    dataset: string;
+    field: string;
+    indexed: boolean;
+    distinctCount: number | null;
+    reasonSkipped: string | null;
+    refreshedAt: string;
+  }>;
+}
+
 export interface OntologiesResponse {
   items: Ontology[];
   total: number;
@@ -380,7 +480,7 @@ export interface CreateOntologyPayload {
 
 export interface GraphNode {
   id: string;
-  label: 'Dataset' | 'Field';
+  label: 'Dataset' | 'Field' | 'Metric';
   name: string;
   properties: Record<string, unknown>;
 }
@@ -444,6 +544,8 @@ export interface LlmTraceRecord {
   provider: string;
   model: string;
   temperature: number | null;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -493,6 +595,7 @@ export interface DataChatMessage {
       steps: Array<{ id: number; description: string; strategy: string }>;
     };
     verificationReport?: {
+      status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
       checks: Array<{ name: string; passed: boolean; message: string }>;
     };
@@ -508,8 +611,21 @@ export interface DataChatMessage {
     durationMs?: number;
     startedAt?: number;
     stepResults?: Array<{ stepId: number; description: string; strategy: string; sqlResult?: { rowCount: number; columns: string[]; data: string }; pythonResult?: { stdout: string; charts: string[] }; chartSpec?: ChartSpec; error?: string }>;
-    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string };
+    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
     clarificationQuestions?: Array<{ question: string; assumption: string }>;
+    /** The answer's SQL matched this verified query of the ontology (DA2.15). */
+    verifiedQueryUsed?: { id: string; question: string };
+    /** How the fast path routed the question (DA2.13); absent on older messages. */
+    routing?: {
+      fastPath: boolean;
+      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | null;
+      tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+      escalated: boolean;
+      escalationReason?: string | null;
+      repairs: number;
+      violations?: string[];
+      fanOut?: string;
+    };
     cannotAnswer?: {
       reason: string;
       missingDatasets?: string[];
@@ -523,9 +639,13 @@ export interface DataChatMessage {
       matchedDatasets: Array<{ name: string; score: number }>;
       datasetsWithYaml: number;
       preferencesLoaded: number;
+      timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
+      retrieval?: Array<{ node: string; type: string; score: number; source: string }>;
     };
   };
   status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
+  /** Client only: the person pressed Stop while the answer was being written. */
+  interrupted?: boolean;
   createdAt: string;
 }
 
@@ -566,6 +686,8 @@ export interface SharedLlmTrace {
   provider: string;
   model: string;
   temperature: number | null;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none. Absent on older traces. */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -600,6 +722,7 @@ export interface SharedChatMessage {
       error?: string;
     }>;
     verificationReport?: {
+      status?: 'passed' | 'failed' | 'skipped' | 'inconclusive';
       passed: boolean;
       checks: Array<{ name: string; passed: boolean; message: string }>;
     };
@@ -638,6 +761,8 @@ export interface SharedChatMessage {
 export interface DataAgentStreamEvent {
   type:
     | 'message_start'
+    | 'message_chunk'
+    | 'step_result'
     | 'tool_call'
     | 'tool_result'
     | 'text'
@@ -679,6 +804,7 @@ export interface DataAgentStreamEvent {
   purpose?: string;
   provider?: string;
   model?: string;
+  reasoningEffort?: string;
   structuredOutput?: boolean;
   promptSummary?: { messageCount: number; totalChars: number };
   responsePreview?: string;
@@ -692,6 +818,14 @@ export interface DataAgentStreamEvent {
   suggestions?: Array<{ key: string; value: string; question: string }>;
   preferences?: Array<{ key: string; value: string }>;
   status?: string;
+  // Early result fields (step_result): first rows of a SQL step, max 50
+  columns?: string[];
+  rows?: Array<Array<string | number | boolean | null>>;
+  rowCount?: number;
+  truncated?: boolean;
+  // Streaming LLM call fields
+  streaming?: boolean;
+  timeToFirstTokenMs?: number;
   // Discovery fields
   embeddingDurationMs?: number;
   vectorSearchDurationMs?: number;
@@ -699,6 +833,9 @@ export interface DataAgentStreamEvent {
   matchedDatasets?: Array<{ name: string; score: number }>;
   datasetsWithYaml?: number;
   preferencesLoaded?: number;
+  // Context pack fields (DA2.6)
+  timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
+  retrieval?: Array<{ node: string; type: 'dataset' | 'field' | 'metric'; score: number; source: string }>;
 }
 
 // ==========================================

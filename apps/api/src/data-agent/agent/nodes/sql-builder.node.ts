@@ -4,46 +4,61 @@ import { DataAgentStateType } from '../state';
 import { QuerySpec } from '../types';
 import { EmitFn } from '../graph';
 import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
+import { buildSqlBuilderFollowUpSection } from '../prompts/follow-up.prompt';
 import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
-import { extractTokenUsage } from '../utils/token-tracker';
+import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { ChartIntentSchema } from '../charts/build-chart-spec';
+import { applyUsedJoins, checkAllQueryJoins } from '../utils/join-check';
+import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 
 const QuerySpecSchema = z.object({
   queries: z.array(z.object({
     stepId: z.number().describe('The step ID from the plan'),
     description: z.string().describe('What this query does'),
-    pilotSql: z.string().describe('Lightweight probe query with LIMIT 10'),
     fullSql: z.string().describe('Full query without artificial LIMIT'),
     expectedColumns: z.array(z.string()).describe('Expected column names in the result'),
     notes: z.string().describe('Any notes about the query'),
+    chart: ChartIntentSchema.nullable().optional()
+      .describe('Only for steps with a chartType: which result columns to plot. Column names must be in expectedColumns. Null otherwise.'),
+    relationshipsUsed: z.array(z.string())
+      .describe('Names of the relationships the query joins through, exactly as listed for the step. Empty for a one-dataset query.'),
+    datasetsUsed: z.array(z.string())
+      .describe('Every dataset the query reads (dataset names, bridge tables included).'),
+    measureDatasets: z.array(z.string())
+      .describe('Datasets whose columns the query aggregates (SUM, COUNT, AVG, ...). Empty when nothing is aggregated.'),
+    groupByColumns: z.array(z.string())
+      .describe('Output column names that identify one result row (the GROUP BY, as result aliases). Empty for a single total.'),
+    reconcileSql: z.string().nullable()
+      .describe('Only for steps that must pre-aggregate (fan-out guard): one row with each additive measure column of the main query, same aliases, aggregated on its own dataset with the same filters. Null otherwise.'),
   })),
 });
 
 /**
- * Generate trivial SELECT queries as fallback when structured output fails.
- * Uses the plan's dataset list and joinPlan's source info to build safe queries.
+ * Structured output to QuerySpecs: the fan-out fields (DA2.8) default to empty
+ * lists, and an empty or null reconcileSql is dropped.
  */
-function generateFallbackSpecs(
-  plan: { steps: Array<{ id: number; description: string; datasets: string[] }> },
-  joinPlan: { relevantDatasets: Array<{ name: string; source: string; yaml: string }> } | null | undefined,
-  dialectType: string,
-): QuerySpec[] {
-  return plan.steps.map((step) => {
-    const primaryDataset = step.datasets[0];
-    const ds = joinPlan?.relevantDatasets?.find(
-      (d) => d.name === primaryDataset,
-    );
-    const source = ds?.source || primaryDataset;
-    return {
-      stepId: step.id,
-      description: step.description,
-      pilotSql: `SELECT * FROM ${source} LIMIT 10`,
-      fullSql: `SELECT * FROM ${source} LIMIT 100`,
-      expectedColumns: [],
-      notes: 'Fallback query — structured output produced no queries',
+export function normalizeQuerySpecs(queries: any[] | null | undefined): QuerySpec[] {
+  return (queries ?? []).map((q) => {
+    const { reconcileSql, ...rest } = q ?? {};
+    const spec: QuerySpec = {
+      ...rest,
+      measureDatasets: Array.isArray(q?.measureDatasets) ? q.measureDatasets : [],
+      groupByColumns: Array.isArray(q?.groupByColumns) ? q.groupByColumns : [],
     };
+    if (typeof reconcileSql === 'string' && reconcileSql.trim()) spec.reconcileSql = reconcileSql.trim();
+    return spec;
   });
 }
+
+/** Reason code set on `cannotAnswer` when no query could be generated */
+export const SQL_GENERATION_FAILED = 'sql_generation_failed';
+
+/** Reason code prefix set on `cannotAnswer` when queries failed the join check twice */
+export const JOIN_CHECK_FAILED = 'join_check_failed';
+
+/** Number of structured-output attempts before giving up (first call + one retry) */
+const MAX_SQL_BUILDER_ATTEMPTS = 2;
 
 export function createSqlBuilderNode(
   llm: any,
@@ -54,12 +69,42 @@ export function createSqlBuilderNode(
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
 ) {
+  const sqlGenerationFailed = (
+    detail: string,
+    tokensUsed: { prompt: number; completion: number; total: number },
+  ): Partial<DataAgentStateType> => {
+    const cannotAnswer = { reason: SQL_GENERATION_FAILED, detail };
+    emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: [] });
+    emit({ type: 'token_update', phase: 'sql_builder', tokensUsed });
+    emit({ type: 'phase_complete', phase: 'sql_builder' });
+    return {
+      querySpecs: [],
+      cannotAnswer,
+      currentPhase: 'sql_builder',
+      error: `SQL Builder error: ${detail}`,
+      tokensUsed,
+    };
+  };
+
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'sql_builder', description: 'Generating SQL queries for each step' });
 
     try {
       const plan = state.plan!;
-      const joinPlan = state.joinPlan!;
+      const joinPlan = state.joinPlan ?? { relevantDatasets: [], joinPaths: [], notes: '' };
+
+      // A plan with no SQL step needs no query (python-only analysis)
+      const needsSql = plan.steps.some((s) => s.strategy === 'sql' || s.strategy === 'sql_then_python');
+      if (!needsSql) {
+        emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: [] });
+        emit({ type: 'phase_complete', phase: 'sql_builder' });
+        return {
+          querySpecs: [],
+          currentPhase: 'sql_builder',
+          error: null,
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
 
       // If joinPlan has no dataset details yet (e.g. on revision), fetch them
       let enrichedJoinPlan = joinPlan;
@@ -86,12 +131,13 @@ export function createSqlBuilderNode(
         dialectType,
         state.revisionDiagnosis,
         !!webSearchTool,
-      );
+        state.semanticContext,
+      ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
-      // triggering fallback queries. Web search is available in other phases (navigator,
-      // executor, explainer) that use llm.invoke() instead of withStructuredOutput.
+      // returning no queries. Web search is available in other phases (Python
+      // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
       const structuredLlm = llm.withStructuredOutput(QuerySpecSchema, {
         name: 'generate_queries',
         includeRaw: true,
@@ -104,20 +150,95 @@ export function createSqlBuilderNode(
         ),
       ];
 
-      const { response } = await tracer.trace<any>(
-        { phase: 'sql_builder', purpose: 'query_generation', structuredOutput: true },
-        messages,
-        () => structuredLlm.invoke(messages),
-      );
+      // Call structured output; on an empty result or an exception retry once.
+      // There is no fallback query: a guessed query would be executed and explained
+      // as if it answered the question.
+      let nodeTokens = { prompt: 0, completion: 0, total: 0 };
+      let querySpecs: QuerySpec[] = [];
+      let lastFailure = 'structured output produced no queries';
+      for (let attempt = 1; attempt <= MAX_SQL_BUILDER_ATTEMPTS && querySpecs.length === 0; attempt++) {
+        try {
+          const { response } = await tracer.trace<any>(
+            {
+              phase: 'sql_builder',
+              purpose: attempt === 1 ? 'query_generation' : 'query_generation_retry',
+              structuredOutput: true,
+            },
+            messages,
+            () => structuredLlm.invoke(messages),
+          );
+          nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
+          // Null-safe access: response.parsed can be null when structured output fails
+          querySpecs = normalizeQuerySpecs(response.parsed?.queries);
+          if (querySpecs.length === 0) {
+            lastFailure = 'structured output produced no queries';
+          }
+        } catch (invokeError) {
+          lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+        }
+      }
 
-      const nodeTokens = extractTokenUsage(response.raw);
-
-      // Null-safe access: response.parsed can be null when structured output fails
-      let querySpecs: QuerySpec[] = response.parsed?.queries ?? [];
-
-      // If structured output produced no queries, generate fallback from plan datasets
       if (querySpecs.length === 0) {
-        querySpecs = generateFallbackSpecs(plan, enrichedJoinPlan, dialectType);
+        return sqlGenerationFailed(lastFailure, nodeTokens);
+      }
+
+      // ── Join check: relationships must come from the step's join tree or alternatives ──
+      let violations = checkAllQueryJoins(querySpecs, joinPlan);
+      if (violations.length > 0) {
+        emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 1, violations });
+        const retryMessages = [
+          ...messages,
+          new HumanMessage(
+            'Your previous queries were rejected by the join check:\n' +
+              violations.map((v) => `- ${v}`).join('\n') +
+              '\n\nPrevious queries:\n' +
+              querySpecs.map((q) => `Step ${q.stepId}:\n${q.fullSql}\nrelationshipsUsed: ${JSON.stringify(q.relationshipsUsed ?? [])}\ndatasetsUsed: ${JSON.stringify(q.datasetsUsed ?? [])}`).join('\n\n') +
+              '\n\nRegenerate ALL queries. Join only through the relationships listed for each step (its join tree, or one alternative), ' +
+              'and report relationshipsUsed and datasetsUsed exactly.',
+          ),
+        ];
+        let regenerated: QuerySpec[] = [];
+        try {
+          const { response } = await tracer.trace<any>(
+            { phase: 'sql_builder', purpose: 'query_generation_join_check_retry', structuredOutput: true },
+            retryMessages,
+            () => structuredLlm.invoke(retryMessages),
+          );
+          nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
+          regenerated = normalizeQuerySpecs(response.parsed?.queries);
+        } catch (invokeError) {
+          violations = [
+            ...violations,
+            `Regeneration failed: ${invokeError instanceof Error ? invokeError.message : String(invokeError)}`,
+          ];
+        }
+        if (regenerated.length > 0) {
+          querySpecs = regenerated;
+          violations = checkAllQueryJoins(querySpecs, joinPlan);
+        } else if (!violations.some((v) => v.startsWith('Regeneration failed'))) {
+          violations = [...violations, 'Regeneration produced no queries.'];
+        }
+
+        if (violations.length > 0) {
+          // Second violation: the step fails. Nothing is executed; no free-form join runs.
+          emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 2, violations });
+          const cannotAnswer = {
+            reason:
+              'The generated query joined tables through relationships the ontology does not declare for this question, ' +
+              `even after one regeneration (${violations.join(' ')}). No data was queried: the agent does not run free-form joins.`,
+            detail: `${JOIN_CHECK_FAILED}: ${violations.join(' | ')}`,
+          };
+          emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: querySpecs });
+          emit({ type: 'token_update', phase: 'sql_builder', tokensUsed: nodeTokens });
+          emit({ type: 'phase_complete', phase: 'sql_builder' });
+          return {
+            querySpecs: [],
+            cannotAnswer,
+            currentPhase: 'sql_builder',
+            error: `SQL Builder error: ${JOIN_CHECK_FAILED}`,
+            tokensUsed: nodeTokens,
+          };
+        }
       }
 
       // ── Column validation against YAML schemas (defense-in-depth) ──
@@ -147,23 +268,15 @@ export function createSqlBuilderNode(
 
       return {
         querySpecs,
+        // Record the relationships used; join paths become the edges actually joined
+        ...(joinPlan?.steps?.length ? { joinPlan: applyUsedJoins(joinPlan, querySpecs) } : {}),
         currentPhase: 'sql_builder',
         error: undefined,
         tokensUsed: nodeTokens,
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      const plan = state.plan!;
-      const joinPlan = state.joinPlan;
-      const dialectType = (databaseType === 's3' || databaseType === 'azure_blob') ? 'DuckDB' : databaseType;
-      const fallbackSpecs = generateFallbackSpecs(plan, joinPlan, dialectType);
-      emit({ type: 'phase_complete', phase: 'sql_builder' });
-      return {
-        querySpecs: fallbackSpecs,
-        currentPhase: 'sql_builder',
-        error: `SQL Builder error: ${msg}`,
-        tokensUsed: { prompt: 0, completion: 0, total: 0 },
-      };
+      return sqlGenerationFailed(msg, { prompt: 0, completion: 0, total: 0 });
     }
   };
 }

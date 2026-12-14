@@ -36,15 +36,20 @@ import {
   extractLiveTokens,
   extractJoinPlan,
   extractDiscovery,
+  extractRouting,
+  describeRouting,
   formatDuration,
   formatTokenCount,
   formatDurationMs,
+  formatRetrievalScore,
 } from './insightsUtils';
+import { GroundingSection } from './GroundingSection';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
 import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
 import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
+import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 
 SyntaxHighlighter.registerLanguage('sql', sql);
 
@@ -118,6 +123,7 @@ export function AgentInsightsPanel({
     : insights?.joinPlan ?? extractJoinPlan(streamEvents, metadata, false);
 
   const discovery = extractDiscovery(streamEvents, metadata, isLiveMode);
+  const routing = extractRouting(streamEvents, metadata, isLiveMode);
 
   // State
   const [joinGraphOpen, setJoinGraphOpen] = useState(false);
@@ -402,7 +408,7 @@ export function AgentInsightsPanel({
                         <Chip
                           key={ds.name}
                           size="small"
-                          label={`${ds.name} (${(ds.score * 100).toFixed(0)}%)`}
+                          label={`${ds.name} (${formatRetrievalScore(ds.score)})`}
                           variant="outlined"
                           sx={{ fontSize: '0.75rem' }}
                         />
@@ -451,6 +457,47 @@ export function AgentInsightsPanel({
               </Box>
             )}
           </Box>
+        </>
+      )}
+
+      {/* Route (fast path, DA2.13); absent on older messages */}
+      {routing && (
+        <>
+          <Divider />
+          <Box sx={{ p: 2 }} data-testid="routing-section">
+            <Typography variant="subtitle2" fontWeight={600} mb={1}>
+              Route
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+              <Chip
+                size="small"
+                label={describeRouting(routing)}
+                color={routing.escalated ? 'warning' : routing.tier === 'simple' ? 'success' : 'default'}
+                variant="outlined"
+              />
+              {routing.fanOut && routing.fanOut !== 'safe' && (
+                <Chip size="small" label={`Fan-out: ${routing.fanOut.replace('_', ' ')}`} variant="outlined" />
+              )}
+            </Box>
+            {routing.escalated && routing.escalationReason && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, wordBreak: 'break-word' }}>
+                {routing.escalationReason}
+              </Typography>
+            )}
+            {!routing.escalated && routing.repairs > 0 && routing.violations?.length ? (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, wordBreak: 'break-word' }}>
+                First attempt: {routing.violations.join(' ')}
+              </Typography>
+            ) : null}
+          </Box>
+        </>
+      )}
+
+      {/* Grounding Section (DA2.7) */}
+      {joinPlan?.version === 2 && (
+        <>
+          <Divider />
+          <GroundingSection joinPlan={joinPlan} discovery={discovery} />
         </>
       )}
 
@@ -771,8 +818,8 @@ export function AgentInsightsPanel({
               </Typography>
               <Chip
                 size="small"
-                label={verificationReport.passed ? 'Passed' : 'Failed'}
-                color={verificationReport.passed ? 'success' : 'warning'}
+                label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].panelLabel}
+                color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(verificationReport)!].color}
               />
             </Box>
             <Box>

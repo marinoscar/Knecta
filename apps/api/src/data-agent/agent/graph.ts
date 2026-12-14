@@ -2,13 +2,16 @@ import { StateGraph, START, END } from '@langchain/langgraph';
 import { DataAgentState, DataAgentStateType } from './state';
 import {
   createPlannerNode,
-  createNavigatorNode,
+  createGroundingNode,
   createSqlBuilderNode,
   createExecutorNode,
   createVerifierNode,
   createExplainerNode,
+  createRouterNode,
+  createValidateNode,
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
+import { PhaseModelMap, resolveGraphModels } from './phase-models';
 
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
@@ -17,7 +20,11 @@ export type EmitFn = (event: { type: string; [key: string]: any }) => void;
 export interface DataAgentGraphDeps {
   llm: any;
   structuredLlm: any;
+  /** Model per phase (DA2.9). When set, nodes take their phase's model instead of llm / structuredLlm. */
+  phaseModels?: Partial<PhaseModelMap> | null;
   neoOntologyService: any;
+  /** Join path resolver (DA2.5); the grounding phase resolves each step's join tree with it. */
+  joinPathResolver: any;
   discoveryService: any;
   sandboxService: any;
   ontologyId: string;
@@ -27,10 +34,40 @@ export interface DataAgentGraphDeps {
   emit: EmitFn;
   tracer: DataAgentTracer;
   webSearchTool: Record<string, unknown> | null; // null = disabled
+  /**
+   * Fast path (DA2.13): the router is the entry point and simple questions
+   * skip the Planner and SQL Builder. The service passes
+   * `dataAgent.fastPath.enabled` (default true); without it the Planner is the
+   * entry point, as before.
+   */
+  fastPath?: boolean;
+}
+
+// ─── Conditional routing after the router (fast path) ───
+function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | 'explainer' | '__end__' {
+  const tier = state.routing?.tier;
+  if (tier === 'clarify' && state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
+    return '__end__';
+  }
+  if (tier === 'conversational' && state.plan?.complexity === 'conversational') return 'explainer';
+  if (tier === 'simple' && state.routerQuery?.sql) return 'validate';
+  // Analytical, an escalation or a router failure: the full pipeline
+  return 'planner';
+}
+
+// ─── Conditional routing after the simple tier's checks ───
+function routeAfterValidate(state: DataAgentStateType): 'executor' | 'planner' {
+  if (state.routing?.tier === 'simple' && (state.querySpecs?.length ?? 0) > 0) return 'executor';
+  // Failed twice: escalate once to the analytical tier with the diagnosis
+  return 'planner';
 }
 
 // ─── Conditional routing after planner ───
-function routeAfterPlanner(state: DataAgentStateType): 'navigator' | 'explainer' | '__end__' {
+function routeAfterPlanner(state: DataAgentStateType): 'grounding' | 'explainer' | '__end__' {
+  // Planner failed (after its retry) — end the run; the service reports the error
+  if (!state.plan && state.error) {
+    return '__end__';
+  }
   // Clarification needed — terminate graph early
   if (state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
     return '__end__';
@@ -39,27 +76,39 @@ function routeAfterPlanner(state: DataAgentStateType): 'navigator' | 'explainer'
   if (state.plan?.complexity === 'conversational') {
     return 'explainer';
   }
-  // ALL data queries go through Navigator (both simple and analytical)
-  return 'navigator';
+  // Every data question is grounded (no LLM call) before SQL is generated
+  return 'grounding';
 }
 
-// ─── Conditional routing after navigator ───
-function routeAfterNavigator(state: DataAgentStateType): 'sql_builder' | 'explainer' {
-  // Navigator determined the ontology can't support this query
+// ─── Conditional routing after grounding ───
+function routeAfterGrounding(state: DataAgentStateType): 'sql_builder' | 'explainer' {
+  // Missing datasets or no declared join path: explain instead of querying
   if (state.cannotAnswer) {
     return 'explainer';
   }
   return 'sql_builder';
 }
 
+// ─── Conditional routing after SQL builder ───
+function routeAfterSqlBuilder(state: DataAgentStateType): 'executor' | 'explainer' {
+  // No query could be generated — explain that instead of executing anything
+  if (state.cannotAnswer) {
+    return 'explainer';
+  }
+  return 'executor';
+}
+
 // ─── Conditional routing after verifier ───
 function routeAfterVerification(
   state: DataAgentStateType,
-): 'explainer' | 'navigator' | 'sql_builder' {
+): 'explainer' | 'sql_builder' {
   const report = state.verificationReport;
 
-  // Pass → explainer
-  if (!report || report.passed) {
+  // Only a failed verification triggers a revision. passed, skipped and
+  // inconclusive go to the explainer (which states the caveat).
+  // Reports without a status (older shape) fall back to the boolean.
+  const failed = report ? (report.status ? report.status === 'failed' : !report.passed) : false;
+  if (!failed) {
     return 'explainer';
   }
 
@@ -68,39 +117,66 @@ function routeAfterVerification(
     return 'explainer';
   }
 
-  // Fail → route to recommended target
-  if (report.recommendedTarget === 'navigator') {
-    return 'navigator';
-  }
+  // Fail → regenerate the SQL. Grounding is deterministic, so re-running it
+  // would give the same join trees; the SQL Builder gets the diagnosis.
   return 'sql_builder';
 }
 
 // ─── Graph builder ───
 export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
-  const { llm, structuredLlm, neoOntologyService, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
+  const { neoOntologyService, joinPathResolver, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
+  const m = resolveGraphModels(deps);
+  const fastPath = deps.fastPath === true;
 
-  const workflow = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(structuredLlm, emit, tracer, webSearchTool))
-    .addNode('navigator', createNavigatorNode(llm, neoOntologyService, ontologyId, emit, tracer, webSearchTool))
-    .addNode('sql_builder', createSqlBuilderNode(structuredLlm, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
-    .addNode('executor', createExecutorNode(llm, structuredLlm, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool))
-    .addNode('verifier', createVerifierNode(llm, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(llm, sandboxService, emit, tracer, webSearchTool))
-    .addEdge(START, 'planner')
+  const base = new StateGraph(DataAgentState)
+    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))
+    .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
+    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
+    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
+    .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
+    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool));
+
+  // The fast path nodes are added on a loosely typed view of the same graph
+  // (addNode mutates it): chaining them onto `base` makes the builder's type
+  // instantiation too deep for the compiler.
+  if (fastPath) {
+    const fast = base as unknown as StateGraph<any, any, any, string>;
+    fast
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool))
+      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
+      .addEdge(START, 'router')
+      .addConditionalEdges('router', routeAfterRouter, {
+        validate: 'validate',
+        planner: 'planner',
+        explainer: 'explainer',
+        __end__: END,
+      })
+      .addConditionalEdges('validate', routeAfterValidate, {
+        executor: 'executor',
+        planner: 'planner',
+      });
+  } else {
+    base.addEdge(START, 'planner');
+  }
+  const workflow = base;
+
+  workflow
     .addConditionalEdges('planner', routeAfterPlanner, {
-      navigator: 'navigator',
+      grounding: 'grounding',
       explainer: 'explainer',
       __end__: END,
     })
-    .addConditionalEdges('navigator', routeAfterNavigator, {
+    .addConditionalEdges('grounding', routeAfterGrounding, {
       sql_builder: 'sql_builder',
       explainer: 'explainer',
     })
-    .addEdge('sql_builder', 'executor')
+    .addConditionalEdges('sql_builder', routeAfterSqlBuilder, {
+      executor: 'executor',
+      explainer: 'explainer',
+    })
     .addEdge('executor', 'verifier')
     .addConditionalEdges('verifier', routeAfterVerification, {
       explainer: 'explainer',
-      navigator: 'navigator',
       sql_builder: 'sql_builder',
     })
     .addEdge('explainer', END);
@@ -109,4 +185,4 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
 }
 
 // Export routing functions for testing
-export { routeAfterPlanner, routeAfterNavigator, routeAfterVerification };
+export { routeAfterRouter, routeAfterValidate, routeAfterPlanner, routeAfterGrounding, routeAfterSqlBuilder, routeAfterVerification };

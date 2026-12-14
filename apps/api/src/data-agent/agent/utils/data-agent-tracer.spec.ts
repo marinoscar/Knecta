@@ -1,4 +1,4 @@
-import { SystemMessage, HumanMessage, AIMessage } from '@langchain/core/messages';
+import { SystemMessage, HumanMessage, AIMessage, AIMessageChunk } from '@langchain/core/messages';
 import { DataAgentTracer } from './data-agent-tracer';
 import type { LlmTraceInput } from '../types';
 import type { EmitFn } from '../graph';
@@ -325,6 +325,156 @@ describe('DataAgentTracer', () => {
       expect(traces[0].callIndex).toBe(0);
       expect(traces[1].phase).toBe('navigator');
       expect(traces[1].callIndex).toBe(1);
+    });
+  });
+
+  describe('traceStream', () => {
+    const input: LlmTraceInput = { phase: 'explainer', purpose: 'narrative', structuredOutput: false };
+    const messages = [new SystemMessage('System prompt'), new HumanMessage('Provide the answer.')];
+
+    async function* fakeStream(chunks: AIMessageChunk[], failAfter?: number) {
+      let i = 0;
+      for (const chunk of chunks) {
+        if (failAfter !== undefined && i === failAfter) throw new Error('stream dropped');
+        i++;
+        yield chunk;
+      }
+    }
+
+    it('forwards text deltas only, aggregates usage and records time to first token', async () => {
+      const chunks = [
+        new AIMessageChunk({ content: [{ type: 'thinking', thinking: 'hmm', index: 0 } as any] }),
+        new AIMessageChunk({ content: [{ type: 'text', text: 'Revenue ', index: 1 }] }),
+        new AIMessageChunk({ content: 'grew ' }),
+        new AIMessageChunk({ content: [{ type: 'output_text', text: '10%.', index: 1 } as any] }),
+        new AIMessageChunk({
+          content: '',
+          usage_metadata: { input_tokens: 120, output_tokens: 30, total_tokens: 150 },
+        }),
+      ];
+      const deltas: string[] = [];
+
+      const { text, trace } = await tracer.traceStream(
+        input,
+        messages,
+        async () => fakeStream(chunks),
+        (d) => deltas.push(d),
+      );
+
+      expect(deltas).toEqual(['Revenue ', 'grew ', '10%.']);
+      expect(text).toBe('Revenue grew 10%.');
+      expect(trace.responseContent).toBe('Revenue grew 10%.');
+      expect(trace.promptTokens).toBe(120);
+      expect(trace.completionTokens).toBe(30);
+      expect(trace.totalTokens).toBe(150);
+      expect(typeof trace.timeToFirstTokenMs).toBe('number');
+      expect(trace.timeToFirstTokenMs).toBeGreaterThanOrEqual(0);
+      expect(trace.timeToFirstTokenMs!).toBeLessThanOrEqual(trace.durationMs);
+      expect(tracer.getTraces()).toHaveLength(1);
+
+      const end = emitMock.mock.calls.map((c) => c[0]).find((e) => e.type === 'llm_call_end');
+      expect(end).toMatchObject({ totalTokens: 150, timeToFirstTokenMs: trace.timeToFirstTokenMs });
+      const start = emitMock.mock.calls.map((c) => c[0]).find((e) => e.type === 'llm_call_start');
+      expect(start).toMatchObject({ phase: 'explainer', streaming: true });
+    });
+
+    it('records the error with the partial text and rethrows when the stream fails', async () => {
+      const chunks = [
+        new AIMessageChunk({ content: 'Partial ' }),
+        new AIMessageChunk({ content: 'answer' }),
+      ];
+      const deltas: string[] = [];
+
+      await expect(
+        tracer.traceStream(input, messages, async () => fakeStream(chunks, 1), (d) => deltas.push(d)),
+      ).rejects.toThrow('stream dropped');
+
+      expect(deltas).toEqual(['Partial ']);
+      const [trace] = tracer.getTraces();
+      expect(trace.error).toBe('stream dropped');
+      expect(trace.responseContent).toBe('Partial ');
+      expect(emitMock).toHaveBeenCalledWith(expect.objectContaining({ type: 'llm_call_end', error: 'stream dropped' }));
+    });
+  });
+
+  describe('per-phase model and effort (DA2.9)', () => {
+    const phaseInfo = {
+      default: { model: 'gpt-5.2', reasoningEffort: 'none', temperature: 0 },
+      sql: { model: 'gpt-5.5', reasoningEffort: 'high' },
+      repair: { model: 'gpt-5.2', reasoningEffort: 'none', temperature: 0 },
+    };
+    const response = { content: 'ok', response_metadata: {} };
+
+    it('records the model, effort and temperature of the phase that made the call', async () => {
+      const t = new DataAgentTracer('m', 'openai', 'gpt-5.2', 0.7, emitMock, phaseInfo);
+
+      const { trace: sqlTrace } = await t.trace(
+        { phase: 'sql_builder', purpose: 'query_generation', structuredOutput: true },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(sqlTrace.model).toBe('gpt-5.5');
+      expect(sqlTrace.reasoningEffort).toBe('high');
+      expect(sqlTrace.temperature).toBeUndefined();
+
+      const { trace: repairTrace } = await t.trace(
+        { phase: 'executor', stepId: 1, purpose: 'sql_repair_step_1', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(repairTrace.reasoningEffort).toBe('none');
+      expect(repairTrace.temperature).toBe(0);
+
+      expect(emitMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'llm_call_start', model: 'gpt-5.5', reasoningEffort: 'high' }),
+      );
+    });
+
+    it('falls back to the provider-level entry for phases without one (Navigator)', async () => {
+      const t = new DataAgentTracer('m', 'openai', 'x', undefined, emitMock, phaseInfo);
+      const { trace } = await t.trace(
+        { phase: 'navigator', purpose: 'tool_exploration_1', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(trace.model).toBe('gpt-5.2');
+      expect(trace.reasoningEffort).toBe('none');
+    });
+
+    it('records no effort when built without phase info', async () => {
+      const { trace } = await tracer.trace(
+        { phase: 'planner', purpose: 'p', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => response,
+      );
+      expect(trace.reasoningEffort).toBeNull();
+      expect(trace.model).toBe(mockModel);
+      expect(trace.temperature).toBe(mockTemperature);
+    });
+  });
+
+  describe('traceStream with per-phase models (DA2.9 + DA2.10)', () => {
+    it('records the explainer phase model, effort and temperature for a streamed call', async () => {
+      const phaseInfo = {
+        default: { model: 'gpt-5.2', reasoningEffort: 'medium' },
+        explainer: { model: 'gpt-5.2-mini', reasoningEffort: 'low', temperature: undefined },
+      };
+      const t = new DataAgentTracer('m', 'openai', 'gpt-5.2', 0.7, emitMock, phaseInfo as any);
+      async function* stream() {
+        yield new AIMessageChunk({ content: 'Hello' });
+      }
+      const { trace } = await t.traceStream(
+        { phase: 'explainer', purpose: 'narrative', structuredOutput: false },
+        [new HumanMessage('q')],
+        async () => stream(),
+        () => undefined,
+      );
+      expect(trace.model).toBe('gpt-5.2-mini');
+      expect(trace.reasoningEffort).toBe('low');
+      expect(trace.temperature).toBeUndefined();
+      expect(emitMock).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'llm_call_start', model: 'gpt-5.2-mini', reasoningEffort: 'low', streaming: true }),
+      );
     });
   });
 });

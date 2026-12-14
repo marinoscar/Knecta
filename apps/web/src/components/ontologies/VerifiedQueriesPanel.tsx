@@ -1,0 +1,283 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box,
+  Button,
+  Card,
+  CardActions,
+  CardContent,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import {
+  Add as AddIcon,
+  Delete as DeleteIcon,
+  Edit as EditIcon,
+  FactCheck as ValidateIcon,
+  PauseCircleOutline as DisableIcon,
+  PlayCircleOutline as EnableIcon,
+  Verified as VerifiedIcon,
+} from '@mui/icons-material';
+import {
+  createVerifiedQuery,
+  deleteVerifiedQuery,
+  getVerifiedQueries,
+  updateVerifiedQuery,
+  validateVerifiedQuery,
+} from '../../services/api';
+import type { VerifiedQuery } from '../../types';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, useConfirm, type Column } from '../../ui';
+import { VerifiedQueryDialog, describeSaveError, type VerifiedQueryFormValues } from './VerifiedQueryDialog';
+
+export interface VerifiedQueriesPanelProps {
+  ontologyId: string;
+  /** `ontologies:write`: add, edit, validate, disable and delete. */
+  canWrite: boolean;
+  /** Bumped by the page after a rebuild, so the list reloads. */
+  reloadKey?: number;
+  /** A short message for the page's snackbar. */
+  onNotify?: (message: string, severity: 'success' | 'error') => void;
+}
+
+const EMPTY_FORM: VerifiedQueryFormValues = { question: '', sql: '', notes: '' };
+
+const formatDate = (value: string | null) => (value ? new Date(value).toLocaleString() : 'Never');
+
+/** The status as a chip: active reads done, disabled reads stopped. */
+function VerifiedStatus({ status }: { status: VerifiedQuery['status'] }) {
+  return status === 'active' ? <StatusChip status="ready" label="Active" /> : <StatusChip status="cancelled" label="Disabled" />;
+}
+
+/**
+ * The ontology's "Verified queries" tab (DA2.15): verified question and SQL
+ * pairs the Data Agent uses as examples. Everyone with `ontologies:read`
+ * sees the list; changes need `ontologies:write`.
+ */
+export function VerifiedQueriesPanel({ ontologyId, canWrite, reloadKey = 0, onNotify }: VerifiedQueriesPanelProps) {
+  const confirm = useConfirm();
+  const [items, setItems] = useState<VerifiedQuery[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; item: VerifiedQuery } | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const result = await getVerifiedQueries(ontologyId);
+      setItems(result.items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load verified queries');
+    } finally {
+      setLoaded(true);
+    }
+  }, [ontologyId]);
+
+  useEffect(() => {
+    void load();
+  }, [load, reloadKey]);
+
+  const replace = (item: VerifiedQuery) => setItems((list) => list.map((i) => (i.id === item.id ? item : i)));
+
+  const handleSubmit = async (values: VerifiedQueryFormValues) => {
+    if (!dialog) return;
+    const payload = { question: values.question, sql: values.sql, notes: values.notes || null };
+    if (dialog.mode === 'add') {
+      const created = await createVerifiedQuery(ontologyId, payload);
+      setItems((list) => [created, ...list]);
+      onNotify?.('Verified query saved', 'success');
+    } else {
+      replace(await updateVerifiedQuery(ontologyId, dialog.item.id, payload));
+      onNotify?.('Verified query updated', 'success');
+    }
+    setDialog(null);
+  };
+
+  const runAction = async (item: VerifiedQuery, action: () => Promise<void>) => {
+    setBusyId(item.id);
+    try {
+      await action();
+    } catch (err) {
+      onNotify?.(describeSaveError(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleValidate = (item: VerifiedQuery) =>
+    runAction(item, async () => {
+      const { validation, item: updated } = await validateVerifiedQuery(ontologyId, item.id);
+      replace(updated);
+      onNotify?.(
+        validation.ok
+          ? 'The query passed the dry run'
+          : `The query failed the dry run${item.status === 'active' ? ' and was disabled' : ''}: ${validation.error}`,
+        validation.ok ? 'success' : 'error',
+      );
+    });
+
+  const handleToggle = (item: VerifiedQuery) =>
+    runAction(item, async () => {
+      replace(await updateVerifiedQuery(ontologyId, item.id, { status: item.status === 'active' ? 'disabled' : 'active' }));
+    });
+
+  const handleDelete = async (item: VerifiedQuery) => {
+    const ok = await confirm({
+      title: 'Delete verified query?',
+      body: `“${item.question}” is no longer used as an example for this ontology. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    await runAction(item, async () => {
+      await deleteVerifiedQuery(ontologyId, item.id);
+      setItems((list) => list.filter((i) => i.id !== item.id));
+    });
+  };
+
+  const rowActions = (item: VerifiedQuery) =>
+    canWrite ? (
+      <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+        <Tooltip title="Edit">
+          <IconButton size="small" aria-label={`Edit ${item.question}`} disabled={busyId === item.id} onClick={() => setDialog({ mode: 'edit', item })}>
+            <EditIcon />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Validate now (dry run)">
+          <IconButton size="small" aria-label={`Validate ${item.question}`} disabled={busyId === item.id} onClick={() => void handleValidate(item)}>
+            <ValidateIcon />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title={item.status === 'active' ? 'Disable' : 'Enable'}>
+          <IconButton
+            size="small"
+            aria-label={`${item.status === 'active' ? 'Disable' : 'Enable'} ${item.question}`}
+            disabled={busyId === item.id}
+            onClick={() => void handleToggle(item)}
+          >
+            {item.status === 'active' ? <DisableIcon /> : <EnableIcon />}
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Delete">
+          <IconButton size="small" color="error" aria-label={`Delete ${item.question}`} disabled={busyId === item.id} onClick={() => void handleDelete(item)}>
+            <DeleteIcon />
+          </IconButton>
+        </Tooltip>
+      </Box>
+    ) : null;
+
+  const validationLine = (item: VerifiedQuery) => (
+    <>
+      <Typography variant="caption" color="text.secondary" component="p">
+        Last validated: {formatDate(item.lastValidatedAt)}
+      </Typography>
+      {item.lastValidationError && (
+        <Typography variant="caption" color="error" component="p" sx={{ overflowWrap: 'anywhere' }}>
+          {item.lastValidationError}
+        </Typography>
+      )}
+    </>
+  );
+
+  const sqlPreview = (sql: string) => (
+    <Typography
+      variant="caption"
+      component="pre"
+      sx={{ fontFamily: 'monospace', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', m: 0, mt: 0.5, color: 'text.secondary', maxHeight: 96, overflow: 'hidden' }}
+    >
+      {sql}
+    </Typography>
+  );
+
+  const columns: Column<VerifiedQuery>[] = [
+    { key: 'status', header: 'Status', width: 120, render: (i) => <VerifiedStatus status={i.status} /> },
+    {
+      key: 'question',
+      header: 'Question and SQL',
+      grow: true,
+      render: (i) => (
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+            {i.question}
+          </Typography>
+          {i.notes && (
+            <Typography variant="caption" color="text.secondary" component="p">
+              Notes: {i.notes}
+            </Typography>
+          )}
+          {sqlPreview(i.sql)}
+        </Box>
+      ),
+    },
+    { key: 'validated', header: 'Validation', width: 220, render: validationLine },
+    ...(canWrite ? [{ key: 'actions', header: 'Actions', align: 'right' as const, width: 180, render: rowActions }] : []),
+  ];
+
+  const renderCard = (i: VerifiedQuery) => (
+    <Card variant="outlined">
+      <CardContent sx={{ pb: 1 }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+          <Typography variant="subtitle2" component="h3" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+            {i.question}
+          </Typography>
+          <VerifiedStatus status={i.status} />
+        </Stack>
+        {i.notes && (
+          <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
+            Notes: {i.notes}
+          </Typography>
+        )}
+        {sqlPreview(i.sql)}
+        <Box sx={{ mt: 1 }}>{validationLine(i)}</Box>
+      </CardContent>
+      {canWrite && <CardActions sx={{ justifyContent: 'flex-end', pt: 0 }}>{rowActions(i)}</CardActions>}
+    </Card>
+  );
+
+  const addAction = { key: 'add', label: 'Add verified query', Icon: AddIcon, onClick: () => setDialog({ mode: 'add' }), hidden: !canWrite };
+
+  return (
+    <Box>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 2, alignItems: { sm: 'center' }, justifyContent: 'space-between' }}>
+        <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 720 }}>
+          Questions and SQL marked as correct for this ontology. The Data Agent retrieves similar ones as examples and
+          labels answers that follow one “Based on a verified query”. Disabled queries are not used; a rebuild disables
+          queries that no longer run.
+        </Typography>
+        {canWrite && (
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialog({ mode: 'add' })} sx={{ flexShrink: 0 }}>
+            Add verified query
+          </Button>
+        )}
+      </Stack>
+
+      <ErrorBanner error={error} onRetry={() => void load()} />
+
+      {!loaded ? (
+        <ListSkeleton rows={3} />
+      ) : items.length === 0 && !error ? (
+        <EmptyState
+          Icon={VerifiedIcon}
+          title="No verified queries yet"
+          body={canWrite ? 'Add one here, or use “Mark as verified” on an answer in a chat.' : undefined}
+          action={canWrite ? addAction : undefined}
+        />
+      ) : (
+        <ResponsiveList aria-label="Verified queries" items={items} columns={columns} renderCard={renderCard} getKey={(i) => i.id} getLabel={(i) => i.question} />
+      )}
+
+      <VerifiedQueryDialog
+        open={dialog !== null}
+        title={dialog?.mode === 'edit' ? 'Edit verified query' : 'Add verified query'}
+        initial={
+          dialog?.mode === 'edit'
+            ? { question: dialog.item.question, sql: dialog.item.sql, notes: dialog.item.notes ?? '' }
+            : EMPTY_FORM
+        }
+        onSubmit={handleSubmit}
+        onClose={() => setDialog(null)}
+      />
+    </Box>
+  );
+}

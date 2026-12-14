@@ -590,6 +590,7 @@ describe('DataAgentService', () => {
           provider: 'openai',
           model: 'gpt-4',
           temperature: 0.7,
+          reasoningEffort: 'high',
           structuredOutput: true,
           promptMessages: [
             { role: 'system', content: 'System prompt' },
@@ -603,6 +604,7 @@ describe('DataAgentService', () => {
           startedAt: 1000,
           completedAt: 2000,
           durationMs: 1000,
+          timeToFirstTokenMs: 250,
         },
         {
           phase: 'navigator',
@@ -641,6 +643,7 @@ describe('DataAgentService', () => {
             provider: 'openai',
             model: 'gpt-4',
             temperature: 0.7,
+            reasoningEffort: 'high',
             structuredOutput: true,
             promptMessages: [
               { role: 'system', content: 'System prompt' },
@@ -654,6 +657,7 @@ describe('DataAgentService', () => {
             startedAt: new Date(1000),
             completedAt: new Date(2000),
             durationMs: 1000,
+            timeToFirstTokenMs: 250,
             error: null,
           },
           {
@@ -665,6 +669,7 @@ describe('DataAgentService', () => {
             provider: 'openai',
             model: 'gpt-4',
             temperature: null,
+            reasoningEffort: null,
             structuredOutput: false,
             promptMessages: [{ role: 'human', content: 'Find datasets' }],
             responseContent: 'Navigator response',
@@ -675,6 +680,7 @@ describe('DataAgentService', () => {
             startedAt: new Date(3000),
             completedAt: new Date(4000),
             durationMs: 1000,
+            timeToFirstTokenMs: null,
             error: null,
           },
         ],

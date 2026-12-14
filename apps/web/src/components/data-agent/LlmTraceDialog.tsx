@@ -41,6 +41,8 @@ interface LlmTraceDialogProps {
 
 // Phase color mapping
 const PHASE_COLORS: Record<string, 'info' | 'secondary' | 'primary' | 'warning' | 'success' | 'default'> = {
+  router: 'primary',
+  validate: 'warning',
   planner: 'info',
   navigator: 'secondary',
   sql_builder: 'primary',
@@ -168,6 +170,17 @@ export function LlmTraceDialog({ trace, open, onClose }: LlmTraceDialogProps) {
             {formatTokenCount(trace.totalTokens)}
           </Typography>
         </Box>
+
+        {trace.reasoningEffort && (
+          <Box>
+            <Typography variant="caption" color="text.secondary">
+              Reasoning effort
+            </Typography>
+            <Typography variant="body2" fontWeight="medium">
+              {trace.reasoningEffort}
+            </Typography>
+          </Box>
+        )}
 
         {trace.temperature !== null && (
           <Box>

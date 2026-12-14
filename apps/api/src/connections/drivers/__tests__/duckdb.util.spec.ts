@@ -64,85 +64,85 @@ describe('validateReadOnly', () => {
   it('should throw on INSERT', () => {
     expect(() =>
       validateReadOnly("INSERT INTO users (name) VALUES ('Alice')"),
-    ).toThrow('Write operations are not permitted in read-only queries: INSERT');
+    ).toThrow('read-only: statement type not allowed (INSERT)');
   });
 
   it('should throw on UPDATE', () => {
     expect(() =>
       validateReadOnly("UPDATE users SET name = 'Bob' WHERE id = 1"),
-    ).toThrow('Write operations are not permitted in read-only queries: UPDATE');
+    ).toThrow('read-only: statement type not allowed (UPDATE)');
   });
 
   it('should throw on DELETE', () => {
     expect(() =>
       validateReadOnly('DELETE FROM users WHERE id = 1'),
-    ).toThrow('Write operations are not permitted in read-only queries: DELETE');
+    ).toThrow('read-only: statement type not allowed (DELETE)');
   });
 
   it('should throw on DROP', () => {
     expect(() =>
       validateReadOnly('DROP TABLE users'),
-    ).toThrow('Write operations are not permitted in read-only queries: DROP');
+    ).toThrow('read-only: statement type not allowed (DROP)');
   });
 
   it('should throw on CREATE', () => {
     expect(() =>
       validateReadOnly('CREATE TABLE new_table (id INT)'),
-    ).toThrow('Write operations are not permitted in read-only queries: CREATE');
+    ).toThrow('read-only: statement type not allowed (CREATE)');
   });
 
   it('should throw on ALTER', () => {
     expect(() =>
       validateReadOnly('ALTER TABLE users ADD COLUMN email VARCHAR'),
-    ).toThrow('Write operations are not permitted in read-only queries: ALTER');
+    ).toThrow('read-only: statement type not allowed (ALTER)');
   });
 
   it('should throw on TRUNCATE', () => {
     expect(() =>
       validateReadOnly('TRUNCATE TABLE users'),
-    ).toThrow('Write operations are not permitted in read-only queries: TRUNCATE');
+    ).toThrow('read-only: statement type not allowed (TRUNCATE)');
   });
 
   it('should throw on COPY', () => {
     expect(() =>
       validateReadOnly("COPY users TO '/tmp/users.csv'"),
-    ).toThrow('Write operations are not permitted in read-only queries: COPY');
+    ).toThrow('read-only: statement type not allowed (COPY)');
   });
 
   it('should throw on GRANT', () => {
     expect(() =>
       validateReadOnly('GRANT SELECT ON users TO alice'),
-    ).toThrow('Write operations are not permitted in read-only queries: GRANT');
+    ).toThrow('read-only: statement type not allowed (GRANT)');
   });
 
   it('should throw on REVOKE', () => {
     expect(() =>
       validateReadOnly('REVOKE SELECT ON users FROM alice'),
-    ).toThrow('Write operations are not permitted in read-only queries: REVOKE');
+    ).toThrow('read-only: statement type not allowed (REVOKE)');
   });
 
   it('should throw on MERGE', () => {
     expect(() =>
       validateReadOnly('MERGE INTO target USING source ON target.id = source.id WHEN MATCHED THEN UPDATE SET name = source.name'),
-    ).toThrow('Write operations are not permitted in read-only queries: MERGE');
+    ).toThrow('read-only: statement type not allowed (MERGE)');
   });
 
   it('should throw on REPLACE', () => {
     expect(() =>
       validateReadOnly("REPLACE INTO users VALUES (1, 'Alice')"),
-    ).toThrow('Write operations are not permitted in read-only queries: REPLACE');
+    ).toThrow('read-only: statement type not allowed (REPLACE)');
   });
 
   it('should throw on CALL', () => {
     expect(() =>
       validateReadOnly('CALL my_procedure()'),
-    ).toThrow('Write operations are not permitted in read-only queries: CALL');
+    ).toThrow('read-only: statement type not allowed (CALL)');
   });
 
   it('should throw on EXECUTE', () => {
     expect(() =>
       validateReadOnly('EXECUTE my_plan'),
-    ).toThrow('Write operations are not permitted in read-only queries: EXECUTE');
+    ).toThrow('read-only: statement type not allowed (EXECUTE)');
   });
 
   // ----------------------------------------

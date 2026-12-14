@@ -4,6 +4,9 @@ import { api } from '../services/api';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
 import { useNotifications } from '../contexts/NotificationContext';
 
+/** Streamed answer text is flushed to state at most this often (ms), not per token. */
+export const CHUNK_FLUSH_MS = 50;
+
 export interface PreferenceSuggestion {
   key: string;
   value: string;
@@ -44,6 +47,34 @@ export function useDataChat(): UseDataChatResult {
   const [error, setError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatRef = useRef<DataChat | null>(null);
+  // Streamed answer text: deltas are buffered and flushed in batches
+  const assistantIdRef = useRef<string | null>(null);
+  const pendingChunkRef = useRef('');
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Append buffered `message_chunk` text to the assistant message (one state update). */
+  const flushChunks = useCallback(() => {
+    if (flushTimerRef.current) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    const pending = pendingChunkRef.current;
+    const id = assistantIdRef.current;
+    pendingChunkRef.current = '';
+    if (!pending || !id) return;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, content: m.content + pending } : m)),
+    );
+  }, []);
+
+  /** Drop buffered text: the full text that just arrived replaces it. */
+  const discardChunks = useCallback(() => {
+    if (flushTimerRef.current) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    pendingChunkRef.current = '';
+  }, []);
 
   // Keep chatRef in sync with chat state
   chatRef.current = chat;
@@ -100,6 +131,8 @@ export function useDataChat(): UseDataChatResult {
         };
 
         setMessages((prev) => [...prev, newUserMessage, placeholderAssistant]);
+        assistantIdRef.current = assistantMessage.id;
+        discardChunks();
         setIsStreaming(true);
 
         // Step 3: Start SSE stream (with StrictMode delay)
@@ -148,11 +181,24 @@ export function useDataChat(): UseDataChatResult {
             if (part.startsWith('data: ')) {
               try {
                 const event: DataAgentStreamEvent = JSON.parse(part.slice(6));
+
+                // Answer text deltas: buffer and flush in batches. They are not
+                // kept in streamEvents, so a token never re-renders the phases.
+                if (event.type === 'message_chunk') {
+                  pendingChunkRef.current += event.content || '';
+                  if (!flushTimerRef.current) {
+                    flushTimerRef.current = setTimeout(flushChunks, CHUNK_FLUSH_MS);
+                  }
+                  continue;
+                }
+
                 setStreamEvents((prev) => [...prev, event]);
 
                 // Handle specific events
                 switch (event.type) {
                   case 'text':
+                    // The full answer replaces any streamed (or partial) text
+                    discardChunks();
                     // Update assistant message content
                     setMessages((prev) =>
                       prev.map((m) =>
@@ -181,6 +227,7 @@ export function useDataChat(): UseDataChatResult {
                     break;
 
                   case 'message_complete':
+                    discardChunks();
                     setMessages((prev) =>
                       prev.map((m) =>
                         m.id === assistantMessage.id
@@ -206,6 +253,7 @@ export function useDataChat(): UseDataChatResult {
                     break;
 
                   case 'message_error':
+                    discardChunks();
                     setMessages((prev) =>
                       prev.map((m) =>
                         m.id === assistantMessage.id
@@ -252,11 +300,13 @@ export function useDataChat(): UseDataChatResult {
           setError(err.message || 'Failed to send message');
         }
       } finally {
+        // Text still buffered when the stream ends (a dropped connection) is kept
+        flushChunks();
         setIsStreaming(false);
         abortControllerRef.current = null;
       }
     },
-    [chat, isStreaming],
+    [chat, isStreaming, flushChunks, discardChunks],
   );
 
   const changeProvider = useCallback(
@@ -285,8 +335,20 @@ export function useDataChat(): UseDataChatResult {
 
   const cancelStream = useCallback(() => {
     abortControllerRef.current?.abort();
+    // Keep what was written so far, marked as interrupted
+    flushChunks();
+    const id = assistantIdRef.current;
+    if (id) {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === id && m.status === 'generating'
+            ? { ...m, status: 'failed' as const, interrupted: true }
+            : m,
+        ),
+      );
+    }
     setIsStreaming(false);
-  }, []);
+  }, [flushChunks]);
 
   const clearError = useCallback(() => setError(null), []);
 

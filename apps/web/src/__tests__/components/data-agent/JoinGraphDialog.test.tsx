@@ -50,10 +50,10 @@ describe('JoinGraphDialog', () => {
       />
     );
 
-    expect(screen.queryByText('Navigator Join Graph')).not.toBeInTheDocument();
+    expect(screen.queryByText('Join Graph')).not.toBeInTheDocument();
   });
 
-  it('renders dialog title "Navigator Join Graph" when open=true', () => {
+  it('renders dialog title "Join Graph" when open=true', () => {
     render(
       <JoinGraphDialog
         joinPlan={sampleJoinPlan}
@@ -62,7 +62,7 @@ describe('JoinGraphDialog', () => {
       />
     );
 
-    expect(screen.getByText('Navigator Join Graph')).toBeInTheDocument();
+    expect(screen.getByText('Join Graph')).toBeInTheDocument();
   });
 
   it('shows "No datasets found" when joinPlan has empty relevantDatasets', () => {
@@ -117,7 +117,7 @@ describe('JoinGraphDialog', () => {
 
     // The component should render the graph data
     // Since we mocked react-force-graph-2d, we verify by checking the title is present
-    expect(screen.getByText('Navigator Join Graph')).toBeInTheDocument();
+    expect(screen.getByText('Join Graph')).toBeInTheDocument();
 
     // Verify it's not showing empty state
     expect(screen.queryByText('No datasets found')).not.toBeInTheDocument();

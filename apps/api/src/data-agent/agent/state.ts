@@ -1,16 +1,21 @@
 import { Annotation } from '@langchain/langgraph';
-import { BaseMessage } from '@langchain/core/messages';
 import {
   PlanArtifact,
   JoinPlanArtifact,
   QuerySpec,
   StepResult,
+  StepResultData,
   VerificationReport,
   ExplainerOutput,
   CannotAnswerArtifact,
   TrackedToolCall,
   DataAgentPhase,
+  RouterQuery,
+  RoutingInfo,
 } from './types';
+import type { SemanticContext } from './prompts/metrics.prompt';
+import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import type { TurnSummary } from './conversation/turn-summary';
 
 export const DataAgentState = Annotation.Root({
   // ─── Inputs (set once at invocation) ───
@@ -26,6 +31,11 @@ export const DataAgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => '',
   }),
+  // ─── Summary of the most recent data turn (DA2.16); null when none ───
+  previousTurn: Annotation<TurnSummary | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
   relevantDatasets: Annotation<string[]>({
     reducer: (_, next) => next,
     default: () => [],
@@ -33,6 +43,24 @@ export const DataAgentState = Annotation.Root({
 
   // ─── Pre-fetched Dataset Details (with YAML) ───
   relevantDatasetDetails: Annotation<Array<{ name: string; description: string; source: string; yaml: string }>>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // ─── Ontology metrics and model context (graph v2; null for v1 graphs) ───
+  semanticContext: Annotation<SemanticContext | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Context pack from GroundingService (DA2.6); null when not built ───
+  contextPack: Annotation<ContextPack | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Every dataset name in the ontology (Planner lists those outside the pack by name; DA2.7) ───
+  ontologyDatasetNames: Annotation<string[]>({
     reducer: (_, next) => next,
     default: () => [],
   }),
@@ -47,6 +75,17 @@ export const DataAgentState = Annotation.Root({
   clarificationRound: Annotation<number>({
     reducer: (_, next) => next,
     default: () => 0,
+  }),
+
+  // ─── Routing (fast path, DA2.13); null when the Planner is the entry point ───
+  routing: Annotation<RoutingInfo | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // ─── The router's simple-tier query, checked by the validate phase ───
+  routerQuery: Annotation<RouterQuery | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
 
   // ─── Phase Artifacts ───
@@ -65,6 +104,12 @@ export const DataAgentState = Annotation.Root({
   stepResults: Annotation<StepResult[] | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+  // ─── Structured step results (DA2.8): columns and rows up to the row cap, by step id ───
+  // Code checks, charts and the Explainer read the same values. Not stored in message metadata.
+  resultData: Annotation<Record<number, StepResultData>>({
+    reducer: (_, next) => next,
+    default: () => ({}),
   }),
   verificationReport: Annotation<VerificationReport | null>({
     reducer: (_, next) => next,
@@ -92,7 +137,7 @@ export const DataAgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => null,
   }),
-  revisionTarget: Annotation<'navigator' | 'sql_builder' | null>({
+  revisionTarget: Annotation<'sql_builder' | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),
@@ -113,12 +158,6 @@ export const DataAgentState = Annotation.Root({
   error: Annotation<string | null>({
     reducer: (_, next) => next,
     default: () => null,
-  }),
-
-  // ─── Navigator Messages (for mini-ReAct loop) ───
-  messages: Annotation<BaseMessage[]>({
-    reducer: (prev, next) => [...prev, ...next],
-    default: () => [],
   }),
 });
 

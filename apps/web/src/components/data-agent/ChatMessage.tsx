@@ -1,5 +1,5 @@
-import { Box, Paper, Typography, IconButton, useTheme, Chip } from '@mui/material';
-import { ContentCopy as CopyIcon } from '@mui/icons-material';
+import { Box, Paper, Typography, IconButton, useTheme, Chip, Button, Tooltip } from '@mui/material';
+import { ContentCopy as CopyIcon, Verified as VerifiedIcon } from '@mui/icons-material';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -8,12 +8,16 @@ import type { DataChatMessage } from '../../types';
 import { getDataTableComponents } from './DataTable';
 import { ClarificationCard } from './ClarificationCard';
 import { ChartRenderer } from './ChartRenderer';
+import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+import { StatusChip } from '../../ui';
 
 interface ChatMessageProps {
   message: DataChatMessage;
   onClarificationAnswer?: (response: string) => void;
   onProceedWithAssumptions?: () => void;
   isStreaming?: boolean;
+  /** "Mark as verified" (DA2.15); given only to users with ontologies:write, for answers that ran SQL. */
+  onMarkVerified?: () => void;
 }
 
 function TypingIndicator() {
@@ -105,6 +109,7 @@ export function ChatMessage({
   onClarificationAnswer,
   onProceedWithAssumptions,
   isStreaming,
+  onMarkVerified,
 }: ChatMessageProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -257,6 +262,20 @@ export function ChatMessage({
           </ReactMarkdown>
         )}
 
+        {/* Stopped by the person while the answer was being written */}
+        {message.interrupted && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            component="p"
+            role="status"
+            data-testid="message-interrupted"
+            sx={{ mt: message.content ? 1 : 0, fontStyle: 'italic' }}
+          >
+            {message.content ? 'Stopped. This answer is incomplete.' : 'Stopped before an answer was written.'}
+          </Typography>
+        )}
+
         {/* Interactive Charts from Step Results */}
         {message.metadata?.stepResults?.map((step) =>
           step.chartSpec ? (
@@ -281,8 +300,8 @@ export function ChatMessage({
         {message.status === 'complete' && message.metadata?.verificationReport && (
           <Box sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: 'divider' }}>
             <Chip
-              label={message.metadata.verificationReport.passed ? 'Verified' : 'Unverified'}
-              color={message.metadata.verificationReport.passed ? 'success' : 'warning'}
+              label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].messageLabel}
+              color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].color}
               size="small"
               variant="outlined"
               sx={{ mr: 1 }}
@@ -293,6 +312,32 @@ export function ChatMessage({
                 {message.metadata.dataLineage.rowCount !== null && ` · ${message.metadata.dataLineage.rowCount} rows`}
                 {message.metadata.dataLineage.grain && ` · ${message.metadata.dataLineage.grain}`}
               </Typography>
+            )}
+          </Box>
+        )}
+
+        {/* Verified query label and action (DA2.15) */}
+        {message.status === 'complete' && (message.metadata?.verifiedQueryUsed || onMarkVerified) && (
+          <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+            {message.metadata?.verifiedQueryUsed && (
+              <Tooltip title={`Follows the verified query “${message.metadata.verifiedQueryUsed.question}”`}>
+                <span>
+                  <StatusChip status="succeeded" label="Based on a verified query" />
+                </span>
+              </Tooltip>
+            )}
+            {onMarkVerified && (
+              <Button
+                size="small"
+                variant="text"
+                startIcon={<VerifiedIcon />}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMarkVerified();
+                }}
+              >
+                Mark as verified
+              </Button>
             )}
           </Box>
         )}

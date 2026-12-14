@@ -4,9 +4,12 @@ import { DataAgentStateType } from '../state';
 import { PlanArtifact } from '../types';
 import { EmitFn } from '../graph';
 import { buildPlannerPrompt } from '../prompts/planner.prompt';
+import { buildPlannerFollowUpSection } from '../prompts/follow-up.prompt';
 import { z } from 'zod';
-import { extractTokenUsage } from '../utils/token-tracker';
+import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
+import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -15,6 +18,12 @@ const PlanStepSchema = z.object({
   dependsOn: z.array(z.number()).describe('IDs of steps this depends on'),
   datasets: z.array(z.string()).describe('Dataset names needed for this step'),
   expectedOutput: z.string().describe('What this step produces'),
+  measureDatasets: z.array(z.string()).describe(
+    'Datasets (from this step\'s datasets) whose columns are aggregated (SUM, COUNT, AVG, ...). Empty when nothing is aggregated.'
+  ),
+  groupByDatasets: z.array(z.string()).describe(
+    'Datasets (from this step\'s datasets) whose columns the result is grouped by. Empty for a single total.'
+  ),
   chartType: z.enum(['bar', 'line', 'pie', 'scatter'])
     .nullable()
     .optional()
@@ -52,7 +61,25 @@ const PlanArtifactSchema = z.object({
     '"low" = critical ambiguity that would significantly change the analysis'
   ),
   steps: z.array(PlanStepSchema).describe('Ordered sub-tasks to execute'),
+  followUpOf: z.enum(['previous']).nullable().describe(
+    '"previous" when the question refers to the previous data answer and the plan starts from its query; ' +
+    'null when the question is a new topic or there is no previous data answer'
+  ),
 });
+
+/** Ontology dataset names that are not in the context pack (listed by name only). */
+function otherDatasetNames(state: DataAgentStateType): string[] {
+  const inPack = new Set(
+    (state.relevantDatasetDetails?.length ? state.relevantDatasetDetails.map((d) => d.name) : state.relevantDatasets) ?? [],
+  );
+  return (state.ontologyDatasetNames ?? []).filter((n) => !inPack.has(n));
+}
+
+/** Prefix of `state.error` when the Planner could not produce a plan */
+export const PLANNING_FAILED_PREFIX = 'Planning failed';
+
+/** Number of structured-output attempts before giving up (first call + one retry) */
+const MAX_PLANNER_ATTEMPTS = 2;
 
 export function createPlannerNode(
   llm: any,
@@ -60,6 +87,21 @@ export function createPlannerNode(
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
 ) {
+  // Ends the run: plan stays null and routeAfterPlanner goes to END.
+  const planningFailed = (
+    detail: string,
+    tokensUsed: { prompt: number; completion: number; total: number },
+  ): Partial<DataAgentStateType> => {
+    emit({ type: 'token_update', phase: 'planner', tokensUsed });
+    emit({ type: 'phase_complete', phase: 'planner' });
+    return {
+      plan: null,
+      currentPhase: 'planner',
+      error: `${PLANNING_FAILED_PREFIX}: ${detail}`,
+      tokensUsed,
+    };
+  };
+
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'planner', description: 'Analyzing question and creating execution plan' });
 
@@ -71,12 +113,17 @@ export function createPlannerNode(
         state.userPreferences,
         state.clarificationRound,
         !!webSearchTool,
-      );
+        state.semanticContext,
+        state.databaseType,
+        state.contextPack?.relationships ?? [],
+        otherDatasetNames(state),
+      ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
+        + buildPlannerEscalationSection(state.routing);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
-      // triggering the fallback plan. Web search is available in other phases (navigator,
-      // executor, explainer) that use llm.invoke() instead of withStructuredOutput.
+      // returning no plan. Web search is available in other phases (Python
+      // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
       const structuredLlm = llm.withStructuredOutput(PlanArtifactSchema, {
         name: 'create_plan',
         includeRaw: true,
@@ -87,13 +134,41 @@ export function createPlannerNode(
         new HumanMessage(state.userQuestion),
       ];
 
-      const { response } = await tracer.trace<any>(
-        { phase: 'planner', purpose: 'plan_generation', structuredOutput: true },
-        messages,
-        () => structuredLlm.invoke(messages),
-      );
+      // Call structured output; on a missing plan or an exception retry once.
+      // There is no fallback plan: an invented plan would be executed and explained
+      // as if it answered the question.
+      let nodeTokens = { prompt: 0, completion: 0, total: 0 };
+      let result: PlanArtifact | null = null;
+      let lastFailure = 'structured output produced no plan';
+      for (let attempt = 1; attempt <= MAX_PLANNER_ATTEMPTS && !result; attempt++) {
+        try {
+          const { response } = await tracer.trace<any>(
+            {
+              phase: 'planner',
+              purpose: attempt === 1 ? 'plan_generation' : 'plan_generation_retry',
+              structuredOutput: true,
+            },
+            messages,
+            () => structuredLlm.invoke(messages),
+          );
+          nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
+          const parsed = response.parsed as PlanArtifact | null | undefined;
+          if (parsed && Array.isArray(parsed.steps)) {
+            result = parsed;
+          } else {
+            lastFailure = 'structured output produced no plan';
+          }
+        } catch (invokeError) {
+          lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+        }
+      }
 
-      const result = response.parsed as PlanArtifact;
+      if (!result) {
+        return planningFailed(lastFailure, nodeTokens);
+      }
+
+      // A follow-up needs a previous data turn to follow (DA2.16)
+      result.followUpOf = result.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
 
       // Round-limit backstop: if >= 3 clarification rounds already, force proceed
       if (state.clarificationRound >= 3 && result.shouldClarify) {
@@ -110,8 +185,6 @@ export function createPlannerNode(
         }
       }
 
-      const nodeTokens = extractTokenUsage(response.raw);
-
       emit({ type: 'phase_artifact', phase: 'planner', artifact: result });
       emit({ type: 'token_update', phase: 'planner', tokensUsed: nodeTokens });
       emit({ type: 'phase_complete', phase: 'planner' });
@@ -123,34 +196,7 @@ export function createPlannerNode(
       };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      emit({ type: 'phase_complete', phase: 'planner' });
-      return {
-        plan: {
-          complexity: 'simple',
-          intent: state.userQuestion,
-          metrics: [],
-          dimensions: [],
-          timeWindow: null,
-          filters: [],
-          grain: 'unknown',
-          ambiguities: [],
-          acceptanceChecks: [],
-          shouldClarify: false,
-          clarificationQuestions: [],
-          confidenceLevel: 'medium',
-          steps: [{
-            id: 1,
-            description: state.userQuestion,
-            strategy: 'sql',
-            dependsOn: [],
-            datasets: state.relevantDatasets,
-            expectedOutput: 'Query results',
-          }],
-        },
-        currentPhase: 'planner',
-        error: `Planner fallback: ${msg}`,
-        tokensUsed: { prompt: 0, completion: 0, total: 0 },
-      };
+      return planningFailed(msg, { prompt: 0, completion: 0, total: 0 });
     }
   };
 }

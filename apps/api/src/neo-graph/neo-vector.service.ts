@@ -2,6 +2,18 @@ import { Injectable, Logger } from '@nestjs/common';
 import neo4j from 'neo4j-driver';
 import { NeoGraphService } from './neo-graph.service';
 
+/** Node labels `searchScoped` accepts. */
+export const SCOPED_SEARCH_LABELS = ['Dataset', 'Field', 'Metric'] as const;
+export type ScopedSearchLabel = (typeof SCOPED_SEARCH_LABELS)[number];
+
+export interface ScopedSearchHit {
+  name: string;
+  /** Dataset of a Field hit; null for Dataset and Metric hits. */
+  datasetName: string | null;
+  /** Cosine similarity normalised to [0, 1] by Neo4j. */
+  score: number;
+}
+
 /**
  * Service for managing vector indexes and performing similarity search in Neo4j.
  * Supports Neo4j 5.x vector index features.
@@ -119,7 +131,85 @@ export class NeoVectorService {
   }
 
   /**
+   * Update Field node embeddings in batch. Field names repeat across datasets,
+   * so each item is keyed by dataset name and field name.
+   */
+  async updateFieldEmbeddings(
+    ontologyId: string,
+    embeddings: Array<{ datasetName: string; name: string; embedding: number[] }>,
+  ): Promise<void> {
+    if (embeddings.length === 0) return;
+
+    const cypher = `
+      UNWIND $embeddings AS e
+      MATCH (n:Field {ontologyId: $ontologyId, datasetName: e.datasetName, name: e.name})
+      SET n.embedding = e.embedding
+    `;
+
+    await this.neoGraphService.writeTransaction(async (tx) => {
+      await tx.run(cypher, { ontologyId, embeddings });
+    });
+
+    this.logger.log(`Updated ${embeddings.length} Field embeddings for ontology ${ontologyId}`);
+  }
+
+  /**
+   * Exact, ontology-scoped vector search (DA2.6).
+   *
+   * Matches the nodes of one label and one ontology, scores every node that
+   * has an embedding of the query's dimension with `vector.similarity.cosine`
+   * (Neo4j 5.18+; scores are normalised to [0, 1]), and returns the best
+   * `topK`. No approximate index is involved, so the result never contains,
+   * or is crowded out by, another ontology's nodes.
+   *
+   * @returns `datasetName` is set for Field nodes, null otherwise
+   */
+  async searchScoped(
+    ontologyId: string,
+    label: ScopedSearchLabel,
+    queryEmbedding: number[],
+    topK: number,
+  ): Promise<ScopedSearchHit[]> {
+    if (!SCOPED_SEARCH_LABELS.includes(label)) {
+      throw new Error(`Invalid label for scoped search: "${label}"`);
+    }
+    if (topK <= 0 || !Number.isInteger(topK)) {
+      throw new Error(`Invalid topK: ${topK}. Must be a positive integer.`);
+    }
+    if (!Array.isArray(queryEmbedding) || queryEmbedding.length === 0) {
+      return [];
+    }
+
+    // The label is interpolated (labels cannot be parameters); it is checked
+    // against a fixed list above.
+    const cypher = `
+      MATCH (n:${label} {ontologyId: $ontologyId})
+      WHERE n.embedding IS NOT NULL AND size(n.embedding) = size($queryEmbedding)
+      WITH n, vector.similarity.cosine(n.embedding, $queryEmbedding) AS score
+      RETURN n.name AS name, n.datasetName AS datasetName, score
+      ORDER BY score DESC, name ASC
+      LIMIT $topK
+    `;
+
+    return this.neoGraphService.readTransaction(async (tx) => {
+      const result = await tx.run(cypher, {
+        ontologyId,
+        queryEmbedding,
+        topK: neo4j.int(topK),
+      });
+      return result.records.map((record) => ({
+        name: record.get('name') as string,
+        datasetName: (record.get('datasetName') as string | null) ?? null,
+        score: Number(record.get('score')),
+      }));
+    });
+  }
+
+  /**
    * Search for similar nodes using vector index.
+   *
+   * @deprecated Searches one index shared by every ontology and filters
+   * afterwards, so an ontology can get few or no hits. Use `searchScoped`.
    * Post-filters by ontologyId since vector indexes don't support WHERE pre-filtering.
    * Uses a larger internal topK to account for post-filtering.
    *

@@ -102,6 +102,28 @@ const chatDetail = {
     },
   ],
 };
+// DA2.15: an answer built from a verified query, and the ontology's verified queries.
+const revenueSql = "SELECT t.region, SUM(o.net_amount) AS revenue\nFROM sales.orders o\nJOIN sales.territories t ON t.id = o.territory_id\nWHERE o.order_date >= DATE '2026-07-01' AND o.order_date < DATE '2026-10-01'\nGROUP BY t.region\nORDER BY revenue DESC";
+const verifiedChatDetail = {
+  ...chats[2],
+  messages: [
+    { id: 'msg-3', chatId: 'ch-3', role: 'user', content: 'What was net revenue by region last quarter?', status: 'complete', createdAt: ago(60 * 26) },
+    {
+      id: 'msg-4', chatId: 'ch-3', role: 'assistant', status: 'complete', createdAt: ago(60 * 26 - 1),
+      content: 'Net revenue last quarter was **$15.6M**.\n\n| Region | Net revenue |\n|---|---:|\n| Permian | $6.10M |\n| Gulf Coast | $4.72M |\n| Rockies | $2.95M |\n| Mid-Continent | $1.83M |\n\nThe Permian region alone brought in 39%.',
+      metadata: {
+        datasetsUsed: ['orders', 'territories'], durationMs: 5200, tokensUsed: { prompt: 3900, completion: 410, total: 4310 },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: revenueSql }, result: '4 rows' }],
+        verifiedQueryUsed: { id: 'vq-1', question: 'Net revenue by region for a quarter' },
+      },
+    },
+  ],
+};
+const verifiedQueries = [
+  { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
+  { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
+  { id: 'vq-3', ontologyId: 'o-1', question: 'Open returns by product line', sql: 'SELECT p.line, COUNT(*) AS open_returns\nFROM sales.returns r\nJOIN sales.products p ON p.id = r.product_id\nWHERE r.status = \'open\'\nGROUP BY p.line', notes: null, status: 'disabled', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: 'relation "sales.returns" does not exist', createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 9), updatedAt: ago(80) },
+];
 const llmProviders = [
   { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK' },
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
@@ -161,11 +183,43 @@ const ABOUT = {
   repository: { url: 'https://github.com/marinoscar/Knecta', commitUrl: HEAD_SHA && `https://github.com/marinoscar/Knecta/commit/${HEAD_SHA}` },
 };
 
+// A Data Agent answer caught while it is being written (DA2.10): the early
+// result table is up and the first sentences of the narrative have streamed in.
+// The stream ends here (no message_complete), so the page stays in that state.
+const STREAMING_QUESTION = 'Which regions had the most overdue work orders this month?';
+const STREAMING_EVENTS = [
+  { type: 'message_start', startedAt: now },
+  { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' },
+  { type: 'phase_complete', phase: 'planner' },
+  { type: 'phase_start', phase: 'navigator', description: 'Finding datasets and joins' },
+  { type: 'phase_complete', phase: 'navigator' },
+  { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' },
+  { type: 'phase_complete', phase: 'sql_builder' },
+  { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' },
+  {
+    type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
+    rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+  },
+  { type: 'phase_complete', phase: 'executor' },
+  { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' },
+  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ type: 'message_chunk', content })),
+];
+
+// Sends the question from the composer and waits for the early table.
+const askStreamingQuestion = async (p) => {
+  const input = p.getByPlaceholder('Ask a question about your data...');
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByTestId('step-result-preview').waitFor();
+  await p.waitForTimeout(600);
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const p = path.replace(/^\/api/, '').split('?')[0];
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
+    if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     return {};
   }
   const table = [
@@ -185,6 +239,7 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
     [/^\/ontologies$/, () => page(ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
     [/^\/data-imports\/runs$/, () => page([])],
@@ -192,7 +247,8 @@ function respond(method, path) {
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
-    [/^\/data-agent\/chats\/([^/]+)$/, () => chatDetail],
+    [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : chatDetail)],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -222,6 +278,11 @@ const SHOTS = [
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
+  { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: askStreamingQuestion },
   { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
@@ -238,7 +299,11 @@ const SHOTS = [
   { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
 ];
-const VIEWPORTS = { desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 } };
+const VIEWPORTS = {
+  desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
+  // The other widths of docs/UX-DESIGN-SYSTEM.md §1
+  w360: { width: 360, height: 780 }, w900: { width: 900, height: 900 }, w1024: { width: 1024, height: 900 },
+};
 
 async function waitForServer(url, ms = 30_000) {
   const end = Date.now() + ms;
@@ -273,6 +338,9 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
+            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+          }
           let body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).

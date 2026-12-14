@@ -300,6 +300,36 @@ describe('McpToolsService', () => {
       expect(JSON.stringify(prisma.auditEvent.create.mock.calls)).not.toContain('revenue');
     });
 
+    it('returns only the final answer when the agent streams text and early results (DA2.10)', async () => {
+      agent.executeAgent.mockImplementation(
+        async (_c: string, _m: string, _q: string, _u: string, onEvent: (e: any) => void) => {
+          onEvent({ type: 'phase_start', phase: 'executor', description: 'Executing queries' });
+          onEvent({ type: 'step_result', stepId: 1, columns: ['month', 'revenue'], rows: [['Jan', 10]], rowCount: 1, truncated: false });
+          onEvent({ type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' });
+          onEvent({ type: 'message_chunk', content: 'Revenue ' });
+          onEvent({ type: 'message_chunk', content: 'grew 10%.' });
+          onEvent({ type: 'text', content: 'Revenue grew 10%.' });
+          onEvent({ type: 'message_complete', content: 'Revenue grew 10%.', status: 'complete', metadata: {} });
+        },
+      );
+      const { extra, notifications } = progressExtra();
+      const result = await register().ask_question.cb(
+        { ontologyId: ONTOLOGY_ID, question: 'How did revenue change?' },
+        extra,
+      );
+
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ chatId: 'chat-1', answer: 'Revenue grew 10%.', status: 'complete' }),
+      );
+      // Chunks and early results send no progress notifications of their own
+      expect(notifications.map((n) => n.params.message)).toEqual([
+        'Starting the Data Agent',
+        'Executing queries',
+        'Synthesizing answer',
+      ]);
+    });
+
     it('returns status partial with the chat id at the configured time limit', async () => {
       jest.useFakeTimers();
       mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
@@ -363,6 +393,60 @@ describe('McpToolsService', () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toMatch(/^agent_error:/);
       expect(result.content[0].text).not.toContain('hunter2');
+    });
+
+    it('reports a planning failure with its own code', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_error', message: 'internal detail', code: 'planning_failed' });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^planning_failed:/);
+      expect(result.content[0].text).toContain('No data was queried');
+      expect(result.content[0].text).not.toContain('internal detail');
+    });
+
+    it('carries the message caveats (repair, verification status, truncation)', async () => {
+      const caveats = [
+        'Step 1: the generated SQL failed and was repaired automatically before it ran; the repaired query may not match the original intent exactly.',
+        'The results were not verified: verification is skipped for simple queries.',
+      ];
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Revenue is 3.',
+          metadata: {
+            caveats,
+            verificationReport: { status: 'skipped', passed: false, checks: [] },
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.structuredContent.caveats).toEqual(caveats);
+      expect(result.content[0].text).toContain('repaired automatically');
+    });
+
+    it('carries the verified query flag when the answer used one (DA2.15)', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Revenue is 3.',
+          metadata: { verifiedQueryUsed: { id: 'vq-1', question: 'Revenue by region' } },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.structuredContent.verifiedQueryUsed).toEqual({ id: 'vq-1', question: 'Revenue by region' });
+      expect(result.content[0].text).toContain('Based on a verified query.');
+    });
+
+    it('has no verified query flag otherwise', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'Revenue is 3.', metadata: {} });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'x' }, {});
+      expect(result.structuredContent).not.toHaveProperty('verifiedQueryUsed');
     });
 
     it('caps a huge answer at 100,000 characters', async () => {

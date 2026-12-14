@@ -29,6 +29,8 @@ interface LlmTracesSectionProps {
 
 // Phase color mapping (matches PhaseIndicator)
 const PHASE_COLORS: Record<string, 'info' | 'secondary' | 'primary' | 'warning' | 'success' | 'default'> = {
+  router: 'primary',
+  validate: 'warning',
   planner: 'info',
   navigator: 'secondary',
   sql_builder: 'primary',
@@ -49,6 +51,7 @@ function liveTraceToRecord(trace: LiveLlmTrace): LlmTraceRecord {
     provider: trace.provider,
     model: trace.model,
     temperature: null,
+    reasoningEffort: trace.reasoningEffort ?? null,
     structuredOutput: trace.structuredOutput,
     promptMessages: [],
     responseContent: trace.responsePreview || '',

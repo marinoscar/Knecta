@@ -3,8 +3,9 @@ import { NotFoundException } from '@nestjs/common';
 import { DataAgentAgentService } from './agent.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
-import { EmbeddingService } from '../../embedding/embedding.service';
-import { NeoVectorService } from '../../neo-graph/neo-vector.service';
+import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
+import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
@@ -26,8 +27,8 @@ describe('DataAgentAgentService', () => {
   let service: DataAgentAgentService;
   let mockPrisma: MockPrismaService;
   let mockLlmService: jest.Mocked<LlmService>;
-  let mockEmbeddingService: jest.Mocked<EmbeddingService>;
-  let mockNeoVectorService: jest.Mocked<NeoVectorService>;
+  let mockGroundingService: { buildContextPack: jest.Mock };
+  let mockJoinPathResolver: { getTopology: jest.Mock; resolve: jest.Mock };
   let mockNeoOntologyService: jest.Mocked<NeoOntologyService>;
   let mockDiscoveryService: jest.Mocked<DiscoveryService>;
   let mockSandboxService: jest.Mocked<SandboxService>;
@@ -92,27 +93,80 @@ describe('DataAgentAgentService', () => {
     },
   ];
 
+  /** A context pack with Dataset1 and Dataset2 (graph version 1: no model). */
+  function makePack(overrides: Partial<ContextPack> = {}): ContextPack {
+    return {
+      ontologyId: mockOntologyId,
+      datasets: [
+        {
+          name: 'Dataset1',
+          source: 'public.dataset1',
+          description: 'First dataset',
+          yaml: 'name: Dataset1\nfields:\n  - name: id\n    type: integer',
+          role: 'candidate',
+          matchedFields: ['id'],
+          score: 0.03,
+          reasons: ['retrieved'],
+          trimmed: false,
+        },
+        {
+          name: 'Dataset2',
+          source: 'public.dataset2',
+          description: 'Second dataset',
+          yaml: 'name: Dataset2\nfields:\n  - name: id\n    type: integer',
+          role: 'bridge',
+          matchedFields: [],
+          score: 0,
+          reasons: ['bridge'],
+          trimmed: false,
+        },
+      ],
+      joins: { status: 'ok', tree: { datasets: ['Dataset1', 'Dataset2'], bridgeDatasets: [], edges: [] } },
+      relationships: [],
+      metrics: [],
+      modelContext: null,
+      model: null,
+      graphVersion: 1,
+      valueMatches: [],
+      verifiedExamples: [],
+      preferences: [],
+      timings: { embeddingMs: 5, retrievalMs: 12, resolveMs: 1, yamlFetchMs: 4, totalMs: 18 },
+      retrieval: [{ node: 'Dataset1', type: 'dataset', score: 0.0328, source: 'both' }],
+      retrievalMode: 'datasets',
+      trimming: { applied: false, budgetTokens: 30000, estimatedTokensBefore: 20, estimatedTokensAfter: 20, trimmedDatasets: [] },
+      ontologyDatasetCount: 3,
+      warnings: ['field_embeddings_missing'],
+      ...overrides,
+    };
+  }
+
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
 
     mockLlmService = {
       getChatModel: jest.fn().mockReturnValue({ model: 'mock-llm' }),
+      getPhaseModels: jest.fn().mockImplementation(async () => {
+        const keys = ['default', 'router', 'planner', 'sql', 'repair', 'verifier', 'explainer', 'chart'];
+        const models: Record<string, unknown> = {};
+        const info: Record<string, unknown> = {};
+        for (const k of keys) {
+          models[k] = { model: `mock-llm-${k}` };
+          info[k] = { model: `mock-model-${k}`, reasoningEffort: k === 'sql' ? 'medium' : 'low' };
+        }
+        return { models, info };
+      }),
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
       resolveModelName: jest.fn().mockResolvedValue('mock-model'),
     } as any;
 
-    mockEmbeddingService = {
-      getProvider: jest.fn().mockReturnValue({
-        generateEmbedding: jest.fn().mockResolvedValue([0.1, 0.2, 0.3]),
-      }),
-    } as any;
+    mockGroundingService = {
+      buildContextPack: jest.fn().mockImplementation(async () => makePack()),
+    };
 
-    mockNeoVectorService = {
-      searchSimilar: jest.fn().mockResolvedValue([
-        { name: 'Dataset1', score: 0.9 },
-        { name: 'Dataset2', score: 0.8 },
-      ]),
-    } as any;
+    mockJoinPathResolver = {
+      getTopology: jest.fn().mockResolvedValue({ datasets: ['Dataset1', 'Dataset2', 'Dataset3'], edges: [] }),
+      resolve: jest.fn(),
+    };
 
     mockNeoOntologyService = {
       listDatasets: jest.fn().mockResolvedValue([
@@ -149,8 +203,8 @@ describe('DataAgentAgentService', () => {
         DataAgentAgentService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: LlmService, useValue: mockLlmService },
-        { provide: EmbeddingService, useValue: mockEmbeddingService },
-        { provide: NeoVectorService, useValue: mockNeoVectorService },
+        { provide: GroundingService, useValue: mockGroundingService },
+        { provide: JoinPathResolverService, useValue: mockJoinPathResolver },
         { provide: NeoOntologyService, useValue: mockNeoOntologyService },
         { provide: DiscoveryService, useValue: mockDiscoveryService },
         { provide: SandboxService, useValue: mockSandboxService },
@@ -204,8 +258,8 @@ describe('DataAgentAgentService', () => {
         expect(state.plan?.complexity).toBe('simple');
       });
 
-      it('should route analytical plans to navigator', () => {
-        // Analytical complexity → navigator (for multi-dataset joins)
+      it('should route analytical plans to grounding', () => {
+        // Analytical complexity → grounding (deterministic join trees)
         const state: Partial<DataAgentStateType> = {
           plan: {
             complexity: 'analytical',
@@ -233,7 +287,7 @@ describe('DataAgentAgentService', () => {
           },
         };
 
-        // Expected: navigator
+        // Expected: grounding
         expect(state.plan?.complexity).toBe('analytical');
       });
     });
@@ -242,6 +296,7 @@ describe('DataAgentAgentService', () => {
       it('should route passed verification to explainer', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'passed',
             passed: true,
             checks: [
               { name: 'row_count', passed: true, message: 'Row count valid' },
@@ -256,9 +311,10 @@ describe('DataAgentAgentService', () => {
         expect(state.verificationReport?.passed).toBe(true);
       });
 
-      it('should route failed verification with revisions < 3 to recommended target (navigator)', () => {
+      it('should route failed verification with revisions < 3 to the SQL Builder (join issue)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -268,20 +324,21 @@ describe('DataAgentAgentService', () => {
               },
             ],
             diagnosis: 'Join path needs revision',
-            recommendedTarget: 'navigator',
+            recommendedTarget: 'sql_builder',
           },
           revisionCount: 1,
         };
 
-        // Expected: navigator
+        // Expected: sql_builder (grounding is deterministic, no navigator)
         expect(state.verificationReport?.passed).toBe(false);
         expect(state.revisionCount).toBeLessThan(3);
-        expect(state.verificationReport?.recommendedTarget).toBe('navigator');
+        expect(state.verificationReport?.recommendedTarget).toBe('sql_builder');
       });
 
       it('should route failed verification with revisions < 3 to recommended target (sql_builder)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               {
@@ -305,6 +362,7 @@ describe('DataAgentAgentService', () => {
       it('should route failed verification with revisions >= 3 to explainer with caveats', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
+            status: 'failed',
             passed: false,
             checks: [
               { name: 'final_check', passed: false, message: 'Still failing' },
@@ -347,8 +405,8 @@ describe('DataAgentAgentService', () => {
           },
           toolCalls: [
             {
-              phase: 'navigator',
-              name: 'list_datasets',
+              phase: 'executor',
+              name: 'query_database',
               args: { ontologyId: mockOntologyId },
               result: 'Found 2 datasets',
             },
@@ -445,41 +503,49 @@ describe('DataAgentAgentService', () => {
       );
     });
 
-    it('should generate embedding and search for relevant datasets', async () => {
-      const onEvent = jest.fn();
+    it('should build the context pack with the question, history, preferences and dialect', async () => {
+      const prefs = [{ key: 'currency', value: 'USD', source: 'manual' }];
+      mockDataAgentService.getEffectivePreferences.mockResolvedValue(prefs as any);
 
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
-      );
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
 
-      expect(mockEmbeddingService.getProvider).toHaveBeenCalled();
-      expect(mockNeoVectorService.searchSimilar).toHaveBeenCalledWith(
-        'dataset_embedding',
+      expect(mockGroundingService.buildContextPack).toHaveBeenCalledWith(
         mockOntologyId,
-        [0.1, 0.2, 0.3],
-        10,
+        'What is the count?',
+        // findMany returns newest first; the service reverses to oldest first
+        [
+          expect.objectContaining({ role: 'assistant', content: 'Previous answer' }),
+          expect.objectContaining({ role: 'user', content: 'Previous question' }),
+        ],
+        prefs,
+        { databaseType: 'postgresql' },
       );
     });
 
-    it('should pre-fetch YAML schemas for vector-matched datasets', async () => {
+    it('should emit discovery_complete with the existing fields plus the pack timings and retrieval', async () => {
       const onEvent = jest.fn();
 
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
-      );
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
 
-      expect(mockNeoOntologyService.getDatasetsByNames).toHaveBeenCalledWith(
-        mockOntologyId,
-        ['Dataset1', 'Dataset2'],
-      );
+      expect(onEvent).toHaveBeenCalledWith({
+        type: 'discovery_complete',
+        embeddingDurationMs: 5,
+        vectorSearchDurationMs: 8,
+        yamlFetchDurationMs: 4,
+        matchedDatasets: [{ name: 'Dataset1', score: 0.03 }],
+        datasetsWithYaml: 2,
+        preferencesLoaded: 0,
+        timings: { embeddingMs: 5, retrievalMs: 12, resolveMs: 1, yamlFetchMs: 4, totalMs: 18 },
+        retrieval: [{ node: 'Dataset1', type: 'dataset', score: 0.0328, source: 'both' }],
+        retrievalMode: 'datasets',
+        packDatasets: [
+          { name: 'Dataset1', source: 'public.dataset1', role: 'candidate', trimmed: false },
+          { name: 'Dataset2', source: 'public.dataset2', role: 'bridge', trimmed: false },
+        ],
+        joinStatus: 'ok',
+        trimmed: false,
+        warnings: ['field_embeddings_missing'],
+      });
     });
 
     it('should load conversation history and format context', async () => {
@@ -515,6 +581,80 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('should store a turnSummary with the executed SQL on a completed answer (DA2.16)', async () => {
+      mockGraph.invoke.mockResolvedValueOnce({
+        ...(await mockGraph.invoke()),
+        querySpecs: [{ stepId: 1, description: 'Count', fullSql: 'SELECT COUNT(*) FROM dataset1', expectedColumns: ['count'], notes: '' }],
+        stepResults: [{ stepId: 1, description: 'Count', strategy: 'sql', sqlResult: { rowCount: 1, columns: ['count'], data: 'count\n42' } }],
+      });
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.turnSummary).toEqual(
+        expect.objectContaining({
+          version: 1,
+          question: 'What is the count?',
+          route: 'simple',
+          datasets: ['Dataset1', 'Dataset2'],
+          metrics: ['count'],
+          sql: ['SELECT COUNT(*) FROM dataset1'],
+          resultShape: { columns: ['count'], rowCount: 1 },
+        }),
+      );
+      // Privacy: no result rows in the summary
+      expect(JSON.stringify(metadata.turnSummary)).not.toContain('42');
+    });
+
+    it('should pass the previous turn summary and its full SQL to the graph (DA2.16)', async () => {
+      const previousSql = "SELECT status, COUNT(*) FROM orders WHERE status <> 'Cancelled' GROUP BY status";
+      // findMany returns newest first
+      mockPrisma.dataChatMessage.findMany.mockResolvedValueOnce([
+        {
+          id: 'a1', chatId: mockChatId, role: 'assistant', content: 'Orders by status ...', status: 'complete', createdAt: new Date('2024-01-02'),
+          metadata: {
+            turnSummary: {
+              version: 1, question: 'Orders by status, without cancelled', route: 'simple', followUpOf: null,
+              datasets: ['orders'], relationshipsUsed: [], metrics: ['order count'], metricDefinitions: [],
+              filters: ["status <> 'Cancelled'"], timeWindow: null, grain: 'per status',
+              sql: [previousSql], resultShape: { columns: ['status', 'count'], rowCount: 3 }, assumptions: [],
+            },
+          },
+        },
+        { id: 'u1', chatId: mockChatId, role: 'user', content: 'Orders by status, without cancelled', status: 'complete', metadata: {}, createdAt: new Date('2024-01-01') },
+      ] as any);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Now only for 2024', mockUserId, jest.fn());
+
+      const input = mockGraph.invoke.mock.calls[0][0];
+      expect(input.previousTurn).toEqual(expect.objectContaining({ datasets: ['orders'], sql: [previousSql] }));
+      expect(input.conversationContext).toContain(previousSql);
+      expect(input.conversationContext).toContain("Filters: status <> 'Cancelled'");
+    });
+
+    it('should read the conversation budget from system settings', async () => {
+      const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { conversation: { contextBudgetTokens: 1000 } } }) };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+      const longAnswer = 'x'.repeat(400);
+      mockPrisma.dataChatMessage.findMany.mockResolvedValueOnce(
+        Array.from({ length: 10 }, (_, i) => ({
+          id: `m${i}`, chatId: mockChatId, role: i % 2 ? 'user' : 'assistant', content: `m${i} ${longAnswer}`,
+          status: 'complete', metadata: {}, createdAt: new Date(),
+        })) as any,
+      );
+
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      expect(settings.getSettings).toHaveBeenCalled();
+      const ctx: string = mockGraph.invoke.mock.calls[0][0].conversationContext;
+      expect(Math.ceil(ctx.length / 4)).toBeLessThanOrEqual(1000);
+      expect(ctx).toContain('m0 '); // newest message kept (list is reversed to oldest first)
+      expect(ctx).not.toContain('m9 ');
+    });
+
     it('should build and invoke graph with correct parameters', async () => {
       const onEvent = jest.fn();
 
@@ -527,9 +667,11 @@ describe('DataAgentAgentService', () => {
       );
 
       expect(buildDataAgentGraph).toHaveBeenCalledWith({
-        llm: { model: 'mock-llm' },
-        structuredLlm: { model: 'mock-llm' }, // Second LLM instance without reasoning
+        llm: { model: 'mock-llm-default' },
+        structuredLlm: { model: 'mock-llm-default' },
+        phaseModels: expect.objectContaining({ default: { model: 'mock-llm-default' } }),
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: mockOntologyId,
@@ -539,6 +681,7 @@ describe('DataAgentAgentService', () => {
         emit: onEvent,
         tracer: expect.any(Object),
         webSearchTool: null,
+        fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
@@ -550,6 +693,7 @@ describe('DataAgentAgentService', () => {
         connectionId: mockConnectionId,
         databaseType: 'postgresql',
         conversationContext: expect.any(String),
+        previousTurn: null,
         relevantDatasets: ['Dataset1', 'Dataset2'],
         relevantDatasetDetails: expect.arrayContaining([
           expect.objectContaining({
@@ -561,9 +705,58 @@ describe('DataAgentAgentService', () => {
             yaml: expect.any(String),
           }),
         ]),
+        semanticContext: null,
+        contextPack: expect.objectContaining({ ontologyId: mockOntologyId }),
+        ontologyDatasetNames: ['Dataset1', 'Dataset2', 'Dataset3'],
         userPreferences: expect.any(Array),
         clarificationRound: 0,
       });
+    });
+
+    it('should pass the pack metrics and model context for a version 2 ontology', async () => {
+      const modelContext = { name: 'Sales', description: '', aiContext: 'Fiscal year starts in April.', graphVersion: 2 };
+      const metrics = [
+        {
+          name: 'total_revenue',
+          description: '',
+          expressions: { ANSI_SQL: 'SUM(x)' },
+          expression: 'SUM(x)',
+          synonyms: [],
+          aiContext: '',
+          datasets: ['Dataset1'],
+          unresolved: false,
+          matched: true,
+        },
+      ];
+      mockGroundingService.buildContextPack.mockResolvedValue(
+        makePack({ model: modelContext, modelContext: 'Fiscal year starts in April.', graphVersion: 2, metrics }),
+      );
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is total revenue?', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ semanticContext: { metrics, modelContext } }),
+      );
+    });
+
+    it('should pass the value index matches and small-field values to the prompts, also for a version 1 ontology', async () => {
+      const valueMatches = [{ phrase: 'california', dataset: 'Dataset1', field: 'state', value: 'CA', matchType: 'exact' as const }];
+      const fieldValues = [{ dataset: 'Dataset1', field: 'status', values: ['open'], distinctCount: 1 }];
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ valueMatches, fieldValues }));
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in California', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          semanticContext: { metrics: [], modelContext: null, values: { matches: valueMatches, fieldValues } },
+        }),
+      );
+    });
+
+    it('should treat metrics as absent for a version 1 ontology (no OntologyMeta)', async () => {
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(expect.objectContaining({ semanticContext: null }));
     });
 
     it('should handle chat not found error', async () => {
@@ -714,33 +907,105 @@ describe('DataAgentAgentService', () => {
       });
     });
 
-    it('should handle no vector search results and check ontology datasets', async () => {
-      mockNeoVectorService.searchSimilar.mockResolvedValue([]);
+    it('should end the run with a clear error when the planner failed (no plan)', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: null,
+        error: 'Planning failed: provider timeout',
+        explainerOutput: null,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
 
       const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
 
-      await service.executeAgent(
-        mockChatId,
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
         mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
+        expect.stringContaining('did not return a usable plan'),
+        expect.objectContaining({ error: 'planning_failed' }),
+        'failed',
       );
-
-      expect(mockNeoOntologyService.listDatasets).toHaveBeenCalledWith(
-        mockOntologyId,
+      expect(onEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'message_error', code: 'planning_failed' }),
       );
+      expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message_complete' }));
+    });
 
-      // When no vector results, getDatasetsByNames should not be called
-      expect(mockNeoOntologyService.getDatasetsByNames).not.toHaveBeenCalled();
+    it('should store verification status and caveats in the message metadata', async () => {
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: {
+          narrative: 'Answer',
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+          charts: [],
+        },
+        verificationReport: { status: 'skipped', passed: false, checks: [], diagnosis: '', recommendedTarget: null },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
 
-      // Should still proceed with graph execution
-      expect(mockGraph.invoke).toHaveBeenCalled();
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, onEvent);
+
+      expect(mockDataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+        mockMessageId,
+        'Answer',
+        expect.objectContaining({
+          verificationReport: { status: 'skipped', passed: false, checks: [] },
+          caveats: ['The results were not verified: verification is skipped for simple queries.'],
+        }),
+        'complete',
+      );
+    });
+
+
+    it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {
+      const example = {
+        id: 'vq-1',
+        question: 'Orders in 2023',
+        sql: "SELECT COUNT(*) FROM public.dataset1 WHERE year = 2023",
+        notes: null,
+        score: 0.9,
+        datasets: ['Dataset1'],
+      };
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ verifiedExamples: [example] }));
+      const finalState = {
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: { narrative: 'Answer', dataLineage: null, caveats: [], charts: [] },
+        querySpecs: [{ stepId: 1, fullSql: 'select count(*)\nfrom public.dataset1 where year = 2024;' }],
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      };
+      mockGraph.invoke.mockResolvedValue(finalState);
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.verifiedQueryUsed).toEqual({ id: 'vq-1', question: 'Orders in 2023' });
+      expect(metadata.verifiedExamples).toEqual([{ id: 'vq-1', score: 0.9 }]);
+
+      // A different structure is not labelled
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue({
+        ...finalState,
+        querySpecs: [{ stepId: 1, fullSql: 'SELECT COUNT(DISTINCT id) FROM public.dataset1 WHERE year = 2024' }],
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in 2024?', mockUserId, jest.fn());
+      expect((mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any).verifiedQueryUsed).toBeUndefined();
+    });
+
+    it('should proceed with the graph when the pack is empty but the ontology has datasets', async () => {
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 3 }));
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ relevantDatasets: [], relevantDatasetDetails: [] }),
+      );
     });
 
     it('should handle no datasets found error', async () => {
-      mockNeoVectorService.searchSimilar.mockResolvedValue([]);
-      mockNeoOntologyService.listDatasets.mockResolvedValue([]);
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ datasets: [], ontologyDatasetCount: 0 }));
 
       const onEvent = jest.fn();
 
@@ -827,8 +1092,14 @@ describe('DataAgentAgentService', () => {
       );
     });
 
-    it('should create two LLM instances when provider config has reasoning', async () => {
+    it('builds one model per phase from the provider config (DA2.9)', async () => {
       const onEvent = jest.fn();
+      const providerConfig = {
+        reasoningLevel: 'high',
+        temperature: 0.5,
+        model: 'gpt-5.2',
+        phases: { explainer: { reasoningLevel: 'none' } },
+      };
 
       await service.executeAgent(
         mockChatId,
@@ -836,89 +1107,17 @@ describe('DataAgentAgentService', () => {
         'What is the count?',
         mockUserId,
         onEvent,
-        'anthropic',
-        {
-          reasoningLevel: 'adaptive',
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-        },
+        'openai',
+        providerConfig,
       );
 
-      // Should call getChatModel exactly 2 times
-      expect(mockLlmService.getChatModel).toHaveBeenCalledTimes(2);
-
-      // First call: full config with reasoning
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        1,
-        'anthropic',
-        {
-          reasoningLevel: 'adaptive',
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-        },
-      );
-
-      // Second call: WITHOUT reasoningLevel (for withStructuredOutput phases)
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        2,
-        'anthropic',
-        {
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-          // reasoningLevel should be undefined
-        },
-      );
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledTimes(1);
+      expect(mockLlmService.getPhaseModels).toHaveBeenCalledWith('openai', providerConfig);
+      // The old "structuredLlm without reasoning" second model is gone
+      expect(mockLlmService.getChatModel).not.toHaveBeenCalled();
     });
 
-    it('should create two LLM instances even without reasoning config', async () => {
-      const onEvent = jest.fn();
-
-      await service.executeAgent(
-        mockChatId,
-        mockMessageId,
-        'What is the count?',
-        mockUserId,
-        onEvent,
-        'openai',
-        {
-          temperature: 0.7,
-          model: 'gpt-4o',
-        },
-      );
-
-      // Should call getChatModel exactly 2 times
-      expect(mockLlmService.getChatModel).toHaveBeenCalledTimes(2);
-
-      // First call: full config (no reasoning)
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        1,
-        'openai',
-        {
-          temperature: 0.7,
-          model: 'gpt-4o',
-        },
-      );
-
-      // Second call: same config (no reasoning to strip)
-      expect(mockLlmService.getChatModel).toHaveBeenNthCalledWith(
-        2,
-        'openai',
-        {
-          temperature: 0.7,
-          model: 'gpt-4o',
-        },
-      );
-    });
-
-    it('should pass structuredLlm to graph builder for structured output phases', async () => {
-      const mockRegularLlm = { id: 'regular', model: 'mock-llm' };
-      const mockStructuredLlm = { id: 'structured', model: 'mock-llm-no-reasoning' };
-
-      // Mock getChatModel to return distinct instances
-      mockLlmService.getChatModel
-        .mockReturnValueOnce(mockRegularLlm as any)
-        .mockReturnValueOnce(mockStructuredLlm as any);
-
+    it('passes the phase model map into the graph builder', async () => {
       const onEvent = jest.fn();
 
       await service.executeAgent(
@@ -928,18 +1127,20 @@ describe('DataAgentAgentService', () => {
         mockUserId,
         onEvent,
         'anthropic',
-        {
-          reasoningLevel: 'adaptive',
-          temperature: 0.5,
-          model: 'claude-sonnet-4-5-20250929',
-        },
+        { reasoningLevel: 'adaptive', model: 'claude-sonnet-4-5-20250929' },
       );
 
-      // Verify buildDataAgentGraph was called with both LLM instances
       expect(buildDataAgentGraph).toHaveBeenCalledWith(
         expect.objectContaining({
-          llm: mockRegularLlm,
-          structuredLlm: mockStructuredLlm,
+          llm: { model: 'mock-llm-default' },
+          phaseModels: expect.objectContaining({
+            planner: { model: 'mock-llm-planner' },
+            sql: { model: 'mock-llm-sql' },
+            repair: { model: 'mock-llm-repair' },
+            verifier: { model: 'mock-llm-verifier' },
+            explainer: { model: 'mock-llm-explainer' },
+            chart: { model: 'mock-llm-chart' },
+          }),
         }),
       );
     });

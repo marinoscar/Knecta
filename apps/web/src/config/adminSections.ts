@@ -12,6 +12,7 @@ import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
+import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
 export const ADMIN_HUB_PATH = '/admin/settings';
@@ -59,6 +60,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Per-provider model parameters for the Data Agent and the Semantic Model Agent.',
         Icon: TuneOutlinedIcon,
         path: '/admin/settings/agents',
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Value index',
+        description: 'Let the Data Agent match filter terms to the values columns store.',
+        Icon: ManageSearchOutlinedIcon,
+        path: '/admin/settings/value-index',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },
       {

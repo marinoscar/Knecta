@@ -1,9 +1,24 @@
+import type { VerifiedQueryUsed } from '../../ontologies/verified-queries/verified-query.types';
 /**
  * Multi-phase Data Agent type definitions.
  *
  * These types define the structured artifacts passed between phases:
- * Planner → Navigator → SQL Builder → Executor → Verifier → Explainer
+ * Planner → Grounding → SQL Builder → Executor → Verifier → Explainer
+ *
+ * Grounding (DA2.7) replaced the Navigator: no LLM call, dataset choice and
+ * join trees come from the context pack and the join path resolver.
  */
+
+import type { JoinTreeEdge } from '../../ontologies/join-paths/join-path-resolver';
+import type {
+  ContextPackJoins,
+  ContextPackTimings,
+  RetrievalHit,
+  RetrievalMode,
+} from '../../ontologies/grounding/grounding.types';
+import type { ChartIntent } from './charts/build-chart-spec';
+import type { TurnSummary } from './conversation/turn-summary';
+import type { FanOutClass } from './utils/fan-out';
 
 // ─── Planner Artifacts ───
 
@@ -20,6 +35,10 @@ export interface PlanStep {
    * null/undefined for non-visualization steps
    */
   chartType?: 'bar' | 'line' | 'pie' | 'scatter' | null;
+  /** Datasets whose columns the step aggregates (fan-out guard, DA2.8). Optional so older plans parse. */
+  measureDatasets?: string[];
+  /** Datasets whose columns the step groups by (DA2.8). */
+  groupByDatasets?: string[];
 }
 
 export interface PlanArtifact {
@@ -37,9 +56,15 @@ export interface PlanArtifact {
   /** Planner's self-assessed confidence that the plan is unambiguous */
   confidenceLevel: 'high' | 'medium' | 'low';
   steps: PlanStep[];
+  /**
+   * 'previous' when the question refers to the previous data answer and the
+   * plan starts from its query (DA2.16); null for a new topic. Optional so
+   * older stored plans still parse.
+   */
+  followUpOf?: 'previous' | null;
 }
 
-// ─── Navigator Artifacts ───
+// ─── Grounding Artifacts (formerly Navigator) ───
 
 export interface JoinEdge {
   fromDataset: string;
@@ -54,10 +79,82 @@ export interface JoinPath {
   edges: JoinEdge[];
 }
 
+/**
+ * One join tree for a plan step. Edges are declared relationships in join
+ * order; `fromDataset` is the many side and `toDataset` the one side.
+ */
+export interface GroundedJoinTree {
+  /** Step datasets followed by bridge datasets. */
+  datasets: string[];
+  bridgeDatasets: string[];
+  edges: JoinTreeEdge[];
+}
+
+/**
+ * How a step's datasets join:
+ * - `ok`: one tree (`tree`)
+ * - `ambiguous`: several equally small trees (`alternatives`); the SQL Builder chooses
+ * - `single`: one dataset, nothing to join
+ * - `not_connected`: no declared path between some datasets (cannot answer)
+ * - `no_datasets`: none of the step's datasets is in the ontology (cannot answer)
+ * - `not_resolved`: a step that runs no SQL (python only)
+ */
+export type GroundedStepStatus =
+  | 'ok'
+  | 'ambiguous'
+  | 'single'
+  | 'not_connected'
+  | 'no_datasets'
+  | 'not_resolved';
+
+export interface GroundedStep {
+  stepId: number;
+  strategy: PlanStep['strategy'];
+  /** The Planner's datasets for the step, validated against the ontology (canonical names). */
+  datasets: string[];
+  /** Datasets added only to join the step's datasets (with their YAML in `relevantDatasets`). */
+  bridgeDatasets: string[];
+  status: GroundedStepStatus;
+  tree: GroundedJoinTree | null;
+  alternatives: GroundedJoinTree[];
+  alternativesTruncated?: boolean;
+  /** Pairs with no declared path (status `not_connected`). */
+  disconnected?: Array<[string, string]>;
+  /** Plan dataset names that are not in the ontology (dropped). */
+  droppedDatasets: string[];
+  /** Explicit warnings for the SQL Builder prompt. */
+  warnings: string[];
+  /** Relationship names the generated query used (set by the SQL Builder's join check). */
+  relationshipsUsed?: string[];
+  /** Fan-out guard (DA2.8): how the step's joins treat its measure datasets. Absent on older plans. */
+  fanOut?: { classification: FanOutClass; measureDatasets: string[]; reasons: string[] };
+}
+
+export interface GroundingTimings {
+  /** Join resolution for all steps. */
+  resolveMs: number;
+  /** The whole grounding phase. */
+  totalMs: number;
+}
+
+/**
+ * Datasets and joins for the SQL Builder.
+ *
+ * Version 2 (DA2.7) adds `steps` (per step datasets, bridge datasets, join
+ * tree or alternatives, warnings). The version 1 top-level fields stay
+ * populated for the web panel (`JoinGraphDialog`), the Executor's repair
+ * prompts and the Explainer's lineage; stored version 1 artifacts have no
+ * `version` field.
+ */
 export interface JoinPlanArtifact {
+  version?: 2;
   relevantDatasets: Array<{ name: string; description: string; source: string; yaml: string }>;
   joinPaths: JoinPath[];
   notes: string;
+  steps?: GroundedStep[];
+  /** Warnings that concern the whole plan (dropped datasets, truncated alternatives). */
+  warnings?: string[];
+  timings?: GroundingTimings;
 }
 
 // ─── SQL Builder Artifacts ───
@@ -65,10 +162,33 @@ export interface JoinPlanArtifact {
 export interface QuerySpec {
   stepId: number;
   description: string;
-  pilotSql: string;
   fullSql: string;
   expectedColumns: string[];
   notes: string;
+  /**
+   * Chart intent for steps with a chartType (DA2.12): which result columns to
+   * plot. The chart itself is built in code by `buildChartSpec`.
+   */
+  chart?: ChartIntent | null;
+  /** Declared relationships the query joins through (names from the step's join tree or alternatives). */
+  relationshipsUsed?: string[];
+  /** Datasets the query reads. */
+  datasetsUsed?: string[];
+  /** Datasets whose columns the query aggregates (DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that define one result row (the query's group-by, as result names; DA2.8). Empty for a single total. */
+  groupByColumns: string[];
+  /**
+   * Required when the step's fan-out classification is not safe (DA2.8): one
+   * query returning one row with each additive measure column of the main
+   * query (same aliases), aggregated on its own dataset with the same filters.
+   */
+  reconcileSql?: string;
+  /**
+   * Simple tier (DA2.13): the query already passed its warehouse dry run in
+   * the `validate` phase, so the Executor runs it without a second dry run.
+   */
+  dryRunPassed?: boolean;
 }
 
 // ─── Executor Artifacts ───
@@ -81,13 +201,38 @@ export interface StepResult {
     rowCount: number;
     columns: string[];
     data: string;
+    /** True when more rows existed than the row cap; only the first `rowCap` were returned (DA2.11: reported by the driver) */
+    truncated?: boolean;
+    /** The row cap the full query ran with */
+    rowCap?: number;
   };
   pythonResult?: {
     stdout: string;
     charts: string[];
   };
   chartSpec?: ChartSpec;
+  /** Chart notes shown as caveats (cut categories, fallback columns, chart not built) — never a step failure */
+  chartCaveats?: string[];
   error?: string;
+  /** True when the dry run failed and the full query was repaired by the LLM */
+  repaired?: boolean;
+  /** The full SQL as generated by the SQL Builder (set when repaired) */
+  originalSql?: string;
+  /** The repaired full SQL that was executed (set when repaired) */
+  repairedSql?: string;
+  /**
+   * The reconcile query's result (DA2.8), run when the step's fan-out
+   * classification is not safe and the SQL Builder supplied `reconcileSql`.
+   */
+  reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+}
+
+/** A step's query result as data (DA2.8), bounded by the row cap. */
+export interface StepResultData {
+  columns: string[];
+  rows: unknown[][];
+  rowCount: number;
+  truncated: boolean;
 }
 
 // ─── Chart Specification Types ───
@@ -126,13 +271,30 @@ export interface VerificationCheck {
   name: string;
   passed: boolean;
   message: string;
+  /** The step the check ran on (code checks, DA2.8). */
+  stepId?: number;
+  /** Code checks (DA2.8): ok, finding (a caveat for the Explainer), failed or not_applicable. */
+  outcome?: 'ok' | 'finding' | 'failed' | 'not_applicable';
+  /** Who ran the check: code (no LLM call) or the LLM-written Python. */
+  source?: 'code' | 'llm';
 }
 
+/**
+ * Outcome of the Verifier phase.
+ * - passed: checks ran and all passed
+ * - failed: checks ran and at least one failed (triggers a revision)
+ * - skipped: verification was not run (no longer produced since DA2.8: code checks always run; kept for stored messages)
+ * - inconclusive: checks could not be evaluated (no code, unparseable output, error); no revision
+ */
+export type VerificationStatus = 'passed' | 'failed' | 'skipped' | 'inconclusive';
+
 export interface VerificationReport {
+  status: VerificationStatus;
+  /** Kept for backward compatibility of stored messages: passed === (status === 'passed') */
   passed: boolean;
   checks: VerificationCheck[];
   diagnosis: string;
-  recommendedTarget: 'navigator' | 'sql_builder' | null;
+  recommendedTarget: 'sql_builder' | null;
 }
 
 // ─── Explainer Artifacts ───
@@ -156,7 +318,10 @@ export interface ExplainerOutput {
 // ─── Cannot Answer Artifact ───
 
 export interface CannotAnswerArtifact {
+  /** Human-readable reason, or a code such as 'sql_generation_failed' */
   reason: string;
+  /** Extra detail for coded reasons (e.g. the underlying error) */
+  detail?: string;
   missingDatasets?: string[];
   missingJoins?: string[];
   availableDatasets?: string[];
@@ -175,7 +340,13 @@ export interface TrackedToolCall {
 // ─── SSE Event Types ───
 
 export type DataAgentPhase =
+  /** Fast path entry (DA2.13): one structured call routes the question and, on the simple tier, writes the SQL. */
+  | 'router'
+  /** Simple tier checks (DA2.13): join, column and fan-out checks, dry run, one repair. No LLM call unless a repair is needed. */
+  | 'validate'
   | 'planner'
+  | 'grounding'
+  /** Removed in DA2.7; kept so stored traces and messages still type-check. */
   | 'navigator'
   | 'sql_builder'
   | 'executor'
@@ -195,6 +366,7 @@ export type DataAgentEventType =
   | 'phase_artifact'
   | 'step_start'
   | 'step_complete'
+  | 'step_result'
   | 'llm_call_start'
   | 'llm_call_end'
   | 'token_update'
@@ -202,17 +374,98 @@ export type DataAgentEventType =
   | 'preference_suggested'
   | 'preference_auto_saved'
   | 'discovery_start'
-  | 'discovery_complete';
+  | 'discovery_complete'
+  /** SQL Builder: a query used a join outside its step's tree (DA2.7) */
+  | 'join_check_failed'
+  /** Simple tier: the router's query failed a check (DA2.13) */
+  | 'simple_check_failed'
+  /** Simple tier: the query failed its checks twice and the question moved to the analytical tier (DA2.13) */
+  | 'route_escalated';
+
+// ─── Routing (fast path, DA2.13) ───
+
+/**
+ * The router's choice:
+ * - `conversational`: no data needed (route, explain)
+ * - `clarify`: a critical ambiguity; stop and ask (existing framework and round limit)
+ * - `simple`: one SQL statement answers the question, any number of joins, no Python
+ * - `analytical`: several queries, Python or statistical work (the full pipeline)
+ */
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical';
+
+/** The query the router writes for the simple tier. */
+export interface RouterQuery {
+  sql: string;
+  description: string;
+  datasetsUsed: string[];
+  relationshipsUsed: string[];
+  /** Datasets whose columns are aggregated (fan-out guard, DA2.8). */
+  measureDatasets: string[];
+  /** Output columns that make one result row unique (grain check, DA2.8). */
+  groupByColumns: string[];
+  expectedColumns: string[];
+  /** Each measure aggregated on its own dataset with the same filters; required when the join tree fans out. */
+  reconcileSql?: string | null;
+  chart?: ChartIntent | null;
+  assumptions: string[];
+  timeWindow?: string | null;
+  filters?: string[];
+}
+
+export interface RouterOutput {
+  route: RouterRoute;
+  intent: string;
+  ambiguities: Array<{ question: string; assumption: string }>;
+  confidenceLevel: 'high' | 'medium' | 'low';
+  clarificationQuestions: Array<{ question: string; assumption: string }>;
+  followUpOf?: 'previous' | null;
+  query?: RouterQuery | null;
+}
+
+/**
+ * How the question was routed, stored in message metadata (DA2.13).
+ * `tier` is the tier that produced the answer: it differs from `route` when
+ * the simple tier escalated to the analytical tier.
+ */
+export interface RoutingInfo {
+  /** False when `dataAgent.fastPath.enabled` is off: the Planner was the entry point. */
+  fastPath: boolean;
+  /** The router's choice; null when the fast path is off or the router failed. */
+  route: RouterRoute | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
+  escalated: boolean;
+  /** Why the question escalated (the checks that failed, or the router error). */
+  escalationReason?: string | null;
+  /** Repair calls made on the simple tier (0 or 1). */
+  repairs: number;
+  /** The check violations of the first attempt, when a repair was needed. */
+  violations?: string[];
+  /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
+  fanOut?: string;
+}
 
 // ─── Discovery Result ───
 
 export interface DiscoveryResult {
   embeddingDurationMs: number;
+  /** Retrieval time (scoped vector search, lexical match, fusion; DA2.6). */
   vectorSearchDurationMs: number;
   yamlFetchDurationMs: number;
+  /** Candidate datasets with their rolled-up retrieval score. */
   matchedDatasets: Array<{ name: string; score: number }>;
+  /** Datasets in the context pack (candidates and bridges). */
   datasetsWithYaml: number;
   preferencesLoaded: number;
+  // ─── Context pack (DA2.6); optional so older messages still parse ───
+  timings?: ContextPackTimings;
+  retrieval?: RetrievalHit[];
+  retrievalMode?: RetrievalMode;
+  /** Pack datasets with their table and role (the benchmark's retrieval recall reads `source`). */
+  packDatasets?: Array<{ name: string; source: string; role: 'candidate' | 'bridge'; trimmed: boolean }>;
+  joinStatus?: ContextPackJoins['status'];
+  trimmed?: boolean;
+  warnings?: string[];
 }
 
 // ─── Message Metadata ───
@@ -224,15 +477,27 @@ export interface DataAgentMessageMetadata {
   plan?: PlanArtifact;
   joinPlan?: JoinPlanArtifact;
   stepResults?: StepResult[];
-  verificationReport?: { passed: boolean; checks: VerificationCheck[] };
+  verificationReport?: { status?: VerificationStatus; passed: boolean; checks: VerificationCheck[] };
+  /** What was not checked or was changed: repairs, skipped/inconclusive verification, truncation */
+  caveats?: string[];
   dataLineage?: DataLineage;
   clarificationQuestions?: Array<{ question: string; assumption: string }>;
   cannotAnswer?: CannotAnswerArtifact;
+  /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
+  fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
   llmCallCount?: number;
   discovery?: DiscoveryResult;
+  /** Structured summary of this data turn, read by the next question's context (DA2.16) */
+  turnSummary?: TurnSummary;
+  /** Set when the generated SQL matches a retrieved verified query after normalization (DA2.15). */
+  verifiedQueryUsed?: VerifiedQueryUsed;
+  /** Verified examples the context pack carried: ids and scores only (DA2.15). */
+  verifiedExamples?: Array<{ id: string; score: number }>;
+  /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
+  routing?: RoutingInfo;
 }
 
 // ─── LLM Tracing ───
@@ -252,6 +517,8 @@ export interface CollectedTrace {
   provider: string;
   model: string;
   temperature?: number;
+  /** Effort sent (OpenAI) or thinking setting (Anthropic); null when none (DA2.9). */
+  reasoningEffort?: string | null;
   structuredOutput: boolean;
   promptMessages: Array<{ role: string; content: string }>;
   responseContent: string;
@@ -262,5 +529,7 @@ export interface CollectedTrace {
   startedAt: number;
   completedAt: number;
   durationMs: number;
+  /** Streaming calls only: ms from the request to the first text delta. */
+  timeToFirstTokenMs?: number;
   error?: string;
 }

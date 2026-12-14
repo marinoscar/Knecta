@@ -1,20 +1,62 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
-import { EmbeddingService } from '../../embedding/embedding.service';
-import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
+import type { SemanticContext } from './prompts/metrics.prompt';
+import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
+import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import { detectVerifiedQueryUsed } from './utils/verified-query-label';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import {
+  buildConversationContext,
+  DEFAULT_CONVERSATION_BUDGET_TOKENS,
+} from './conversation/conversation-context';
+import { buildTurnSummary } from './conversation/turn-summary';
+
+/**
+ * Routing metadata of a message (DA2.13). With the fast path off the Planner
+ * was the entry point and the tier follows the plan.
+ */
+export function routingMetadata(
+  routing: RoutingInfo | null | undefined,
+  plan: { complexity?: string; shouldClarify?: boolean } | null | undefined,
+): RoutingInfo {
+  if (routing) return routing;
+  const tier: RoutingInfo['tier'] = plan?.shouldClarify
+    ? 'clarify'
+    : plan?.complexity === 'conversational'
+      ? 'conversational'
+      : 'analytical';
+  // The router always records routing, so none means the fast path was off
+  return { fastPath: false, route: null, tier, escalated: false, repairs: 0 };
+}
 
 export interface AgentStreamEvent {
   type: string;
   [key: string]: any;
+}
+
+/** Fan-out classification per SQL step (DA2.8), for the message metadata; undefined when none. */
+export function fanOutSummary(
+  joinPlan: JoinPlanArtifact | null | undefined,
+): DataAgentMessageMetadata['fanOut'] {
+  const steps = (joinPlan?.steps ?? []).filter((s) => s.fanOut);
+  if (steps.length === 0) return undefined;
+  return steps.map((s) => ({
+    stepId: s.stepId,
+    classification: s.fanOut!.classification,
+    measureDatasets: [...s.fanOut!.measureDatasets],
+    reasons: [...s.fanOut!.reasons],
+  }));
 }
 
 @Injectable()
@@ -24,12 +66,13 @@ export class DataAgentAgentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
-    private readonly embeddingService: EmbeddingService,
-    private readonly neoVectorService: NeoVectorService,
+    private readonly groundingService: GroundingService,
+    private readonly joinPathResolver: JoinPathResolverService,
     private readonly neoOntologyService: NeoOntologyService,
     private readonly discoveryService: DiscoveryService,
     private readonly sandboxService: SandboxService,
     private readonly dataAgentService: DataAgentService,
+    @Optional() private readonly systemSettingsService?: SystemSettingsService,
   ) {}
 
   /**
@@ -88,70 +131,7 @@ export class DataAgentAgentService {
     onEvent({ type: 'message_start', startedAt });
     onEvent({ type: 'discovery_start' });
 
-    // ── Step 2: Generate embedding for user question ──
-    this.logger.log('Generating embedding for user question');
-    const embeddingStart = Date.now();
-    const embeddingProvider = this.embeddingService.getProvider();
-    const queryEmbedding = await embeddingProvider.generateEmbedding(userQuestion);
-    const embeddingDurationMs = Date.now() - embeddingStart;
-
-    // ── Step 3: Vector search for relevant datasets ──
-    this.logger.log('Searching for relevant datasets');
-    const vectorSearchStart = Date.now();
-    const relevantDatasets = await this.neoVectorService.searchSimilar(
-      'dataset_embedding',
-      ontology.id,
-      queryEmbedding,
-      10,
-    );
-    const vectorSearchDurationMs = Date.now() - vectorSearchStart;
-
-    if (relevantDatasets.length === 0) {
-      this.logger.warn('No vector search results, checking if ontology has datasets');
-      const allDatasets = await this.neoOntologyService.listDatasets(ontology.id);
-      if (allDatasets.length === 0) {
-        const errorMsg = 'No datasets found in the ontology. Please check that the ontology has been created correctly.';
-        await this.dataAgentService.updateAssistantMessage(
-          messageId,
-          errorMsg,
-          { error: 'no_datasets' },
-          'complete',
-        );
-        onEvent({ type: 'text', content: errorMsg });
-        onEvent({ type: 'message_complete', content: errorMsg, metadata: { error: 'no_datasets' } });
-        return;
-      }
-      this.logger.log(`No vector matches but ontology has ${allDatasets.length} datasets, proceeding with discovery tools`);
-    } else {
-      this.logger.log(`Found ${relevantDatasets.length} relevant datasets`);
-    }
-
-    // ── Step 3b: Pre-fetch YAML schemas for vector-matched datasets ──
-    const datasetNames = relevantDatasets.map((ds) => ds.name);
-    const yamlFetchStart = Date.now();
-    const relevantDatasetDetails = datasetNames.length > 0
-      ? await this.neoOntologyService.getDatasetsByNames(ontology.id, datasetNames)
-      : [];
-    const yamlFetchDurationMs = Date.now() - yamlFetchStart;
-
-    // ── Step 4b: Load user preferences for this ontology ──
-    const effectivePreferences = await this.dataAgentService.getEffectivePreferences(
-      userId,
-      ontology.id,
-    );
-    this.logger.log(`Loaded ${effectivePreferences.length} user preferences`);
-
-    const discoveryResult: DiscoveryResult = {
-      embeddingDurationMs,
-      vectorSearchDurationMs,
-      yamlFetchDurationMs,
-      matchedDatasets: relevantDatasets.map((ds) => ({ name: ds.name, score: ds.score })),
-      datasetsWithYaml: relevantDatasetDetails.length,
-      preferencesLoaded: effectivePreferences.length,
-    };
-    onEvent({ type: 'discovery_complete', ...discoveryResult });
-
-    // ── Step 4: Load conversation history (last 10 messages) ──
+    // ── Step 2: Load conversation history (last 10 messages) ──
     const previousMessages = await this.prisma.dataChatMessage.findMany({
       where: { chatId, status: { in: ['complete', 'clarification_needed'] } },
       orderBy: { createdAt: 'desc' },
@@ -164,52 +144,97 @@ export class DataAgentAgentService {
       (m) => m.status === 'clarification_needed'
     ).length;
 
-    const conversationContext = previousMessages
-      .map((m) => {
-        const role = m.role === 'user' ? 'User' : 'Assistant';
-        const contentPreview = m.content.substring(0, 500);
+    // Conversation context v2 (DA2.16): the last data turns as structured
+    // summaries (full SQL of the most recent one), message text, clarification
+    // exchanges in full, all within a token budget.
+    const agentSettings = await this.agentSettings();
+    const conversation = buildConversationContext(
+      previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
+      agentSettings.contextBudgetTokens,
+    );
+    const conversationContext = conversation.text;
+    const previousTurn = conversation.previousTurn;
+    this.logger.log(
+      `Conversation context: ${conversation.stats.dataTurns} data turns, ${conversation.stats.messages} messages, ` +
+        `~${conversation.stats.estimatedTokens}/${conversation.stats.budgetTokens} tokens`,
+    );
 
-        let toolSummary = '';
-        if (m.metadata && typeof m.metadata === 'object') {
-          const meta = m.metadata as any;
-          if (meta.toolCalls && Array.isArray(meta.toolCalls)) {
-            const summaries = meta.toolCalls.map((tc: any) => {
-              const argsStr = tc.args ? JSON.stringify(tc.args).substring(0, 200) : '';
-              const resultStr = tc.result ? tc.result.substring(0, 200) : 'no result';
-              return `  - Tool: ${tc.name}(${argsStr}) → ${resultStr}`;
-            });
-            toolSummary = '\n' + summaries.join('\n');
-          }
-        }
+    // ── Step 3: Load user preferences for this ontology ──
+    const effectivePreferences = await this.dataAgentService.getEffectivePreferences(
+      userId,
+      ontology.id,
+    );
+    this.logger.log(`Loaded ${effectivePreferences.length} user preferences`);
 
-        return `${role}: ${contentPreview}${toolSummary}`;
-      })
-      .join('\n\n');
+    // ── Step 4: Ground the question: the context pack (DA2.6) ──
+    // Scoped retrieval of fields, metrics and datasets, join resolution with
+    // bridge datasets, metrics and model context, all without an LLM call.
+    const contextPack = await this.groundingService.buildContextPack(
+      ontology.id,
+      userQuestion,
+      previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
+      effectivePreferences,
+      { databaseType },
+    );
+
+    if (contextPack.ontologyDatasetCount === 0) {
+      const errorMsg = 'No datasets found in the ontology. Please check that the ontology has been created correctly.';
+      await this.dataAgentService.updateAssistantMessage(
+        messageId,
+        errorMsg,
+        { error: 'no_datasets' },
+        'complete',
+      );
+      onEvent({ type: 'text', content: errorMsg });
+      onEvent({ type: 'message_complete', content: errorMsg, metadata: { error: 'no_datasets' } });
+      return;
+    }
+    if (contextPack.datasets.length === 0) {
+      this.logger.log(
+        `No retrieval matches but ontology has ${contextPack.ontologyDatasetCount} datasets; the Planner sees their names only`,
+      );
+    } else {
+      this.logger.log(`Context pack has ${contextPack.datasets.length} datasets`);
+    }
+
+    const datasetNames = contextPack.datasets.map((ds) => ds.name);
+    const relevantDatasetDetails = contextPack.datasets.map((ds) => ({
+      name: ds.name,
+      description: ds.description,
+      source: ds.source,
+      yaml: ds.yaml,
+    }));
+    const semanticContext = this.semanticContextFromPack(contextPack);
+    // Every dataset name of the ontology (cached topology, no YAML): the Planner may
+    // name a dataset outside the pack, and grounding validates every name against it.
+    const ontologyDatasetNames = await this.loadOntologyDatasetNames(ontology.id);
+
+    const discoveryResult = this.discoveryResultFromPack(contextPack, effectivePreferences.length);
+    onEvent({ type: 'discovery_complete', ...discoveryResult });
 
     // ── Step 5: Build and invoke multi-phase graph ──
-    const llm = await this.llmService.getChatModel(provider, providerConfig);
-
-    // Create a version without reasoning for structured output phases
-    // (Anthropic thinking mode is incompatible with withStructuredOutput/forced tool calling)
-    const structuredLlm = await this.llmService.getChatModel(provider, {
-      temperature: providerConfig?.temperature,
-      model: providerConfig?.model,
-      // Explicitly no reasoningLevel
-    });
+    // One model per phase (DA2.9): each phase gets its own model and reasoning
+    // effort from agentConfigs.dataAgent[provider].phases, else the code defaults.
+    const { models: phaseModels, info: phaseInfo } = await this.llmService.getPhaseModels(
+      provider,
+      providerConfig,
+    );
 
     // Create tracer for LLM interaction diagnostics
     const providerName = provider || 'default';
-    const modelName = await this.llmService.resolveModelName(provider, providerConfig);
-    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent);
+    const modelName = phaseInfo.default?.model || await this.llmService.resolveModelName(provider, providerConfig);
+    const tracer = new DataAgentTracer(messageId, providerName, modelName, providerConfig?.temperature, onEvent, phaseInfo);
 
     // Create web search tool when enabled; resolve the effective provider name for tool config
     const resolvedProvider = provider || await this.llmService.getDefaultProvider();
     const webSearchTool = webSearchEnabled ? createWebSearchTool(resolvedProvider) : null;
 
     const graph = buildDataAgentGraph({
-      llm,
-      structuredLlm,
+      llm: phaseModels.default,
+      structuredLlm: phaseModels.default,
+      phaseModels,
       neoOntologyService: this.neoOntologyService,
+      joinPathResolver: this.joinPathResolver,
       discoveryService: this.discoveryService,
       sandboxService: this.sandboxService,
       ontologyId: ontology.id,
@@ -219,6 +244,8 @@ export class DataAgentAgentService {
       emit: onEvent,
       tracer,
       webSearchTool,
+      // Fast path (DA2.13): router first, simple questions in two LLM calls
+      fastPath: agentSettings.fastPathEnabled,
     });
 
     try {
@@ -232,8 +259,12 @@ export class DataAgentAgentService {
         databaseName,
         databaseType,
         conversationContext,
+        previousTurn,
         relevantDatasets: datasetNames,
         relevantDatasetDetails,
+        semanticContext,
+        contextPack,
+        ontologyDatasetNames,
         userPreferences: effectivePreferences,
         clarificationRound,
       });
@@ -265,6 +296,7 @@ export class DataAgentAgentService {
           startedAt,
           llmCallCount: traces.length,
           discovery: discoveryResult,
+          routing: routingMetadata(finalState.routing, finalState.plan),
         };
 
         await this.dataAgentService.updateAssistantMessage(
@@ -285,6 +317,36 @@ export class DataAgentAgentService {
         return;  // Early exit — don't process explainer output
       }
 
+      // ── Planner failed (after its retry): end the run with a clear error, no invented plan ──
+      if (!finalState.plan && finalState.error) {
+        const planningError =
+          'I could not work out how to answer this question: the language model did not return a usable plan, even after a retry. ' +
+          'No data was queried. Please try again, or rephrase the question.';
+        this.logger.warn(`Data Agent planning failed for message ${messageId}: ${finalState.error}`);
+
+        const failedTraces = tracer.getTraces();
+        if (failedTraces.length > 0) {
+          this.dataAgentService.persistTraces(messageId, failedTraces)
+            .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
+        }
+
+        await this.dataAgentService.updateAssistantMessage(
+          messageId,
+          planningError,
+          {
+            error: 'planning_failed',
+            tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
+            durationMs: Date.now() - startedAt,
+            startedAt,
+            llmCallCount: failedTraces.length,
+          },
+          'failed',
+        );
+
+        onEvent({ type: 'message_error', message: planningError, code: 'planning_failed' });
+        return;
+      }
+
       // ── Step 6: Persist final response ──
       const explainerOutput = finalState.explainerOutput;
       const finalContent = explainerOutput?.narrative || 'I was unable to generate a response. Please try again.';
@@ -296,6 +358,12 @@ export class DataAgentAgentService {
           .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
       }
 
+      // Label the answer when its SQL matches a retrieved verified query (DA2.15)
+      const verifiedQueryUsed = detectVerifiedQueryUsed(contextPack.verifiedExamples, [
+        ...(finalState.querySpecs ?? []).map((q: { fullSql?: string }) => q.fullSql),
+        ...(finalState.stepResults ?? []).map((r: { repairedSql?: string }) => r.repairedSql),
+      ]);
+
       const metadata: DataAgentMessageMetadata = {
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
@@ -304,16 +372,40 @@ export class DataAgentAgentService {
         joinPlan: finalState.joinPlan || undefined,
         stepResults: finalState.stepResults || undefined,
         verificationReport: finalState.verificationReport
-          ? { passed: finalState.verificationReport.passed, checks: finalState.verificationReport.checks }
+          ? {
+              status: finalState.verificationReport.status,
+              passed: finalState.verificationReport.passed,
+              checks: finalState.verificationReport.checks,
+            }
           : undefined,
+        caveats: explainerOutput?.caveats?.length ? explainerOutput.caveats : undefined,
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
+        ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
         revisionsUsed: finalState.revisionCount || 0,
         durationMs: Date.now() - startedAt,
         startedAt,
         llmCallCount: traces.length,
         discovery: discoveryResult,
+        routing: routingMetadata(finalState.routing, finalState.plan),
+        ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
+        ...(contextPack.verifiedExamples?.length
+          ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
+          : {}),
       };
+
+      // Structured summary of this turn for the next question's context (DA2.16).
+      // SQL and names only, never result rows.
+      const turnSummary = buildTurnSummary({
+        question: userQuestion,
+        plan: finalState.plan,
+        joinPlan: finalState.joinPlan,
+        querySpecs: finalState.querySpecs,
+        stepResults: finalState.stepResults,
+        dataLineage: explainerOutput?.dataLineage,
+        metrics: contextPack.metrics,
+      });
+      if (turnSummary) metadata.turnSummary = turnSummary;
 
       await this.dataAgentService.updateAssistantMessage(
         messageId,
@@ -403,5 +495,90 @@ export class DataAgentAgentService {
         message: errorMessage,
       });
     }
+  }
+
+  /**
+   * `dataAgent.conversation.contextBudgetTokens` and `dataAgent.fastPath.enabled`,
+   * or their defaults when the settings cannot be read.
+   */
+  private async agentSettings(): Promise<{ contextBudgetTokens: number; fastPathEnabled: boolean }> {
+    const defaults = resolveDataAgentSettings(undefined);
+    if (!this.systemSettingsService) {
+      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+    }
+    try {
+      const settings: any = await this.systemSettingsService.getSettings();
+      const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
+      return {
+        contextBudgetTokens: dataAgent.conversation.contextBudgetTokens,
+        fastPathEnabled: dataAgent.fastPath.enabled,
+      };
+    } catch (error) {
+      this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
+      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+    }
+  }
+
+  /**
+   * Dataset names of the ontology from the join path resolver's cached
+   * topology. A failure leaves the list empty (the Planner then sees the
+   * context pack only; grounding loads the topology again and reports its
+   * own error).
+   */
+  private async loadOntologyDatasetNames(ontologyId: string): Promise<string[]> {
+    try {
+      const topology = await this.joinPathResolver.getTopology(ontologyId);
+      return topology.datasets;
+    } catch (error) {
+      this.logger.warn(
+        `Could not load the dataset names of ontology ${ontologyId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
+    }
+  }
+
+  /**
+   * Metrics and model context for the Planner and SQL Builder prompts, from
+   * the context pack. Only a version 2 graph has them; null otherwise (unless
+   * the value index has values for the pack), so the prompts stay as they
+   * were for older ontologies.
+   */
+  private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
+    // Stored column values (value index, DA2.14) apply to any graph version
+    const values =
+      pack.valueMatches.length > 0 || (pack.fieldValues?.length ?? 0) > 0
+        ? { matches: pack.valueMatches, fieldValues: pack.fieldValues ?? [] }
+        : undefined;
+    if (!pack.model) return values ? { metrics: [], modelContext: null, values } : null;
+    return { metrics: pack.metrics, modelContext: pack.model, ...(values ? { values } : {}) };
+  }
+
+  /**
+   * The `discovery_complete` payload. The original fields are kept for the
+   * web panel; the pack's timings, retrieval list and datasets are added.
+   */
+  private discoveryResultFromPack(pack: ContextPack, preferencesLoaded: number): DiscoveryResult {
+    return {
+      embeddingDurationMs: pack.timings.embeddingMs,
+      vectorSearchDurationMs: pack.timings.retrievalMs - pack.timings.yamlFetchMs,
+      yamlFetchDurationMs: pack.timings.yamlFetchMs,
+      matchedDatasets: pack.datasets
+        .filter((d) => d.role === 'candidate')
+        .map((d) => ({ name: d.name, score: d.score })),
+      datasetsWithYaml: pack.datasets.length,
+      preferencesLoaded,
+      timings: pack.timings,
+      retrieval: pack.retrieval,
+      retrievalMode: pack.retrievalMode,
+      packDatasets: pack.datasets.map((d) => ({
+        name: d.name,
+        source: d.source,
+        role: d.role,
+        trimmed: d.trimmed,
+      })),
+      joinStatus: pack.joins.status,
+      trimmed: pack.trimming.applied,
+      warnings: pack.warnings,
+    };
   }
 }

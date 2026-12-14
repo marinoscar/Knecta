@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { NeoOntologyService } from './neo-ontology.service';
+import { EMBEDDING_BATCH_SIZE, NeoOntologyService } from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
@@ -459,6 +459,7 @@ describe('NeoOntologyService', () => {
           name: 'order_customer',
           fromColumns: ['customer_id'],
           toColumns: ['id'],
+          aiContext: '',
         },
         {
           fromDataset: 'orders',
@@ -466,6 +467,7 @@ describe('NeoOntologyService', () => {
           name: 'order_product',
           fromColumns: ['product_id'],
           toColumns: ['id'],
+          aiContext: '',
         },
       ]);
     });
@@ -496,6 +498,7 @@ describe('NeoOntologyService', () => {
                 name: null,
                 fromColumns: null,
                 toColumns: null,
+                aiContext: '',
               }),
               mockRecord({
                 fromDataset: 'products',
@@ -503,6 +506,7 @@ describe('NeoOntologyService', () => {
                 name: undefined,
                 fromColumns: undefined,
                 toColumns: undefined,
+                aiContext: '',
               }),
             ],
           }),
@@ -519,6 +523,7 @@ describe('NeoOntologyService', () => {
           name: '',
           fromColumns: [],
           toColumns: [],
+          aiContext: '',
         },
         {
           fromDataset: 'products',
@@ -526,6 +531,7 @@ describe('NeoOntologyService', () => {
           name: '',
           fromColumns: [],
           toColumns: [],
+          aiContext: '',
         },
       ]);
     });
@@ -635,6 +641,518 @@ describe('NeoOntologyService', () => {
       expect(result).toHaveLength(2);
       expect(result[0].datasets).toEqual(['orders', 'customers']);
       expect(result[1].datasets).toEqual(['orders', 'payments', 'customers']);
+    });
+  });
+
+  // ==========================================================================
+  // Graph version 2
+  // ==========================================================================
+
+  const v2Model = {
+    semantic_model: [
+      {
+        name: 'Sales',
+        description: 'Sales model',
+        ai_context: {
+          instructions: 'Revenue is always net of refunds.',
+          examples: ['Total revenue last month'],
+          synonyms: ['sales model'],
+        },
+        datasets: [
+          {
+            name: 'orders',
+            source: 'db.public.orders',
+            primary_key: ['id'],
+            unique_keys: [['order_number']],
+            ai_context: { synonyms: ['purchases'], instructions: 'One row per order.' },
+            fields: [
+              { name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } },
+              { name: 'amount', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'amount' }] } },
+              {
+                name: 'ordered_at',
+                expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'ordered_at' }] },
+                dimension: { is_time: true },
+                ai_context: { synonyms: ['order date'] },
+              },
+              { name: 'customer_id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'customer_id' }] } },
+            ],
+          },
+          {
+            name: 'customers',
+            source: 'db.public.customers',
+            primary_key: ['id'],
+            fields: [
+              { name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } },
+              { name: 'region', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'region' }] } },
+            ],
+          },
+        ],
+        relationships: [
+          {
+            name: 'orders_to_customers',
+            from: 'orders',
+            to: 'customers',
+            from_columns: ['customer_id'],
+            to_columns: ['id'],
+            ai_context: 'Every order has one customer.',
+          },
+        ],
+        metrics: [
+          {
+            name: 'total_revenue',
+            expression: {
+              dialects: [
+                { dialect: 'ANSI_SQL', expression: 'SUM(public.orders.amount)' },
+                { dialect: 'SNOWFLAKE', expression: 'SUM(PUBLIC.ORDERS.AMOUNT)' },
+              ],
+            },
+            description: 'Net revenue',
+            ai_context: { synonyms: ['revenue', 'sales'] },
+          },
+          {
+            name: 'revenue_per_region',
+            expression: {
+              dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(public.orders.amount) / COUNT(DISTINCT public.customers.region)' }],
+            },
+          },
+          {
+            name: 'mystery',
+            expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(unknown_col)' }] },
+          },
+        ],
+      },
+    ],
+  };
+
+  describe('createGraph (version 2)', () => {
+    let runs: Array<{ query: string; params: any }>;
+
+    beforeEach(() => {
+      runs = [];
+      mockNeoGraphService.writeTransaction.mockImplementation(async (work: any) => {
+        const tx = {
+          run: jest.fn(async (query: string, params?: any) => {
+            runs.push({ query, params });
+            return { records: [] };
+          }),
+        };
+        return work(tx);
+      });
+    });
+
+    const findRun = (fragment: string) => runs.find((r) => r.query.includes(fragment));
+
+    it('creates Metric nodes with USES edges and flags unresolved metrics', async () => {
+      await service.createGraph('ont-1', v2Model);
+
+      const metricRun = findRun('CREATE (mt:Metric');
+      expect(metricRun).toBeDefined();
+      expect(metricRun!.query).toContain('CREATE (mt)-[:USES]->(ds)');
+      const metrics = metricRun!.params.metrics;
+      expect(metrics.map((m: any) => m.name)).toEqual(['total_revenue', 'revenue_per_region', 'mystery']);
+
+      const revenue = metrics[0];
+      expect(revenue.datasets).toEqual(['orders']);
+      expect(revenue.unresolved).toBe(false);
+      expect(JSON.parse(revenue.expressions)).toEqual({
+        ANSI_SQL: 'SUM(public.orders.amount)',
+        SNOWFLAKE: 'SUM(PUBLIC.ORDERS.AMOUNT)',
+      });
+      expect(revenue.synonyms).toEqual(['revenue', 'sales']);
+      expect(revenue.yaml).toContain('total_revenue');
+
+      expect(metrics[1].datasets).toEqual(['orders', 'customers']);
+      expect(metrics[2].datasets).toEqual([]);
+      expect(metrics[2].unresolved).toBe(true);
+    });
+
+    it('creates the OntologyMeta node with model context and graphVersion 2', async () => {
+      await service.createGraph('ont-1', v2Model);
+
+      const metaRun = findRun('CREATE (:OntologyMeta');
+      expect(metaRun).toBeDefined();
+      expect(metaRun!.params).toEqual({
+        ontologyId: 'ont-1',
+        meta: {
+          name: 'Sales',
+          description: 'Sales model',
+          aiContext: 'Revenue is always net of refunds.\n\nExamples:\n- Total revenue last month',
+          graphVersion: 2,
+        },
+      });
+    });
+
+    it('stores keys, synonyms, isTime and aiContext on datasets, fields and relationships', async () => {
+      await service.createGraph('ont-1', v2Model);
+
+      const orders = findRun('CREATE (ds:Dataset')!.params.datasets[0];
+      expect(orders).toMatchObject({
+        name: 'orders',
+        primaryKey: ['id'],
+        uniqueKeys: JSON.stringify([['order_number']]),
+        synonyms: ['purchases'],
+        aiContext: 'One row per order.',
+      });
+      expect(findRun('CREATE (ds:Dataset')!.query).toContain('primaryKey: d.primaryKey');
+
+      const fields = findRun('CREATE (fld:Field')!.params.fields;
+      const orderedAt = fields.find((f: any) => f.name === 'ordered_at');
+      expect(orderedAt).toMatchObject({ isTime: true, synonyms: ['order date'] });
+      expect(fields.find((f: any) => f.name === 'amount').isTime).toBe(false);
+
+      const relRun = findRun('[:RELATES_TO');
+      expect(relRun!.query).toContain('aiContext: r.aiContext');
+      expect(relRun!.params.relationships[0]).toMatchObject({
+        fromDataset: 'orders',
+        toDataset: 'customers',
+        aiContext: 'Every order has one customer.',
+      });
+    });
+
+    it('counts Metric and OntologyMeta nodes and USES edges', async () => {
+      const result = await service.createGraph('ont-1', v2Model);
+      // 2 datasets + 6 fields + 3 metrics + 1 meta
+      expect(result.nodeCount).toBe(12);
+      // 6 HAS_FIELD + 1 RELATES_TO + 3 USES (1 + 2 + 0)
+      expect(result.relationshipCount).toBe(10);
+    });
+
+    it('creates range indexes in a separate transaction, once per process', async () => {
+      await service.createGraph('ont-1', v2Model);
+      await service.createGraph('ont-2', v2Model);
+
+      const indexRuns = runs.filter((r) => r.query.startsWith('CREATE INDEX'));
+      expect(indexRuns.map((r) => r.query)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('FOR (n:Dataset) ON (n.ontologyId)'),
+          expect.stringContaining('FOR (n:Dataset) ON (n.ontologyId, n.name)'),
+          expect.stringContaining('FOR (n:Field) ON (n.ontologyId, n.name)'),
+          expect.stringContaining('FOR (n:Metric) ON (n.ontologyId)'),
+          expect.stringContaining('FOR (n:Metric) ON (n.ontologyId, n.name)'),
+        ]),
+      );
+      expect(indexRuns.every((r) => r.query.includes('IF NOT EXISTS'))).toBe(true);
+      // 1 index transaction + 2 graph transactions
+      expect(mockNeoGraphService.writeTransaction).toHaveBeenCalledTimes(3);
+    });
+
+    it('still creates the graph when index creation fails', async () => {
+      mockNeoGraphService.writeTransaction
+        .mockRejectedValueOnce(new Error('no schema rights'))
+        .mockImplementation(async (work: any) => work({ run: jest.fn().mockResolvedValue({ records: [] }) }));
+
+      await expect(service.createGraph('ont-1', v2Model)).resolves.toEqual({
+        nodeCount: 12,
+        relationshipCount: 10,
+      });
+    });
+
+    it('loads a model without metrics (no Metric query, meta still written)', async () => {
+      const model = JSON.parse(JSON.stringify(v2Model));
+      delete model.semantic_model[0].metrics;
+      const result = await service.createGraph('ont-1', model);
+      expect(findRun('CREATE (mt:Metric')).toBeUndefined();
+      expect(findRun('CREATE (:OntologyMeta')).toBeDefined();
+      expect(result.nodeCount).toBe(9);
+    });
+  });
+
+  describe('embeddings (DA2.6)', () => {
+    let provider: { generateEmbeddings: jest.Mock; getDimensions: jest.Mock };
+    let vector: { updateNodeEmbeddings: jest.Mock; updateFieldEmbeddings: jest.Mock; ensureVectorIndex: jest.Mock };
+    let embedded: NeoOntologyService;
+
+    beforeEach(() => {
+      mockNeoGraphService.writeTransaction.mockImplementation(async (work: any) =>
+        work({ run: jest.fn().mockResolvedValue({ records: [] }) }),
+      );
+      provider = {
+        generateEmbeddings: jest.fn(async (texts: string[]) => texts.map((_, i) => [i, 0.5])),
+        getDimensions: jest.fn().mockReturnValue(2),
+      };
+      vector = {
+        updateNodeEmbeddings: jest.fn().mockResolvedValue(undefined),
+        updateFieldEmbeddings: jest.fn().mockResolvedValue(undefined),
+        ensureVectorIndex: jest.fn().mockResolvedValue(undefined),
+      };
+      embedded = new NeoOntologyService(
+        mockNeoGraphService,
+        { getProvider: () => provider } as any,
+        vector as any,
+      );
+    });
+
+    const allTexts = () => provider.generateEmbeddings.mock.calls.flatMap((c: any[]) => c[0] as string[]);
+
+    it('writes Dataset, Field and Metric embeddings on create, from short texts (not the YAML)', async () => {
+      await embedded.createGraph('ont-1', v2Model);
+
+      const texts = allTexts();
+      expect(texts).toContain('orders. Synonyms: purchases.');
+      expect(texts).toContain('orders . ordered_at. Synonyms: order date.');
+      expect(texts).toContain('customers . region.');
+      expect(texts).toContain('total_revenue: Net revenue. Synonyms: revenue, sales.');
+      expect(texts.some((t) => t.includes('expression:'))).toBe(false);
+
+      expect(vector.updateNodeEmbeddings).toHaveBeenCalledWith('ont-1', 'Dataset', [
+        { name: 'orders', embedding: expect.any(Array) },
+        { name: 'customers', embedding: expect.any(Array) },
+      ]);
+      const fieldUpdates = vector.updateFieldEmbeddings.mock.calls.flatMap((c: any[]) => c[1]);
+      expect(fieldUpdates.map((f: any) => `${f.datasetName}.${f.name}`)).toEqual([
+        'orders.id',
+        'orders.amount',
+        'orders.ordered_at',
+        'orders.customer_id',
+        'customers.id',
+        'customers.region',
+      ]);
+      expect(vector.updateNodeEmbeddings).toHaveBeenCalledWith(
+        'ont-1',
+        'Metric',
+        expect.arrayContaining([{ name: 'total_revenue', embedding: expect.any(Array) }]),
+      );
+    });
+
+    it('batches embedding requests', async () => {
+      const wide = JSON.parse(JSON.stringify(v2Model));
+      wide.semantic_model[0].datasets[1].fields = Array.from({ length: EMBEDDING_BATCH_SIZE + 10 }, (_, i) => ({
+        name: `c${i}`,
+        expression: { dialects: [{ dialect: 'ANSI_SQL', expression: `c${i}` }] },
+      }));
+      await embedded.createGraph('ont-1', wide);
+
+      for (const call of provider.generateEmbeddings.mock.calls) {
+        expect(call[0].length).toBeLessThanOrEqual(EMBEDDING_BATCH_SIZE);
+      }
+      expect(vector.updateFieldEmbeddings).toHaveBeenCalledTimes(2);
+      const fieldCount = vector.updateFieldEmbeddings.mock.calls.reduce((n: number, c: any[]) => n + c[1].length, 0);
+      expect(fieldCount).toBe(4 + EMBEDDING_BATCH_SIZE + 10);
+    });
+
+    it('does not fail graph creation when embedding fails', async () => {
+      provider.generateEmbeddings.mockRejectedValue(new Error('rate limited'));
+      await expect(embedded.createGraph('ont-1', v2Model)).resolves.toEqual({ nodeCount: 12, relationshipCount: 10 });
+      expect(vector.updateFieldEmbeddings).not.toHaveBeenCalled();
+    });
+
+    it('backfills all three node types from the stored graph', async () => {
+      mockNeoGraphService.readTransaction
+        .mockImplementationOnce(async (work: any) =>
+          work({
+            run: jest.fn().mockResolvedValue({
+              records: [
+                mockRecord({ id: '1', labels: ['Dataset'], props: { name: 'orders', label: 'Orders', description: 'All orders', synonyms: ['sales'] } }),
+                mockRecord({ id: '2', labels: ['Field'], props: { name: 'amount', datasetName: 'orders', label: '', description: 'Order total' } }),
+                mockRecord({ id: '3', labels: ['Metric'], props: { name: 'revenue', description: 'Sum of amount', synonyms: [] } }),
+              ],
+            }),
+          }),
+        )
+        .mockImplementationOnce(async (work: any) => work({ run: jest.fn().mockResolvedValue({ records: [] }) }));
+
+      await embedded.backfillEmbeddings('ont-1');
+
+      expect(allTexts()).toEqual([
+        'orders: All orders. Synonyms: sales.',
+        'Orders . amount: Order total.',
+        'revenue: Sum of amount.',
+      ]);
+      expect(vector.updateFieldEmbeddings).toHaveBeenCalledWith('ont-1', [
+        { datasetName: 'orders', name: 'amount', embedding: expect.any(Array) },
+      ]);
+    });
+  });
+
+  describe('getGroundingCatalog', () => {
+    it('returns datasets with fields, keys, synonyms and embedding counts', async () => {
+      let query = '';
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) =>
+        work({
+          run: jest.fn(async (q: string) => {
+            query = q;
+            return {
+              records: [
+                mockRecord({
+                  name: 'orders',
+                  label: 'Orders',
+                  source: 'public.orders',
+                  description: 'All orders',
+                  synonyms: ['purchases'],
+                  primaryKey: ['id'],
+                  embedded: true,
+                  fields: [
+                    { name: 'id', label: '', synonyms: null, isTime: false, embedded: true },
+                    { name: 'ordered_at', label: 'Order date', synonyms: ['date'], isTime: true, embedded: false },
+                  ],
+                }),
+                mockRecord({ name: 'empty', label: null, source: null, description: null, synonyms: null, primaryKey: null, embedded: false, fields: [null] }),
+              ],
+            };
+          }),
+        }),
+      );
+
+      const catalog = await service.getGroundingCatalog('ont-1');
+
+      expect(query).toContain('MATCH (d:Dataset {ontologyId: $ontologyId})');
+      expect(query).not.toContain('yaml');
+      expect(catalog.fieldCount).toBe(2);
+      expect(catalog.embeddedFieldCount).toBe(1);
+      expect(catalog.datasets[0]).toEqual({
+        name: 'orders',
+        label: 'Orders',
+        source: 'public.orders',
+        description: 'All orders',
+        synonyms: ['purchases'],
+        primaryKey: ['id'],
+        embedded: true,
+        fields: [
+          { name: 'id', label: '', synonyms: [], isTime: false },
+          { name: 'ordered_at', label: 'Order date', synonyms: ['date'], isTime: true },
+        ],
+      });
+      expect(catalog.datasets[1]).toMatchObject({ name: 'empty', label: '', synonyms: [], primaryKey: [], fields: [] });
+    });
+  });
+
+  describe('getGraph', () => {
+    it('labels Metric nodes and excludes OntologyMeta', async () => {
+      const run = jest
+        .fn()
+        .mockResolvedValueOnce({
+          records: [
+            mockRecord({ id: 'n1', labels: ['Dataset'], props: { name: 'orders' } }),
+            mockRecord({ id: 'n2', labels: ['Field'], props: { name: 'amount' } }),
+            mockRecord({ id: 'n3', labels: ['Metric'], props: { name: 'total_revenue' } }),
+          ],
+        })
+        .mockResolvedValueOnce({
+          records: [mockRecord({ sourceId: 'n3', targetId: 'n1', type: 'USES', props: {}, id: 'e1' })],
+        });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      const graph = await service.getGraph('ont-1');
+
+      expect(run.mock.calls[0][0]).toContain('WHERE NOT n:OntologyMeta');
+      expect(graph.nodes.map((n) => n.label)).toEqual(['Dataset', 'Field', 'Metric']);
+      expect(graph.edges[0]).toMatchObject({ source: 'n3', target: 'n1', type: 'USES' });
+    });
+  });
+
+  describe('listMetrics / getMetricsByNames', () => {
+    const metricRecords = [
+      mockRecord({
+        name: 'mystery',
+        description: null,
+        expressions: '{"ANSI_SQL":"SUM(x)"}',
+        synonyms: null,
+        aiContext: null,
+        unresolved: true,
+        datasets: [],
+      }),
+      mockRecord({
+        name: 'total_revenue',
+        description: 'Net revenue',
+        expressions: '{"ANSI_SQL":"SUM(public.orders.amount)"}',
+        synonyms: ['revenue'],
+        aiContext: 'Net of refunds',
+        unresolved: false,
+        datasets: ['orders'],
+      }),
+    ];
+
+    it('returns parsed metrics with their datasets', async () => {
+      const run = jest.fn().mockResolvedValue({ records: metricRecords });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      const metrics = await service.listMetrics('ont-1');
+
+      expect(run.mock.calls[0][0]).toContain('MATCH (m:Metric {ontologyId: $ontologyId})');
+      expect(run.mock.calls[0][0]).toContain('[:USES]->');
+      expect(run.mock.calls[0][1]).toEqual({ ontologyId: 'ont-1' });
+      expect(metrics).toEqual([
+        { name: 'mystery', description: '', expressions: { ANSI_SQL: 'SUM(x)' }, synonyms: [], aiContext: '', datasets: [], unresolved: true },
+        {
+          name: 'total_revenue',
+          description: 'Net revenue',
+          expressions: { ANSI_SQL: 'SUM(public.orders.amount)' },
+          synonyms: ['revenue'],
+          aiContext: 'Net of refunds',
+          datasets: ['orders'],
+          unresolved: false,
+        },
+      ]);
+    });
+
+    it('filters by name', async () => {
+      const run = jest.fn().mockResolvedValue({ records: [metricRecords[1]] });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      const metrics = await service.getMetricsByNames('ont-1', ['total_revenue']);
+
+      expect(run.mock.calls[0][0]).toContain('WHERE m.name IN $names');
+      expect(run.mock.calls[0][1]).toEqual({ ontologyId: 'ont-1', names: ['total_revenue'] });
+      expect(metrics).toHaveLength(1);
+    });
+
+    it('returns [] for no names without querying', async () => {
+      await expect(service.getMetricsByNames('ont-1', [])).resolves.toEqual([]);
+      expect(mockNeoGraphService.readTransaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getModelContext', () => {
+    it('returns the OntologyMeta properties', async () => {
+      const run = jest.fn().mockResolvedValue({
+        records: [mockRecord({ name: 'Sales', description: 'd', aiContext: 'ctx', graphVersion: 2 })],
+      });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      await expect(service.getModelContext('ont-1')).resolves.toEqual({
+        name: 'Sales',
+        description: 'd',
+        aiContext: 'ctx',
+        graphVersion: 2,
+      });
+    });
+
+    it('converts Neo4j integers', async () => {
+      const run = jest.fn().mockResolvedValue({
+        records: [mockRecord({ name: 'Sales', description: '', aiContext: '', graphVersion: { toNumber: () => 2 } })],
+      });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      expect((await service.getModelContext('ont-1'))!.graphVersion).toBe(2);
+    });
+
+    it('returns null for a version 1 graph', async () => {
+      const run = jest.fn().mockResolvedValue({ records: [] });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      await expect(service.getModelContext('ont-1')).resolves.toBeNull();
+    });
+  });
+
+  describe('getAllRelationships aiContext', () => {
+    it('returns the relationship aiContext', async () => {
+      const run = jest.fn().mockResolvedValue({
+        records: [
+          mockRecord({
+            fromDataset: 'orders',
+            toDataset: 'customers',
+            name: 'r',
+            fromColumns: '["customer_id"]',
+            toColumns: '["id"]',
+            aiContext: 'Every order has one customer.',
+          }),
+        ],
+      });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      const [rel] = await service.getAllRelationships('ont-1');
+      expect(run.mock.calls[0][0]).toContain('r.aiContext AS aiContext');
+      expect(rel.aiContext).toBe('Every order has one customer.');
     });
   });
 });

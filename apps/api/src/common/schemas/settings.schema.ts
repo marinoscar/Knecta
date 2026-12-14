@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  DATA_AGENT_PHASES,
+  DataAgentModelPhase,
+} from '../types/agent-phases';
 
 // =============================================================================
 // User Settings Schema
@@ -34,10 +38,25 @@ const notificationChannelConfigSchema = z.object({
   enabled: z.boolean(),
 });
 
-const agentProviderConfigSchema = z.object({
+/** Per-phase model and effort override (Data Agent, DA2.9). */
+export const agentPhaseConfigSchema = z.object({
+  model: z.string().max(100).optional(),
+  reasoningLevel: z.string().max(50).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+});
+
+/** One optional entry per phase; a phase without an entry uses the provider-level values. */
+export const agentPhasesSchema = z.object(
+  Object.fromEntries(
+    DATA_AGENT_PHASES.map((phase) => [phase, agentPhaseConfigSchema.optional()]),
+  ) as Record<DataAgentModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
+);
+
+export const agentProviderConfigSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
   reasoningLevel: z.string().max(50).optional(),
+  phases: agentPhasesSchema.optional(),
 });
 
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());
@@ -83,6 +102,114 @@ export function resolveMcpSettings(raw: unknown): McpSettings {
   return parsed.success ? parsed.data : mcpSettingsSchema.parse({});
 }
 
+/**
+ * Data Agent settings (epic #108). `grounding` tunes how the context pack is
+ * built (DA2.6): how many retrieved datasets become candidates and the token
+ * budget for their schemas before they are trimmed.
+ */
+export const groundingSettingsSchema = z.object({
+  maxDatasets: z.number().int().min(1).max(50).default(12),
+  schemaTokenBudget: z.number().int().min(1000).max(200000).default(30000),
+});
+
+/**
+ * Field-name patterns never indexed by the value index (DA2.14): contact
+ * details, credentials, addresses and names of people. Case-insensitive
+ * regular expressions matched against the field name.
+ */
+export const DEFAULT_VALUE_INDEX_DENY_PATTERNS = [
+  'e_?mail',
+  'phone|mobile|fax',
+  'ssn|social_?security|national_?id|passport|tax_?id',
+  'password|passwd|pwd',
+  'token|secret|api_?key|credential',
+  'address|street',
+  '(first|last|middle|full|given|family|sur|maiden|contact|person|customer|employee|patient|user)_?name',
+  'birth|dob',
+  'credit_?card|card_?number|iban|account_?number',
+  'ip_?addr',
+];
+
+function isValidRegex(source: string): boolean {
+  try {
+    new RegExp(source, 'i');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The value index (DA2.14): distinct values of low-cardinality text columns,
+ * used to map filter terms to stored literals. Turning `enabled` off deletes
+ * every stored value.
+ */
+export const valueIndexSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  maxValuesPerField: z.number().int().min(1).max(10000).default(1000),
+  maxFieldsPerOntology: z.number().int().min(1).max(2000).default(200),
+  denyPatterns: z
+    .array(z.string().min(1).max(200).refine(isValidRegex, 'Must be a valid regular expression'))
+    .max(100)
+    .default(DEFAULT_VALUE_INDEX_DENY_PATTERNS),
+});
+
+export type ValueIndexSettings = z.infer<typeof valueIndexSettingsSchema>;
+
+/**
+ * Conversation context (DA2.16): total budget, in estimated tokens, of the
+ * previous turns and messages passed to the agent with a new question.
+ */
+export const conversationSettingsSchema = z.object({
+  contextBudgetTokens: z.number().int().min(1000).max(50000).default(6000),
+});
+
+/**
+ * Verified queries (DA2.15): how many similar verified question and SQL pairs
+ * the context pack carries, and the cosine similarity a pair needs.
+ */
+export const verifiedQuerySettingsSchema = z.object({
+  threshold: z.number().min(0).max(1).default(0.75),
+  maxExamples: z.number().int().min(0).max(10).default(3),
+});
+
+/**
+ * Fast path (DA2.13): a router call answers a question that one SQL statement
+ * can answer with two LLM calls. Turning it off makes the Planner the entry
+ * point again (rollback).
+ */
+export const fastPathSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+export const dataAgentSettingsSchema = z.object({
+  grounding: groundingSettingsSchema.default({}),
+  conversation: conversationSettingsSchema.default({}),
+  valueIndex: valueIndexSettingsSchema.default({}),
+  verifiedQueries: verifiedQuerySettingsSchema.default({}),
+  fastPath: fastPathSettingsSchema.default({}),
+});
+
+export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const dataAgentSettingsPatchSchema = z.object({
+  grounding: groundingSettingsSchema.partial().optional(),
+  conversation: conversationSettingsSchema.partial().optional(),
+  valueIndex: valueIndexSettingsSchema.partial().optional(),
+  verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
+  fastPath: fastPathSettingsSchema.partial().optional(),
+});
+
+/**
+ * Resolve a stored (possibly missing or partial) `dataAgent` block to full
+ * settings. An invalid stored block falls back to the defaults.
+ */
+export function resolveDataAgentSettings(raw: unknown): DataAgentSettings {
+  const parsed = dataAgentSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : dataAgentSettingsSchema.parse({});
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -101,6 +228,7 @@ export const systemSettingsSchema = z.object({
     })
     .optional(),
   mcp: mcpSettingsSchema.optional(),
+  dataAgent: dataAgentSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

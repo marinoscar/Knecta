@@ -1,0 +1,28 @@
+import type { DataChatMessage } from '../../types';
+
+/**
+ * The SQL an answer ran, to prefill "Mark as verified" (DA2.15): the last
+ * `query_database` call of the executor (a repaired query is recorded as its
+ * own call, so the last one is the one that ran). Null when the answer ran no
+ * SQL.
+ */
+export function executedSqlOf(message: DataChatMessage): string | null {
+  const calls = message.metadata?.toolCalls ?? [];
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const call = calls[i];
+    if (call.name !== 'query_database') continue;
+    if (call.phase && call.phase !== 'executor') continue;
+    if (typeof call.result === 'string' && /^Pilot\b/i.test(call.result)) continue;
+    const sql = call.args?.sql;
+    if (typeof sql === 'string' && sql.trim()) return sql.trim();
+  }
+  return null;
+}
+
+/** The user question an assistant message answers: the closest user message before it. */
+export function questionFor(messages: DataChatMessage[], index: number): string {
+  for (let i = index - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') return messages[i].content;
+  }
+  return '';
+}

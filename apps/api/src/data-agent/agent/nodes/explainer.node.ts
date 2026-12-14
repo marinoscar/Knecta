@@ -1,4 +1,4 @@
-import { SystemMessage, HumanMessage } from '@langchain/core/messages';
+import { SystemMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
 import { ExplainerOutput, DataLineage } from '../types';
 import { EmitFn } from '../graph';
@@ -7,6 +7,8 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { buildResultCaveats } from '../utils/result-caveats';
+import { SQL_GENERATION_FAILED } from './sql-builder.node';
 
 export function createExplainerNode(
   llm: any,
@@ -18,11 +20,61 @@ export function createExplainerNode(
   // Bind web search (server-side) once at node creation time.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
 
+  // Write the narrative token by token: each text delta is sent as a
+  // `message_chunk` event. If the model has no stream interface, or the stream
+  // fails mid-way, fall back to one `invoke`; the caller then emits the full
+  // `text` event, which replaces any partial text on the client.
+  const writeNarrative = async (
+    purpose: string,
+    messages: BaseMessage[],
+  ): Promise<{ narrative: string; tokens: { prompt: number; completion: number; total: number } }> => {
+    if (typeof invoker.stream === 'function') {
+      try {
+        const { response, text } = await tracer.traceStream(
+          { phase: 'explainer', purpose, structuredOutput: false },
+          messages,
+          () => invoker.stream(messages),
+          (delta) => emit({ type: 'message_chunk', content: delta }),
+        );
+        return { narrative: text, tokens: extractTokenUsage(response) };
+      } catch {
+        // Recorded as an error trace by the tracer; fall through to invoke.
+      }
+    }
+    const { response } = await tracer.trace<any>(
+      { phase: 'explainer', purpose, structuredOutput: false },
+      messages,
+      () => invoker.invoke(messages),
+    );
+    return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response) };
+  };
+
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' });
 
     try {
       // Handle "cannot answer" — Navigator determined ontology can't support the query
+      if (state.cannotAnswer?.reason === SQL_GENERATION_FAILED) {
+        // SQL Builder could not produce a query (after its retry). No query was run.
+        const narrative =
+          'I could not generate a query for this question, so no data was queried and I have no answer to give.\n\n' +
+          '**Suggestion**: Try asking again, or rephrase the question with the specific measures, filters and time range you need.';
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats: ['No query could be generated for this question; no data was queried.'],
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
       if (state.cannotAnswer) {
         const ca = state.cannotAnswer;
         const availableList = ca.availableDatasets?.length
@@ -59,13 +111,7 @@ export function createExplainerNode(
           new SystemMessage(conversationalPrompt),
           new HumanMessage('Provide the answer.'),
         ];
-        const { response } = await tracer.trace<any>(
-          { phase: 'explainer', purpose: 'conversational_narrative', structuredOutput: false },
-          messages,
-          () => invoker.invoke(messages),
-        );
-        const nodeTokens = extractTokenUsage(response);
-        const narrative = extractTextContent(response.content);
+        const { narrative, tokens: nodeTokens } = await writeNarrative('conversational_narrative', messages);
         const output: ExplainerOutput = {
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
@@ -88,6 +134,9 @@ export function createExplainerNode(
       const verificationReport = state.verificationReport;
       const joinPlan = state.joinPlan;
 
+      // What was changed or not checked (repair, verification status, truncation)
+      const resultCaveats = buildResultCaveats(stepResults, verificationReport, state.routing);
+
       const prompt = buildExplainerPrompt(
         state.userQuestion,
         plan,
@@ -96,6 +145,7 @@ export function createExplainerNode(
         state.conversationContext,
         state.userPreferences,
         webSearchTool !== null,
+        resultCaveats,
       );
 
       // Get narrative from LLM
@@ -103,14 +153,7 @@ export function createExplainerNode(
         new SystemMessage(prompt),
         new HumanMessage('Provide the answer.'),
       ];
-      const { response } = await tracer.trace<any>(
-        { phase: 'explainer', purpose: 'narrative', structuredOutput: false },
-        messages,
-        () => invoker.invoke(messages),
-      );
-      const nodeTokens = extractTokenUsage(response);
-
-      const narrative = extractTextContent(response.content);
+      const { narrative, tokens: nodeTokens } = await writeNarrative('narrative', messages);
 
       // Collect charts from all step results
       const charts: string[] = [];
@@ -153,16 +196,16 @@ export function createExplainerNode(
       };
 
       // Build caveats
-      const caveats: string[] = [];
-      if (verificationReport && !verificationReport.passed) {
-        caveats.push(`Verification issues: ${verificationReport.diagnosis}`);
-      }
+      const caveats: string[] = [...resultCaveats];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
       }
       for (const result of stepResults) {
         if (result.error) {
           caveats.push(`Step ${result.stepId} error: ${result.error}`);
+        }
+        for (const note of result.chartCaveats ?? []) {
+          caveats.push(note);
         }
       }
 

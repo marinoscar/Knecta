@@ -11,7 +11,10 @@ import {
   ColumnStatsResult,
   ColumnValueOverlapResult,
   QueryResult,
+  QueryValidationResult,
+  WarehouseSession,
 } from './driver.interface';
+import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, validateReadOnly, mapDuckDBType } from './duckdb.util';
 
 // ==========================================
@@ -363,48 +366,58 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     sql: string,
     maxRows = 100,
   ): Promise<QueryResult> {
-    // 1. Validate no write operations
+    // Validate first: exactly one read-only statement (shared validator)
     validateReadOnly(sql);
-
-    // 2. Determine the default database (bucket / container) from params
-    const defaultDatabase = (params.options as Record<string, unknown> | undefined)?.['bucket'] as
-      | string
-      | undefined ??
-      (params.options as Record<string, unknown> | undefined)?.['containerName'] as
-        | string
-        | undefined ??
-      params.databaseName ??
-      '';
-
-    // 3. Create session
-    const session = await DuckDBSession.create(this.buildSessionOptions(params));
+    const session = await this.openSession(params);
     try {
-      // 4. Register views for all referenced tables
-      //    Prefer an explicit tableManifest from params.options; fall back to
-      //    parsing table names from the SQL and building URIs by convention.
-      const manifest = this.resolveTableManifest(params, sql, defaultDatabase);
-
-      for (const [tableName, entry] of Object.entries(manifest)) {
-        if (entry.partitioned) {
-          await session.registerPartitionedView(tableName, entry.uri);
-        } else {
-          await session.registerView(tableName, entry.uri);
-        }
-      }
-
-      // 5. Wrap in a LIMIT guard to prevent unbounded Parquet scans
-      const wrappedSql = `SELECT * FROM (${sql}) __result LIMIT ${maxRows}`;
-      const { columns, rows } = await session.query(wrappedSql);
-
-      return { columns, rows, rowCount: rows.length };
+      return await session.query(sql, maxRows);
     } finally {
       await session.close();
     }
   }
 
+  async validateQuery(params: ConnectionParams, sql: string): Promise<QueryValidationResult> {
+    validateReadOnly(sql);
+    const session = await this.openSession(params);
+    try {
+      return await session.validate(sql);
+    } finally {
+      await session.close();
+    }
+  }
+
+  /**
+   * Opens a DuckDB session with the connection's credentials and locks it
+   * down (local files off, extensions frozen, configuration locked) before
+   * any agent SQL can reach it. The lock lasts for the life of the session,
+   * so a pooled session stays locked.
+   */
+  async openSession(params: ConnectionParams): Promise<WarehouseSession> {
+    const session = await DuckDBSession.create(this.buildSessionOptions(params));
+    try {
+      await session.lockDown();
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+    const defaultDatabase = this.resolveDefaultDatabase(params);
+    return new DataLakeSession(session, (sql) => this.resolveTableManifest(params, sql, defaultDatabase));
+  }
+
   // ----------------------------------------
   // Private helpers
   // ----------------------------------------
+
+  /** The default database (bucket / container) from the connection params. */
+  private resolveDefaultDatabase(params: ConnectionParams): string {
+    const options = params.options as Record<string, unknown> | undefined;
+    return (
+      (options?.['bucket'] as string | undefined) ??
+      (options?.['containerName'] as string | undefined) ??
+      params.databaseName ??
+      ''
+    );
+  }
 
   /**
    * Maps a single row from DuckDB's DESCRIBE output to a ColumnInfo object.
@@ -450,7 +463,7 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     params: ConnectionParams,
     sql: string,
     defaultDatabase: string,
-  ): Record<string, { uri: string; partitioned: boolean }> {
+  ): Record<string, TableManifestEntry> {
     const options = params.options as Record<string, unknown> | undefined;
 
     // Use explicit manifest if available
@@ -471,6 +484,81 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
     }
 
     return manifest;
+  }
+}
+
+// ==========================================
+// Reusable DuckDB session for agent SQL
+// ==========================================
+
+/**
+ * A locked-down DuckDB session over a data lake connection that the
+ * warehouse connection pool can reuse. Creating the session (loading the
+ * cloud extension, setting credentials) and registering a view (DuckDB reads
+ * the Parquet footer to bind it) are the costly parts, so views registered by
+ * an earlier statement are kept and only re-created when their URI changes.
+ */
+export class DataLakeSession implements WarehouseSession {
+  private readonly registered = new Map<string, string>();
+  private closed = false;
+
+  constructor(
+    private readonly session: DuckDBSession,
+    private readonly manifestFor: (sql: string) => Record<string, TableManifestEntry>,
+  ) {}
+
+  async query(sql: string, maxRows: number): Promise<QueryResult> {
+    validateReadOnly(sql);
+    const cap = Math.max(0, Math.floor(maxRows));
+    await this.registerViews(sql);
+    // Reads at most cap + 1 rows from the result stream, then stops.
+    const { columns, rows } = await this.session.queryCapped(sql, cap + 1);
+    const truncated = rows.length > cap;
+    const kept = rows.slice(0, cap);
+    return { columns, rows: kept, rowCount: kept.length, truncated };
+  }
+
+  async validate(sql: string): Promise<QueryValidationResult> {
+    validateReadOnly(sql);
+    if (!isDryRunnable(sql, ['FROM'])) return { ok: true, skipped: true };
+    try {
+      await this.registerViews(sql);
+      // EXPLAIN binds and plans the statement without running it.
+      await this.session.query(`EXPLAIN\n${stripTrailingSemicolons(sql)}\n`);
+      return { ok: true };
+    } catch (error) {
+      if (this.closed) throw error;
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
+  async isAlive(): Promise<boolean> {
+    if (this.closed) return false;
+    try {
+      await this.session.query('SELECT 1 AS ok');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.session.close();
+  }
+
+  private async registerViews(sql: string): Promise<void> {
+    for (const [tableName, entry] of Object.entries(this.manifestFor(sql))) {
+      const key = `${entry.partitioned ? 'p' : 's'}:${entry.uri}`;
+      if (this.registered.get(tableName) === key) continue;
+      if (entry.partitioned) {
+        await this.session.registerPartitionedView(tableName, entry.uri);
+      } else {
+        await this.session.registerView(tableName, entry.uri);
+      }
+      this.registered.set(tableName, key);
+    }
   }
 }
 

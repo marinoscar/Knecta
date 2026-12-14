@@ -93,6 +93,9 @@ export async function createMcpTestApp(
     getDatasetRelationships: jest.fn().mockResolvedValue([]),
     getAllRelationships: jest.fn().mockResolvedValue([]),
     findJoinPaths: jest.fn().mockResolvedValue([]),
+    listMetrics: jest.fn().mockResolvedValue([]),
+    getMetricsByNames: jest.fn().mockResolvedValue([]),
+    getModelContext: jest.fn().mockResolvedValue(null),
     backfillEmbeddings: jest.fn(),
   };
 

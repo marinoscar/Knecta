@@ -494,14 +494,48 @@ interface LlmModelConfig {
   temperature?: number;   // 0–2, overrides stored default (default: 0)
   model?: string;         // overrides stored defaultModel
   reasoningLevel?: string; // provider-specific reasoning control
+  effortIsDefault?: boolean; // set by the phase resolver: the effort came from code defaults
+  phases?: AgentPhasesConfig; // Data Agent per-phase overrides (read by the phase methods only)
 }
 ```
+
+### OpenAI capability table (model families)
+
+OpenAI and Azure OpenAI requests are shaped by one table, `OPENAI_MODEL_CAPABILITIES` in `apps/api/src/llm/model-capabilities.ts`, keyed by model family (first match wins on the lower-cased model name; `ft:` and `provider/` prefixes are stripped). Checked against OpenAI's documentation on 2026-12-13:
+
+- Reasoning guide: https://developers.openai.com/api/docs/guides/reasoning
+- Model pages: https://developers.openai.com/api/docs/models/gpt-5, `/gpt-5.1`, `/gpt-5.5`, `/gpt-6.3-astra`
+- GPT-5.2 guide (temperature rule): https://developers.openai.com/api/docs/guides/latest-model/gpt-5.2
+
+| Family (example) | Reasoning | Accepted efforts (lowest first) | Default sent when none configured | `temperature` |
+|---|---|---|---|---|
+| `gpt-5-chat*` | no | – | – | never |
+| `gpt-5-pro` | yes | high | high | never |
+| `gpt-5.x-pro` (`gpt-5.2-pro`) | yes | medium, high, xhigh | medium | never |
+| `gpt-6.3*` (`gpt-6.3-astra`) | yes | low, medium, high, xhigh, max | medium | never |
+| `gpt-6*` (6, 6.1, 6.2: Astra, Sol, Luna, Terra) | yes | low, medium, high, xhigh | medium | never |
+| `gpt-5.2*` | yes | none, low, medium, high, xhigh | none | only with effort `none` |
+| `gpt-5.3` to `gpt-5.9` (`gpt-5.5`) | yes | none, low, medium, high, xhigh | medium | never |
+| `gpt-5.1*` | yes | none, low, medium, high | none | never |
+| `gpt-5*` (`gpt-5`, `-mini`, `-nano`) | yes | minimal, low, medium, high | medium | never |
+| `o<digit>*` (`o3`, `o4-mini`) | yes | low, medium, high | medium | never |
+| `gpt-4*`, `gpt-3.5*`, `chatgpt-4o*` | no | – | – | always |
+| any other `gpt-<digit>*` (newer than the table) | yes | low, medium, high | medium | never |
+| anything else (custom deployment names) | unknown | only an effort an admin set explicitly | – | never |
+
+Rules:
+
+- **An explicit effort is always sent** to a reasoning model: the configured value, or the family default from the table. A value the model does not accept is mapped to the next higher accepted value, else the highest (`none` on `gpt-6.3` becomes `low`; `xhigh` on `gpt-5.1` becomes `high`). A non-OpenAI value (an Anthropic budget) is ignored and the default applies.
+- **`temperature` is sent only where the row allows it.** The GPT-5.2 guide says temperature, top_p and logprobs are supported only on GPT-5.2 with effort `none`, and that GPT-5.1 and older GPT-5 models reject them. Where the documentation does not say a model accepts temperature, the row says `never`: leaving it out is always a valid request.
+- **Structured output** is listed as supported on every documented GPT-5 and GPT-6 model page, with no effort restriction. `withStructuredOutput` on these models uses `response_format: json_schema` (LangChain picks `jsonSchema` for any model not named `gpt-3*` / `gpt-4-*`), so the Chat Completions limit on function calling with GPT-6 Astra and GPT-6.1 Sol does not apply to it.
+- **Why a custom client:** `@langchain/openai` 1.2.x sends `reasoning` only when its own name check (`o<digit>` or `gpt-5*`) matches the client's model. That check misses GPT-6 and Azure clients (which carry no model name), so a configured effort was silently dropped. `createOpenAiChatModel` (`apps/api/src/llm/openai-chat-factory.ts`) passes `ExplicitReasoningCompletions` / `ExplicitReasoningResponses` subclasses into `ChatOpenAI`, which send the effort on both the Chat Completions (`reasoning_effort`) and Responses (`reasoning.effort`) paths.
+- **The temperature question (epic #108, F19).** Before DA2.9 the Data Agent built its structured-output model with no reasoning level, so `temperature: 0` was sent (LangChain copies `temperature` into every request). The GPT-5.2 guide says requests to GPT-5.1, GPT-5.2 at an effort other than `none`, or older GPT-5 models that include `temperature` raise an error, so on those models the Planner and SQL Builder calls were rejected and fell into fallbacks. A live check was not possible from the build environment (the API key available there had expired); the evidence is the vendor documentation and the LangChain source. DA2.9 no longer sends temperature to those models.
 
 ### OpenAI
 
 - **LangChain class**: `ChatOpenAI` (`@langchain/openai`)
 - **Authentication**: `openAIApiKey` parameter
-- **Reasoning**: Native `reasoning: { effort: 'low' | 'medium' | 'high' }` constructor parameter. Temperature is omitted when reasoning is enabled (reasoning models reject custom temperature).
+- **Reasoning**: Built by `createOpenAiChatModel` from the capability table above: an explicit `reasoning: { effort }` on every request to a reasoning model, and `temperature` only where the model accepts it.
 - **Default model**: `gpt-4o`
 
 ### Anthropic
@@ -512,7 +546,7 @@ interface LlmModelConfig {
   - `'adaptive'` → `{ type: 'adaptive' }`
   - numeric string `>= 1024` → `{ type: 'enabled', budget_tokens: N }`
 - Temperature is omitted when thinking is enabled (Anthropic rejects temperature + thinking together).
-- **Important**: `withStructuredOutput()` is incompatible with thinking enabled. Use a separate model instance without `reasoningLevel` for phases that require structured output.
+- **Important**: `withStructuredOutput()` is a forced tool call, and forced tool calls are not allowed with thinking enabled (checked in `@langchain/anthropic` 1.3.15, whose `withStructuredOutput` warns and falls back to an unforced call that throws when no tool call comes back). The Data Agent keeps thinking off for its structured-output phases (`router`, `planner`, `sql`, `chart`) on Anthropic and applies the phase setting to the others.
 - **Default model**: `claude-sonnet-4-5-20250929`
 
 ### Azure OpenAI
@@ -521,7 +555,7 @@ interface LlmModelConfig {
 - **Authentication**: `api-key` request header (passed via `defaultHeaders`)
 - **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`
 - **API version**: Query param `api-version`, default `2024-02-01`
-- **Reasoning**: Same as OpenAI (native `reasoning: { effort }` parameter)
+- **Reasoning**: Same as OpenAI. Capabilities are looked up by the provider's `model` field, else the deployment name; set `model` when the deployment name does not name the model, or the unknown-model rule applies (no effort unless set explicitly, no temperature).
 - **Default model**: Uses deployment name (no separate default)
 - **Type alias**: The legacy env var path uses the type string `'azure'`; `TYPE_ALIASES['azure'] = 'azure_openai'` maps it to the canonical type.
 
@@ -544,6 +578,7 @@ interface LlmModelConfig {
 - **Protocol**: OpenAI-compatible Foundation Model APIs
 - **No env var fallback**: Requires a DB record
 - **No default model**: Endpoint name is required and serves as the model identifier
+- **Model override**: an agent-level or per-phase `model` names another serving endpoint. No effort control is sent; `reasoningLevel` is ignored.
 
 ### Type Aliases
 
@@ -570,6 +605,10 @@ interface AgentProviderConfig {
   temperature?: number;      // 0.0–2.0
   model?: string;            // overrides provider's defaultModel
   reasoningLevel?: string;   // provider-specific (see Provider Integration)
+  phases?: Partial<Record<   // Data Agent only (DA2.9)
+    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart',
+    { model?: string; reasoningLevel?: string; temperature?: number }
+  >>;
 }
 
 interface AgentConfigs {
@@ -620,6 +659,22 @@ const model = await llmService.getChatModel(provider, {
 });
 ```
 
+### Per-phase model and effort (Data Agent)
+
+`LlmService.getPhaseModels(provider, config)` returns one model per phase plus a `default` (provider-level) model, and what each sends (`info`: model, effort, temperature) for traces. `getChatModelForPhase(provider, config, phase)` returns a single phase model. Phases that resolve to the same settings share one instance.
+
+Resolution per phase: the phase's own entry, then the provider-level `model` / `temperature` / `reasoningLevel`, then the code defaults in `PHASE_EFFORT_DEFAULTS` (`apps/api/src/llm/phase-defaults.ts`):
+
+| Phase | Default effort when the phase has no `reasoningLevel` |
+|---|---|
+| `router`, `repair`, `explainer`, `chart` | the provider's lowest supported effort (OpenAI: the model's lowest accepted value; Anthropic and others: thinking off) |
+| `planner`, `sql` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
+| `verifier` | `low` (mapped to the nearest accepted value) |
+
+On a model the capability table does not know, an effort that came from these defaults is not sent; an explicit admin value is.
+
+The benchmark comparison the issue asks for (DA2.1 harness) was not run in the build environment; if a lower default reduces accuracy in any category, that default is raised here.
+
 ### Deep Merge Behavior on PATCH
 
 The settings `PATCH` endpoint merges the submitted value into the existing settings at the top level. When saving `agentConfigs`, the frontend must include the full `agentConfigs` object (spreading the existing value and replacing only the changed agent key) to avoid overwriting configurations for other agents.
@@ -638,7 +693,7 @@ await updateSettings({
 
 | agentKey | Used By |
 |---|---|
-| `dataAgent` | Data Agent chat pipeline (all six phases) |
+| `dataAgent` | Data Agent chat pipeline (all six nodes; `phases` sets model and effort per phase) |
 | `semanticModel` | Semantic Model generation agent |
 
 ---

@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 import { getDiscoveryDriver } from '../../connections/drivers';
 import type { DiscoveryDriver, QueryResult } from '../../connections/drivers';
+import { ReadOnlyViolationError } from '../../connections/drivers/read-only-sql';
 
 // Mock the drivers module
 jest.mock('../../connections/drivers', () => ({
@@ -84,6 +85,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1'], ['val2']],
           rowCount: 2,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -112,6 +114,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -145,6 +148,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1'], ['val2'], ['val3']],
           rowCount: 3,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -167,6 +171,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [[123], [null], [true], ['text']],
           rowCount: 4,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -190,6 +195,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [],
           rowCount: 0,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -214,6 +220,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -248,6 +255,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -284,6 +292,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -311,6 +320,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -377,6 +387,7 @@ describe('DiscoveryService', () => {
           columns: ['value'],
           rows: [['val1']],
           rowCount: 1,
+          truncated: false,
         };
         mockDriver.executeReadOnlyQuery.mockResolvedValue(mockQueryResult);
 
@@ -392,6 +403,78 @@ describe('DiscoveryService', () => {
         // Assert
         expect(getDiscoveryDriver).toHaveBeenCalledWith('postgresql');
       });
+    });
+  });
+
+  describe('executeQuery read-only violations', () => {
+    it('logs the reason at warn level without the SQL and rethrows', async () => {
+      mockDriver.executeReadOnlyQuery.mockRejectedValue(new ReadOnlyViolationError('MERGE'));
+      const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      const log = jest.spyOn((service as any).logger, 'log').mockImplementation(() => undefined);
+      const sql = 'MERGE INTO secret_table USING s ON 1 = 1 WHEN MATCHED THEN DELETE';
+
+      await expect(service.executeQuery('conn-1', sql)).rejects.toThrow(
+        'read-only: statement type not allowed (MERGE)',
+      );
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain('MERGE');
+      expect(warn.mock.calls[0][0]).not.toContain('secret_table');
+      expect(log).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('pooled execution and dry run (DA2.11)', () => {
+    const pooledResult: QueryResult = { columns: ['n'], rows: [[1]], rowCount: 1, truncated: true };
+    let session: { query: jest.Mock; validate: jest.Mock; isAlive: jest.Mock; close: jest.Mock };
+    let pool: { withSession: jest.Mock };
+    let pooledService: DiscoveryService;
+
+    beforeEach(() => {
+      session = {
+        query: jest.fn().mockResolvedValue(pooledResult),
+        validate: jest.fn().mockResolvedValue({ ok: false, error: 'column "x" does not exist' }),
+        isAlive: jest.fn(),
+        close: jest.fn(),
+      };
+      pool = {
+        withSession: jest.fn(async (_target, fn) => ({ value: await fn(session), reused: true, connectMs: 0 })),
+      };
+      pooledService = new DiscoveryService(mockPrisma as unknown as PrismaService, pool as any);
+    });
+
+    it('runs the query on a pooled session keyed by connection, type and database', async () => {
+      const { data, timings } = await pooledService.executeQuery('conn-1', 'SELECT 1 AS n', 500, 'target_db');
+
+      expect(data).toEqual(pooledResult);
+      expect(session.query).toHaveBeenCalledWith('SELECT 1 AS n', 500);
+      expect(mockDriver.executeReadOnlyQuery).not.toHaveBeenCalled();
+      const target = pool.withSession.mock.calls[0][0];
+      expect(target).toMatchObject({ connectionId: 'conn-1', dbType: 'postgresql' });
+      expect(target.params.databaseName).toBe('target_db');
+      expect(timings).toMatchObject({ connectMs: 0, reused: true, pooled: true });
+      expect(typeof timings.elapsedMs).toBe('number');
+    });
+
+    it('dry-runs on a pooled session and returns the warehouse error', async () => {
+      const { data, timings } = await pooledService.validateQuery('conn-1', 'SELECT x FROM t');
+      expect(data).toEqual({ ok: false, error: 'column "x" does not exist' });
+      expect(session.validate).toHaveBeenCalledWith('SELECT x FROM t');
+      expect(timings.pooled).toBe(true);
+    });
+
+    it('rejects a write before taking a session from the pool', async () => {
+      await expect(pooledService.executeQuery('conn-1', 'DELETE FROM t')).rejects.toThrow('read-only');
+      await expect(pooledService.validateQuery('conn-1', 'DROP TABLE t')).rejects.toThrow('read-only');
+      expect(pool.withSession).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the driver when no pool is available', async () => {
+      mockDriver.executeReadOnlyQuery.mockResolvedValue(pooledResult);
+      (mockDriver as any).validateQuery = jest.fn().mockResolvedValue({ ok: true });
+      const run = await service.executeQuery('conn-1', 'SELECT 1', 10);
+      expect(run.timings).toMatchObject({ connectMs: null, pooled: false });
+      await expect(service.validateQuery('conn-1', 'SELECT 1')).resolves.toMatchObject({ data: { ok: true } });
     });
   });
 });

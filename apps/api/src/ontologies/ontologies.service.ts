@@ -3,10 +3,16 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
-  ForbiddenException,
+  ConflictException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
+import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
+import { GroundingService } from './grounding/grounding.service';
+import { ValueIndexService } from './value-index/value-index.service';
+import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
+import type { VerifiedQueryRevalidation } from './verified-queries/verified-query.types';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
@@ -18,6 +24,10 @@ export class OntologiesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly neoOntologyService: NeoOntologyService,
+    private readonly joinPathResolver: JoinPathResolverService,
+    @Optional() private readonly groundingService?: GroundingService,
+    @Optional() private readonly valueIndexService?: ValueIndexService,
+    @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
   ) {}
 
   /**
@@ -205,6 +215,9 @@ export class OntologiesService {
       },
     );
 
+    // Value index (DA2.14): built in the background, never fails the ontology
+    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(ontology.id);
+
     return this.mapOntology(ontology);
   }
 
@@ -231,6 +244,10 @@ export class OntologiesService {
       );
     }
 
+    // The graph is gone: drop the cached join topology
+    this.joinPathResolver.invalidate(id);
+    this.groundingService?.invalidate(id);
+
     // Delete PG record
     await this.prisma.ontology.delete({
       where: { id },
@@ -242,6 +259,125 @@ export class OntologiesService {
     });
 
     this.logger.log(`Ontology ${ontology.name} deleted by user ${userId}`);
+  }
+
+  /**
+   * Rebuild an ontology's graph from its linked semantic model.
+   *
+   * Sets status `creating`, deletes the Neo4j graph, reloads it (version 2:
+   * metrics, model context, keys, synonyms) and regenerates embeddings, then
+   * sets `ready` with fresh counts or `failed` with the error. The ontology id
+   * is kept, so its chats and preferences are kept. Audited as
+   * `ontology.rebuilt`.
+   */
+  async rebuild(id: string, userId: string) {
+    const existing = await this.prisma.ontology.findUnique({
+      where: { id },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Ontology with ID ${id} not found`);
+    }
+
+    const semanticModel = await this.prisma.semanticModel.findUnique({
+      where: { id: existing.semanticModelId },
+    });
+
+    if (!semanticModel) {
+      throw new BadRequestException('The linked semantic model no longer exists');
+    }
+    if (semanticModel.status !== 'ready') {
+      throw new BadRequestException('Semantic model must be in ready status');
+    }
+    if (!semanticModel.model) {
+      throw new BadRequestException('Semantic model has no data');
+    }
+
+    // Claim the ontology atomically: a graph that is already being built
+    // (create or another rebuild) is not touched.
+    const claimed = await this.prisma.ontology.updateMany({
+      where: { id, status: { not: 'creating' } },
+      data: { status: 'creating', errorMessage: null },
+    });
+
+    if (claimed.count === 0) {
+      throw new ConflictException('Ontology graph is already being built');
+    }
+
+    const include = {
+      semanticModel: {
+        select: {
+          name: true,
+          status: true,
+        },
+      },
+    };
+
+    let ontology: any;
+    try {
+      await this.neoOntologyService.deleteGraph(id);
+      const { nodeCount, relationshipCount } =
+        await this.neoOntologyService.createGraph(id, semanticModel.model);
+
+      ontology = await this.prisma.ontology.update({
+        where: { id },
+        data: {
+          status: 'ready',
+          nodeCount,
+          relationshipCount,
+          errorMessage: null,
+        },
+        include,
+      });
+
+      this.logger.log(`Ontology ${existing.name} rebuilt by user ${userId}`);
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error';
+
+      ontology = await this.prisma.ontology.update({
+        where: { id },
+        data: {
+          status: 'failed',
+          errorMessage,
+        },
+        include,
+      });
+
+      this.logger.error(`Failed to rebuild ontology graph for ${existing.name}`, error);
+    }
+
+    // The cached join topology is stale whether the rebuild worked or not
+    this.joinPathResolver.invalidate(id);
+    this.groundingService?.invalidate(id);
+
+    // Verified queries written against the old graph may no longer run:
+    // re-validate the active ones by dry run and disable the broken ones (DA2.15)
+    let verifiedQueries: VerifiedQueryRevalidation | undefined;
+    if (ontology.status === 'ready' && this.verifiedQueriesService) {
+      verifiedQueries = await this.verifiedQueriesService.revalidateForOntology(id, userId);
+    }
+
+    await this.createAuditEvent(userId, 'ontology.rebuilt', 'ontology', id, {
+      name: existing.name,
+      semanticModelId: existing.semanticModelId,
+      status: ontology.status,
+      nodeCount: ontology.nodeCount,
+      relationshipCount: ontology.relationshipCount,
+      ...(verifiedQueries
+        ? {
+            verifiedQueriesChecked: verifiedQueries.checked,
+            verifiedQueriesDisabled: verifiedQueries.disabled.map((d) => d.id),
+          }
+        : {}),
+    });
+
+    // Value index (DA2.14): rebuilt in the background, never fails the ontology
+    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
+
+    return verifiedQueries
+      ? { ...this.mapOntology(ontology), verifiedQueries }
+      : this.mapOntology(ontology);
   }
 
   /**

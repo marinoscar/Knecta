@@ -2,6 +2,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,6 +12,7 @@ import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { getDriver, ConnectionParams } from './drivers';
+import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
 
 @Injectable()
 export class ConnectionsService {
@@ -20,6 +22,7 @@ export class ConnectionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    @Optional() private readonly warehousePool?: WarehouseConnectionPool,
   ) {
     this.encryptionKey = getEncryptionKey();
   }
@@ -170,6 +173,9 @@ export class ConnectionsService {
       data: updateData,
     });
 
+    // Pooled sessions hold the old parameters and credential: close them.
+    await this.warehousePool?.evict(id);
+
     // Create audit event
     await this.createAuditEvent(
       userId,
@@ -201,6 +207,7 @@ export class ConnectionsService {
     await this.prisma.dataConnection.delete({
       where: { id },
     });
+    await this.warehousePool?.evict(id);
 
     // Create audit event
     await this.createAuditEvent(

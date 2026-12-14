@@ -10,8 +10,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 4. [Test Patterns & Conventions](#test-patterns--conventions)
 5. [Mocking Strategies](#mocking-strategies)
 6. [Writing New Tests](#writing-new-tests)
-7. [Test Configuration](#test-configuration)
-8. [Best Practices](#best-practices)
+7. [Data Agent Benchmark](#data-agent-benchmark)
+8. [Test Configuration](#test-configuration)
+9. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -583,6 +584,90 @@ render(
 3. **Create wrapper** with necessary providers
 4. **Test state changes** with `act` and `waitFor`
 5. **Test error handling** by mocking failing API calls
+
+## Data Agent Benchmark
+
+The Data Agent benchmark (epic #108) measures accuracy, LLM call count and latency per question category against a fixed, invented retail warehouse. Every change to the agent's prompts, routing or grounding should be compared against an earlier report. It lives in `apps/api/test/benchmark/`.
+
+### What is in it
+
+| Path | Purpose |
+|---|---|
+| `fixture/schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
+| `fixture/data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
+| `fixture/osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
+| `questions.yaml` | 76 questions in 10 categories (at least 6 each) with `referenceSql` |
+| `lib/` | Result comparator, metrics from events and `LlmTrace`, grading, report and comparison, CLI parsing |
+| `run.ts` | The runner |
+
+### Running it
+
+The runner needs PostgreSQL, Neo4j and a real LLM key, so it never runs in the default CI job. It stops with a list of what is missing if the environment is incomplete.
+
+```bash
+cd apps/api
+
+# 1. Environment (same variables as the API; see infra/compose/.env.example)
+#    POSTGRES_HOST/PORT/USER/PASSWORD, NEO4J_HOST/PORT/USER/PASSWORD,
+#    ENCRYPTION_KEY, JWT_SECRET, OPENAI_API_KEY (also used for embeddings)
+#    Provider and model: BENCHMARK_LLM_PROVIDER (default LLM_DEFAULT_PROVIDER),
+#    BENCHMARK_LLM_MODEL (default: the provider's), BENCHMARK_LLM_TEMPERATURE (default 0)
+#    Fixture database: BENCHMARK_DB_NAME (default knecta_benchmark, created if missing)
+
+# 2. Apply migrations once
+npm run prisma:migrate
+
+# 3. Load the fixture warehouse (the runner also does this unless --skip-fixture)
+npm run benchmark:fixture
+
+# 4. Run the benchmark (default: all questions, 3 runs each)
+npm run benchmark:data-agent
+npm run benchmark:data-agent -- --runs 1 --category join_2
+npm run benchmark:data-agent -- --id st_customer_count,fu_corporate_share
+npm run benchmark:data-agent -- --compare path/to/earlier/benchmark-report.json
+npm run benchmark:data-agent -- --verified-queries   # load test/benchmark/verified-queries.yaml first (DA2.15)
+
+# Compare two existing reports without running anything
+npm run benchmark:data-agent -- --compare old.json --current new.json
+```
+
+The first run creates a benchmark user, a connection to the fixture database, a semantic model and an ontology (all named "Benchmark Retail Fixture"). Later runs reuse the ontology while the model file is unchanged.
+
+`--verified-queries [FILE]` (DA2.15) makes the ontology's verified queries match the file (default `test/benchmark/verified-queries.yaml`) before running; without the flag the benchmark ontology's verified queries are removed, so a run with and a run without are comparable. The file holds paraphrases only: a unit test fails if a question equals a benchmark question or an SQL equals a reference SQL. The report records the number loaded.
+
+Output goes to `benchmark-results/` (change with `--out`): `benchmark-report.json` (every run of every question) and `benchmark-report.md` (summary). The summary has accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, plus tokens, mean revisions, fallback rate, verifier bypass rate, retrieval recall and median time per phase.
+
+The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent-benchmark.yml`, `workflow_dispatch`) starts PostgreSQL and Neo4j, runs the benchmark and uploads the report as an artifact. It needs the `OPENAI_API_KEY` repository secret (and `ANTHROPIC_API_KEY` for Anthropic).
+
+### How a run is graded
+
+- Each question runs `--runs N` times (default 3). Accuracy is the share of correct runs. A question that follows another (`followUpOf`) runs in the same chat as its parent, for each run number.
+- The runner calls `DataAgentAgentService.executeAgent`, takes the SQL behind the final answer from the event stream (the last full `query_database` call that succeeded; for multi-step plans, the last step), runs it on the fixture and compares it to `referenceSql`.
+- Comparison ignores column names and column order (columns are matched by their values) and row order unless `orderMatters`. Numbers match within 1e-6 (relative above 1), or the question's `tolerance`. The agent may return extra columns. Empty results match only empty results.
+- `expect: cannot_answer` and `expect: clarification` check the outcome type instead of rows.
+- Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
+- Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `lib/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
+
+### Grounding against a live Neo4j (optional)
+
+`apps/api/test/integration/grounding-neo4j.spec.ts` checks ontology-scoped retrieval and the context pack on a real Neo4j 5.18+. It is skipped unless `GROUNDING_NEO4J_URL` is set (CI has no Neo4j). It creates two throwaway ontologies (`da26-test-<random>-a/-b`) with a deterministic fake embedding, and deletes only their nodes afterwards:
+
+```bash
+cd apps/api
+GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js test/integration/grounding-neo4j
+```
+
+### Adding a question
+
+1. Add an entry to `apps/api/test/benchmark/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
+2. Avoid ties where a question asks for "top N" or "the highest", and say "rounded to 2 decimals" (or set `tolerance`) where rounding could differ.
+3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id.
+4. Run `npm test -- test/benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category.
+
+To change the fixture, edit `fixture/schema.sql`, `fixture/data.ts` and `fixture/osi-model.ts` together; a test checks the model against the schema columns and relationships. Changing the model changes its fingerprint, so the next run rebuilds the ontology.
+
+The benchmark tests (`npm test -- test/benchmark`) need no database, Neo4j or LLM key.
 
 ## Test Configuration
 

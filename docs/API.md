@@ -1979,7 +1979,189 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Ontologies
+
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action, the value index and verified queries.
+
+#### POST /ontologies/:id/rebuild
+Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (200):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "name": "Sales Analytics Ontology",
+    "description": null,
+    "semanticModelId": "uuid",
+    "semanticModel": { "name": "Sales Model", "status": "ready" },
+    "status": "ready",
+    "nodeCount": 152,
+    "relationshipCount": 171,
+    "errorMessage": null,
+    "createdByUserId": "uuid",
+    "createdAt": "2026-02-09T00:00:00.000Z",
+    "updatedAt": "2026-12-13T00:00:00.000Z"
+  }
+}
+```
+
+A rebuild whose graph load failed still answers 200, with `status: "failed"` and `errorMessage`.
+
+After a successful rebuild every active verified query of the ontology is dry-run again; failures are disabled and listed in an extra field (absent when there is nothing to check):
+
+```json
+"verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
+```
+
+**Error Cases:**
+- 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+- 409 Conflict - The ontology's graph is already being built (create or another rebuild)
+
+#### GET /ontologies/:id/values
+The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
+
+**Permission:** `ontologies:read`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "enabled": true,
+    "state": "running",
+    "progress": { "fieldsDone": 14, "fieldsTotal": 52, "startedAt": "2026-12-14T10:00:00.000Z" },
+    "lastRefreshedAt": "2026-12-13T09:00:00.000Z",
+    "fieldsIndexed": 12,
+    "fieldsSkipped": 40,
+    "valuesStored": 830,
+    "fields": [
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z" }
+    ]
+  }
+}
+```
+
+**Error Cases:**
+- 404 Not Found - Ontology not found
+
+#### POST /ontologies/:id/values/refresh
+Start a background build of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Builds also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (202):** the status, with `state: "running"`
+
+**Error Cases:**
+- 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+- 409 Conflict - A build already runs for this ontology
+
+#### Verified queries (DA2.15)
+
+A verified query is a question and the SQL that answers it, approved for one ontology. The Data Agent retrieves similar ones as examples (see [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md#verified-examples)). They are created and changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them. Audit events (`verified_query.created`, `verified_query.updated`, `verified_query.deleted`) hold ids and field names only.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ontologies/:id/verified-queries?status=active\|disabled` | `ontologies:read` | `{ data: { items, total } }` |
+| POST | `/ontologies/:id/verified-queries` | `ontologies:write` | 201, the stored query |
+| PATCH | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | Any of the create fields; at least one |
+| DELETE | `/ontologies/:id/verified-queries/:queryId` | `ontologies:write` | 204 |
+| POST | `/ontologies/:id/verified-queries/:queryId/validate` | `ontologies:write` | 200, `{ data: { validation, item } }`; a failing active query is disabled |
+
+**Create body:**
+```json
+{
+  "question": "Net revenue by quarter for 2023",
+  "sql": "SELECT ...",
+  "notes": "Net = gross - discounts",
+  "sourceMessageId": "uuid of an assistant message in a chat on this ontology (optional)",
+  "status": "active"
+}
+```
+`question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`.
+
+**Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
+
+**Validation:** the SQL must pass the read-only validator for the connection's dialect, then a dry run on the connection. `validation` is `{ ok: true, stage: "dry_run", method: "explain", skipped? }` (`skipped` when the driver cannot dry-run) or `{ ok: false, stage: "read_only" | "dry_run" | "connection", error }`.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body; an active query that fails validation (`details: { stage, error }`); `sourceMessageId` not an assistant message of this ontology
+- 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (list)
+- 404 Not Found - Ontology or verified query not found
+- 502 Bad Gateway - The question could not be embedded
+
+---
+
 ### Data Agent
+
+Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes are under `/api/data-agent`.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
+| GET | `/chats` | `data_agent:read` | Own chats, paginated |
+| GET | `/chats/:id` | `data_agent:read` | Chat with messages |
+| PATCH | `/chats/:id` | `data_agent:write` | Rename |
+| DELETE | `/chats/:id` | `data_agent:delete` | 204 |
+| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message |
+| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below) |
+| GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
+| POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
+| GET | `/share/:shareToken` | Public | Shared chat, sanitized |
+| GET, POST | `/preferences` | read / write | List, create or update a preference |
+| PATCH, DELETE | `/preferences/:id` | write | Update, delete (204) |
+| DELETE | `/preferences` | write | Clear all (204) |
+| POST | `/api/data-agent/mcp` | MCP access token | Tools for hosted AI clients, see `docs/specs/MCP.md` |
+
+#### GET /data-agent/chats/:chatId/messages/:messageId/traces
+Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+
+#### Data Agent settings
+Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `dataAgent.grounding.maxDatasets` | 12 | 1 to 50 | Retrieved datasets that become candidates in the context pack |
+| `dataAgent.grounding.schemaTokenBudget` | 30000 | 1000 to 200000 | Estimated tokens of schema text before the pack is trimmed |
+| `dataAgent.fastPath.enabled` | true | boolean | On starts each question at the Router, which answers simple questions with one query. Off starts at the Planner |
+| `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
+| `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
+| `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology |
+| `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed |
+| `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
+| `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
+| `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
+
+PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
+
+#### POST /data-agent/chats/:chatId/messages/:messageId/stream
+Run the agent for a pending assistant message and stream its progress as Server-Sent Events (`text/event-stream`, one `data: <json>` line per event). The response carries `X-Accel-Buffering: no`, so Nginx forwards each event as it is written.
+
+**Permission:** `data_agent:write` (chat owner)
+
+**Answer events (DA2.10):**
+
+| Event | Payload | Notes |
+|-------|---------|-------|
+| `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
+| `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
+| `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. |
+
+The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
+
+---
 
 #### POST /data-agent/chats/:id/share
 Create a public share link for a chat conversation. Idempotent — returns existing active share if one exists.
@@ -2085,7 +2267,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 }
 ```
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (without YAML), `cannotAnswer`, `durationMs`, `revisionsUsed`
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`
 
 **Stripped fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`
 
