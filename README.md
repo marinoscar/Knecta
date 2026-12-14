@@ -75,7 +75,7 @@ Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's
 | **Ground** | Code, no LLM call | Retrieves the matching fields, metrics and datasets for this ontology, resolves the join tree (including bridge tables) between them, matches filter words to stored values, and finds similar verified queries. The result is a small context pack. |
 | **SQL Builder** | LLM | Writes SQL using only the pack's columns and declared joins. A join that is not a declared relationship is rejected and regenerated once. |
 | **Executor** | Code | Validates the SQL read-only, dry-runs it on the warehouse, repairs it once if the dry run fails, then runs it on a pooled connection with the row cap applied at the warehouse. Charts are built from the result rows. |
-| **Verifier** | Code and, for multi-step questions, LLM | Checks the result and reports `passed`, `failed`, `skipped` or `inconclusive`. |
+| **Verifier** | Code on every question; LLM-written checks only for analytical questions | Checks row count, grain, null keys, truncation and, for joins that can multiply a measure, that totals reconcile. Reports `passed`, `failed` or `inconclusive`; a failure sends the question back to the SQL Builder. |
 | **Explainer** | LLM, streamed | Writes the answer token by token, with caveats first and full data lineage. |
 
 A benchmark of 76 questions measures every change to the agent (`cd apps/api && npm run benchmark:data-agent`). See [docs/TESTING.md](docs/TESTING.md#data-agent-benchmark).

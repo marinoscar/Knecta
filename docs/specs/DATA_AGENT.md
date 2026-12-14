@@ -75,7 +75,7 @@ Today routing is decided by the Planner (`nodes/planner.node.ts`) and the condit
 | `complexity: conversational` | Straight to the Explainer. No data is queried. |
 | `complexity: simple` or `analytical` | Grounding node, then SQL Builder, Executor, Verifier, Explainer. |
 
-`complexity` also decides whether the Verifier runs its LLM-written Python (section 7).
+`complexity: analytical` also decides whether the Verifier may run LLM-written Python for acceptance checks the code checks do not cover (section 7).
 
 After the grounding node, two more exits go to the Explainer: `cannotAnswer` set by grounding (datasets that do not exist, or datasets with no declared join path) and `cannotAnswer` set by the SQL Builder (no query could be generated, or the join check failed twice). The Verifier can send the run back to the SQL Builder only when its status is `failed` and fewer than 3 revisions have been used.
 
@@ -240,19 +240,25 @@ The benchmark fixture (`apps/api/test/benchmark/fixture/`, 13 datasets, 18 relat
 
 ### Fan-out guard
 
-> PENDING #116: written from the current code on `origin/epic/108/issue/116-fan-out-guard` (two commits so far: `d0c7867`, `f0eeb90`). The integration into the Executor and Verifier is not on that branch yet; this subsection is checked against the merged code.
+> PENDING #116: written from the tip of `origin/epic/108/issue/116-fan-out-guard` (`f60ba3d`). Checked again against the merged code after #116 merges.
 
 `from` is the many side of a relationship. Aggregating a measure after a one-to-many step multiplies it, and joining two fact tables through a shared dimension does the same. The guard classifies each step's join tree **before any SQL is written**, from the datasets whose columns the step aggregates (`utils/fan-out.ts`, `classifyFanOut`):
 
 | Class | Meaning |
 |---|---|
-| `safe` | Every step outward from each measure dataset is many to one, or there is no join or no measure dataset. |
-| `fan_out` | Walking out from a measure dataset crosses a one-to-many step. |
-| `multi_fact` | Two or more measure datasets that are not on a single many-to-one chain (two fact tables sharing a dimension). |
+| `safe` | Every step outward from each measure dataset is many to one, or there is no join, or no measure dataset is in the tree. |
+| `fan_out` | Walking out from a measure dataset crosses a one-to-many step (`labelDirections`). |
+| `multi_fact` | Two or more measure datasets that are not on a single many-to-one chain, for example two fact tables that share a dimension. |
 
-The inputs are new plan fields. The Planner sets `measureDatasets` (datasets whose columns are aggregated) and `groupByDatasets` on each SQL step. The grounding node classifies the step's tree, or the most dangerous of its alternatives, and stores `fanOut: { classification, measureDatasets, reasons }` on the grounded step. A non-safe class also adds a step warning.
+Inputs and outputs:
 
-For a non-safe step the SQL Builder prompt carries a required pattern: aggregate each measure dataset to the join grain in its own CTE, join the CTEs on the grain keys, apply the same filters in each CTE, and supply `reconcileSql`. The SQL Builder's structured output gains `measureDatasets`, `groupByColumns` (output columns that identify one row) and `reconcileSql` (one row with each additive measure column, aggregated on its own dataset with the same filters; empty for top-N, HAVING or non-additive measures). The check after execution is in section 7.
+- The Planner sets `measureDatasets` and `groupByDatasets` on each SQL step (datasets whose columns are aggregated, and whose columns the result is grouped by).
+- The grounding node classifies the step's tree, or the most dangerous class across its alternatives, and stores `fanOut: { classification, measureDatasets, reasons }` on the grounded step. A non-safe class adds a step warning. The message metadata gets `fanOut` (one entry per step).
+- For a non-safe step the SQL Builder prompt gets a **required pattern**: aggregate each measure dataset to the join grain in its own CTE, join the CTEs on the grain keys, apply the same filters in every CTE, never aggregate a measure after joining it to a table on the many side, and supply `reconcileSql`. The prompt includes a worked example (shipping cost and revenue per store).
+- The SQL Builder's structured output carries `measureDatasets`, `groupByColumns` (the output columns that identify one result row) and `reconcileSql` (a query returning one row with each additive measure column of the main query under the same alias, aggregated on its own dataset with the same filters; empty for a top-N, a HAVING or non-additive measures).
+- After execution the code checks in section 7 compare the result's totals with the reconcile query's totals. A mismatch is a `failed` check and sends the run back to the SQL Builder with the message as diagnosis.
+
+The guard is a classification and a check, not a rewrite: the SQL is still written by the model, and what protects the answer is the reconciliation, not the prompt.
 
 ---
 
@@ -299,6 +305,8 @@ The Executor (`nodes/executor.node.ts`) runs the plan's steps in dependency orde
 
 **Timings.** Each query step's `tool_end` event carries a `warehouse` object: `validateMs`, `connectMs` (0 when reused), `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`.
 
+**Reconcile query (#116, pending).** For a step whose fan-out class is not `safe` and whose `QuerySpec` has `reconcileSql`, the Executor runs that query once after the main query (validated and dry-run like any other, `maxRows` 2, **no repair**) and stores it on the step result as `reconcile` (`sql`, `columns`, `row`, `error`). A failing reconcile query only makes the check not applicable. It is recorded as a `reconcile_query` tool call. The full result rows (up to the row cap) are also kept in the graph state as `resultData` for the code checks; they are not stored in the message metadata.
+
 **Early results.** As soon as a SQL step returns, the Executor emits `step_result` (`{ stepId, columns, rows (at most 50), rowCount, truncated }`) so the UI can show a table while the Explainer is still writing.
 
 **Charts** are built in code from the rows (section 8). **Python steps** (strategy `python`, or `sql_then_python` without a chart type) still use an LLM-written script (`purpose` `python_gen_step_N`) run in the sandbox service with a 30 s timeout; they are the only part of the Executor that makes a model call besides repair.
@@ -309,50 +317,46 @@ A step that fails records its `error` and the other steps still run; every failu
 
 ## 7. Verification
 
-> PENDING #116: this section describes the Verifier on the current epic branch (LLM-written Python, with a bypass) and then the code checks as they exist on `origin/epic/108/issue/116-fan-out-guard`. When #116 merges it is rewritten to describe the merged Verifier: which checks run for which tier, when LLM-written checks still run, and how `failed` routes back.
+> PENDING #116: written from the tip of `origin/epic/108/issue/116-fan-out-guard` (`f60ba3d`). Rewritten against the merged code after #116 merges. The tier names used here are the Planner's `complexity` until #121 lands.
 
 ### Statuses
 
-The verification report (`metadata.verificationReport`) has a status and a list of checks (`name`, `passed`, `message`):
+The verification report (`metadata.verificationReport`) has a status and a list of checks (`name`, `passed`, `message`, and for code checks `outcome`, `stepId` and `source`):
 
 | Status | Meaning | Effect |
 |---|---|---|
-| `passed` | The checks ran and found no problem. | None. |
+| `passed` | The checks ran and found no failure. | None. |
 | `failed` | A check found the result wrong, or there were no results. | Back to the SQL Builder with the diagnosis, up to 3 revisions. |
-| `skipped` | Verification was bypassed for this question. | Shown as a caveat. |
-| `inconclusive` | The check could not run or its output could not be read (no code, a parse failure, an error). | Shown as a caveat. Does not revise. |
+| `inconclusive` | A check could not run or its output could not be read (no query result, no code, a parse failure, an error). | Shown as a caveat. No revision. |
+| `skipped` | Not produced any more: the code checks always run. Kept for messages stored earlier. | Shown as a caveat. |
 
-A check that cannot run is never `passed` (finding F11 of the audit). Messages stored before the status existed carry only `passed` and map to `passed` or `failed`.
+A check that cannot run is never `passed` (audit finding F11).
 
-### Current Verifier
+### The Verifier
 
-`nodes/verifier.node.ts`:
+`nodes/verifier.node.ts` runs in three layers.
 
-- It is skipped (status `skipped`, check `simple_query_bypass`) when `complexity` is `simple` and the join plan has no join paths, or when the plan is one `simple` step over at most two datasets.
-- With no results it returns `failed` with check `no_results` and a revision targeting the SQL Builder.
-- Otherwise it makes one LLM call (`purpose` `verification_code`, the `verifier` phase model) that writes Python, which runs in the sandbox on the results held in state. The last stdout line must be JSON `{ passed, checks[] }`. Unparseable output, no code or a sandbox error gives `inconclusive`.
-- `routeAfterVerifier` sends the run to the SQL Builder only for `failed` with fewer than 3 revisions used.
+1. **No results.** If no step produced a result, the report is `failed` (check `no_results`) and the run goes back to the SQL Builder.
+2. **Code checks, every question, no LLM call.** `runStepCodeChecks` runs `runCodeChecks` (`verification/checks.ts`) on each step's full result (`resultData`, up to the row cap), not on a 10-row sample:
 
-### Code checks (#116, from the branch)
+   | Check | What it does | Outcome |
+   |---|---|---|
+   | `row_count` | The query returned no rows. | `finding` |
+   | `grain` | Each combination of the declared `groupByColumns` appears once. A declared column missing from the result is a `finding`. | `failed` (names an example) |
+   | `null_keys` | More than 20% null in a group-by column. | `finding` |
+   | `fan_out_reconcile` | For `fan_out` and `multi_fact` steps, the total of each additive measure in the result must equal the reconcile query's total within 0.5%. Not applicable for safe steps, without a reconcile total, or when the result was truncated. | `failed` (states the ratio) |
+   | `truncated` | The result hit the row cap. | `finding` |
 
-`verification/checks.ts` holds pure functions over a step's result (no LLM call), meant to run for every tier. Each returns an outcome:
+   Outcomes: `ok` (ran, nothing found), `finding` (a caveat for the Explainer, not a failure), `failed` (the result is wrong), `not_applicable`. Any `failed` check makes the report `failed` with their messages as the diagnosis, and the LLM is not called.
+3. **LLM-written Python, analytical questions only.** When the plan's `complexity` is `analytical` and the plan has acceptance checks that the code checks do not already cover (`uncoveredAcceptanceChecks` filters out row count, uniqueness, null keys, double counting and truncation), one LLM call (`purpose` `verification_code`, the `verifier` phase model) writes Python that runs in the sandbox. Each step's full result is written to a file in the sandbox and available as `RESULT_FILES[stepId]` (JSON with `columns` and `rows`); the prompt lists what the code checks already established. The last stdout line must be JSON `{ passed, checks[] }`. Output that cannot be parsed, no code, or an error gives `inconclusive` (`parse_warning`, `no_code`, `error_bypass`) while the code checks stand.
 
-| Outcome | Meaning |
-|---|---|
-| `ok` | The check ran and found nothing. |
-| `finding` | Reported to the Explainer as a caveat; not a failure. |
-| `failed` | The result is wrong; the message is the diagnosis for the SQL Builder. |
-| `not_applicable` | The check could not or need not run. |
+For a simple question with passing code checks the report is `passed` and no LLM call is made. With no structured result at all it is `inconclusive` (`no_query_result`).
 
-| Check | What it does | Outcome on a problem |
-|---|---|---|
-| `row_count` | No rows returned. | `finding` |
-| `grain` | Each combination of the declared `groupByColumns` must appear once. | `failed` (names an example duplicate) |
-| `null_keys` | More than 20% null in a group-by column. | `finding` |
-| `fan_out_reconcile` | For `fan_out` and `multi_fact` steps, the total of the measure in the result must equal the total of `reconcileSql` (the measure on its own dataset with the same filters), within 0.5%. | `failed` |
-| `truncated` | The result hit the row cap. | `finding` |
+`routeAfterVerifier` returns to the SQL Builder only for `failed` with fewer than 3 revisions used; otherwise the run goes to the Explainer with whatever the report says.
 
-`fan_out_reconcile` is `not_applicable` for safe steps, when no reconcile total exists, and when the result was truncated.
+### Caveats from verification
+
+`buildResultCaveats` turns a `failed`, `inconclusive` or `skipped` status into a caveat, and (#116) adds the message of every code check with outcome `finding` except `truncated`, which is already stated from the step result. The Explainer must state them (section 8).
 
 ---
 
@@ -476,13 +480,14 @@ Phases are `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `expla
 
 | Field | Content | Status |
 |---|---|---|
-| `toolCalls` | `query_database`, `run_python` and `create_chart` calls with arguments and a short result | kept |
+| `toolCalls` | `query_database`, `run_python`, `create_chart` and (#116) `reconcile_query` calls with arguments and a short result | kept |
 | `tokensUsed` | summed `prompt`, `completion`, `total` | kept |
 | `datasetsUsed` | names of the datasets in the context pack | kept |
 | `plan` | `PlanArtifact` (complexity, intent, metrics, dimensions, time window, filters, grain, steps with `chartType`, ambiguities, clarification fields, `followUpOf`) | kept |
 | `joinPlan` | `JoinPlanArtifact` version 2: `steps` (grounded steps: status, tree or alternatives, warnings, `relationshipsUsed`), `warnings`, `timings`; older messages have the earlier shape (`relevantDatasets`, `joinPaths`) | changed |
-| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql` | changed |
-| `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` | changed (`status`) |
+| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile` (#116, pending) | changed |
+| `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` (code checks add `outcome`, `stepId`, `source`) | changed (`status`, code checks) |
+| `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` (#116, pending) | new |
 | `caveats` | the limitations the answer must state (section 8) | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, available datasets | changed |
@@ -576,7 +581,8 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Row limits.** A query returns at most 500 rows; the step state, the Explainer and the stored result keep the first 100.
 - **The value index** covers low-cardinality text fields only, is not refreshed on a schedule (it is rebuilt on create, rebuild and manual refresh), and cannot index fields marked sensitive.
 - **Verified examples are retrieved by question similarity** over the ontology's active queries; they are examples, not shortcuts, and the generated SQL is still validated.
-- **Python steps** use an LLM-written script in the sandbox. They are the least constrained part of the pipeline.
+- **Python steps** use an LLM-written script in the sandbox. They are the least constrained part of the pipeline. The LLM-written verification code, which runs only on analytical questions for acceptance checks the code checks do not cover, is the same kind of code.
+- **The fan-out reconciliation is limited.** It compares totals of additive measures against a query the model wrote; it does not run for top-N or HAVING queries, non-additive measures, truncated results, or when the reconcile query fails (each is `not_applicable`, not `passed`).
 - **Dead code left in place.** The `ChartSpecSchema` export in `executor.node.ts`, the Executor's unused `structuredLlm` parameter, the `chart` phase-model key and `TurnSummary.verifiedQueryId` (which nothing sets) are vestigial.
 - **The graph endpoint returns embeddings.** `GET /api/ontologies/:id/graph` includes each node's embedding vector.
 - **Not built.** `Field.dataType` (planned in the epic) is not in the graph. There is no deep-research tier (parallel sub-questions).
