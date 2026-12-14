@@ -9,6 +9,7 @@ import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
+import { applyUsedJoins, checkAllQueryJoins } from '../utils/join-check';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 
 const QuerySpecSchema = z.object({
@@ -20,11 +21,18 @@ const QuerySpecSchema = z.object({
     notes: z.string().describe('Any notes about the query'),
     chart: ChartIntentSchema.nullable().optional()
       .describe('Only for steps with a chartType: which result columns to plot. Column names must be in expectedColumns. Null otherwise.'),
+    relationshipsUsed: z.array(z.string())
+      .describe('Names of the relationships the query joins through, exactly as listed for the step. Empty for a one-dataset query.'),
+    datasetsUsed: z.array(z.string())
+      .describe('Every dataset the query reads (dataset names, bridge tables included).'),
   })),
 });
 
 /** Reason code set on `cannotAnswer` when no query could be generated */
 export const SQL_GENERATION_FAILED = 'sql_generation_failed';
+
+/** Reason code prefix set on `cannotAnswer` when queries failed the join check twice */
+export const JOIN_CHECK_FAILED = 'join_check_failed';
 
 /** Number of structured-output attempts before giving up (first call + one retry) */
 const MAX_SQL_BUILDER_ATTEMPTS = 2;
@@ -60,7 +68,7 @@ export function createSqlBuilderNode(
 
     try {
       const plan = state.plan!;
-      const joinPlan = state.joinPlan!;
+      const joinPlan = state.joinPlan ?? { relevantDatasets: [], joinPaths: [], notes: '' };
 
       // A plan with no SQL step needs no query (python-only analysis)
       const needsSql = plan.steps.some((s) => s.strategy === 'sql' || s.strategy === 'sql_then_python');
@@ -105,8 +113,8 @@ export function createSqlBuilderNode(
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
-      // returning no queries. Web search is available in other phases (navigator,
-      // executor, explainer) that use llm.invoke() instead of withStructuredOutput.
+      // returning no queries. Web search is available in other phases (Python
+      // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
       const structuredLlm = llm.withStructuredOutput(QuerySpecSchema, {
         name: 'generate_queries',
         includeRaw: true,
@@ -151,6 +159,65 @@ export function createSqlBuilderNode(
         return sqlGenerationFailed(lastFailure, nodeTokens);
       }
 
+      // ── Join check: relationships must come from the step's join tree or alternatives ──
+      let violations = checkAllQueryJoins(querySpecs, joinPlan);
+      if (violations.length > 0) {
+        emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 1, violations });
+        const retryMessages = [
+          ...messages,
+          new HumanMessage(
+            'Your previous queries were rejected by the join check:\n' +
+              violations.map((v) => `- ${v}`).join('\n') +
+              '\n\nPrevious queries:\n' +
+              querySpecs.map((q) => `Step ${q.stepId}:\n${q.fullSql}\nrelationshipsUsed: ${JSON.stringify(q.relationshipsUsed ?? [])}\ndatasetsUsed: ${JSON.stringify(q.datasetsUsed ?? [])}`).join('\n\n') +
+              '\n\nRegenerate ALL queries. Join only through the relationships listed for each step (its join tree, or one alternative), ' +
+              'and report relationshipsUsed and datasetsUsed exactly.',
+          ),
+        ];
+        let regenerated: QuerySpec[] = [];
+        try {
+          const { response } = await tracer.trace<any>(
+            { phase: 'sql_builder', purpose: 'query_generation_join_check_retry', structuredOutput: true },
+            retryMessages,
+            () => structuredLlm.invoke(retryMessages),
+          );
+          nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response.raw));
+          regenerated = response.parsed?.queries ?? [];
+        } catch (invokeError) {
+          violations = [
+            ...violations,
+            `Regeneration failed: ${invokeError instanceof Error ? invokeError.message : String(invokeError)}`,
+          ];
+        }
+        if (regenerated.length > 0) {
+          querySpecs = regenerated;
+          violations = checkAllQueryJoins(querySpecs, joinPlan);
+        } else if (!violations.some((v) => v.startsWith('Regeneration failed'))) {
+          violations = [...violations, 'Regeneration produced no queries.'];
+        }
+
+        if (violations.length > 0) {
+          // Second violation: the step fails. Nothing is executed; no free-form join runs.
+          emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 2, violations });
+          const cannotAnswer = {
+            reason:
+              'The generated query joined tables through relationships the ontology does not declare for this question, ' +
+              `even after one regeneration (${violations.join(' ')}). No data was queried: the agent does not run free-form joins.`,
+            detail: `${JOIN_CHECK_FAILED}: ${violations.join(' | ')}`,
+          };
+          emit({ type: 'phase_artifact', phase: 'sql_builder', artifact: querySpecs });
+          emit({ type: 'token_update', phase: 'sql_builder', tokensUsed: nodeTokens });
+          emit({ type: 'phase_complete', phase: 'sql_builder' });
+          return {
+            querySpecs: [],
+            cannotAnswer,
+            currentPhase: 'sql_builder',
+            error: `SQL Builder error: ${JOIN_CHECK_FAILED}`,
+            tokensUsed: nodeTokens,
+          };
+        }
+      }
+
       // ── Column validation against YAML schemas (defense-in-depth) ──
       const knownColumns = new Set<string>();
       for (const ds of enrichedJoinPlan.relevantDatasets) {
@@ -178,6 +245,8 @@ export function createSqlBuilderNode(
 
       return {
         querySpecs,
+        // Record the relationships used; join paths become the edges actually joined
+        ...(joinPlan?.steps?.length ? { joinPlan: applyUsedJoins(joinPlan, querySpecs) } : {}),
         currentPhase: 'sql_builder',
         error: undefined,
         tokensUsed: nodeTokens,

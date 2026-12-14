@@ -38,7 +38,7 @@ export function createVerifierNode(
 
       // Skip verification for simple queries with low risk of grain explosion:
       // 1. No join paths at all, OR
-      // 2. Single-step query touching 1-2 datasets (Navigator may return extra join paths)
+      // 2. Single-step query touching 1-2 datasets
       const hasJoins = state.joinPlan && state.joinPlan.joinPaths.length > 0;
       const isSingleStepSimple = plan.complexity === 'simple'
         && plan.steps.length === 1
@@ -65,9 +65,10 @@ export function createVerifierNode(
       if (!hasResults) {
         const noSpecs = !state.querySpecs || state.querySpecs.length === 0;
         const diagnosis = noSpecs
-          ? 'SQL Builder failed to generate any queries. Retry with simpler SQL or re-explore datasets.'
+          ? 'SQL Builder failed to generate any queries. Retry with simpler SQL using only the listed joins.'
           : 'All execution steps failed to produce results. Check SQL syntax and table names.';
-        const target: 'navigator' | 'sql_builder' = noSpecs ? 'navigator' : 'sql_builder';
+        // Grounding is deterministic: every revision regenerates the SQL
+        const target = 'sql_builder' as const;
         const failReport: VerificationReport = {
           status: 'failed',
           passed: false,

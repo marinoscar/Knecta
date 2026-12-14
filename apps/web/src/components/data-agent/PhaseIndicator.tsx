@@ -21,6 +21,8 @@ interface PhaseIndicatorProps {
 
 const PHASE_LABELS: Record<string, string> = {
   planner: 'Plan',
+  grounding: 'Ground',
+  // Replaced by grounding (DA2.7); kept so stored runs still render
   navigator: 'Navigate',
   sql_builder: 'Build SQL',
   executor: 'Execute',
@@ -28,7 +30,7 @@ const PHASE_LABELS: Record<string, string> = {
   explainer: 'Explain',
 };
 
-const PHASE_ORDER = ['planner', 'navigator', 'sql_builder', 'executor', 'verifier', 'explainer'];
+const PHASE_ORDER = ['planner', 'grounding', 'navigator', 'sql_builder', 'executor', 'verifier', 'explainer'];
 
 interface PhaseStatus {
   phase: string;

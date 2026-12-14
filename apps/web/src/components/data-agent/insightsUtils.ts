@@ -3,6 +3,8 @@ import type { DataAgentStreamEvent, OntologyGraph as OntologyGraphType, GraphNod
 // Phase configuration
 export const PHASE_ORDER = [
   'planner',
+  'grounding',
+  // Replaced by grounding (DA2.7); kept so stored messages still render
   'navigator',
   'sql_builder',
   'executor',
@@ -10,8 +12,12 @@ export const PHASE_ORDER = [
   'explainer',
 ] as const;
 
+/** Phases that no longer run; shown only when a stored or streamed run has them. */
+export const LEGACY_PHASES: ReadonlySet<string> = new Set(['navigator']);
+
 export const PHASE_LABELS: Record<string, string> = {
   planner: 'Planner',
+  grounding: 'Grounding',
   navigator: 'Navigator',
   sql_builder: 'SQL Builder',
   executor: 'Executor',
@@ -197,7 +203,9 @@ export function extractPhaseDetails(
       }
     });
 
-    return Array.from(phaseMap.values());
+    return Array.from(phaseMap.values()).filter(
+      (detail) => !(LEGACY_PHASES.has(detail.phase) && detail.status === 'pending'),
+    );
   } else {
     // History mode: group toolCalls by phase
     const toolCalls = metadata?.toolCalls || [];
@@ -278,6 +286,27 @@ export interface JoinEdgeData {
   relationshipName: string;
 }
 
+export interface GroundedTreeData {
+  datasets: string[];
+  bridgeDatasets: string[];
+  edges: Array<JoinEdgeData & { aiContext?: string }>;
+}
+
+/** One plan step's grounding (join plan version 2, DA2.7). */
+export interface GroundedStepData {
+  stepId: number;
+  strategy: string;
+  datasets: string[];
+  bridgeDatasets: string[];
+  status: 'ok' | 'ambiguous' | 'single' | 'not_connected' | 'no_datasets' | 'not_resolved';
+  tree: GroundedTreeData | null;
+  alternatives: GroundedTreeData[];
+  disconnected?: Array<[string, string]>;
+  droppedDatasets: string[];
+  warnings: string[];
+  relationshipsUsed?: string[];
+}
+
 export interface JoinPlanData {
   relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>;
   joinPaths: Array<{
@@ -285,6 +314,11 @@ export interface JoinPlanData {
     edges: JoinEdgeData[];
   }>;
   notes: string;
+  /** Version 2 (grounding, DA2.7); absent on messages answered by the Navigator. */
+  version?: 2;
+  steps?: GroundedStepData[];
+  warnings?: string[];
+  timings?: { resolveMs: number; totalMs: number };
 }
 
 /**
@@ -296,11 +330,19 @@ export function extractJoinPlan(
   isLive: boolean
 ): JoinPlanData | null {
   if (isLive) {
-    const navigatorArtifact = streamEvents.find(
-      (e) => e.type === 'phase_artifact' && e.phase === 'navigator'
+    // 'grounding' since DA2.7; 'navigator' for runs from before
+    const joinPlanArtifact = streamEvents.find(
+      (e) => e.type === 'phase_artifact' && (e.phase === 'grounding' || e.phase === 'navigator')
     );
-    if (!navigatorArtifact?.artifact) return null;
-    return navigatorArtifact.artifact as unknown as JoinPlanData;
+    if (!joinPlanArtifact?.artifact) return null;
+    const artifact = joinPlanArtifact.artifact as unknown as Partial<JoinPlanData>;
+    // A "cannot answer" artifact may carry no datasets or join paths
+    return {
+      ...artifact,
+      relevantDatasets: artifact.relevantDatasets ?? [],
+      joinPaths: artifact.joinPaths ?? [],
+      notes: artifact.notes ?? '',
+    } as JoinPlanData;
   } else {
     return metadata?.joinPlan || null;
   }
@@ -433,6 +475,10 @@ export interface DiscoveryData {
   matchedDatasets: Array<{ name: string; score: number }>;
   datasetsWithYaml: number;
   preferencesLoaded: number;
+  /** Context pack timings (DA2.6); absent on older messages. */
+  timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
+  /** Top retrieval hits (DA2.6); absent on older messages. */
+  retrieval?: Array<{ node: string; type: string; score: number; source: string }>;
 }
 
 /**
@@ -454,6 +500,8 @@ export function extractDiscovery(
         matchedDatasets: discoveryComplete.matchedDatasets || [],
         datasetsWithYaml: discoveryComplete.datasetsWithYaml || 0,
         preferencesLoaded: discoveryComplete.preferencesLoaded || 0,
+        timings: discoveryComplete.timings,
+        retrieval: discoveryComplete.retrieval,
       };
     }
     const discoveryStarted = streamEvents.some((e) => e.type === 'discovery_start');
@@ -477,8 +525,20 @@ export function extractDiscovery(
       matchedDatasets: discovery.matchedDatasets || [],
       datasetsWithYaml: discovery.datasetsWithYaml || 0,
       preferencesLoaded: discovery.preferencesLoaded || 0,
+      timings: discovery.timings,
+      retrieval: discovery.retrieval,
     };
   }
+}
+
+/**
+ * A retrieval score for display. Cosine similarities (0 to 1, stored before
+ * DA2.6) read as a percentage; reciprocal rank fusion scores (about 0.01 to
+ * 0.05) read as a plain number.
+ */
+export function formatRetrievalScore(score: number): string {
+  if (score >= 0.1 && score <= 1) return `${(score * 100).toFixed(0)}%`;
+  return score.toFixed(3);
 }
 
 /**

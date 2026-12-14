@@ -43,6 +43,7 @@ function formatDuration(ms: number): string {
 
 const PHASE_LABELS: Record<string, string> = {
   planner: 'Planner',
+  grounding: 'Grounding',
   navigator: 'Navigator',
   sql_builder: 'SQL Builder',
   executor: 'Executor',
@@ -52,6 +53,7 @@ const PHASE_LABELS: Record<string, string> = {
 
 const PHASE_COLORS: Record<string, 'info' | 'secondary' | 'primary' | 'warning' | 'success' | 'default'> = {
   planner: 'info',
+  grounding: 'secondary',
   navigator: 'secondary',
   sql_builder: 'primary',
   executor: 'warning',

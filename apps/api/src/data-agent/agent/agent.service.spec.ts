@@ -4,6 +4,7 @@ import { DataAgentAgentService } from './agent.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -27,6 +28,7 @@ describe('DataAgentAgentService', () => {
   let mockPrisma: MockPrismaService;
   let mockLlmService: jest.Mocked<LlmService>;
   let mockGroundingService: { buildContextPack: jest.Mock };
+  let mockJoinPathResolver: { getTopology: jest.Mock; resolve: jest.Mock };
   let mockNeoOntologyService: jest.Mocked<NeoOntologyService>;
   let mockDiscoveryService: jest.Mocked<DiscoveryService>;
   let mockSandboxService: jest.Mocked<SandboxService>;
@@ -161,6 +163,11 @@ describe('DataAgentAgentService', () => {
       buildContextPack: jest.fn().mockImplementation(async () => makePack()),
     };
 
+    mockJoinPathResolver = {
+      getTopology: jest.fn().mockResolvedValue({ datasets: ['Dataset1', 'Dataset2', 'Dataset3'], edges: [] }),
+      resolve: jest.fn(),
+    };
+
     mockNeoOntologyService = {
       listDatasets: jest.fn().mockResolvedValue([
         { name: 'Dataset1' },
@@ -197,6 +204,7 @@ describe('DataAgentAgentService', () => {
         { provide: PrismaService, useValue: mockPrisma },
         { provide: LlmService, useValue: mockLlmService },
         { provide: GroundingService, useValue: mockGroundingService },
+        { provide: JoinPathResolverService, useValue: mockJoinPathResolver },
         { provide: NeoOntologyService, useValue: mockNeoOntologyService },
         { provide: DiscoveryService, useValue: mockDiscoveryService },
         { provide: SandboxService, useValue: mockSandboxService },
@@ -250,8 +258,8 @@ describe('DataAgentAgentService', () => {
         expect(state.plan?.complexity).toBe('simple');
       });
 
-      it('should route analytical plans to navigator', () => {
-        // Analytical complexity → navigator (for multi-dataset joins)
+      it('should route analytical plans to grounding', () => {
+        // Analytical complexity → grounding (deterministic join trees)
         const state: Partial<DataAgentStateType> = {
           plan: {
             complexity: 'analytical',
@@ -279,7 +287,7 @@ describe('DataAgentAgentService', () => {
           },
         };
 
-        // Expected: navigator
+        // Expected: grounding
         expect(state.plan?.complexity).toBe('analytical');
       });
     });
@@ -303,7 +311,7 @@ describe('DataAgentAgentService', () => {
         expect(state.verificationReport?.passed).toBe(true);
       });
 
-      it('should route failed verification with revisions < 3 to recommended target (navigator)', () => {
+      it('should route failed verification with revisions < 3 to the SQL Builder (join issue)', () => {
         const state: Partial<DataAgentStateType> = {
           verificationReport: {
             status: 'failed',
@@ -316,15 +324,15 @@ describe('DataAgentAgentService', () => {
               },
             ],
             diagnosis: 'Join path needs revision',
-            recommendedTarget: 'navigator',
+            recommendedTarget: 'sql_builder',
           },
           revisionCount: 1,
         };
 
-        // Expected: navigator
+        // Expected: sql_builder (grounding is deterministic, no navigator)
         expect(state.verificationReport?.passed).toBe(false);
         expect(state.revisionCount).toBeLessThan(3);
-        expect(state.verificationReport?.recommendedTarget).toBe('navigator');
+        expect(state.verificationReport?.recommendedTarget).toBe('sql_builder');
       });
 
       it('should route failed verification with revisions < 3 to recommended target (sql_builder)', () => {
@@ -397,8 +405,8 @@ describe('DataAgentAgentService', () => {
           },
           toolCalls: [
             {
-              phase: 'navigator',
-              name: 'list_datasets',
+              phase: 'executor',
+              name: 'query_database',
               args: { ontologyId: mockOntologyId },
               result: 'Found 2 datasets',
             },
@@ -627,7 +635,7 @@ describe('DataAgentAgentService', () => {
     it('should read the conversation budget from system settings', async () => {
       const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { conversation: { contextBudgetTokens: 1000 } } }) };
       const withSettings = new DataAgentAgentService(
-        mockPrisma as any, mockLlmService, mockGroundingService as any, mockNeoOntologyService,
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
         mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
       );
       const longAnswer = 'x'.repeat(400);
@@ -663,6 +671,7 @@ describe('DataAgentAgentService', () => {
         structuredLlm: { model: 'mock-llm-default' },
         phaseModels: expect.objectContaining({ default: { model: 'mock-llm-default' } }),
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: mockOntologyId,
@@ -697,6 +706,7 @@ describe('DataAgentAgentService', () => {
         ]),
         semanticContext: null,
         contextPack: expect.objectContaining({ ontologyId: mockOntologyId }),
+        ontologyDatasetNames: ['Dataset1', 'Dataset2', 'Dataset3'],
         userPreferences: expect.any(Array),
         clarificationRound: 0,
       });

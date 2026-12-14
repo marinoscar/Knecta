@@ -1,13 +1,13 @@
 import {
   buildDataAgentGraph,
   routeAfterPlanner,
-  routeAfterNavigator,
+  routeAfterGrounding,
   routeAfterSqlBuilder,
   routeAfterVerification,
 } from './graph';
 import {
   createPlannerNode,
-  createNavigatorNode,
+  createGroundingNode,
   createSqlBuilderNode,
   createExecutorNode,
   createVerifierNode,
@@ -17,7 +17,7 @@ import {
 // Mock all node creators
 jest.mock('./nodes', () => ({
   createPlannerNode: jest.fn(),
-  createNavigatorNode: jest.fn(),
+  createGroundingNode: jest.fn(),
   createSqlBuilderNode: jest.fn(),
   createExecutorNode: jest.fn(),
   createVerifierNode: jest.fn(),
@@ -28,6 +28,7 @@ describe('buildDataAgentGraph', () => {
   let mockRegularLlm: any;
   let mockStructuredLlm: any;
   let mockNeoOntologyService: any;
+  let mockJoinPathResolver: any;
   let mockDiscoveryService: any;
   let mockSandboxService: any;
   let mockEmit: jest.Mock;
@@ -41,6 +42,7 @@ describe('buildDataAgentGraph', () => {
     mockStructuredLlm = { id: 'structured', model: 'gpt-4o-no-reasoning' };
 
     mockNeoOntologyService = { listDatasets: jest.fn() };
+    mockJoinPathResolver = { resolve: jest.fn(), getTopology: jest.fn() };
     mockDiscoveryService = { getDatabases: jest.fn() };
     mockSandboxService = { executePython: jest.fn() };
     mockEmit = jest.fn();
@@ -48,7 +50,7 @@ describe('buildDataAgentGraph', () => {
 
     // Mock node creators to return simple node functions
     (createPlannerNode as jest.Mock).mockReturnValue(jest.fn());
-    (createNavigatorNode as jest.Mock).mockReturnValue(jest.fn());
+    (createGroundingNode as jest.Mock).mockReturnValue(jest.fn());
     (createSqlBuilderNode as jest.Mock).mockReturnValue(jest.fn());
     (createExecutorNode as jest.Mock).mockReturnValue(jest.fn());
     (createVerifierNode as jest.Mock).mockReturnValue(jest.fn());
@@ -61,6 +63,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -85,6 +88,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -107,11 +111,12 @@ describe('buildDataAgentGraph', () => {
       );
     });
 
-    it('should pass regular llm to navigator node', () => {
+    it('should give the grounding node the join path resolver and no LLM', () => {
       buildDataAgentGraph({
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -123,13 +128,11 @@ describe('buildDataAgentGraph', () => {
         webSearchTool: null,
       });
 
-      expect(createNavigatorNode).toHaveBeenCalledWith(
-        mockRegularLlm,
+      expect(createGroundingNode).toHaveBeenCalledWith(
+        mockJoinPathResolver,
         mockNeoOntologyService,
         'ontology-123',
         mockEmit,
-        mockTracer,
-        null,
       );
     });
 
@@ -138,6 +141,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -168,6 +172,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -193,6 +198,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -221,6 +227,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -240,6 +247,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -259,9 +267,9 @@ describe('buildDataAgentGraph', () => {
       const sqlBuilderLlm = (createSqlBuilderNode as jest.Mock).mock.calls[0][0];
       expect(sqlBuilderLlm).toBe(mockStructuredLlm);
 
-      // Verify navigator uses regular llm
-      const navigatorLlm = (createNavigatorNode as jest.Mock).mock.calls[0][0];
-      expect(navigatorLlm).toBe(mockRegularLlm);
+      // Grounding gets no LLM at all
+      expect((createGroundingNode as jest.Mock).mock.calls[0]).not.toContain(mockRegularLlm);
+      expect((createGroundingNode as jest.Mock).mock.calls[0]).not.toContain(mockStructuredLlm);
 
       // Verify executor uses regular llm
       const executorLlm = (createExecutorNode as jest.Mock).mock.calls[0][0];
@@ -281,6 +289,7 @@ describe('buildDataAgentGraph', () => {
         llm: mockRegularLlm,
         structuredLlm: mockStructuredLlm,
         neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
         discoveryService: mockDiscoveryService,
         sandboxService: mockSandboxService,
         ontologyId: 'ontology-123',
@@ -293,7 +302,7 @@ describe('buildDataAgentGraph', () => {
       });
 
       expect(createPlannerNode).toHaveBeenCalledTimes(1);
-      expect(createNavigatorNode).toHaveBeenCalledTimes(1);
+      expect(createGroundingNode).toHaveBeenCalledTimes(1);
       expect(createSqlBuilderNode).toHaveBeenCalledTimes(1);
       expect(createExecutorNode).toHaveBeenCalledTimes(1);
       expect(createVerifierNode).toHaveBeenCalledTimes(1);
@@ -327,7 +336,7 @@ describe('buildDataAgentGraph', () => {
         expect(routeAfterPlanner(state)).toBe('explainer');
       });
 
-      it('should route simple queries to navigator (NOT executor)', () => {
+      it('should route simple queries to grounding (NOT executor)', () => {
         const state = {
           plan: {
             shouldClarify: false,
@@ -335,10 +344,10 @@ describe('buildDataAgentGraph', () => {
             complexity: 'simple',
           },
         } as any;
-        expect(routeAfterPlanner(state)).toBe('navigator');
+        expect(routeAfterPlanner(state)).toBe('grounding');
       });
 
-      it('should route analytical queries to navigator', () => {
+      it('should route analytical queries to grounding', () => {
         const state = {
           plan: {
             shouldClarify: false,
@@ -346,12 +355,12 @@ describe('buildDataAgentGraph', () => {
             complexity: 'analytical',
           },
         } as any;
-        expect(routeAfterPlanner(state)).toBe('navigator');
+        expect(routeAfterPlanner(state)).toBe('grounding');
       });
 
-      it('should route to navigator when plan is null', () => {
+      it('should route to grounding when plan is null', () => {
         const state = { plan: null } as any;
-        expect(routeAfterPlanner(state)).toBe('navigator');
+        expect(routeAfterPlanner(state)).toBe('grounding');
       });
 
       it('should route to __end__ when clarification is needed with questions', () => {
@@ -367,7 +376,7 @@ describe('buildDataAgentGraph', () => {
         expect(routeAfterPlanner(state)).toBe('__end__');
       });
 
-        it('should route to navigator when shouldClarify=true but no questions', () => {
+        it('should route to grounding when shouldClarify=true but no questions', () => {
         const state = {
           plan: {
             shouldClarify: true,
@@ -376,7 +385,7 @@ describe('buildDataAgentGraph', () => {
           },
         } as any;
         // Empty clarificationQuestions means no early termination
-        expect(routeAfterPlanner(state)).toBe('navigator');
+        expect(routeAfterPlanner(state)).toBe('grounding');
       });
     });
 
@@ -450,7 +459,7 @@ describe('buildDataAgentGraph', () => {
       });
     });
 
-    describe('routeAfterNavigator', () => {
+    describe('routeAfterGrounding', () => {
       it('should route to explainer when cannotAnswer is set', () => {
         const state = {
           cannotAnswer: {
@@ -459,19 +468,19 @@ describe('buildDataAgentGraph', () => {
             availableDatasets: ['orders', 'products'],
           },
         } as any;
-        expect(routeAfterNavigator(state)).toBe('explainer');
+        expect(routeAfterGrounding(state)).toBe('explainer');
       });
 
       it('should route to sql_builder when cannotAnswer is null', () => {
         const state = {
           cannotAnswer: null,
         } as any;
-        expect(routeAfterNavigator(state)).toBe('sql_builder');
+        expect(routeAfterGrounding(state)).toBe('sql_builder');
       });
 
       it('should route to sql_builder when cannotAnswer is undefined', () => {
         const state = {} as any;
-        expect(routeAfterNavigator(state)).toBe('sql_builder');
+        expect(routeAfterGrounding(state)).toBe('sql_builder');
       });
     });
 
@@ -512,7 +521,7 @@ describe('buildDataAgentGraph', () => {
         expect(routeAfterVerification(state)).toBe('explainer');
       });
 
-      it('should route to navigator when recommended', () => {
+      it('should route a failed verification to sql_builder even if a stored report names the navigator', () => {
         const state = {
           verificationReport: {
             status: 'failed',
@@ -523,7 +532,7 @@ describe('buildDataAgentGraph', () => {
           },
           revisionCount: 1,
         } as any;
-        expect(routeAfterVerification(state)).toBe('navigator');
+        expect(routeAfterVerification(state)).toBe('sql_builder');
       });
 
       it('should route to sql_builder by default on failure', () => {

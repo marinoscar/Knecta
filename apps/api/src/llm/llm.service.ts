@@ -59,7 +59,7 @@ export interface PhaseModelInfo {
   temperature?: number;
 }
 
-/** Key for the provider-level model (phases without their own entry, e.g. the Navigator). */
+/** Key for the provider-level model (calls without their own phase entry). */
 export type PhaseModelKey = DataAgentModelPhase | 'default';
 
 export interface PhaseModels {

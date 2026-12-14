@@ -1,6 +1,6 @@
 jest.mock('./nodes', () => ({
   createPlannerNode: jest.fn(() => jest.fn()),
-  createNavigatorNode: jest.fn(() => jest.fn()),
+  createGroundingNode: jest.fn(() => jest.fn()),
   createSqlBuilderNode: jest.fn(() => jest.fn()),
   createExecutorNode: jest.fn(() => jest.fn()),
   createVerifierNode: jest.fn(() => jest.fn()),
@@ -9,7 +9,7 @@ jest.mock('./nodes', () => ({
 
 import {
   createPlannerNode,
-  createNavigatorNode,
+  createGroundingNode,
   createSqlBuilderNode,
   createExecutorNode,
   createVerifierNode,
@@ -35,6 +35,7 @@ function deps(overrides: Partial<DataAgentGraphDeps> = {}): DataAgentGraphDeps {
     llm: { name: 'legacy-llm' },
     structuredLlm: { name: 'legacy-structured' },
     neoOntologyService: {},
+    joinPathResolver: {},
     discoveryService: {},
     sandboxService: {},
     ontologyId: 'o',
@@ -55,7 +56,7 @@ describe('graph phase models (DA2.9)', () => {
     buildDataAgentGraph(deps({ llm: models.default, structuredLlm: models.default, phaseModels: models }));
 
     expect((createPlannerNode as jest.Mock).mock.calls[0][0]).toBe(models.planner);
-    expect((createNavigatorNode as jest.Mock).mock.calls[0][0]).toBe(models.default);
+    expect((createGroundingNode as jest.Mock).mock.calls[0]).not.toContain(models.default); // no LLM
     expect((createSqlBuilderNode as jest.Mock).mock.calls[0][0]).toBe(models.sql);
     const exec = (createExecutorNode as jest.Mock).mock.calls[0];
     expect(exec[0]).toBe(models.sql); // analysis Python
@@ -70,7 +71,7 @@ describe('graph phase models (DA2.9)', () => {
     buildDataAgentGraph(d);
 
     expect((createPlannerNode as jest.Mock).mock.calls[0][0]).toBe(d.structuredLlm);
-    expect((createNavigatorNode as jest.Mock).mock.calls[0][0]).toBe(d.llm);
+    expect((createGroundingNode as jest.Mock).mock.calls[0]).not.toContain(d.llm); // no LLM
     expect((createSqlBuilderNode as jest.Mock).mock.calls[0][0]).toBe(d.structuredLlm);
     const exec = (createExecutorNode as jest.Mock).mock.calls[0];
     expect(exec[0]).toBe(d.llm);

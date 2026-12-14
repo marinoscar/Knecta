@@ -1,5 +1,4 @@
 import { Annotation } from '@langchain/langgraph';
-import { BaseMessage } from '@langchain/core/messages';
 import {
   PlanArtifact,
   JoinPlanArtifact,
@@ -57,6 +56,12 @@ export const DataAgentState = Annotation.Root({
     default: () => null,
   }),
 
+  // ─── Every dataset name in the ontology (Planner lists those outside the pack by name; DA2.7) ───
+  ontologyDatasetNames: Annotation<string[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
   // ─── User Preferences ───
   userPreferences: Annotation<Array<{ key: string; value: string; source: string }>>({
     reducer: (_, next) => next,
@@ -112,7 +117,7 @@ export const DataAgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => null,
   }),
-  revisionTarget: Annotation<'navigator' | 'sql_builder' | null>({
+  revisionTarget: Annotation<'sql_builder' | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),
@@ -133,12 +138,6 @@ export const DataAgentState = Annotation.Root({
   error: Annotation<string | null>({
     reducer: (_, next) => next,
     default: () => null,
-  }),
-
-  // ─── Navigator Messages (for mini-ReAct loop) ───
-  messages: Annotation<BaseMessage[]>({
-    reducer: (prev, next) => [...prev, ...next],
-    default: () => [],
   }),
 });
 

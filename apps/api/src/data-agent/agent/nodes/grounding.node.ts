@@ -1,0 +1,407 @@
+import { DataAgentStateType } from '../state';
+import {
+  CannotAnswerArtifact,
+  GroundedJoinTree,
+  GroundedStep,
+  JoinPath,
+  JoinPlanArtifact,
+  PlanArtifact,
+  PlanStep,
+} from '../types';
+import { EmitFn } from '../graph';
+import type {
+  JoinResolution,
+  JoinTree,
+  OntologyTopology,
+} from '../../../ontologies/join-paths/join-path-resolver';
+import { DEFAULT_MAX_DEPTH } from '../../../ontologies/join-paths/join-path-resolver';
+
+/**
+ * Grounding phase (DA2.7, epic #108 sections 6.3 and 6.4). Replaces the
+ * Navigator's LLM tool loop. No LLM call:
+ *
+ *  1. The Planner's datasets per step are validated against the ontology
+ *     (canonical names; a name that is not in the ontology is dropped and
+ *     recorded).
+ *  2. For each SQL step the join path resolver connects that step's datasets
+ *     (not all context pack candidates): one tree, or the alternatives when
+ *     the choice is ambiguous, with the bridge datasets the tree needs.
+ *  3. A step whose datasets are not connected, or that has no valid dataset,
+ *     makes the run "cannot answer" with the reason; nothing is queried.
+ */
+
+/** What the node needs from `JoinPathResolverService`. */
+export interface GroundingJoinResolver {
+  getTopology(ontologyId: string): Promise<OntologyTopology>;
+  resolve(ontologyId: string, requiredDatasets: string[]): Promise<JoinResolution>;
+}
+
+/** What the node needs from `NeoOntologyService` (YAML of datasets outside the context pack). */
+export interface GroundingDatasetSource {
+  getDatasetsByNames(
+    ontologyId: string,
+    names: string[],
+  ): Promise<Array<{ name: string; description: string; source: string; yaml: string }>>;
+}
+
+type DatasetDetail = { name: string; description: string; source: string; yaml: string };
+
+const isSqlStep = (step: PlanStep): boolean =>
+  step.strategy === 'sql' || step.strategy === 'sql_then_python';
+
+/** Maximum dataset names listed in a "cannot answer" artifact. */
+const MAX_AVAILABLE_LISTED = 200;
+
+/**
+ * Maps a name the Planner wrote to the ontology's dataset name: exact,
+ * then case-insensitive, then by the dataset's source table.
+ */
+export function buildDatasetNameResolver(
+  ontologyDatasets: string[],
+  details: Array<{ name: string; source?: string }>,
+): (name: string) => string | null {
+  const known = new Set(ontologyDatasets);
+  const byLower = new Map<string, string>();
+  for (const name of ontologyDatasets) {
+    if (!byLower.has(name.toLowerCase())) byLower.set(name.toLowerCase(), name);
+  }
+  const bySource = new Map<string, string>();
+  for (const d of details) {
+    if (d.source && known.has(d.name)) bySource.set(d.source.toLowerCase(), d.name);
+  }
+  return (raw: string) => {
+    const name = (raw ?? '').trim().replace(/^["'`]+|["'`]+$/g, '');
+    if (!name) return null;
+    if (known.has(name)) return name;
+    const lower = name.toLowerCase();
+    return byLower.get(lower) ?? bySource.get(lower) ?? null;
+  };
+}
+
+function toGroundedTree(tree: JoinTree): GroundedJoinTree {
+  return {
+    datasets: [...tree.datasets],
+    bridgeDatasets: [...tree.bridgeDatasets],
+    edges: tree.edges.map((e) => ({ ...e, fromColumns: [...e.fromColumns], toColumns: [...e.toColumns] })),
+  };
+}
+
+function stepWarnings(step: GroundedStep): string[] {
+  const warnings: string[] = [];
+  for (const name of step.droppedDatasets) {
+    warnings.push(`Dataset "${name}" named by the plan is not in the ontology and was dropped. Do not query it.`);
+  }
+  switch (step.status) {
+    case 'single':
+      warnings.push(
+        `This step reads one dataset (${step.datasets[0]}). The query must not join any other table.`,
+      );
+      break;
+    case 'ok':
+      if (step.bridgeDatasets.length > 0) {
+        warnings.push(
+          `Join through the bridge table(s) ${step.bridgeDatasets.join(', ')}: they connect the step's datasets. ` +
+            'Their schemas are listed above. Do not skip them or join the datasets directly.',
+        );
+      }
+      break;
+    case 'ambiguous':
+      warnings.push(
+        `The datasets can be joined in ${step.alternatives.length} equally short ways. Choose ONE alternative by its relationship names and context, ` +
+          'use all of its joins, and state the choice and the reason in notes.',
+      );
+      if (step.alternativesTruncated) {
+        warnings.push('More alternatives exist than are listed; choose among the listed ones only.');
+      }
+      break;
+    default:
+      break;
+  }
+  return warnings;
+}
+
+/** Ground one plan step: validate its datasets and resolve its join tree. */
+export async function groundStep(
+  step: PlanStep,
+  resolveName: (name: string) => string | null,
+  resolver: GroundingJoinResolver,
+  ontologyId: string,
+): Promise<GroundedStep> {
+  const datasets: string[] = [];
+  const droppedDatasets: string[] = [];
+  for (const raw of step.datasets ?? []) {
+    const name = resolveName(raw);
+    if (name === null) {
+      if (!droppedDatasets.includes(raw)) droppedDatasets.push(raw);
+    } else if (!datasets.includes(name)) {
+      datasets.push(name);
+    }
+  }
+
+  const grounded: GroundedStep = {
+    stepId: step.id,
+    strategy: step.strategy,
+    datasets,
+    bridgeDatasets: [],
+    status: 'not_resolved',
+    tree: null,
+    alternatives: [],
+    droppedDatasets,
+    warnings: [],
+  };
+
+  if (!isSqlStep(step)) {
+    grounded.warnings = stepWarnings(grounded);
+    return grounded;
+  }
+
+  if (datasets.length === 0) {
+    grounded.status = 'no_datasets';
+  } else if (datasets.length === 1) {
+    grounded.status = 'single';
+    grounded.tree = { datasets: [...datasets], bridgeDatasets: [], edges: [] };
+  } else {
+    const resolution = await resolver.resolve(ontologyId, datasets);
+    switch (resolution.status) {
+      case 'ok':
+        grounded.status = 'ok';
+        grounded.tree = toGroundedTree(resolution.tree!);
+        grounded.bridgeDatasets = [...grounded.tree.bridgeDatasets];
+        break;
+      case 'ambiguous': {
+        grounded.status = 'ambiguous';
+        grounded.alternatives = (resolution.alternatives ?? []).map(toGroundedTree);
+        if (resolution.alternativesTruncated) grounded.alternativesTruncated = true;
+        const bridges = new Set<string>();
+        for (const alt of grounded.alternatives) alt.bridgeDatasets.forEach((b) => bridges.add(b));
+        grounded.bridgeDatasets = [...bridges].sort();
+        break;
+      }
+      case 'not_connected':
+        grounded.status = 'not_connected';
+        grounded.disconnected = resolution.disconnected ?? [];
+        break;
+      case 'unknown_dataset':
+      default:
+        // Validated against the same topology, so this means the graph changed underneath.
+        grounded.status = 'no_datasets';
+        for (const u of resolution.unknown ?? []) {
+          if (!grounded.droppedDatasets.includes(u)) grounded.droppedDatasets.push(u);
+        }
+        grounded.datasets = grounded.datasets.filter((d) => !(resolution.unknown ?? []).includes(d));
+        break;
+    }
+  }
+
+  grounded.warnings = stepWarnings(grounded);
+  return grounded;
+}
+
+/** The "cannot answer" artifact for the first SQL step that cannot be grounded, or null. */
+export function cannotAnswerFromSteps(
+  steps: GroundedStep[],
+  ontologyDatasets: string[],
+): CannotAnswerArtifact | null {
+  const availableDatasets = ontologyDatasets.slice(0, MAX_AVAILABLE_LISTED);
+
+  const missing = steps.filter((s) => s.status === 'no_datasets');
+  if (missing.length > 0) {
+    const names = [...new Set(missing.flatMap((s) => s.droppedDatasets))];
+    const stepIds = missing.map((s) => s.stepId).join(', ');
+    return {
+      reason:
+        names.length > 0
+          ? `The ontology does not contain the datasets needed for this analysis: ${names.join(', ')} (step ${stepIds}).`
+          : `The plan names no dataset of the ontology for step ${stepIds}, so there is nothing to query.`,
+      missingDatasets: names,
+      availableDatasets,
+    };
+  }
+
+  const disconnected = steps.filter((s) => s.status === 'not_connected');
+  if (disconnected.length > 0) {
+    const pairs = disconnected.flatMap((s) => s.disconnected ?? []);
+    const unique = [...new Map(pairs.map(([a, b]) => [`${a}\u0000${b}`, [a, b] as [string, string]])).values()];
+    return {
+      reason:
+        `The ontology declares no relationship path (within ${DEFAULT_MAX_DEPTH} joins) between ` +
+        `${unique.map(([a, b]) => `${a} and ${b}`).join('; ')}. ` +
+        'Joining them would mean inventing a join, so the question cannot be answered with this ontology.',
+      missingJoins: unique.map(([a, b]) => `${a} <-> ${b}`),
+      availableDatasets,
+    };
+  }
+
+  return null;
+}
+
+/** Version 1 join paths (for the web panel and lineage): every tree and alternative, de-duplicated. */
+export function joinPathsFromSteps(steps: GroundedStep[]): JoinPath[] {
+  const seen = new Set<string>();
+  const paths: JoinPath[] = [];
+  for (const step of steps) {
+    const trees = step.tree ? [step.tree] : step.alternatives;
+    for (const tree of trees) {
+      if (tree.edges.length === 0) continue;
+      const key = tree.edges
+        .map((e) => `${e.relationshipName}|${e.fromDataset}|${e.toDataset}`)
+        .sort()
+        .join(';');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      paths.push({
+        datasets: [...tree.datasets],
+        edges: tree.edges.map((e) => ({
+          fromDataset: e.fromDataset,
+          toDataset: e.toDataset,
+          fromColumns: [...e.fromColumns],
+          toColumns: [...e.toColumns],
+          relationshipName: e.relationshipName,
+        })),
+      });
+    }
+  }
+  return paths;
+}
+
+/** Every dataset a step may read: its datasets and the bridges of its tree or alternatives. */
+export function stepDatasetScope(step: GroundedStep): string[] {
+  const names = new Set<string>([...step.datasets, ...step.bridgeDatasets]);
+  for (const alt of step.alternatives) alt.datasets.forEach((d) => names.add(d));
+  step.tree?.datasets.forEach((d) => names.add(d));
+  return [...names];
+}
+
+export function createGroundingNode(
+  joinPathResolver: GroundingJoinResolver,
+  datasetSource: GroundingDatasetSource,
+  ontologyId: string,
+  emit: EmitFn,
+) {
+  const noTokens = { prompt: 0, completion: 0, total: 0 };
+
+  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
+    const started = Date.now();
+    emit({
+      type: 'phase_start',
+      phase: 'grounding',
+      description: 'Resolving datasets and join paths from the ontology',
+    });
+
+    try {
+      const plan = state.plan!;
+      const topology = await joinPathResolver.getTopology(ontologyId);
+
+      // Datasets with YAML already loaded: the context pack (candidates and bridges)
+      const known = new Map<string, DatasetDetail>();
+      const packDetails: DatasetDetail[] = state.contextPack?.datasets?.length
+        ? state.contextPack.datasets.map((d) => ({
+            name: d.name,
+            description: d.description,
+            source: d.source,
+            yaml: d.yaml,
+          }))
+        : state.relevantDatasetDetails ?? [];
+      for (const d of packDetails) known.set(d.name, d);
+
+      const resolveName = buildDatasetNameResolver(topology.datasets, packDetails);
+
+      // ── Resolve each step's join tree ──
+      const resolveStart = Date.now();
+      const steps: GroundedStep[] = [];
+      for (const step of plan.steps) {
+        steps.push(await groundStep(step, resolveName, joinPathResolver, ontologyId));
+      }
+      const resolveMs = Date.now() - resolveStart;
+
+      const planWarnings: string[] = [];
+      const dropped = [...new Set(steps.flatMap((s) => s.droppedDatasets))];
+      if (dropped.length > 0) {
+        planWarnings.push(`Datasets named by the plan but not in the ontology (dropped): ${dropped.join(', ')}`);
+      }
+      if (steps.some((s) => s.alternativesTruncated)) {
+        planWarnings.push('Some join alternatives were not listed (too many equally short paths).');
+      }
+
+      const cannotAnswer = cannotAnswerFromSteps(steps, topology.datasets);
+      if (cannotAnswer) {
+        const joinPlan: JoinPlanArtifact = {
+          version: 2,
+          relevantDatasets: [],
+          joinPaths: [],
+          notes: `Cannot answer: ${cannotAnswer.reason}`,
+          steps,
+          warnings: planWarnings,
+          timings: { resolveMs, totalMs: Date.now() - started },
+        };
+        emit({ type: 'phase_artifact', phase: 'grounding', artifact: { ...joinPlan, cannotAnswer } });
+        emit({ type: 'phase_complete', phase: 'grounding' });
+        return {
+          cannotAnswer,
+          joinPlan,
+          currentPhase: 'grounding',
+          tokensUsed: noTokens,
+        };
+      }
+
+      // ── YAML of every dataset the steps may read (step datasets and bridges) ──
+      const needed: string[] = [];
+      for (const step of steps) {
+        for (const name of stepDatasetScope(step)) if (!needed.includes(name)) needed.push(name);
+      }
+      const missing = needed.filter((n) => !known.has(n));
+      if (missing.length > 0) {
+        const fetched = await datasetSource.getDatasetsByNames(ontologyId, missing);
+        for (const d of fetched) known.set(d.name, d);
+      }
+      const relevantDatasets = needed
+        .filter((n) => known.has(n))
+        .map((n) => {
+          const d = known.get(n)!;
+          return { name: d.name, description: d.description ?? '', source: d.source ?? '', yaml: d.yaml ?? '' };
+        });
+
+      const joinPlan: JoinPlanArtifact = {
+        version: 2,
+        relevantDatasets,
+        joinPaths: joinPathsFromSteps(steps),
+        notes: '',
+        steps,
+        warnings: planWarnings,
+        timings: { resolveMs, totalMs: Date.now() - started },
+      };
+
+      // The plan's step datasets become the validated, canonical names
+      const groundedPlan: PlanArtifact = {
+        ...plan,
+        steps: plan.steps.map((s, i) => ({ ...s, datasets: [...steps[i].datasets] })),
+      };
+
+      emit({ type: 'phase_artifact', phase: 'grounding', artifact: joinPlan });
+      emit({ type: 'phase_complete', phase: 'grounding' });
+
+      return {
+        plan: groundedPlan,
+        joinPlan,
+        currentPhase: 'grounding',
+        tokensUsed: noTokens,
+      };
+    } catch (error) {
+      // No silent fallback: without a resolved join tree nothing is queried.
+      const msg = error instanceof Error ? error.message : String(error);
+      const cannotAnswer: CannotAnswerArtifact = {
+        reason: `The datasets and join paths for this question could not be resolved from the ontology (${msg}). No data was queried.`,
+        detail: msg,
+      };
+      emit({ type: 'phase_artifact', phase: 'grounding', artifact: { cannotAnswer } });
+      emit({ type: 'phase_complete', phase: 'grounding' });
+      return {
+        cannotAnswer,
+        joinPlan: { version: 2, relevantDatasets: [], joinPaths: [], notes: `Grounding error: ${msg}`, steps: [] },
+        currentPhase: 'grounding',
+        error: `Grounding error: ${msg}`,
+        tokensUsed: noTokens,
+      };
+    }
+  };
+}

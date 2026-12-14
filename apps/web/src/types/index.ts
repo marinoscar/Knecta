@@ -611,7 +611,7 @@ export interface DataChatMessage {
     durationMs?: number;
     startedAt?: number;
     stepResults?: Array<{ stepId: number; description: string; strategy: string; sqlResult?: { rowCount: number; columns: string[]; data: string }; pythonResult?: { stdout: string; charts: string[] }; chartSpec?: ChartSpec; error?: string }>;
-    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string };
+    joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
     clarificationQuestions?: Array<{ question: string; assumption: string }>;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
     verifiedQueryUsed?: { id: string; question: string };
@@ -628,6 +628,8 @@ export interface DataChatMessage {
       matchedDatasets: Array<{ name: string; score: number }>;
       datasetsWithYaml: number;
       preferencesLoaded: number;
+      timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
+      retrieval?: Array<{ node: string; type: string; score: number; source: string }>;
     };
   };
   status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
@@ -820,6 +822,9 @@ export interface DataAgentStreamEvent {
   matchedDatasets?: Array<{ name: string; score: number }>;
   datasetsWithYaml?: number;
   preferencesLoaded?: number;
+  // Context pack fields (DA2.6)
+  timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
+  retrieval?: Array<{ node: string; type: 'dataset' | 'field' | 'metric'; score: number; source: string }>;
 }
 
 // ==========================================

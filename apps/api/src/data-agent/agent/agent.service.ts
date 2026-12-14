@@ -11,6 +11,7 @@ import { DataAgentMessageMetadata, DiscoveryResult } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import { detectVerifiedQueryUsed } from './utils/verified-query-label';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -34,6 +35,7 @@ export class DataAgentAgentService {
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
     private readonly groundingService: GroundingService,
+    private readonly joinPathResolver: JoinPathResolverService,
     private readonly neoOntologyService: NeoOntologyService,
     private readonly discoveryService: DiscoveryService,
     private readonly sandboxService: SandboxService,
@@ -156,7 +158,7 @@ export class DataAgentAgentService {
     }
     if (contextPack.datasets.length === 0) {
       this.logger.log(
-        `No retrieval matches but ontology has ${contextPack.ontologyDatasetCount} datasets, proceeding with discovery tools`,
+        `No retrieval matches but ontology has ${contextPack.ontologyDatasetCount} datasets; the Planner sees their names only`,
       );
     } else {
       this.logger.log(`Context pack has ${contextPack.datasets.length} datasets`);
@@ -170,6 +172,9 @@ export class DataAgentAgentService {
       yaml: ds.yaml,
     }));
     const semanticContext = this.semanticContextFromPack(contextPack);
+    // Every dataset name of the ontology (cached topology, no YAML): the Planner may
+    // name a dataset outside the pack, and grounding validates every name against it.
+    const ontologyDatasetNames = await this.loadOntologyDatasetNames(ontology.id);
 
     const discoveryResult = this.discoveryResultFromPack(contextPack, effectivePreferences.length);
     onEvent({ type: 'discovery_complete', ...discoveryResult });
@@ -196,6 +201,7 @@ export class DataAgentAgentService {
       structuredLlm: phaseModels.default,
       phaseModels,
       neoOntologyService: this.neoOntologyService,
+      joinPathResolver: this.joinPathResolver,
       discoveryService: this.discoveryService,
       sandboxService: this.sandboxService,
       ontologyId: ontology.id,
@@ -223,6 +229,7 @@ export class DataAgentAgentService {
         relevantDatasetDetails,
         semanticContext,
         contextPack,
+        ontologyDatasetNames,
         userPreferences: effectivePreferences,
         clarificationRound,
       });
@@ -461,6 +468,24 @@ export class DataAgentAgentService {
     } catch (error) {
       this.logger.warn(`Could not read conversation settings, using defaults: ${(error as Error).message}`);
       return DEFAULT_CONVERSATION_BUDGET_TOKENS;
+    }
+  }
+
+  /**
+   * Dataset names of the ontology from the join path resolver's cached
+   * topology. A failure leaves the list empty (the Planner then sees the
+   * context pack only; grounding loads the topology again and reports its
+   * own error).
+   */
+  private async loadOntologyDatasetNames(ontologyId: string): Promise<string[]> {
+    try {
+      const topology = await this.joinPathResolver.getTopology(ontologyId);
+      return topology.datasets;
+    } catch (error) {
+      this.logger.warn(
+        `Could not load the dataset names of ontology ${ontologyId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
     }
   }
 

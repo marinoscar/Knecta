@@ -1,5 +1,24 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
+import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
+
+/** Maximum names listed for ontology datasets outside the context pack. */
+export const MAX_OTHER_DATASET_NAMES = 150;
+
+/**
+ * Declared relationships among the context pack's datasets, one per line.
+ * `fromDataset` is the many side.
+ */
+export function buildPlannerRelationshipsSection(relationships: TopologyEdge[]): string {
+  if (relationships.length === 0) return '';
+  const lines = relationships.map((r) => {
+    const on = r.fromColumns
+      .map((c, i) => `${r.fromDataset}.${c} = ${r.toDataset}.${r.toColumns[i] ?? '?'}`)
+      .join(' AND ');
+    return `- ${r.relationshipName}: ${r.fromDataset} (many) → ${r.toDataset} (one) ON ${on}${r.aiContext ? ` — ${r.aiContext}` : ''}`;
+  });
+  return `\n## Declared Relationships (from the ontology)\n\nThese are the only joins that exist among the datasets above. Datasets that are not directly related can still be joined through other datasets (bridge tables); the grounding phase adds those automatically.\n\n${lines.join('\n')}\n`;
+}
 
 export function buildPlannerPrompt(
   conversationContext: string,
@@ -10,6 +29,8 @@ export function buildPlannerPrompt(
   webSearchEnabled: boolean = false,
   semanticContext: SemanticContext | null = null,
   databaseType: string = '',
+  relationships: TopologyEdge[] = [],
+  otherDatasetNames: string[] = [],
 ): string {
   const semanticSection = buildSemanticContextSection(
     semanticContext,
@@ -31,8 +52,18 @@ export function buildPlannerPrompt(
   } else if (relevantDatasets.length > 0) {
     datasetsSection = `Datasets found via semantic search: ${relevantDatasets.join(', ')}`;
   } else {
-    datasetsSection = 'No datasets were pre-matched. The navigator will discover relevant tables.';
+    datasetsSection = 'No datasets matched the question.';
   }
+
+  if (otherDatasetNames.length > 0) {
+    const listed = otherDatasetNames.slice(0, MAX_OTHER_DATASET_NAMES);
+    const more = otherDatasetNames.length - listed.length;
+    datasetsSection +=
+      `\n\nOther datasets in the ontology (names only; name one in a step only if the question clearly needs it, its schema is loaded after planning): ` +
+      listed.join(', ') +
+      (more > 0 ? ` (and ${more} more)` : '');
+  }
+  const relationshipsSection = buildPlannerRelationshipsSection(relationships);
 
   const preferencesSection = userPreferences && userPreferences.length > 0
     ? `\n## User Preferences\n\nThe user has established these preferences. Use them to avoid unnecessary clarification questions and to inform your analysis:\n\n${userPreferences.map(p => `- **${p.key}**: ${p.value}`).join('\n')}\n`
@@ -52,7 +83,7 @@ Analyze the question and produce a structured plan with ordered sub-tasks. Each 
 ## Complexity Assessment
 
 - **conversational**: No database query is needed. Use this for questions about data concepts, explanations of prior answers, or general questions that can be answered from context alone. Examples: "What does grain mean?", "Explain your last answer", "How should I interpret revenue?"
-- **simple**: Single-table queries, direct lookups, basic aggregations. These go through the full Navigator → SQL Builder → Executor pipeline.
+- **simple**: Single-table queries, direct lookups, basic aggregations. These go through the full Grounding → SQL Builder → Executor pipeline.
 - **analytical**: Multi-table queries, comparisons, trend analysis, joins, variance decomposition, statistical analysis. Full pipeline with mandatory verification.
 
 ## Guidelines
@@ -85,9 +116,10 @@ Set \`chartType\` on the step whose result should be charted. Charts are the def
 Put \`chartType\` on the SQL step that produces the data to chart (strategy "sql" or "sql_then_python"), or on a "python" step that depends on it. A step with \`chartType\` does not run Python. If several steps produce tabular data, chart at least the final or summary step.
 
 ## CRITICAL: Ontology as Source of Truth
-The datasets listed in "Available Datasets" below come from a semantic search and may not be complete. The Navigator phase will query the full ontology to verify what is available.
-Do NOT assume a query is impossible just because you don't see a matching dataset below — the Navigator will make that determination.
-If no datasets are listed below AND the question requires data, still set complexity to "simple" and let the Navigator discover tables from the ontology.
+The datasets listed in "Available Datasets" below were selected from the ontology for this question, with the relationships declared among them.
+- In each step's \`datasets\`, name every dataset the step reads, using the exact dataset names shown (not table names). Name the datasets that hold the measures, dimensions and filters; you do not need to name tables that only connect them.
+- After planning, the grounding phase resolves the join path between each step's datasets from the ontology (adding bridge tables). A dataset name that is not in the ontology is dropped, and datasets with no declared join path between them make the question unanswerable: no join is ever invented.
+- If no listed dataset can answer a data question, still plan the steps with the closest datasets; do not invent dataset names.
 
 ## Clarification Decision Framework
 
@@ -127,11 +159,11 @@ When proceeding with assumptions, document each assumption in the \`ambiguities\
 
 When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty array.
 When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
-${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is available in other phases of the pipeline (navigator, explainer). This planning phase does not have direct web search access. Focus on decomposing the question using the datasets and schemas provided below.\n` : ''}
+${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is available in other phases of the pipeline (Python analysis, verification, explainer). This planning phase does not have direct web search access. Focus on decomposing the question using the datasets and schemas provided below.\n` : ''}
 ## Available Datasets
 
 ${datasetsSection}
-${semanticSection}${valuesSection}
+${relationshipsSection}${semanticSection}${valuesSection}
 ## Previous Conversation
 ${conversationContext || 'This is the start of the conversation.'}`;
 }
