@@ -232,6 +232,9 @@ describe('Fast path (DA2.13)', () => {
       { from: 'orders', to: 'customers', on: 'customer_id = customer_id' },
     ]);
     expect(state.stepResults?.[0].chartSpec?.type).toBe('bar');
+    // Code checks ran (DA2.8) without an LLM verification call
+    expect(state.verificationReport).toMatchObject({ status: 'passed' });
+    expect(state.verificationReport?.checks.map((c) => c.name)).toContain('grain');
   });
 
   it('a join check failure triggers one repair: 3 LLM calls', async () => {
@@ -272,14 +275,23 @@ describe('Fast path (DA2.13)', () => {
   it('a fan-out without pre-aggregation fails the check; a repair with reconcileSql passes', async () => {
     // Summing a customers column after joining to orders: one-to-many from customers
     const fanOut = query({ measureDatasets: ['customers'], reconcileSql: null });
-    const fixed = query({ measureDatasets: ['customers'], reconcileSql: 'SELECT COUNT(*) AS "revenue" FROM shop.customers' });
-    const { graph, tracer } = buildDeps(buildLlm({ route: routerOutput({ query: fanOut }), repairs: [fixed] }));
+    const reconcileSql = 'SELECT SUM("amount") AS "revenue" FROM shop.customers';
+    const fixed = query({ measureDatasets: ['customers'], reconcileSql });
+    // The Executor runs the reconcile query (DA2.8); its total matches the result (100 + 80)
+    const executeQuery = jest.fn(async (_conn: string, sql: string) =>
+      sql === reconcileSql
+        ? { data: { rowCount: 1, columns: ['revenue'], rows: [[180]], truncated: false }, timings }
+        : { data: { rowCount: 2, columns: ['state', 'revenue'], rows: [['TX', 100], ['CA', 80]], truncated: false }, timings },
+    );
+    const { graph, tracer } = buildDeps(buildLlm({ route: routerOutput({ query: fanOut }), repairs: [fixed] }), { executeQuery });
     const state = await graph.invoke(INPUT);
 
     expect(state.routing?.violations?.[0]).toContain('Fan-out (fan_out)');
     expect(state.routing).toMatchObject({ tier: 'simple', repairs: 1, fanOut: 'fan_out' });
-    expect(state.querySpecs?.[0].reconcileSql).toContain('shop.customers');
-    expect(purposes(tracer).slice(0, 2)).toEqual(['route', 'simple_query_repair']);
+    expect(state.querySpecs?.[0].reconcileSql).toBe(reconcileSql);
+    expect(executeQuery).toHaveBeenCalledWith('conn-1', reconcileSql, 2, 'db');
+    expect(state.verificationReport?.checks.find((c) => c.name === 'fan_out_reconcile')).toMatchObject({ outcome: 'ok' });
+    expect(purposes(tracer)).toEqual(['route', 'simple_query_repair', 'narrative']);
   });
 
   it('a failed dry run triggers one repair with the warehouse error', async () => {
@@ -295,6 +307,20 @@ describe('Fast path (DA2.13)', () => {
     expect(state.routing?.violations?.[0]).toContain('dry run failed: syntax error');
     const repairPrompt = tracer.getTraces()[1].promptMessages.map((m) => m.content).join('\n');
     expect(repairPrompt).toContain('syntax error at or near "GROUP"');
+  });
+
+  it('a failed code check after execution (grain) is revised once by the SQL Builder', async () => {
+    const executeQuery = jest
+      .fn()
+      .mockResolvedValueOnce({ data: { rowCount: 2, columns: ['state', 'revenue'], rows: [['TX', 100], ['TX', 80]], truncated: false }, timings })
+      .mockResolvedValue({ data: { rowCount: 2, columns: ['state', 'revenue'], rows: [['TX', 100], ['CA', 80]], truncated: false }, timings });
+    const { graph, tracer } = buildDeps(buildLlm({ route: routerOutput() }), { executeQuery });
+    const state = await graph.invoke(INPUT);
+
+    expect(purposes(tracer)).toEqual(['route', 'query_generation', 'narrative']);
+    expect(state.revisionCount).toBe(1);
+    expect(state.routing?.tier).toBe('simple');
+    expect(state.verificationReport?.status).toBe('passed');
   });
 
   it('analytical questions run the full pipeline', async () => {
