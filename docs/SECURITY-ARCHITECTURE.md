@@ -1284,6 +1284,27 @@ The Data Agent and the semantic model agent send LLM-written SQL to customer war
 
 Rejections return `read-only: statement type not allowed (<reason>)` to the agent and are logged at warn level with the reason only, never the SQL.
 
+### Validation before execution (Data Agent v2)
+
+The Data Agent adds two checks in front of the read-only layers above. Neither replaces them.
+
+1. **Join check.** Before any SQL leaves the SQL Builder, `checkAllQueryJoins` (`apps/api/src/data-agent/agent/utils/join-check.ts`) compares the joins the query uses against the relationships the join path resolver returned for that step. A join that is not a declared relationship triggers one regeneration (SSE event `join_check_failed`); a second violation ends the step as "cannot answer" with the reason. This limits what a prompt-injected or hallucinated query can reach through joins, but it is not an access control: it does not stop a query from reading a dataset that is already in the context pack.
+2. **Dry run.** `runValidatedQuery` runs `validateReadOnly` and then a warehouse dry run (`EXPLAIN`, never `EXPLAIN ANALYZE`; Snowflake `EXPLAIN USING TEXT`) before the statement is executed. If the dry run fails, one repair is attempted and validated the same way. A statement that fails validation twice is never run.
+
+The row cap (500 rows) is applied at the warehouse by each driver (cursor or streamed result), so a large result is not transferred. The statement is not rewritten for the cap.
+
+**Pooled sessions.** `WarehouseConnectionPool` keeps sessions open between agent queries. A pooled session holds decrypted credentials in memory only, as any live connection does. Credentials and SQL are never logged. Updating or deleting a connection evicts its sessions. Details: `docs/specs/DATABASE-CONNECTIONS.md`, "Agent queries: dry run, row cap and connection pool".
+
+### Verified queries
+
+A verified query is a saved question and SQL pair that the Data Agent shows to the model as an example for later questions on the same ontology. It changes answers for everyone who uses the ontology, so it is a trusted input and is controlled accordingly:
+
+- **Only a person creates one.** Creating, updating, deleting and re-validating a verified query is possible only through `VerifiedQueriesController` (`/api/ontologies/:id/verified-queries`), which requires a signed-in user with `ontologies:write` (Admin and Contributor by default; Viewer has `ontologies:read` and can list them). No Data Agent tool, MCP tool or model output creates one. The architecture test `apps/api/test/architecture/verified-queries.spec.ts` checks which files may call the service's write methods.
+- **Validated on the way in.** An active verified query must pass `validateReadOnly` and a warehouse dry run, or the request fails with 400. A query that stops passing after an ontology rebuild is disabled automatically (`revalidateForOntology`).
+- **Audited with ids only.** `verified_query.created`, `.updated` and `.deleted` record ids and field names, not the question or SQL text.
+- **Not executed as written.** A verified query is an example in a prompt. The model's generated SQL still goes through the join check, the read-only validator and the dry run.
+- **Stored text.** The question and SQL are stored in `data_agent_verified_queries` in Knecta's database, with an embedding of the question. Do not put secrets or personal data in them.
+
 ### Stored warehouse values (the value index)
 
 The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the distinct values of low-cardinality text columns from the warehouse into Knecta's database (`ontology_field_values`), so the Data Agent can turn a filter term into the literal a column stores. These values are warehouse data and are handled as such:
