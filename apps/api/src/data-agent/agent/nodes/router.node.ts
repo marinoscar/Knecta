@@ -1,0 +1,281 @@
+import { HumanMessage, SystemMessage } from '@langchain/core/messages';
+import { z } from 'zod';
+import { DataAgentStateType } from '../state';
+import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
+import { EmitFn } from '../graph';
+import { buildRouterPrompt } from '../prompts/router.prompt';
+import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
+import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { ChartIntentSchema } from '../charts/build-chart-spec';
+
+/**
+ * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
+ * entry point when `dataAgent.fastPath.enabled` is on. One structured call at
+ * the `router` phase's model:
+ *
+ * - `conversational` → Explainer
+ * - `clarify` → stop and ask (round limit as before)
+ * - `simple` → the same call wrote the SQL; the `validate` phase checks it
+ * - `analytical` → Planner and the full pipeline
+ *
+ * A router failure (after one retry) is not a dead end: the question goes to
+ * the analytical tier and the escalation is recorded in metadata.
+ */
+
+export const RouterQuerySchema = z.object({
+  sql: z.string().describe('The one SQL statement that answers the question, without an artificial LIMIT'),
+  description: z.string().describe('What the query computes, in one sentence'),
+  datasetsUsed: z.array(z.string()).describe('Every dataset the query reads (dataset names, bridge tables included)'),
+  relationshipsUsed: z
+    .array(z.string())
+    .describe('Names of the declared relationships the query joins through, exactly as listed. Empty for a one-dataset query.'),
+  measureDatasets: z.array(z.string()).describe('Datasets whose columns are aggregated (SUM, COUNT, AVG...)'),
+  groupByColumns: z
+    .array(z.string())
+    .describe('Output column aliases that make one result row unique (the grain). Empty for a single-row result.'),
+  expectedColumns: z.array(z.string()).describe('Every output column alias, in order'),
+  reconcileSql: z
+    .string()
+    .nullable()
+    .describe('Only when the joins fan out (see the rules): each measure total computed on its own dataset with the same filters. Null otherwise.'),
+  chart: ChartIntentSchema.nullable().describe('Which output columns to plot, or null for no chart'),
+  assumptions: z.array(z.string()).describe('Defaults chosen while writing the query'),
+  timeWindow: z.string().nullable().describe('Time range the query applies, or null'),
+  filters: z.array(z.string()).describe('Filter conditions the query applies'),
+});
+
+export const RouterOutputSchema = z.object({
+  route: z
+    .enum(['conversational', 'clarify', 'simple', 'analytical'])
+    .describe('conversational = no data needed; clarify = ask first; simple = one SQL statement answers it; analytical = several queries, Python or statistics'),
+  intent: z.string().describe('High-level intent of the question'),
+  ambiguities: z
+    .array(z.object({ question: z.string(), assumption: z.string() }))
+    .describe('Ambiguities found and the assumptions made'),
+  confidenceLevel: z.enum(['high', 'medium', 'low']).describe('Confidence that the question is unambiguous'),
+  clarificationQuestions: z
+    .array(
+      z.object({
+        question: z.string().describe('A specific, clear question to ask the user'),
+        assumption: z.string().describe('What the agent will assume if the user does not answer'),
+      }),
+    )
+    .max(3)
+    .describe('Up to 3 questions when route is "clarify"; empty otherwise'),
+  followUpOf: z
+    .enum(['previous'])
+    .nullable()
+    .describe('"previous" when the question refers to the previous data answer; null for a new topic'),
+  query: RouterQuerySchema.nullable().describe('The query when route is "simple"; null otherwise'),
+});
+
+/** Number of structured-output attempts before escalating (first call + one retry). */
+const MAX_ROUTER_ATTEMPTS = 2;
+
+/** Ontology dataset names outside the context pack. */
+function otherDatasetNames(state: DataAgentStateType): string[] {
+  const inPack = new Set(
+    (state.relevantDatasetDetails?.length ? state.relevantDatasetDetails.map((d) => d.name) : state.relevantDatasets) ?? [],
+  );
+  return (state.ontologyDatasetNames ?? []).filter((n) => !inPack.has(n));
+}
+
+/** Normalize a structured query: arrays present, strings trimmed. */
+export function normalizeRouterQuery(q: RouterQuery): RouterQuery {
+  const list = (v: unknown): string[] =>
+    Array.isArray(v) ? [...new Set(v.map((x) => String(x).trim()).filter(Boolean))] : [];
+  return {
+    sql: (q.sql ?? '').trim(),
+    description: q.description ?? '',
+    datasetsUsed: list(q.datasetsUsed),
+    relationshipsUsed: list(q.relationshipsUsed),
+    measureDatasets: list(q.measureDatasets),
+    groupByColumns: list(q.groupByColumns),
+    expectedColumns: Array.isArray(q.expectedColumns) ? q.expectedColumns.map(String) : [],
+    reconcileSql: q.reconcileSql && q.reconcileSql.trim() ? q.reconcileSql.trim() : null,
+    chart: q.chart ?? null,
+    assumptions: list(q.assumptions),
+    timeWindow: q.timeWindow ?? null,
+    filters: list(q.filters),
+  };
+}
+
+/** A plan with no steps for the conversational and clarify routes (the Explainer and the service read it). */
+export function planFromRouter(output: RouterOutput, complexity: PlanArtifact['complexity']): PlanArtifact {
+  return {
+    complexity,
+    intent: output.intent,
+    metrics: [],
+    dimensions: [],
+    timeWindow: null,
+    filters: [],
+    grain: '',
+    ambiguities: output.ambiguities ?? [],
+    acceptanceChecks: [],
+    shouldClarify: output.route === 'clarify',
+    clarificationQuestions: output.route === 'clarify' ? output.clarificationQuestions ?? [] : [],
+    confidenceLevel: output.confidenceLevel,
+    steps: [],
+    followUpOf: output.followUpOf ?? null,
+  };
+}
+
+/**
+ * The minimal plan of a simple-tier answer, synthesized from the router's
+ * query so lineage, the Insights panel and stored-message rendering keep
+ * working. One SQL step.
+ */
+export function planFromRouterQuery(
+  output: Pick<RouterOutput, 'intent' | 'ambiguities' | 'confidenceLevel' | 'followUpOf'>,
+  query: RouterQuery,
+  datasets: string[] = query.datasetsUsed,
+): PlanArtifact {
+  return {
+    complexity: 'simple',
+    intent: output.intent,
+    metrics: [],
+    dimensions: [...query.groupByColumns],
+    timeWindow: query.timeWindow ?? null,
+    filters: [...(query.filters ?? [])],
+    grain: query.groupByColumns.length > 0 ? `per ${query.groupByColumns.join(', ')}` : 'total',
+    ambiguities: [
+      ...(output.ambiguities ?? []),
+      ...query.assumptions.map((a) => ({ question: 'Assumption made while writing the query', assumption: a })),
+    ],
+    acceptanceChecks: [],
+    shouldClarify: false,
+    clarificationQuestions: [],
+    confidenceLevel: output.confidenceLevel,
+    steps: [
+      {
+        id: 1,
+        description: query.description || output.intent,
+        strategy: 'sql',
+        dependsOn: [],
+        datasets: [...datasets],
+        expectedOutput: query.expectedColumns.join(', '),
+        chartType: query.chart?.type ?? null,
+      },
+    ],
+    followUpOf: output.followUpOf ?? null,
+  };
+}
+
+export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer, webSearchTool: Record<string, unknown> | null = null) {
+  return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
+    emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
+
+    const escalate = (
+      reason: string,
+      tokensUsed: { prompt: number; completion: number; total: number },
+    ): Partial<DataAgentStateType> => {
+      const routing: RoutingInfo = {
+        fastPath: true,
+        route: null,
+        tier: 'analytical',
+        escalated: true,
+        escalationReason: reason,
+        repairs: 0,
+      };
+      emit({ type: 'route_escalated', phase: 'router', reason });
+      emit({ type: 'phase_artifact', phase: 'router', artifact: { routing } });
+      emit({ type: 'token_update', phase: 'router', tokensUsed });
+      emit({ type: 'phase_complete', phase: 'router' });
+      return { routing, plan: null, routerQuery: null, currentPhase: 'router', tokensUsed };
+    };
+
+    const prompt = buildRouterPrompt({
+      databaseType: state.databaseType,
+      clarificationRound: state.clarificationRound,
+      datasets: state.relevantDatasetDetails ?? [],
+      otherDatasetNames: otherDatasetNames(state),
+      relationships: state.contextPack?.relationships ?? [],
+      semanticContext: state.semanticContext,
+      verifiedExamples: state.contextPack?.verifiedExamples,
+      userPreferences: state.userPreferences ?? [],
+      previousTurn: state.previousTurn,
+      conversationContext: state.conversationContext,
+      webSearchEnabled: !!webSearchTool,
+    });
+
+    // No server-side tools here: they break withStructuredOutput (see the Planner).
+    let structuredLlm: any;
+    try {
+      structuredLlm = llm.withStructuredOutput(RouterOutputSchema, { name: 'route_question', includeRaw: true });
+    } catch (error) {
+      return escalate(`router unavailable: ${error instanceof Error ? error.message : String(error)}`, {
+        prompt: 0,
+        completion: 0,
+        total: 0,
+      });
+    }
+    const messages = [new SystemMessage(prompt), new HumanMessage(state.userQuestion)];
+
+    let tokens = { prompt: 0, completion: 0, total: 0 };
+    let output: RouterOutput | null = null;
+    let lastFailure = 'structured output produced no route';
+    for (let attempt = 1; attempt <= MAX_ROUTER_ATTEMPTS && !output; attempt++) {
+      try {
+        const { response } = await tracer.trace<any>(
+          { phase: 'router', purpose: attempt === 1 ? 'route' : 'route_retry', structuredOutput: true },
+          messages,
+          () => structuredLlm.invoke(messages),
+        );
+        tokens = mergeTokenUsage(tokens, extractTokenUsage(response.raw));
+        const parsed = response.parsed as RouterOutput | null | undefined;
+        if (parsed && typeof parsed.route === 'string') output = parsed;
+      } catch (error) {
+        lastFailure = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (!output) return escalate(`router failed: ${lastFailure}`, tokens);
+
+    // A follow-up needs a previous data turn to follow (DA2.16)
+    output.followUpOf = output.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
+    const query = output.query ? normalizeRouterQuery(output.query) : null;
+
+    let route = output.route;
+    // Clarification needs questions, and the round limit forces the agent to proceed.
+    if (route === 'clarify' && (state.clarificationRound >= 3 || !(output.clarificationQuestions?.length > 0))) {
+      output.ambiguities = [...(output.ambiguities ?? []), ...(output.clarificationQuestions ?? [])];
+      output.clarificationQuestions = [];
+      route = query?.sql ? 'simple' : 'analytical';
+    }
+    let escalationReason: string | null = null;
+    if (route === 'simple' && !query?.sql) {
+      route = 'analytical';
+      escalationReason = 'the router chose the simple tier but returned no query';
+    }
+
+    const routing: RoutingInfo = {
+      fastPath: true,
+      route: output.route,
+      tier: route,
+      escalated: escalationReason !== null,
+      escalationReason,
+      repairs: 0,
+    };
+
+    let plan: PlanArtifact | null = null;
+    if (route === 'conversational') plan = planFromRouter(output, 'conversational');
+    else if (route === 'clarify') plan = planFromRouter({ ...output, route: 'clarify' }, 'simple');
+    else if (route === 'simple') plan = planFromRouterQuery(output, query!);
+
+    emit({
+      type: 'phase_artifact',
+      phase: 'router',
+      artifact: { routing, intent: output.intent, ...(plan ? { plan } : {}), ...(route === 'simple' ? { query } : {}) },
+    });
+    if (escalationReason) emit({ type: 'route_escalated', phase: 'router', reason: escalationReason });
+    emit({ type: 'token_update', phase: 'router', tokensUsed: tokens });
+    emit({ type: 'phase_complete', phase: 'router' });
+
+    return {
+      routing,
+      plan,
+      routerQuery: route === 'simple' ? query : null,
+      currentPhase: 'router',
+      tokensUsed: tokens,
+    };
+  };
+}
