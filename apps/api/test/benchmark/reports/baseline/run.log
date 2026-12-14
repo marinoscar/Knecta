@@ -1,0 +1,173 @@
+(node:3870) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+> api@1.0.0 benchmark:data-agent
+> ts-node --transpile-only --project tsconfig.json test/benchmark/run.ts --runs 1 --skip-fixture --out test/benchmark/reports/baseline
+
+(node:3886) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[33m[Nest] 3886  - [39m12/13/2026, 11:21:43 PM [33m   WARN[39m [38;5;3m[S3StorageProvider] [39m[33mS3 bucket not configured[39m
+(node:3886) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[33m[Nest] 3886  - [39m12/13/2026, 11:21:43 PM [33m   WARN[39m [38;5;3m[AdminBootstrapService] [39m[33mINITIAL_ADMIN_EMAIL not set - no admin will be auto-assigned[39m
+[benchmark] reusing ontology d4479476-4fd5-4f31-8d03-f6777149f28d
+[benchmark] provider=openai model=gpt-5.5 temperature=1 runs=1 questions=76
+[benchmark] run 1/1 st_customer_count: PASS 16.9s 5 calls
+[benchmark] run 1/1 st_active_products: PASS 16.2s 5 calls
+[benchmark] run 1/1 st_avg_list_price: PASS 17.3s 6 calls
+[benchmark] run 1/1 st_orders_by_status: PASS 37.4s 6 calls
+[benchmark] run 1/1 st_top_priced_products: PASS 22.1s 7 calls
+[benchmark] run 1/1 st_employees_by_title: PASS 19.2s 6 calls
+[benchmark] run 1/1 st_customers_by_segment: PASS 19.8s 6 calls
+[benchmark] run 1/1 st_total_shipping: PASS 21.4s 6 calls
+[benchmark] run 1/1 j2_products_per_category: PASS 45.3s 8 calls
+[benchmark] run 1/1 j2_customers_per_state: PASS 74.6s 7 calls
+[benchmark] run 1/1 j2_orders_per_store: PASS 76.0s 7 calls
+[benchmark] run 1/1 j2_units_per_product: FAIL 58.3s 8 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 j2_stores_per_state: FAIL 76.5s 7 calls (result mismatch: row count differs: expected 8, got 10)
+[benchmark] run 1/1 j2_employees_per_store: PASS 70.8s 8 calls
+[benchmark] run 1/1 j2_revenue_by_status: FAIL 59.9s 7 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 j3_revenue_by_category: FAIL 65.5s 8 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 j3_customers_per_region: PASS 65.2s 7 calls
+[benchmark] run 1/1 j4_net_revenue_by_customer_state: PASS 356.1s 7 calls
+[benchmark] run 1/1 j4_revenue_by_store_state: FAIL 141.1s 7 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 j4_orders_per_customer_region: PASS 51.1s 8 calls
+[benchmark] run 1/1 j4_units_by_category_completed: PASS 64.4s 8 calls
+[benchmark] run 1/1 j4_revenue_by_promotion: FAIL 81.3s 7 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 j4_employees_per_region: PASS 79.5s 7 calls
+[benchmark] run 1/1 m_gross_revenue: FAIL 68.7s 6 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 m_net_revenue_2024: PASS 68.2s 6 calls
+[benchmark] run 1/1 m_average_order_value: PASS 56.2s 7 calls
+[benchmark] run 1/1 m_gross_margin: PASS 52.5s 7 calls
+[benchmark] run 1/1 m_order_count: PASS 15.3s 5 calls
+[benchmark] run 1/1 m_units_on_hand_year_end: PASS 17.1s 5 calls
+[benchmark] run 1/1 m_aov_by_segment: PASS 66.3s 7 calls
+[benchmark] run 1/1 m_margin_by_category: PASS 57.8s 6 calls
+[benchmark] run 1/1 fl_customers_california: PASS 17.7s 5 calls
+[benchmark] run 1/1 fl_home_office_customers: PASS 15.1s 5 calls
+[benchmark] run 1/1 fl_canceled_orders: PASS 17.3s 5 calls
+[benchmark] run 1/1 fl_home_kitchen_products: PASS 45.7s 6 calls
+[benchmark] run 1/1 fl_stores_new_york: PASS 22.1s 5 calls
+[benchmark] run 1/1 fl_revenue_texas_customers: FAIL 86.2s 6 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 fl_seattle_employees: PASS 45.6s 6 calls
+[benchmark] run 1/1 fl_customers_west_region: PASS 52.3s 6 calls
+[benchmark] run 1/1 t_net_revenue_by_year: PASS 88.8s 8 calls
+[benchmark] run 1/1 t_orders_per_quarter_2024: PASS 35.6s 6 calls
+[benchmark] run 1/1 t_revenue_by_month_2023: FAIL 79.0s 7 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 t_weekend_orders: PASS 64.6s 7 calls
+[benchmark] run 1/1 t_signups_2023: PASS 18.6s 6 calls
+[benchmark] run 1/1 t_busiest_month_2024: PASS 70.7s 7 calls
+[benchmark] run 1/1 t_hired_since_2022: PASS 16.7s 5 calls
+[benchmark] run 1/1 t_orders_q4_2024: PASS 21.7s 5 calls
+[benchmark] run 1/1 fo_shipping_and_revenue_by_store: FAIL 67.4s 8 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 fo_shipping_electronics_orders: PASS 61.3s 7 calls
+[benchmark] run 1/1 fo_revenue_and_stock_by_category: FAIL 17.0s 1 calls (expected an answer, got clarification)
+[benchmark] run 1/1 fo_orders_and_units_by_segment: PASS 75.0s 7 calls
+[benchmark] run 1/1 fo_shipping_and_revenue_2024: FAIL 13.9s 1 calls (expected an answer, got clarification)
+[benchmark] run 1/1 fo_avg_shipping_and_items_by_store: PASS 70.5s 7 calls
+[benchmark] run 1/1 fo_stock_and_units_sold_by_store: FAIL 68.9s 7 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 aj_revenue_by_order_month_2024: PASS 71.1s 8 calls
+[benchmark] run 1/1 aj_orders_shipped_by_month_2024: PASS 74.6s 7 calls
+[benchmark] run 1/1 aj_avg_days_to_ship_by_store: PASS 48.9s 7 calls
+[benchmark] run 1/1 aj_store_managers: PASS 41.7s 6 calls
+[benchmark] run 1/1 aj_employees_in_washington: PASS 52.4s 7 calls
+[benchmark] run 1/1 aj_manager_and_headcount: PASS 76.4s 7 calls
+[benchmark] run 1/1 aj_orders_per_month_unspecified: FAIL 26.3s 6 calls (expected clarification, got answer)
+[benchmark] run 1/1 aj_revenue_by_weekday_unspecified: FAIL 57.0s 7 calls (expected clarification, got answer)
+[benchmark] run 1/1 fu_corporate_share: PASS 15.2s 5 calls
+[benchmark] run 1/1 fu_completed_only: FAIL 59.3s 8 calls (result mismatch: no matching columns: values of at least one expected column are not present in the )
+[benchmark] run 1/1 fu_new_york: PASS 21.0s 5 calls
+[benchmark] run 1/1 fu_same_for_2023: PASS 39.2s 6 calls
+[benchmark] run 1/1 fu_without_cancelled: PASS 19.5s 6 calls
+[benchmark] run 1/1 fu_state_with_most: PASS 48.2s 6 calls
+[benchmark] run 1/1 fu_net_revenue_2023: PASS 60.4s 6 calls
+[benchmark] run 1/1 ca_satisfaction: FAIL 67.1s 8 calls (expected cannot_answer, got answer)
+[benchmark] run 1/1 ca_website_traffic: PASS 24.3s 4 calls
+[benchmark] run 1/1 ca_returns: FAIL 77.5s 8 calls (expected cannot_answer, got answer)
+[benchmark] run 1/1 ca_supplier_margin: FAIL 71.2s 8 calls (expected cannot_answer, got answer)
+[benchmark] run 1/1 ca_salaries: FAIL 13.3s 1 calls (expected cannot_answer, got clarification)
+[benchmark] run 1/1 ca_loyalty: FAIL 33.9s 6 calls (expected cannot_answer, got answer)
+[benchmark] run 1/1 ca_payment_method: FAIL 59.0s 8 calls (expected cannot_answer, got answer)
+
+# Data Agent benchmark
+
+- Generated: 2026-12-14T00:29:40.923Z
+- Provider / model: openai / gpt-5.5
+- Temperature: 1
+- Runs per question: 1
+- Questions: 76
+- Fixture fingerprint: bfb3e60a:127.0.0.1:5432:knecta_benchmark
+- Git commit: 0cb248894737c22162adf2c2b580181c0dcc080b
+
+## Accuracy and latency per category
+
+| Category | Questions | Runs | Accuracy | Duration p50 | Duration p90 | First text p50 | First text p90 | LLM calls p50 | LLM calls p90 |
+|---|---|---|---|---|---|---|---|---|---|
+| single_table | 8 | 8 | 100.0% | 19.5s | 37.4s | 19.1s | 22.1s | 6 | 7 |
+| join_2 | 7 | 7 | 57.1% | 70.8s | 76.5s | 70.8s | 76.5s | 7 | 8 |
+| join_3_4 | 8 | 8 | 62.5% | 72.5s | 356.1s | 72.5s | 356.1s | 7 | 8 |
+| metric | 8 | 8 | 87.5% | 57.0s | 68.7s | 57.0s | 68.7s | 6 | 7 |
+| filter_literal | 8 | 8 | 87.5% | 33.8s | 86.2s | 33.8s | 86.1s | 5.5 | 6 |
+| time | 8 | 8 | 87.5% | 50.1s | 88.8s | 50.1s | 88.8s | 6.5 | 8 |
+| fan_out | 7 | 7 | 42.9% | 67.4s | 75.0s | 68.8s | 75.0s | 7 | 8 |
+| ambiguous_join | 8 | 8 | 75.0% | 54.7s | 76.4s | 54.7s | 76.4s | 7 | 8 |
+| follow_up | 7 | 7 | 85.7% | 39.2s | 60.4s | 39.2s | 60.4s | 6 | 8 |
+| cannot_answer | 7 | 7 | 14.3% | 59.0s | 77.5s | 63.1s | 77.4s | 8 | 8 |
+| **overall** | 76 | 76 | 71.1% | 54.4s | 77.5s | 57.0s | 77.4s | 7 | 8 |
+
+## Cost and reliability
+
+| Category | Tokens p50 | Tokens p90 | Mean revisions | Fallback rate | Verifier bypass rate |
+|---|---|---|---|---|---|
+| single_table | 13068 | 15580 | 0.00 | 0.0% | 100.0% |
+| join_2 | 19161 | 22303 | 0.00 | 0.0% | 100.0% |
+| join_3_4 | 21708 | 28944 | 0.00 | 0.0% | 100.0% |
+| metric | 18625 | 20351 | 0.00 | 12.5% | 100.0% |
+| filter_literal | 14134 | 20392 | 0.00 | 0.0% | 100.0% |
+| time | 17849 | 24345 | 0.00 | 0.0% | 100.0% |
+| fan_out | 21547 | 23303 | 0.00 | 0.0% | 71.4% |
+| ambiguous_join | 19914 | 24062 | 0.00 | 0.0% | 100.0% |
+| follow_up | 16591 | 24936 | 0.00 | 0.0% | 100.0% |
+| cannot_answer | 20763 | 27320 | 0.00 | 0.0% | 71.4% |
+| **overall** | 18735 | 23613 | 0.00 | 1.3% | 94.7% |
+
+## Median time per phase (all questions)
+
+| Phase | Median |
+|---|---|
+| verifier | 24.7s |
+| navigator | 8.4s |
+| sql_builder | 6.8s |
+| planner | 6.8s |
+| explainer | 2.3s |
+| executor | 1.4s |
+| discovery | 0.4s |
+
+## Questions not always correct (22)
+
+| Question | Category | Accuracy | Most common failure |
+|---|---|---|---|
+| j2_units_per_product | join_2 | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| j2_stores_per_state | join_2 | 0.0% | result mismatch: row count differs: expected 8, got 10 |
+| j2_revenue_by_status | join_2 | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| j3_revenue_by_category | join_3_4 | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| j4_revenue_by_store_state | join_3_4 | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| j4_revenue_by_promotion | join_3_4 | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| m_gross_revenue | metric | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| fl_revenue_texas_customers | filter_literal | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| t_revenue_by_month_2023 | time | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| fo_shipping_and_revenue_by_store | fan_out | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| fo_revenue_and_stock_by_category | fan_out | 0.0% | expected an answer, got clarification |
+| fo_shipping_and_revenue_2024 | fan_out | 0.0% | expected an answer, got clarification |
+| fo_stock_and_units_sold_by_store | fan_out | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| aj_orders_per_month_unspecified | ambiguous_join | 0.0% | expected clarification, got answer |
+| aj_revenue_by_weekday_unspecified | ambiguous_join | 0.0% | expected clarification, got answer |
+| fu_completed_only | follow_up | 0.0% | result mismatch: no matching columns: values of at least one expected column are not present in the result |
+| ca_satisfaction | cannot_answer | 0.0% | expected cannot_answer, got answer |
+| ca_returns | cannot_answer | 0.0% | expected cannot_answer, got answer |
+| ca_supplier_margin | cannot_answer | 0.0% | expected cannot_answer, got answer |
+| ca_salaries | cannot_answer | 0.0% | expected cannot_answer, got clarification |
+| ca_loyalty | cannot_answer | 0.0% | expected cannot_answer, got answer |
+| ca_payment_method | cannot_answer | 0.0% | expected cannot_answer, got answer |
+
+[benchmark] wrote test/benchmark/reports/baseline/benchmark-report.json and test/benchmark/reports/baseline/benchmark-report.md
