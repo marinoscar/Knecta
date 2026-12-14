@@ -2104,6 +2104,46 @@ A verified query is a question and the SQL that answers it, approved for one ont
 
 ### Data Agent
 
+Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes are under `/api/data-agent`.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
+| GET | `/chats` | `data_agent:read` | Own chats, paginated |
+| GET | `/chats/:id` | `data_agent:read` | Chat with messages |
+| PATCH | `/chats/:id` | `data_agent:write` | Rename |
+| DELETE | `/chats/:id` | `data_agent:delete` | 204 |
+| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message |
+| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below) |
+| GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
+| POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
+| GET | `/share/:shareToken` | Public | Shared chat, sanitized |
+| GET, POST | `/preferences` | read / write | List, create or update a preference |
+| PATCH, DELETE | `/preferences/:id` | write | Update, delete (204) |
+| DELETE | `/preferences` | write | Clear all (204) |
+| POST | `/api/data-agent/mcp` | MCP access token | Tools for hosted AI clients, see `docs/specs/MCP.md` |
+
+#### GET /data-agent/chats/:chatId/messages/:messageId/traces
+Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+
+#### Data Agent settings
+Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `dataAgent.grounding.maxDatasets` | 12 | 1 to 50 | Retrieved datasets that become candidates in the context pack |
+| `dataAgent.grounding.schemaTokenBudget` | 30000 | 1000 to 200000 | Estimated tokens of schema text before the pack is trimmed |
+| `dataAgent.conversation.contextBudgetTokens` | 6000 | 1000 to 50000 | Budget for the previous turns passed with a new question |
+| `dataAgent.valueIndex.enabled` | true | boolean | Off deletes every stored value and statistic |
+| `dataAgent.valueIndex.maxValuesPerField` | 1000 | 1 to 10000 | A field with more distinct values is not indexed |
+| `dataAgent.valueIndex.maxFieldsPerOntology` | 200 | 1 to 2000 | Cap on indexed fields per ontology |
+| `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed |
+| `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
+| `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
+| `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
+
+PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
+
 #### POST /data-agent/chats/:chatId/messages/:messageId/stream
 Run the agent for a pending assistant message and stream its progress as Server-Sent Events (`text/event-stream`, one `data: <json>` line per event). The response carries `X-Accel-Buffering: no`, so Nginx forwards each event as it is written.
 
@@ -2226,7 +2266,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 }
 ```
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (without YAML), `cannotAnswer`, `durationMs`, `revisionsUsed`
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`
 
 **Stripped fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`
 
