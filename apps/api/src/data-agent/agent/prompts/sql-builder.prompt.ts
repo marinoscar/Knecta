@@ -1,5 +1,6 @@
 import { PlanArtifact, JoinPlanArtifact } from '../types';
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
+import { buildValuesSection } from './values.prompt';
 
 export function buildSqlBuilderPrompt(
   plan: PlanArtifact,
@@ -15,6 +16,11 @@ export function buildSqlBuilderPrompt(
     joinPlan.relevantDatasets.map((ds) => ds.name),
     databaseType,
     'all',
+  );
+  // Stored column values for filter literals (value index, DA2.14)
+  const valuesSection = buildValuesSection(
+    semanticContext?.values,
+    joinPlan.relevantDatasets.map((ds) => ds.name),
   );
 
   // Build dataset schema section with full YAML from semantic model
@@ -56,7 +62,7 @@ ${schemaSection || 'No datasets specified.'}
 
 ## Join Paths (from ontology)
 ${joinSection || 'No join paths available.'}
-${semanticSection}
+${semanticSection}${valuesSection}
 ## Steps to Generate SQL For
 ${stepsSection || 'No SQL steps found.'}
 ${revisionSection}

@@ -227,6 +227,7 @@ import type {
   VerifiedQueryPayload,
   VerifiedQueryStatus,
   VerifiedQueryValidation,
+  OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
   LlmTraceRecord,
@@ -579,6 +580,14 @@ export async function validateVerifiedQuery(
   return api.post<{ validation: VerifiedQueryValidation; item: VerifiedQuery }>(
     `/ontologies/${ontologyId}/verified-queries/${queryId}/validate`,
   );
+}
+
+export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
+  return api.get<OntologyValueIndexStatus>(`/ontologies/${id}/values`);
+}
+
+export async function refreshOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
+  return api.post<OntologyValueIndexStatus>(`/ontologies/${id}/values/refresh`);
 }
 
 export async function getOntologyGraph(id: string): Promise<OntologyGraph> {

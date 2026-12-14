@@ -24,11 +24,15 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
+import { ValueIndexService } from './value-index/value-index.service';
 
 @ApiTags('Ontologies')
 @Controller('ontologies')
 export class OntologiesController {
-  constructor(private readonly service: OntologiesService) {}
+  constructor(
+    private readonly service: OntologiesService,
+    private readonly valueIndexService: ValueIndexService,
+  ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
@@ -100,6 +104,38 @@ export class OntologiesController {
     @CurrentUser('id') userId: string,
   ) {
     return this.service.rebuild(id, userId);
+  }
+
+  @Get(':id/values')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Value index status of the ontology',
+    description:
+      'Whether the value index is on, the running build and its progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. Never returns the stored values. Requires ontologies:read.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Value index status' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async getValueIndexStatus(@Param('id', ParseUUIDPipe) id: string) {
+    return this.valueIndexService.getStatus(id);
+  }
+
+  @Post(':id/values/refresh')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Rebuild the value index of the ontology',
+    description:
+      'Starts a background build that reads the distinct values of low-cardinality text fields from the warehouse (read-only) and stores them for filter-literal matching. Returns the status with state "running"; poll GET /api/ontologies/:id/values. Requires ontologies:write.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 202, description: 'Build started' })
+  @ApiResponse({ status: 400, description: 'Value index switched off, or ontology not ready' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'A build is already running' })
+  async refreshValueIndex(@Param('id', ParseUUIDPipe) id: string) {
+    return this.valueIndexService.refresh(id);
   }
 
   @Get(':id/graph')

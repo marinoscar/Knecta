@@ -1,0 +1,467 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { DiscoveryService } from '../../discovery/discovery.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import {
+  resolveDataAgentSettings,
+  ValueIndexSettings,
+} from '../../common/schemas/settings.schema';
+import { applyCardinality, looksNonText, selectFieldCandidates } from './field-selection';
+import { MAX_VALUE_LENGTH, normalizeValue, questionPhrases } from './normalize';
+import type {
+  FieldValueList,
+  SkippedField,
+  ValueFieldCandidate,
+  ValueIndexStatus,
+  ValueMatch,
+  ValueMatchType,
+} from './value-index.types';
+
+/** Fields with at most this many values are listed whole in the context pack. */
+export const SMALL_FIELD_MAX_VALUES = 30;
+/** Most value matches returned for one question. */
+export const MAX_VALUE_MATCHES = 25;
+/** Prefix and trigram matches kept per phrase. */
+export const FUZZY_MATCHES_PER_PHRASE = 3;
+/** Shortest phrase (characters) tried as a prefix or trigram match. */
+export const MIN_FUZZY_PHRASE_LENGTH = 4;
+/** Lowest pg_trgm similarity accepted. */
+export const TRIGRAM_THRESHOLD = 0.5;
+const INSERT_CHUNK = 1000;
+const MATCH_TYPE_ORDER: Record<ValueMatchType, number> = { exact: 0, prefix: 1, trigram: 2 };
+
+interface JobProgress {
+  fieldsDone: number;
+  fieldsTotal: number;
+  startedAt: Date;
+}
+
+interface MatchRow {
+  phrase: string;
+  dataset_name: string;
+  field_name: string;
+  value: string;
+  similarity?: number | null;
+}
+
+/**
+ * The value index (DA2.14, epic #108 finding F13): distinct values of
+ * low-cardinality text columns, so a filter term such as "California" becomes
+ * the literal the column stores (`CA`).
+ *
+ * Build: a background job after ontology create and rebuild, or on demand. It
+ * reads the warehouse only through `DiscoveryService` (read-only path); a
+ * field that fails is recorded and the rest go on. Matching at question time
+ * (`matchQuestion`, `fieldValueLists`) is plain SQL, no LLM.
+ *
+ * Values are warehouse data: they are never logged (counts only) and never
+ * audited.
+ */
+@Injectable()
+export class ValueIndexService {
+  private readonly logger = new Logger(ValueIndexService.name);
+  private readonly jobs = new Map<string, JobProgress>();
+  private trigramAvailable: Promise<boolean> | null = null;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly discoveryService: DiscoveryService,
+    @Optional() private readonly systemSettingsService?: SystemSettingsService,
+  ) {}
+
+  /** Current value index settings (defaults when they cannot be read). */
+  async getSettings(): Promise<ValueIndexSettings> {
+    if (this.systemSettingsService) {
+      try {
+        const settings: any = await this.systemSettingsService.getSettings();
+        return resolveDataAgentSettings(settings?.dataAgent).valueIndex;
+      } catch (error) {
+        this.logger.warn(`Could not read value index settings, using defaults: ${errorText(error)}`);
+      }
+    }
+    return resolveDataAgentSettings({}).valueIndex;
+  }
+
+  /** True while a build runs for the ontology (in this process). */
+  isRunning(ontologyId: string): boolean {
+    return this.jobs.has(ontologyId);
+  }
+
+  /**
+   * `POST /api/ontologies/:id/values/refresh`: start a build in the
+   * background and return the status. 400 when the index is off or the
+   * ontology is not ready, 409 when a build already runs.
+   */
+  async refresh(ontologyId: string): Promise<ValueIndexStatus> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId } });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (ontology.status !== 'ready') throw new BadRequestException('Ontology must be in ready status');
+    const settings = await this.getSettings();
+    if (!settings.enabled) throw new BadRequestException('The value index is switched off (dataAgent.valueIndex.enabled)');
+    if (this.isRunning(ontologyId)) throw new ConflictException('The value index of this ontology is already being built');
+    this.start(ontologyId);
+    return this.getStatus(ontologyId);
+  }
+
+  /**
+   * Start a build in the background after ontology create or rebuild. Does
+   * nothing when the index is off or a build already runs; never throws.
+   */
+  async scheduleRefresh(ontologyId: string): Promise<void> {
+    try {
+      const settings = await this.getSettings();
+      if (!settings.enabled || this.isRunning(ontologyId)) return;
+      this.start(ontologyId);
+    } catch (error) {
+      this.logger.warn(`Could not start the value index build for ontology ${ontologyId}: ${errorText(error)}`);
+    }
+  }
+
+  private start(ontologyId: string): void {
+    this.jobs.set(ontologyId, { fieldsDone: 0, fieldsTotal: 0, startedAt: new Date() });
+    void this.build(ontologyId)
+      .catch((error) => this.logger.error(`Value index build failed for ontology ${ontologyId}: ${errorText(error)}`))
+      .finally(() => this.jobs.delete(ontologyId));
+  }
+
+  /**
+   * Build the index of one ontology (awaitable; `refresh` runs it in the
+   * background). Returns the number of indexed fields and stored values.
+   */
+  async build(ontologyId: string): Promise<{ fieldsIndexed: number; fieldsSkipped: number; valuesStored: number }> {
+    const runStart = new Date();
+    if (!this.jobs.has(ontologyId)) this.jobs.set(ontologyId, { fieldsDone: 0, fieldsTotal: 0, startedAt: runStart });
+    const progress = this.jobs.get(ontologyId)!;
+
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: ontologyId },
+      include: { semanticModel: { select: { model: true, connectionId: true, databaseName: true } } },
+    });
+    if (!ontology?.semanticModel) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+
+    const settings = await this.getSettings();
+    if (!settings.enabled) return { fieldsIndexed: 0, fieldsSkipped: 0, valuesStored: 0 };
+
+    const { connectionId, databaseName, model } = ontology.semanticModel;
+    const { candidates, skipped } = selectFieldCandidates(model, databaseName, settings);
+    progress.fieldsTotal = candidates.length * 2;
+
+    // ── Count the candidates' distinct values ──
+    const counted: Array<{ candidate: ValueFieldCandidate; distinctCount: number }> = [];
+    for (const candidate of candidates) {
+      try {
+        const stats = await this.discoveryService.getColumnStats(
+          connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
+        );
+        counted.push({ candidate, distinctCount: Number(stats.data.distinctCount) });
+      } catch (error) {
+        skipped.push({ dataset: candidate.dataset, field: candidate.field, reason: 'stats_failed' });
+        this.logger.warn(`Value index: could not count ${candidate.dataset}.${candidate.field} of ontology ${ontologyId}: ${errorText(error)}`);
+      }
+      progress.fieldsDone++;
+    }
+
+    const { selected, skipped: cardinalitySkipped } = applyCardinality(counted, settings);
+    skipped.push(...cardinalitySkipped);
+    progress.fieldsTotal = progress.fieldsDone + selected.length;
+
+    // ── Read and store the values of the selected fields ──
+    let fieldsIndexed = 0;
+    let valuesStored = 0;
+    for (const { candidate, distinctCount } of selected) {
+      if (!(await this.getSettings()).enabled) {
+        this.logger.log(`Value index switched off during the build of ontology ${ontologyId}: stopped`);
+        return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
+      }
+      try {
+        const raw = await this.discoveryService.getDistinctColumnValues(
+          connectionId, candidate.database, candidate.schema, candidate.table, candidate.column,
+          undefined, settings.maxValuesPerField + 1, null,
+        );
+        const values = [...new Set(raw.filter((v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_VALUE_LENGTH))];
+        if (raw.length > settings.maxValuesPerField) {
+          skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' });
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'too_many_values' }, runStart);
+        } else if (!candidate.typeKnown && looksNonText(values)) {
+          skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' });
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'not_text' }, runStart);
+        } else if (values.length === 0) {
+          skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' });
+          await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'no_values' }, runStart);
+        } else {
+          await this.writeField(ontologyId, candidate, values, distinctCount, runStart);
+          fieldsIndexed++;
+          valuesStored += values.length;
+        }
+      } catch (error) {
+        skipped.push({ dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' });
+        await this.writeStat(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount, reason: 'values_failed' }, runStart);
+        this.logger.warn(`Value index: could not read values of ${candidate.dataset}.${candidate.field} of ontology ${ontologyId}: ${errorText(error)}`);
+      }
+      progress.fieldsDone++;
+    }
+
+    // ── Record skipped fields, drop what this run did not refresh ──
+    const written = new Set(selected.map((s) => `${s.candidate.dataset}\u0000${s.candidate.field}`));
+    for (const s of skipped) {
+      if (!written.has(`${s.dataset}\u0000${s.field}`)) await this.writeStat(ontologyId, s, runStart);
+    }
+    await this.prisma.$transaction([
+      this.prisma.ontologyFieldValue.deleteMany({ where: { ontologyId, createdAt: { lt: runStart } } }),
+      this.prisma.ontologyFieldValueStat.deleteMany({ where: { ontologyId, refreshedAt: { lt: runStart } } }),
+    ]);
+
+    this.logger.log(
+      `Value index of ontology ${ontologyId}: ${fieldsIndexed} fields indexed, ${skipped.length} skipped, ${valuesStored} values stored in ${Date.now() - runStart.getTime()} ms`,
+    );
+    return { fieldsIndexed, fieldsSkipped: skipped.length, valuesStored };
+  }
+
+  /** Replace one field's values and record its statistics. */
+  private async writeField(
+    ontologyId: string,
+    candidate: ValueFieldCandidate,
+    values: string[],
+    distinctCount: number,
+    runStart: Date,
+  ): Promise<void> {
+    const where = { ontologyId, datasetName: candidate.dataset, fieldName: candidate.field };
+    const now = new Date(Math.max(Date.now(), runStart.getTime()));
+    const rows = values.map((value) => ({ ...where, value, valueNormalized: normalizeValue(value), createdAt: now }));
+    const writes: Prisma.PrismaPromise<unknown>[] = [this.prisma.ontologyFieldValue.deleteMany({ where })];
+    for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
+      writes.push(this.prisma.ontologyFieldValue.createMany({ data: rows.slice(i, i + INSERT_CHUNK), skipDuplicates: true }));
+    }
+    writes.push(this.statUpsert(ontologyId, { dataset: candidate.dataset, field: candidate.field, distinctCount }, true, null, now));
+    await this.prisma.$transaction(writes);
+  }
+
+  /** Record a field that is not indexed (and remove any values it had). */
+  private async writeStat(ontologyId: string, skipped: SkippedField, runStart: Date): Promise<void> {
+    const now = new Date(Math.max(Date.now(), runStart.getTime()));
+    await this.prisma.$transaction([
+      this.prisma.ontologyFieldValue.deleteMany({ where: { ontologyId, datasetName: skipped.dataset, fieldName: skipped.field } }),
+      this.statUpsert(ontologyId, skipped, false, skipped.reason, now),
+    ]);
+  }
+
+  private statUpsert(
+    ontologyId: string,
+    f: { dataset: string; field: string; distinctCount?: number | null },
+    indexed: boolean,
+    reasonSkipped: string | null,
+    refreshedAt: Date,
+  ) {
+    const data = {
+      distinctCount: Number.isFinite(f.distinctCount as number) ? (f.distinctCount as number) : null,
+      indexed,
+      reasonSkipped,
+      refreshedAt,
+    };
+    return this.prisma.ontologyFieldValueStat.upsert({
+      where: { ontologyId_datasetName_fieldName: { ontologyId, datasetName: f.dataset, fieldName: f.field } },
+      create: { ontologyId, datasetName: f.dataset, fieldName: f.field, ...data },
+      update: data,
+    });
+  }
+
+  /** `GET /api/ontologies/:id/values`: state, progress and per-field outcome; never values. */
+  async getStatus(ontologyId: string): Promise<ValueIndexStatus> {
+    const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
+    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    const [settings, stats, valuesStored] = await Promise.all([
+      this.getSettings(),
+      this.prisma.ontologyFieldValueStat.findMany({
+        where: { ontologyId },
+        orderBy: [{ datasetName: 'asc' }, { fieldName: 'asc' }],
+      }),
+      this.prisma.ontologyFieldValue.count({ where: { ontologyId } }),
+    ]);
+    const job = this.jobs.get(ontologyId);
+    const last = stats.reduce<Date | null>((max, s) => (!max || s.refreshedAt > max ? s.refreshedAt : max), null);
+    return {
+      ontologyId,
+      enabled: settings.enabled,
+      state: job ? 'running' : 'idle',
+      progress: job ? { fieldsDone: job.fieldsDone, fieldsTotal: job.fieldsTotal, startedAt: job.startedAt.toISOString() } : null,
+      lastRefreshedAt: last ? last.toISOString() : null,
+      fieldsIndexed: stats.filter((s) => s.indexed).length,
+      fieldsSkipped: stats.filter((s) => !s.indexed).length,
+      valuesStored,
+      fields: stats.map((s) => ({
+        dataset: s.datasetName,
+        field: s.fieldName,
+        indexed: s.indexed,
+        distinctCount: s.distinctCount,
+        reasonSkipped: s.reasonSkipped,
+        refreshedAt: s.refreshedAt.toISOString(),
+      })),
+    };
+  }
+
+  // ─── question time ────────────────────────────────────────────────────────
+
+  /**
+   * Match the question's phrases (1–3 words, normalised) against the stored
+   * values of the ontology: exact, then prefix, then trigram similarity when
+   * pg_trgm is installed. Best first: match type, then longer phrases, then
+   * similarity; one match per value; at most `MAX_VALUE_MATCHES`. Empty when
+   * the index is off.
+   */
+  async matchQuestion(ontologyId: string, question: string, enabled?: boolean): Promise<ValueMatch[]> {
+    if (enabled === undefined) enabled = (await this.getSettings()).enabled;
+    if (!enabled) return [];
+    const phrases = questionPhrases(question);
+    if (phrases.length === 0) return [];
+
+    const exact = await this.prisma.$queryRaw<MatchRow[]>(Prisma.sql`
+      SELECT value_normalized AS phrase, dataset_name, field_name, value
+      FROM ontology_field_values
+      WHERE ontology_id = ${ontologyId}::uuid AND value_normalized = ANY(${phrases}::text[])
+      ORDER BY dataset_name, field_name, value
+      LIMIT 200`);
+    const matched = new Set(exact.map((r) => r.phrase));
+    const fuzzyPhrases = phrases.filter((p) => !matched.has(p) && p.length >= MIN_FUZZY_PHRASE_LENGTH);
+
+    let prefix: MatchRow[] = [];
+    if (fuzzyPhrases.length > 0) {
+      prefix = await this.prisma.$queryRaw<MatchRow[]>(Prisma.sql`
+        SELECT p.phrase, v.dataset_name, v.field_name, v.value
+        FROM unnest(${fuzzyPhrases}::text[]) AS p(phrase)
+        JOIN LATERAL (
+          SELECT dataset_name, field_name, value
+          FROM ontology_field_values
+          WHERE ontology_id = ${ontologyId}::uuid AND value_normalized LIKE p.phrase || '%'
+          ORDER BY length(value_normalized), value
+          LIMIT ${FUZZY_MATCHES_PER_PHRASE}
+        ) v ON true`);
+    }
+
+    let trigram: MatchRow[] = [];
+    const prefixMatched = new Set(prefix.map((r) => r.phrase));
+    const trigramPhrases = fuzzyPhrases.filter((p) => !prefixMatched.has(p));
+    if (trigramPhrases.length > 0 && (await this.hasTrigram())) {
+      trigram = await this.prisma.$queryRaw<MatchRow[]>(Prisma.sql`
+        SELECT p.phrase, v.dataset_name, v.field_name, v.value, v.similarity
+        FROM unnest(${trigramPhrases}::text[]) AS p(phrase)
+        JOIN LATERAL (
+          SELECT dataset_name, field_name, value, similarity(value_normalized, p.phrase)::float8 AS similarity
+          FROM ontology_field_values
+          WHERE ontology_id = ${ontologyId}::uuid AND similarity(value_normalized, p.phrase) >= ${TRIGRAM_THRESHOLD}
+          ORDER BY similarity DESC, value
+          LIMIT ${FUZZY_MATCHES_PER_PHRASE}
+        ) v ON true`);
+    }
+
+    return rankMatches([
+      ...exact.map((r) => toMatch(r, 'exact')),
+      ...prefix.map((r) => toMatch(r, 'prefix')),
+      ...trigram.map((r) => toMatch(r, 'trigram')),
+    ]);
+  }
+
+  /**
+   * Every stored value of the small indexed fields (at most `maxValues`
+   * values) of the given datasets, for the context pack. Empty when the
+   * index is off.
+   */
+  async fieldValueLists(
+    ontologyId: string,
+    datasets: string[],
+    maxValues: number = SMALL_FIELD_MAX_VALUES,
+    enabled?: boolean,
+  ): Promise<FieldValueList[]> {
+    if (datasets.length === 0) return [];
+    if (enabled === undefined) enabled = (await this.getSettings()).enabled;
+    if (!enabled) return [];
+    const stats = await this.prisma.ontologyFieldValueStat.findMany({
+      where: { ontologyId, indexed: true, datasetName: { in: datasets }, distinctCount: { lte: maxValues } },
+      select: { datasetName: true, fieldName: true, distinctCount: true },
+    });
+    if (stats.length === 0) return [];
+    const rows = await this.prisma.ontologyFieldValue.findMany({
+      where: { ontologyId, OR: stats.map((s) => ({ datasetName: s.datasetName, fieldName: s.fieldName })) },
+      select: { datasetName: true, fieldName: true, value: true },
+      orderBy: [{ datasetName: 'asc' }, { fieldName: 'asc' }, { value: 'asc' }],
+    });
+    const byField = new Map<string, FieldValueList>();
+    for (const s of stats) {
+      byField.set(`${s.datasetName}\u0000${s.fieldName}`, {
+        dataset: s.datasetName,
+        field: s.fieldName,
+        values: [],
+        distinctCount: s.distinctCount ?? 0,
+      });
+    }
+    for (const r of rows) byField.get(`${r.datasetName}\u0000${r.fieldName}`)?.values.push(r.value);
+    const order = new Map(datasets.map((d, i) => [d, i]));
+    return [...byField.values()]
+      .filter((f) => f.values.length > 0 && f.values.length <= maxValues)
+      .sort((a, b) => (order.get(a.dataset)! - order.get(b.dataset)!) || (a.field < b.field ? -1 : a.field > b.field ? 1 : 0));
+  }
+
+  /** Whether pg_trgm is installed (checked once per process). */
+  private hasTrigram(): Promise<boolean> {
+    if (!this.trigramAvailable) {
+      this.trigramAvailable = this.prisma
+        .$queryRaw<Array<{ ok: boolean }>>(Prisma.sql`SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') AS ok`)
+        .then((rows) => rows[0]?.ok === true)
+        .catch(() => false);
+    }
+    return this.trigramAvailable;
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function toMatch(r: MatchRow, matchType: ValueMatchType): ValueMatch {
+  return {
+    phrase: r.phrase,
+    dataset: r.dataset_name,
+    field: r.field_name,
+    value: r.value,
+    matchType,
+    ...(matchType === 'trigram' && r.similarity != null ? { similarity: Math.round(Number(r.similarity) * 1000) / 1000 } : {}),
+  };
+}
+
+/**
+ * Order matches best first (exact, prefix, trigram; then more words in the
+ * phrase; then similarity; then names) and keep one match per value.
+ */
+export function rankMatches(matches: ValueMatch[], limit: number = MAX_VALUE_MATCHES): ValueMatch[] {
+  const words = (p: string) => p.split(' ').length;
+  const sorted = [...matches].sort(
+    (a, b) =>
+      MATCH_TYPE_ORDER[a.matchType] - MATCH_TYPE_ORDER[b.matchType] ||
+      words(b.phrase) - words(a.phrase) ||
+      (b.similarity ?? 1) - (a.similarity ?? 1) ||
+      cmp(a.dataset, b.dataset) ||
+      cmp(a.field, b.field) ||
+      cmp(a.value, b.value),
+  );
+  const seen = new Set<string>();
+  const out: ValueMatch[] = [];
+  for (const m of sorted) {
+    const key = `${m.dataset}\u0000${m.field}\u0000${m.value}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(m);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

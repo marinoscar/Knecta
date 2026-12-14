@@ -22,6 +22,8 @@ import {
 import { FusedHit, reciprocalRankFusion, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
 import { trimToBudget } from './trim';
+import { ValueIndexService } from '../value-index/value-index.service';
+import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
 import { datasetsReferencedBySql } from '../verified-queries/verified-query-match';
 import type { VerifiedExample } from '../verified-queries/verified-query.types';
@@ -51,6 +53,8 @@ export const MATCHED_METRIC_VECTOR_RANK = 2;
 export const MAX_MATCHED_FIELDS = 10;
 /** Hits per type reported in `retrieval`. */
 export const RETRIEVAL_REPORT_LIMIT = { dataset: 15, field: 25, metric: 10 } as const;
+/** Datasets an exact value match may add to the candidates, beyond the cap. */
+export const MAX_VALUE_DATASETS = 3;
 /** Ontology catalogs kept in memory (least recently used evicted). */
 export const CATALOG_CACHE_SIZE = 50;
 
@@ -100,6 +104,7 @@ export class GroundingService {
     private readonly embeddingService: EmbeddingService,
     private readonly joinPathResolver: JoinPathResolverService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
+    @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
   ) {}
 
@@ -211,11 +216,28 @@ export class GroundingService {
     });
     const rollupByName = new Map(rollup.map((r) => [r.name, r]));
 
+    // ── Value index (DA2.14): phrases of the question that name stored values ──
+    const valuesStart = Date.now();
+    const valueIndexOn = await this.valueIndexEnabled();
+    let allValueMatches: ValueMatch[] = [];
+    if (valueIndexOn) {
+      try {
+        allValueMatches = (await this.valueIndexService!.matchQuestion(ontologyId, question, true)).filter((m) =>
+          known.has(m.dataset),
+        );
+      } catch (error) {
+        warnings.push('value_match_failed');
+        this.logger.warn(`Value matching failed for ontology ${ontologyId}: ${errorText(error)}`);
+      }
+    }
+    let valuesMs = Date.now() - valuesStart;
+
     const candidates = selectCandidates({
       ranked: rollup,
       maxDatasets: settings.maxDatasets,
       metricDatasets: matchedMetrics.flatMap((h) => metricByName.get(h.key)?.datasets ?? []),
       lineageDatasets: lineageDatasets(conversation),
+      valueDatasets: valueMatchDatasets(allValueMatches),
       verifiedDatasets: [...new Set(verifiedExamples.flatMap((e) => e.datasets))],
       known,
     });
@@ -236,6 +258,25 @@ export class GroundingService {
 
     const packSet = new Set(packNames);
     const relationships = relationshipsAmong(topology, packSet);
+
+    // Value matches of pack datasets only, and every value of their small fields
+    const valueMatches = allValueMatches.filter((m) => packSet.has(m.dataset));
+    let fieldValues: FieldValueList[] = [];
+    if (valueIndexOn) {
+      const lookupStart = Date.now();
+      try {
+        fieldValues = await this.valueIndexService!.fieldValueLists(
+          ontologyId,
+          packNames.filter((n) => detailByName.has(n)),
+          undefined,
+          true,
+        );
+      } catch (error) {
+        if (!warnings.includes('value_match_failed')) warnings.push('value_match_failed');
+        this.logger.warn(`Value lookup failed for ontology ${ontologyId}: ${errorText(error)}`);
+      }
+      valuesMs += Date.now() - lookupStart;
+    }
 
     // ── Assemble datasets, then trim to the budget ──
     const reasonsByName = new Map(candidates.map((c) => [c.name, c.reasons]));
@@ -297,7 +338,8 @@ export class GroundingService {
       modelContext,
       model,
       graphVersion,
-      valueMatches: [],
+      valueMatches,
+      ...(fieldValues.length > 0 ? { fieldValues } : {}),
       verifiedExamples,
       preferences,
       timings: {
@@ -306,6 +348,7 @@ export class GroundingService {
         resolveMs,
         yamlFetchMs,
         totalMs: Date.now() - started,
+        ...(valueIndexOn ? { valuesMs } : {}),
       },
       retrieval: retrievalReport(fusedDatasets, fusedFields, fusedMetrics),
       retrievalMode: mode,
@@ -317,7 +360,9 @@ export class GroundingService {
     this.logger.log(
       `Context pack for ontology ${ontologyId}: mode=${mode} ${datasets.length} datasets ` +
         `(${datasets.filter((d) => d.role === 'bridge').length} bridge), ${metrics.length} metrics, ` +
-        `joins=${joins.status}, ${verifiedExamples.length} verified examples${trimming.applied ? `, trimmed ${trimming.trimmedDatasets.length}` : ''} ` +
+        `joins=${joins.status}${trimming.applied ? `, trimmed ${trimming.trimmedDatasets.length}` : ''}` +
+        `${valueIndexOn ? `, ${valueMatches.length} value matches, ${fieldValues.length} value lists` : ''}` +
+        `, ${verifiedExamples.length} verified examples ` +
         `in ${pack.timings.totalMs} ms`,
     );
     return pack;
@@ -410,6 +455,16 @@ export class GroundingService {
       warnings.push('verified_queries_failed');
       this.logger.warn(`Verified query retrieval failed for ontology ${ontologyId}: ${errorText(error)}`);
       return [];
+    }
+  }
+
+  /** Whether value matching runs: the service is wired and the setting is on. */
+  private async valueIndexEnabled(): Promise<boolean> {
+    if (!this.valueIndexService) return false;
+    try {
+      return (await this.valueIndexService.getSettings()).enabled;
+    } catch {
+      return false;
     }
   }
 
@@ -556,12 +611,32 @@ function joinColumns(relationships: OntologyTopology['edges'], dataset: string):
   ]);
 }
 
-/** Datasets of the last assistant answer's lineage (`metadata.dataLineage.datasets`). */
+/**
+ * Datasets of exact value matches, best match first, at most
+ * `MAX_VALUE_DATASETS`. Prefix and trigram matches never add a dataset.
+ */
+export function valueMatchDatasets(matches: ValueMatch[]): string[] {
+  const out: string[] = [];
+  for (const m of matches) {
+    if (m.matchType !== 'exact' || out.includes(m.dataset)) continue;
+    out.push(m.dataset);
+    if (out.length >= MAX_VALUE_DATASETS) break;
+  }
+  return out;
+}
+
+/**
+ * Datasets of the last assistant data answer: its turn summary
+ * (`metadata.turnSummary.datasets`, DA2.16), else its lineage
+ * (`metadata.dataLineage.datasets`).
+ */
 export function lineageDatasets(conversation: GroundingConversationMessage[]): string[] {
   for (let i = conversation.length - 1; i >= 0; i--) {
     const m = conversation[i];
     if (m.role !== 'assistant') continue;
-    const datasets = (m.metadata as any)?.dataLineage?.datasets;
+    const meta = m.metadata as any;
+    const summarised = meta?.turnSummary?.datasets;
+    const datasets = Array.isArray(summarised) && summarised.length > 0 ? summarised : meta?.dataLineage?.datasets;
     if (Array.isArray(datasets) && datasets.length > 0) {
       return datasets.filter((d: unknown): d is string => typeof d === 'string');
     }

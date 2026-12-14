@@ -13,6 +13,7 @@ import type {
   RetrievalMode,
 } from '../../ontologies/grounding/grounding.types';
 import type { ChartIntent } from './charts/build-chart-spec';
+import type { TurnSummary } from './conversation/turn-summary';
 
 // ─── Planner Artifacts ───
 
@@ -46,6 +47,12 @@ export interface PlanArtifact {
   /** Planner's self-assessed confidence that the plan is unambiguous */
   confidenceLevel: 'high' | 'medium' | 'low';
   steps: PlanStep[];
+  /**
+   * 'previous' when the question refers to the previous data answer and the
+   * plan starts from its query (DA2.16); null for a new topic. Optional so
+   * older stored plans still parse.
+   */
+  followUpOf?: 'previous' | null;
 }
 
 // ─── Navigator Artifacts ───
@@ -287,6 +294,8 @@ export interface DataAgentMessageMetadata {
   startedAt?: number;
   llmCallCount?: number;
   discovery?: DiscoveryResult;
+  /** Structured summary of this data turn, read by the next question's context (DA2.16) */
+  turnSummary?: TurnSummary;
   /** Set when the generated SQL matches a retrieved verified query after normalization (DA2.15). */
   verifiedQueryUsed?: VerifiedQueryUsed;
   /** Verified examples the context pack carried: ids and scores only (DA2.15). */

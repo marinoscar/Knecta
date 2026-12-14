@@ -4,6 +4,7 @@ import { DataAgentStateType } from '../state';
 import { QuerySpec } from '../types';
 import { EmitFn } from '../graph';
 import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
+import { buildSqlBuilderFollowUpSection } from '../prompts/follow-up.prompt';
 import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
@@ -100,7 +101,7 @@ export function createSqlBuilderNode(
         state.revisionDiagnosis,
         !!webSearchTool,
         state.semanticContext,
-      ) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
+      ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and

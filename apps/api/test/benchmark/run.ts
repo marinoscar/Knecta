@@ -82,7 +82,7 @@ async function main(): Promise<number> {
   const { LlmService } = await import('../../src/llm/llm.service');
   const { DataAgentService } = await import('../../src/data-agent/data-agent.service');
   const { DataAgentAgentService } = await import('../../src/data-agent/agent/agent.service');
-  const { ensureBenchmarkOntology } = await import('./lib/bootstrap');
+  const { ensureBenchmarkOntology, ensureValueIndex } = await import('./lib/bootstrap');
   const { loadFixture, Warehouse, warehouseConfigFromEnv } = await import('./lib/warehouse');
 
   const log = (msg: string) => console.log(`[benchmark] ${msg}`);
@@ -99,6 +99,7 @@ async function main(): Promise<number> {
     const dataAgent = app.get(DataAgentService, { strict: false });
     const agent = app.get(DataAgentAgentService, { strict: false });
     const setup = await ensureBenchmarkOntology(app, cfg, log);
+    await ensureValueIndex(app, setup.ontologyId, log);
 
     // DA2.15: with --verified-queries the benchmark ontology holds the file's
     // verified queries; without it, none (the with/without comparison).

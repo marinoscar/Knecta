@@ -208,7 +208,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
         deleteGraph: jest.fn().mockResolvedValue(undefined),
         createGraph: jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }),
       };
-      const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, service);
+      const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, undefined, service);
       const result: any = await ontologies.rebuild(ONTOLOGY, USER);
 
       expect(result.status).toBe('ready');
@@ -224,7 +224,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
     it('a failing rebuild does not re-validate', async () => {
       const spy = jest.spyOn(service, 'revalidateForOntology');
       const neo: any = { deleteGraph: jest.fn(), createGraph: jest.fn().mockRejectedValue(new Error('down')) };
-      const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, service);
+      const ontologies = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, undefined, undefined, service);
       const result: any = await ontologies.rebuild(ONTOLOGY, USER);
       expect(result.status).toBe('failed');
       expect(spy).not.toHaveBeenCalled();

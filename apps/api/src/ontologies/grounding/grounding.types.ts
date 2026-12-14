@@ -14,6 +14,7 @@ import type {
   TopologyEdge,
 } from '../join-paths/join-path-resolver';
 import type { OntologyMetric, OntologyModelContext } from '../neo-ontology.service';
+import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import type { VerifiedExample } from '../verified-queries/verified-query.types';
 
 export type RetrievalNodeType = 'dataset' | 'field' | 'metric';
@@ -46,7 +47,7 @@ export interface ContextPackDataset {
   /** Rolled-up retrieval score (0 when nothing of the dataset matched, e.g. most bridges). */
   score: number;
   /** Why the dataset is in the pack. */
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'verified' | 'bridge'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge'>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
 }
@@ -94,6 +95,8 @@ export interface ContextPackTimings {
   /** YAML fetch alone (part of `retrievalMs`). */
   yamlFetchMs: number;
   totalMs: number;
+  /** Value matching and small-field value lookup (DA2.14). */
+  valuesMs?: number;
 }
 
 export interface ContextPackTrimming {
@@ -125,8 +128,17 @@ export interface ContextPack {
   /** The OntologyMeta node, or null for a version 1 graph. */
   model: OntologyModelContext | null;
   graphVersion: number;
-  /** Filled by DA2.14. */
-  valueMatches: unknown[];
+  /**
+   * Phrases of the question that matched stored values of indexed fields of
+   * pack datasets (value index, DA2.14), best first. Empty when the index is
+   * off. Warehouse data: never logged.
+   */
+  valueMatches: ValueMatch[];
+  /**
+   * Every stored value of the small indexed fields (at most 30 values) of the
+   * pack datasets (DA2.14). Absent when the index is off or has none.
+   */
+  fieldValues?: FieldValueList[];
   /**
    * Similar verified question and SQL pairs of this ontology (DA2.15): at most
    * `dataAgent.verifiedQueries.maxExamples`, cosine similarity of at least

@@ -69,7 +69,7 @@ describe('GroundingService verified examples (DA2.15)', () => {
     const resolver = new JoinPathResolverService({} as any);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({}) };
-    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, verified);
+    service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, verified);
   });
 
   it('returns the top 3 active examples at or above the default threshold 0.75, best first, with scores', async () => {

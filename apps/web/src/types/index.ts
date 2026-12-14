@@ -74,9 +74,25 @@ export interface SystemSettings {
   };
   /** MCP for hosted AI clients (epic #92); absent on rows saved before it. */
   mcp?: McpSystemSettings;
+  /** Data Agent settings (epic #108); the API fills defaults. */
+  dataAgent?: DataAgentSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
+}
+
+/** The value index (DA2.14): distinct values of low-cardinality text columns. */
+export interface ValueIndexSettings {
+  enabled: boolean;
+  maxValuesPerField: number;
+  maxFieldsPerOntology: number;
+  denyPatterns: string[];
+}
+
+export interface DataAgentSystemSettings {
+  grounding?: { maxDatasets: number; schemaTokenBudget: number };
+  valueIndex?: ValueIndexSettings;
+  [key: string]: unknown;
 }
 
 export interface AuthProvider {
@@ -426,6 +442,26 @@ export interface OntologyRebuildResult extends Ontology {
     checked: number;
     disabled: Array<{ id: string; question: string; error: string }>;
   };
+}
+
+/** `GET /api/ontologies/:id/values`: the value index's state, never its values (DA2.14). */
+export interface OntologyValueIndexStatus {
+  ontologyId: string;
+  enabled: boolean;
+  state: 'idle' | 'running';
+  progress: { fieldsDone: number; fieldsTotal: number; startedAt: string } | null;
+  lastRefreshedAt: string | null;
+  fieldsIndexed: number;
+  fieldsSkipped: number;
+  valuesStored: number;
+  fields: Array<{
+    dataset: string;
+    field: string;
+    indexed: boolean;
+    distinctCount: number | null;
+    reasonSkipped: string | null;
+    refreshedAt: string;
+  }>;
 }
 
 export interface OntologiesResponse {
