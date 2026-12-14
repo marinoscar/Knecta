@@ -25,8 +25,8 @@
 - **Connect.** PostgreSQL, MySQL, SQL Server, Databricks and Snowflake, with credentials encrypted (AES-256-GCM) and validated before saving.
 - **Understand.** An AI agent introspects tables, columns, foreign keys and sample data into a semantic model that captures meaning, not just structure.
 - **Model.** Datasets become nodes and relationships become edges in a Neo4j ontology, the single source of truth for how your data connects.
-- **Ask.** Plain-English questions go through a six-phase agent (planner, navigator, SQL builder, executor, verifier, explainer) that can only use columns and joins the ontology contains.
-- **Trace.** Every answer shows the datasets, joins, filters and time windows behind it, and Python checks verify results before you see them.
+- **Ask.** Plain-English questions go through an agent that finds the datasets, joins and metrics in the ontology with code, not with the LLM, and can only use columns and joins the ontology contains. The answer streams as it is written.
+- **Trace.** Every answer shows the datasets, joins, filters and time windows behind it, and every result is checked before you see it, and anything the agent could not verify, repaired or truncated is shown as a caveat.
 - **Every surface.** A web app that works on phone and desktop, and a CLI.
 
 
@@ -54,42 +54,44 @@ Connect  ──>  Understand  ──>  Model  ──>  Ask
 
 3. **Model** the data as a graph ontology (Neo4j). Datasets become nodes, relationships become edges. This graph is the single source of truth for how your data connects, eliminating guesswork and hallucinated joins.
 
-4. **Ask** questions in plain English. A multi-phase AI agent uses the ontology to decompose your question, discover the right datasets, build validated SQL, execute it, verify the results, and explain the answer with full data lineage.
+4. **Ask** questions in plain English. The agent grounds your question in the ontology (matching fields, metrics, joins and filter values with code), writes SQL against that context, checks it against the ontology and a warehouse dry run, executes it read-only, verifies the result, and streams an explanation with full data lineage.
 
 ### Why Ontology-Based?
 
 The ontology is what makes Knecta different from naive text-to-SQL:
 
 - **No hallucinated columns or joins.** The agent can only reference columns and relationships that exist in the ontology. If the data isn't there, it tells you instead of guessing.
-- **Verified results.** A dedicated verification phase generates Python checks for grain correctness, join explosion, NULL ratios, and result reasonableness. Failures trigger automatic revision, not silent errors.
-- **Scale through structure.** The ontology graph enables efficient join-path discovery even across dozens of interconnected datasets. The agent navigates relationships programmatically rather than asking the LLM to memorize schema details.
+- **Verified results.** A verification phase checks the result against the question's expected shape, and joins are checked for row multiplication (fan-out) before and after the query runs. Failures trigger a revision or a visible caveat, never a silent error.
+- **Scale through structure.** Join paths are resolved by graph code over the ontology, across any number of intermediate tables, in milliseconds. No LLM call explores the schema.
 - **Consistent answers.** The semantic model defines canonical column names, types, and expressions. Every query is built against this authoritative definition, so the same question always produces the same query structure.
 
-### The Data Agent: Six Phases, Not One Prompt
+### The Data Agent: Grounded in Code, Measured on a Benchmark
 
-Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's data agent uses a structured six-phase pipeline:
+Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's data agent separates what code can decide from what only a language model can. The stages below are described in full in [docs/specs/DATA_AGENT.md](docs/specs/DATA_AGENT.md).
 
-| Phase | What it does |
-|-------|-------------|
-| **Planner** | Decomposes complex questions into ordered sub-tasks. Identifies when clarification is needed before running expensive queries. |
-| **Navigator** | Discovers which datasets to use by exploring the ontology graph. Finds join paths between tables. Acts as the sole gatekeeper: if the ontology can't answer the question, it stops here. |
-| **SQL Builder** | Generates SQL using only ontology-validated columns and joins. Validates every column reference against the semantic model YAML. |
-| **Executor** | Runs a pilot query (10 rows) first to catch errors cheaply, then executes the full query against the source database. |
-| **Verifier** | Generates and runs Python validation checks. If results fail verification, the pipeline loops back (up to 3 revisions) to fix the query. |
-| **Explainer** | Synthesizes a natural-language answer with charts when helpful, and provides full data lineage showing exactly which tables, joins, filters, and time windows were used. |
+| Stage | Done by | What it does |
+|-------|---------|--------------|
+| **Plan** | LLM | Understands the question, asks a clarifying question when it is critically ambiguous, and decides whether it needs one query or several steps. |
+| **Ground** | Code, no LLM call | Retrieves the matching fields, metrics and datasets for this ontology, resolves the join tree (including bridge tables) between them, matches filter words to stored values, and finds similar verified queries. The result is a small context pack. |
+| **SQL Builder** | LLM | Writes SQL using only the pack's columns and declared joins. A join that is not a declared relationship is rejected and regenerated once. |
+| **Executor** | Code | Validates the SQL read-only, dry-runs it on the warehouse, repairs it once if the dry run fails, then runs it on a pooled connection with the row cap applied at the warehouse. Charts are built from the result rows. |
+| **Verifier** | Code and, for multi-step questions, LLM | Checks the result and reports `passed`, `failed`, `skipped` or `inconclusive`. |
+| **Explainer** | LLM, streamed | Writes the answer token by token, with caveats first and full data lineage. |
+
+A benchmark of 76 questions measures every change to the agent (`cd apps/api && npm run benchmark:data-agent`). See [docs/TESTING.md](docs/TESTING.md#data-agent-benchmark).
 
 ## Features
 
 - **Multi-database support** - PostgreSQL, MySQL, SQL Server, Databricks, Snowflake
 - **AI-powered semantic modeling** - Automatically discovers schema, relationships, and business context
 - **Graph ontology** - Neo4j-backed knowledge graph with interactive visualization
-- **Natural language querying** - Ask questions in English, get SQL-backed answers
-- **Interactive charts** - Auto-generated bar, line, pie, and scatter charts via MUI X Charts
-- **Mandatory verification** - Python-based validation catches errors before they reach users
+- **Natural language querying** - Ask questions in English, get SQL-backed answers, with metrics, value matching and verified queries from the ontology
+- **Interactive charts** - Bar, line, pie, and scatter charts built in code from the result rows via MUI X Charts
+- **Verification and caveats** - Result checks run on every answer; skipped checks, repairs and truncated results are always shown
 - **Data lineage** - Every answer traces back to specific datasets, joins, and filters
 - **Clarifying questions** - The agent asks for clarification when the question is ambiguous, saving compute and improving accuracy
 - **User preferences** - The agent learns your terminology and conventions over time
-- **Real-time progress** - SSE streaming shows phase-by-phase execution as it happens
+- **Real-time progress** - SSE streaming shows each phase as it runs and the answer as it is written
 - **Multi-provider LLM support** - OpenAI, Anthropic, and Azure OpenAI with per-chat selection
 - **Enterprise auth** - Google OAuth, JWT tokens, role-based access control (Admin / Contributor / Viewer)
 - **Encrypted credentials** - AES-256-GCM encryption for all stored database credentials
@@ -179,6 +181,12 @@ cd apps/api && npm test
 # Frontend tests (Vitest + React Testing Library)
 cd apps/web && npm test
 ```
+
+## Data Agent documentation
+
+- [Data Agent specification](docs/specs/DATA_AGENT.md): pipeline, grounding, joins, verification, events and limits.
+- [Ontology specification](docs/specs/ONTOLOGY.md): the graph model, embeddings, rebuild and the value index.
+- [Research record](docs/research/data-agent-v2.md): the audit, the comparison with other products and the benchmark numbers behind Data Agent v2.
 
 ## Design and brand
 
