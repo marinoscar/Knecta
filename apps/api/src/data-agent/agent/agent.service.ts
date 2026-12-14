@@ -7,7 +7,7 @@ import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
@@ -25,6 +25,20 @@ import { buildTurnSummary } from './conversation/turn-summary';
 export interface AgentStreamEvent {
   type: string;
   [key: string]: any;
+}
+
+/** Fan-out classification per SQL step (DA2.8), for the message metadata; undefined when none. */
+export function fanOutSummary(
+  joinPlan: JoinPlanArtifact | null | undefined,
+): DataAgentMessageMetadata['fanOut'] {
+  const steps = (joinPlan?.steps ?? []).filter((s) => s.fanOut);
+  if (steps.length === 0) return undefined;
+  return steps.map((s) => ({
+    stepId: s.stepId,
+    classification: s.fanOut!.classification,
+    measureDatasets: [...s.fanOut!.measureDatasets],
+    reasons: [...s.fanOut!.reasons],
+  }));
 }
 
 @Injectable()
@@ -345,6 +359,7 @@ export class DataAgentAgentService {
         caveats: explainerOutput?.caveats?.length ? explainerOutput.caveats : undefined,
         dataLineage: explainerOutput?.dataLineage || undefined,
         cannotAnswer: finalState.cannotAnswer || undefined,
+        ...(fanOutSummary(finalState.joinPlan) ? { fanOut: fanOutSummary(finalState.joinPlan) } : {}),
         revisionsUsed: finalState.revisionCount || 0,
         durationMs: Date.now() - startedAt,
         startedAt,
