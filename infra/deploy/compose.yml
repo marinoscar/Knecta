@@ -89,10 +89,10 @@ services:
       - ./data/neo4j:/data
     healthcheck:
       test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD} 'RETURN 1'"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      interval: 15s
+      timeout: 20s
+      retries: 10
+      start_period: 60s
     restart: unless-stopped
     deploy:
       resources:
