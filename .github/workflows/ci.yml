@@ -16,7 +16,7 @@ env:
 
 jobs:
   agent-sync:
-    name: Agent Instructions Sync
+    name: Agent Instructions Sync and Script Tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -29,6 +29,9 @@ jobs:
 
       - name: Check CLAUDE.md imports AGENTS.md without duplication
         run: node scripts/check-agent-sync.mjs
+
+      - name: Unit tests of the repo scripts
+        run: node --test scripts/lib/dev-env.test.mjs
 
   typecheck:
     name: Type Check
