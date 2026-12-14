@@ -1,4 +1,5 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
+import { buildValuesSection } from './values.prompt';
 
 export function buildPlannerPrompt(
   conversationContext: string,
@@ -18,6 +19,8 @@ export function buildPlannerPrompt(
     databaseType,
     'any',
   );
+  // Stored column values for filter literals (value index, DA2.14)
+  const valuesSection = buildValuesSection(semanticContext?.values);
 
   let datasetsSection: string;
   if (relevantDatasetDetails && relevantDatasetDetails.length > 0) {
@@ -128,7 +131,7 @@ ${preferencesSection}${webSearchEnabled ? `\n## Web Search\nNote: Web search is 
 ## Available Datasets
 
 ${datasetsSection}
-${semanticSection}
+${semanticSection}${valuesSection}
 ## Previous Conversation
 ${conversationContext || 'This is the start of the conversation.'}`;
 }

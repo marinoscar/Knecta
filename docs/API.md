@@ -1981,7 +1981,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action and the value index.
 
 #### POST /ontologies/:id/rebuild
 Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
@@ -2017,6 +2017,48 @@ A rebuild whose graph load failed still answers 200, with `status: "failed"` and
 - 403 Forbidden - Missing `ontologies:write`
 - 404 Not Found - Ontology not found
 - 409 Conflict - The ontology's graph is already being built (create or another rebuild)
+
+#### GET /ontologies/:id/values
+The ontology's value index (DA2.14): whether it is on, the running build's progress, the last refresh time and, per text field, whether it is indexed (with its distinct count) or why it was skipped. **Never returns the stored values.**
+
+**Permission:** `ontologies:read`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "enabled": true,
+    "state": "running",
+    "progress": { "fieldsDone": 14, "fieldsTotal": 52, "startedAt": "2026-12-14T10:00:00.000Z" },
+    "lastRefreshedAt": "2026-12-13T09:00:00.000Z",
+    "fieldsIndexed": 12,
+    "fieldsSkipped": 40,
+    "valuesStored": 830,
+    "fields": [
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "2026-12-13T09:00:00.000Z" }
+    ]
+  }
+}
+```
+
+**Error Cases:**
+- 404 Not Found - Ontology not found
+
+#### POST /ontologies/:id/values/refresh
+Start a background build of the value index: distinct values of low-cardinality text fields are read from the warehouse (read-only) and stored for filter-literal matching. Builds also run after ontology create and rebuild. Poll `GET /ontologies/:id/values` for progress.
+
+**Permission:** `ontologies:write`
+
+**Request Body:** none
+
+**Response (202):** the status, with `state: "running"`
+
+**Error Cases:**
+- 400 Bad Request - The value index is switched off (`dataAgent.valueIndex.enabled`), or the ontology is not `ready`
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+- 409 Conflict - A build already runs for this ontology
 
 ---
 

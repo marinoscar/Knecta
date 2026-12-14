@@ -18,6 +18,7 @@ import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebui
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { OntologyGraph as OntologyGraphComponent } from '../components/ontologies/OntologyGraph';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
+import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { usePermissions } from '../hooks/usePermissions';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
@@ -248,6 +249,14 @@ export default function OntologyDetailPage() {
           <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />
           <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />
           <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
+          {ontology.status === 'ready' && (
+            <ValueIndexStatus
+              ontologyId={ontology.id}
+              canRefresh={canWrite}
+              reloadKey={ontology.updatedAt}
+              onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
+            />
+          )}
         </Stack>
       </PageHeader>
 

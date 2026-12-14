@@ -728,6 +728,20 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('should pass the value index matches and small-field values to the prompts, also for a version 1 ontology', async () => {
+      const valueMatches = [{ phrase: 'california', dataset: 'Dataset1', field: 'state', value: 'CA', matchType: 'exact' as const }];
+      const fieldValues = [{ dataset: 'Dataset1', field: 'status', values: ['open'], distinctCount: 1 }];
+      mockGroundingService.buildContextPack.mockResolvedValue(makePack({ valueMatches, fieldValues }));
+
+      await service.executeAgent(mockChatId, mockMessageId, 'Orders in California', mockUserId, jest.fn());
+
+      expect(mockGraph.invoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          semanticContext: { metrics: [], modelContext: null, values: { matches: valueMatches, fieldValues } },
+        }),
+      );
+    });
+
     it('should treat metrics as absent for a version 1 ontology (no OntologyMeta)', async () => {
       await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
 

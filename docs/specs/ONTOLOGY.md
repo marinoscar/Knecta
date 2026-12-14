@@ -443,6 +443,8 @@ model Ontology {
 - `semanticModelId` - Find ontology for a semantic model
 - `status` - Filter by creation status
 
+The value index tables `ontology_field_values` and `ontology_field_value_stats` reference `ontologies` with cascade delete; see "Value index (DA2.14)".
+
 ---
 
 ## API Endpoints
@@ -771,6 +773,108 @@ For a version 2 ontology, `DataAgentAgentService` loads `getModelContext` and `l
 - Unresolved metrics are always listed, flagged. With no datasets in scope, all metrics are listed.
 
 For a version 1 ontology (or if reading fails) `semanticContext` is `null` and the prompts are unchanged.
+
+---
+
+### 8. Value index status
+
+```http
+GET /api/ontologies/:id/values
+```
+
+**Permission:** `ontologies:read`
+
+Returns the state of the ontology's value index, never its values:
+
+```json
+{
+  "data": {
+    "ontologyId": "uuid",
+    "enabled": true,
+    "state": "idle",
+    "progress": null,
+    "lastRefreshedAt": "2026-12-14T10:05:00.000Z",
+    "fieldsIndexed": 12,
+    "fieldsSkipped": 40,
+    "valuesStored": 830,
+    "fields": [
+      { "dataset": "customers", "field": "state", "indexed": true, "distinctCount": 51, "reasonSkipped": null, "refreshedAt": "..." },
+      { "dataset": "customers", "field": "email", "indexed": false, "distinctCount": null, "reasonSkipped": "deny_pattern", "refreshedAt": "..." }
+    ]
+  }
+}
+```
+
+`state` is `running` while a build runs (then `progress` has `fieldsDone`, `fieldsTotal`, `startedAt`). `reasonSkipped` is one of `not_text`, `calculated`, `key`, `time`, `sensitive`, `deny_pattern`, `no_source`, `stats_failed`, `no_values`, `too_many_values`, `field_cap`, `values_failed`.
+
+**Response (404):** ontology not found
+
+### 9. Refresh the value index
+
+```http
+POST /api/ontologies/:id/values/refresh
+```
+
+**Permission:** `ontologies:write`
+
+Starts a background build and answers **202** with the status (`state: "running"`); poll the status endpoint. **(400)** the value index is switched off, or the ontology is not `ready` · **(404)** not found · **(409)** a build already runs.
+
+---
+
+## Value index (DA2.14)
+
+The agent sees column names, types and descriptions, not values. If `state` stores `CA`, a query with `state = 'California'` returns nothing. The value index stores the distinct values of low-cardinality text columns so the agent filters on what the column holds (`apps/api/src/ontologies/value-index/`).
+
+### Tables
+
+- `ontology_field_values`: `id`, `ontology_id` (cascade delete), `dataset_name`, `field_name`, `value` (max 200 characters, exactly as stored in the warehouse), `value_normalized` (lower-cased, accents removed, every run of non-letters/digits collapsed to one space, trimmed), `created_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`, `value`); index on (`ontology_id`, `value_normalized`).
+- `ontology_field_value_stats`: one row per field of the last build: `distinct_count`, `indexed`, `reason_skipped`, `refreshed_at`. Unique on (`ontology_id`, `dataset_name`, `field_name`).
+
+The migration enables `pg_trgm` when the server allows it; without it, matching uses exact and prefix matches only.
+
+### Which fields
+
+From the semantic model (`field-selection.ts`):
+
+1. Text-typed (`ai_context.data_type`: varchar, text, char, string, enum and their variants). A field without a recorded type (models generated before data types were recorded) is counted, and skipped as `not_text` when every value read is a number, a date or a boolean.
+2. Not a key: not in the primary key or a single-column unique key, not `ai_context.is_primary_key`, and the name does not look like an id (`id`, `*_id`, `*_key`, `uuid`, `guid`). A foreign-key code such as `customers.state_code` is not a key here: it is what a filter names.
+3. Not a time field (`dimension.is_time` or a date/time type), not a calculated expression (the expression must be a plain column name).
+4. Not marked sensitive in the field's or dataset's `ai_context` or custom extensions, and the name matches no deny pattern (setting `denyPatterns`).
+5. Then the build counts each candidate's distinct values (`DiscoveryService.getColumnStats`) and keeps those with 1 to `maxValuesPerField` values, at most `maxFieldsPerOntology` fields, lowest count first.
+
+### Build
+
+A background job runs after a successful ontology create and rebuild, and on `POST /api/ontologies/:id/values/refresh`. It reads each selected field's distinct values with `DiscoveryService.getDistinctColumnValues(..., sampleRows: null)` (the whole column, read-only path), replaces that field's rows and statistics in one transaction, and at the end removes rows of fields the run did not refresh. A field that fails (count or read) is recorded (`stats_failed`, `values_failed`) and the others go on; the ontology's own status never changes. The job checks the switch before each field and stops when the index is turned off. The running job is tracked in memory per API process.
+
+The ontology detail page shows the indexed field count, the build progress and the last refresh time next to the other counts, with a refresh button for `ontologies:write`.
+
+### Settings
+
+`dataAgent.valueIndex` in system settings (admin card **Administration → AI → Value index**, or `PATCH /api/system-settings`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Build and match. Turning it off deletes every stored value and statistic. |
+| `maxValuesPerField` | `1000` | Fields with more distinct values are skipped. |
+| `maxFieldsPerOntology` | `200` | Most fields indexed per ontology, lowest distinct count first. |
+| `denyPatterns` | e-mail, phone, ids, passwords, tokens, addresses, names of people, … | Case-insensitive regular expressions matched against field names (and labels). |
+
+### Matching at question time
+
+In `GroundingService.buildContextPack`, with no LLM call:
+
+- The question is normalised like stored values and split into 1–3 word phrases that neither start nor end with a stop word.
+- **Exact**: `value_normalized` equals a phrase (uses the index). Then, for phrases of 4+ characters left unmatched, **prefix** (`value_normalized LIKE phrase%`, 3 per phrase), then **trigram** similarity of at least 0.5 when `pg_trgm` is installed (3 per phrase). Matches are ranked exact > prefix > trigram, longer phrases first, at most 25, one per value.
+- An **exact** match adds its dataset to the candidates (reason `value`, at most 3 datasets beyond the cap). Prefix and trigram matches never add a dataset.
+- `valueMatches: [{ phrase, dataset, field, value, matchType, similarity? }]` in the pack holds the matches of pack datasets.
+- `fieldValues: [{ dataset, field, values, distinctCount }]` (optional) lists every value of the indexed fields with at most 30 values of the pack datasets.
+- A matching error adds the warning `value_match_failed`; the pack is still built. `timings.valuesMs` reports the time spent.
+
+The Planner and SQL Builder prompts get a **Column Values** section (`apps/api/src/data-agent/agent/prompts/values.prompt.ts`; the SQL Builder only for its datasets) with the rule: a filter literal on one of these columns must be one of the listed values, written exactly; if the user's term matches none, say so in the assumptions (the plan's ambiguities, or the query notes) instead of guessing.
+
+### Privacy
+
+Values are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
 
 ---
 

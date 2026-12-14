@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
+import { ValueIndexService } from './value-index/value-index.service';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
@@ -23,6 +24,7 @@ export class OntologiesService {
     private readonly neoOntologyService: NeoOntologyService,
     private readonly joinPathResolver: JoinPathResolverService,
     @Optional() private readonly groundingService?: GroundingService,
+    @Optional() private readonly valueIndexService?: ValueIndexService,
   ) {}
 
   /**
@@ -210,6 +212,9 @@ export class OntologiesService {
       },
     );
 
+    // Value index (DA2.14): built in the background, never fails the ontology
+    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(ontology.id);
+
     return this.mapOntology(ontology);
   }
 
@@ -350,6 +355,9 @@ export class OntologiesService {
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
     });
+
+    // Value index (DA2.14): rebuilt in the background, never fails the ontology
+    if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
 
     return this.mapOntology(ontology);
   }

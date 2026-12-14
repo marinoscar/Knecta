@@ -395,6 +395,8 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
 - `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
 - `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences)
+- `GET /api/ontologies/:id/values` - Value index status: progress, last refresh, per-field outcome, never values (`ontologies:read`)
+- `POST /api/ontologies/:id/values/refresh` - Rebuild the value index in the background (`ontologies:write`; 202)
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
@@ -515,6 +517,8 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model)
+- `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
+- `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)

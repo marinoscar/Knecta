@@ -121,7 +121,7 @@ describe('the app registries', () => {
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
       ['People & access', ['Users', 'Allowlist']],
-      ['AI', ['LLM providers', 'Agent configuration', 'AI clients (MCP)']],
+      ['AI', ['LLM providers', 'Agent configuration', 'Value index', 'AI clients (MCP)']],
       ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']],
     ]);
     expect(ADMIN_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/admin/settings/'))).toBe(true);
@@ -138,6 +138,7 @@ describe('the app registries', () => {
     expect(byTitle('Users')).toMatchObject({ permission: 'users:read', adminOnly: true });
     expect(byTitle('Allowlist')).toMatchObject({ permission: 'allowlist:read' });
     expect(byTitle('LLM providers')).toMatchObject({ permission: 'llm_providers:read', adminOnly: true });
+    expect(byTitle('Value index')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/value-index' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
     expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
     for (const title of ['Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {

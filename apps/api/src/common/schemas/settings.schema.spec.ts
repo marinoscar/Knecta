@@ -1,4 +1,5 @@
 import {
+  DEFAULT_VALUE_INDEX_DENY_PATTERNS,
   dataAgentSettingsSchema,
   mcpSettingsSchema,
   resolveDataAgentSettings,
@@ -50,13 +51,20 @@ describe('mcp settings schema', () => {
 });
 
 describe('dataAgent settings schema (DA2.6)', () => {
-  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 }, conversation: { contextBudgetTokens: 6000 } };
+  const valueIndex = {
+    enabled: true,
+    maxValuesPerField: 1000,
+    maxFieldsPerOntology: 200,
+    denyPatterns: [...DEFAULT_VALUE_INDEX_DENY_PATTERNS],
+  };
+  const defaults = { grounding: { maxDatasets: 12, schemaTokenBudget: 30000 }, conversation: { contextBudgetTokens: 6000 }, valueIndex };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
     expect(resolveDataAgentSettings(undefined)).toEqual(defaults);
     expect(resolveDataAgentSettings({ grounding: { maxDatasets: 5 } })).toEqual({
       grounding: { maxDatasets: 5, schemaTokenBudget: 30000 },
       conversation: { contextBudgetTokens: 6000 },
+      valueIndex,
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -72,8 +80,22 @@ describe('dataAgent settings schema (DA2.6)', () => {
       features: {},
       dataAgent: { grounding: { maxDatasets: 20 } },
     });
-    expect(parsed.dataAgent).toEqual({ grounding: { maxDatasets: 20, schemaTokenBudget: 30000 }, conversation: { contextBudgetTokens: 6000 } });
+    expect(parsed.dataAgent).toEqual({
+      grounding: { maxDatasets: 20, schemaTokenBudget: 30000 },
+      conversation: { contextBudgetTokens: 6000 },
+      valueIndex,
+    });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
+  });
+
+  it('validates the value index block (DA2.14)', () => {
+    expect(resolveDataAgentSettings({ valueIndex: { enabled: false } }).valueIndex).toEqual({
+      ...valueIndex,
+      enabled: false,
+    });
+    expect(dataAgentSettingsSchema.safeParse({ valueIndex: { maxValuesPerField: 0 } }).success).toBe(false);
+    expect(dataAgentSettingsSchema.safeParse({ valueIndex: { maxFieldsPerOntology: 2001 } }).success).toBe(false);
+    expect(dataAgentSettingsSchema.safeParse({ valueIndex: { denyPatterns: ['(unclosed'] } }).success).toBe(false);
   });
 
   it('holds the conversation context budget (DA2.16)', () => {

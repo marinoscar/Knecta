@@ -596,11 +596,54 @@ model Ontology {
   semanticModel SemanticModel @relation("SemanticModelOntologies", fields: [semanticModelId], references: [id], onDelete: Cascade)
   dataChats            DataChat[]            @relation("OntologyDataChats")
   dataAgentPreferences DataAgentPreference[] @relation("OntologyDataAgentPreferences")
+  fieldValues          OntologyFieldValue[]     @relation("OntologyFieldValues")
+  fieldValueStats      OntologyFieldValueStat[] @relation("OntologyFieldValueStats")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
   @@index([status])
   @@map("ontologies")
+}
+
+// =============================================================================
+// Value index (DA2.14): distinct values of low-cardinality text columns
+// =============================================================================
+// Warehouse data copied into Knecta: read only through the ontology's
+// permissions, never logged. Deleted with the ontology (cascade) and when the
+// admin switch dataAgent.valueIndex.enabled is turned off.
+
+model OntologyFieldValue {
+  id              String   @id @default(uuid()) @db.Uuid
+  ontologyId      String   @map("ontology_id") @db.Uuid
+  datasetName     String   @map("dataset_name")
+  fieldName       String   @map("field_name")
+  value           String   @db.VarChar(200)
+  // Lower-cased, accents removed, punctuation collapsed to single spaces, trimmed
+  valueNormalized String   @map("value_normalized")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  ontology Ontology @relation("OntologyFieldValues", fields: [ontologyId], references: [id], onDelete: Cascade)
+
+  @@unique([ontologyId, datasetName, fieldName, value])
+  @@index([ontologyId, valueNormalized])
+  @@map("ontology_field_values")
+}
+
+model OntologyFieldValueStat {
+  id            String   @id @default(uuid()) @db.Uuid
+  ontologyId    String   @map("ontology_id") @db.Uuid
+  datasetName   String   @map("dataset_name")
+  fieldName     String   @map("field_name")
+  // Null when the count was not read (skipped before counting, or the read failed)
+  distinctCount Int?     @map("distinct_count")
+  indexed       Boolean  @default(false)
+  reasonSkipped String?  @map("reason_skipped") @db.VarChar(50)
+  refreshedAt   DateTime @default(now()) @map("refreshed_at") @db.Timestamptz
+
+  ontology Ontology @relation("OntologyFieldValueStats", fields: [ontologyId], references: [id], onDelete: Cascade)
+
+  @@unique([ontologyId, datasetName, fieldName])
+  @@map("ontology_field_value_stats")
 }
 
 // =============================================================================

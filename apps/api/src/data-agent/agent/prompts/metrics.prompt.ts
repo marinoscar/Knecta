@@ -1,4 +1,5 @@
 import type { OntologyMetric, OntologyModelContext } from '../../../ontologies/neo-ontology.service';
+import type { ValueContext } from './values.prompt';
 import { osiDialectForDatabaseType, pickExpression } from '../../../ontologies/utils/graph-v2.util';
 
 /**
@@ -9,6 +10,8 @@ import { osiDialectForDatabaseType, pickExpression } from '../../../ontologies/u
 export interface SemanticContext {
   metrics: OntologyMetric[];
   modelContext: OntologyModelContext | null;
+  /** Stored column values from the value index (DA2.14); see `values.prompt.ts`. */
+  values?: ValueContext;
 }
 
 /**

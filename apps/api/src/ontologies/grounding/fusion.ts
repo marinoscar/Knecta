@@ -124,19 +124,22 @@ export interface CandidateSelectionInput {
   metricDatasets: string[];
   /** Datasets named in the previous turn's lineage (added beyond the cap). */
   lineageDatasets: string[];
+  /** Datasets whose stored values the question names exactly (value index, added beyond the cap). */
+  valueDatasets?: string[];
   /** Datasets that exist in the ontology; anything else is ignored. */
   known: Set<string>;
 }
 
 export interface SelectedCandidate {
   name: string;
-  reasons: Array<'retrieved' | 'metric' | 'lineage'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value'>;
 }
 
 /**
  * The candidate set: the top `maxDatasets` retrieved datasets, plus the
  * datasets that matched metrics use, plus the datasets of the previous
- * turn's lineage. Order: retrieved by score, then metric-linked, then lineage.
+ * turn's lineage, plus the datasets of exact value matches. Order: retrieved
+ * by score, then metric-linked, then lineage, then value-matched.
  */
 export function selectCandidates(input: CandidateSelectionInput): SelectedCandidate[] {
   const out = new Map<string, SelectedCandidate>();
@@ -154,5 +157,6 @@ export function selectCandidates(input: CandidateSelectionInput): SelectedCandid
   for (const d of input.ranked.filter((r) => input.known.has(r.name)).slice(0, cap)) add(d.name, 'retrieved');
   for (const name of [...input.metricDatasets].sort()) add(name, 'metric');
   for (const name of input.lineageDatasets) add(name, 'lineage');
+  for (const name of input.valueDatasets ?? []) add(name, 'value');
   return [...out.values()];
 }
