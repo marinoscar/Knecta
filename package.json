@@ -10,7 +10,10 @@
     "api:test": "npm -w apps/api test",
     "web:test": "npm -w apps/web test",
     "app": "node tools/app/bin/app.js",
-    "app:build": "npm -w tools/app run build"
+    "app:build": "npm -w tools/app run build",
+    "validate": "node scripts/validate.mjs",
+    "db:migrate": "node scripts/run-migrations.mjs",
+    "test:scripts": "node --test scripts/lib/dev-env.test.mjs"
   },
   "overrides": {
     "@nestjs/common": "^11.1.12",
