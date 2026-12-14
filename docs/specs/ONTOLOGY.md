@@ -43,7 +43,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 ### Current Limitations
 
-- **PostgreSQL Only**: Ontologies can only be created from semantic models built on PostgreSQL connections
+- **Graph payload**: `GET /api/ontologies/:id/graph` returns every node's stored properties, including embedding vectors, so it is large for big ontologies
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
 - **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
@@ -142,6 +142,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 {
   ontologyId: string;        // UUID namespace isolation
   name: string;              // Dataset name (e.g., "customers")
+  label: string;             // Display label (OSI `label`; may be empty)
   source: string;            // Schema-qualified table name (e.g., "public.customers")
   description?: string;      // Business description
   yaml: string;              // Full OSI YAML for this dataset
@@ -155,6 +156,9 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 ```
 
 #### Field Node
+
+A `Field` has no `type`, `primaryKey`, `nullable` or `dataType` property. The epic's design planned a `dataType`; it was not built. Primary keys are on the `Dataset` node (`primaryKey`), and a field's other details are in its `yaml`.
+
 ```typescript
 {
   ontologyId: string;        // UUID namespace isolation
@@ -163,10 +167,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
   expression?: string;       // SQL expression (for calculated fields)
   label?: string;            // Display label
   description?: string;      // Business description
-  type: string;              // Data type (integer, varchar, etc.)
-  primaryKey?: boolean;      // Is primary key
-  nullable?: boolean;        // Is nullable
-  yaml: string;              // Full OSI YAML for this field
+  yaml: string;              // Full OSI YAML for this field (holds everything else the semantic model says about it)
   embedding: number[];       // DA2.6: embedding of "<dataset> . <field>: <description>. Synonyms: ..."
   // Graph version 2
   synonyms: string[];        // ai_context.synonyms
@@ -256,7 +257,7 @@ An ontology created before DA2.6 has dataset embeddings only (from the YAML): th
 
 ### Retrieval scoped to the ontology
 
-The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, "Dataset Discovery Pipeline". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
+The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, section 3 "Grounding". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
 
 ### Read Methods (`NeoOntologyService`)
 
@@ -271,56 +272,54 @@ The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retri
 
 ### Example Cypher Queries
 
-#### Create Dataset Node
+These are the statements `NeoOntologyService.createGraph` runs (parameters are bound from the semantic model), reduced to the essentials. Relationship `from` is the many side and `to` the one side.
+
+#### Create Dataset Nodes
 ```cypher
-CREATE (d:Dataset {
-  ontologyId: $ontologyId,
-  name: $name,
-  source: $source,
-  description: $description,
-  yaml: $yaml
+UNWIND $datasets AS d
+CREATE (ds:Dataset {
+  ontologyId: $ontologyId, name: d.name, label: d.label, source: d.source,
+  description: d.description, yaml: d.yaml, primaryKey: d.primaryKey,
+  uniqueKeys: d.uniqueKeys, synonyms: d.synonyms, aiContext: d.aiContext
 })
-RETURN d
 ```
 
-#### Create Field Node with Relationship
+#### Create Field Nodes with HAS_FIELD
 ```cypher
-MATCH (d:Dataset {ontologyId: $ontologyId, name: $datasetName})
-CREATE (f:Field {
-  ontologyId: $ontologyId,
-  datasetName: $datasetName,
-  name: $name,
-  type: $type,
-  description: $description,
-  primaryKey: $primaryKey,
-  nullable: $nullable,
-  yaml: $yaml
+UNWIND $fields AS f
+MATCH (ds:Dataset {ontologyId: $ontologyId, name: f.datasetName})
+CREATE (fld:Field {
+  ontologyId: $ontologyId, datasetName: f.datasetName, name: f.name,
+  expression: f.expression, label: f.label, description: f.description,
+  yaml: f.yaml, synonyms: f.synonyms, isTime: f.isTime, aiContext: f.aiContext
 })
-CREATE (d)-[:HAS_FIELD]->(f)
-RETURN f
+CREATE (ds)-[:HAS_FIELD]->(fld)
 ```
 
-#### Create Relationship Between Datasets
+#### Create Relationships Between Datasets
 ```cypher
 UNWIND $relationships AS r
-MATCH (from:Dataset {ontologyId: $ontologyId, name: r.fromDataset})
-MATCH (to:Dataset {ontologyId: $ontologyId, name: r.toDataset})
-CREATE (from)-[:RELATES_TO {
-  name: r.name,
-  from: r.from,
-  to: r.to,
-  fromColumns: r.fromColumns,
-  toColumns: r.toColumns,
-  yaml: r.yaml
-}]->(to)
+MATCH (fromDs:Dataset {ontologyId: $ontologyId, name: r.fromDataset})
+MATCH (toDs:Dataset {ontologyId: $ontologyId, name: r.toDataset})
+CREATE (fromDs)-[:RELATES_TO {
+  name: r.name, from: r.from, to: r.to,
+  fromColumns: r.fromColumns, toColumns: r.toColumns,
+  yaml: r.yaml, aiContext: r.aiContext
+}]->(toDs)
 ```
 
-#### Get Full Graph for Ontology
+#### Create Metric Nodes with USES
 ```cypher
-MATCH (d:Dataset {ontologyId: $ontologyId})
-OPTIONAL MATCH (d)-[:HAS_FIELD]->(f:Field)
-OPTIONAL MATCH (d)-[r:RELATES_TO]->(d2:Dataset {ontologyId: $ontologyId})
-RETURN d, f, r, d2
+UNWIND $metrics AS m
+CREATE (mt:Metric {
+  ontologyId: $ontologyId, name: m.name, description: m.description,
+  expressions: m.expressions, synonyms: m.synonyms, aiContext: m.aiContext,
+  yaml: m.yaml, unresolved: m.unresolved
+})
+WITH mt, m
+UNWIND m.datasets AS dsName
+MATCH (ds:Dataset {ontologyId: $ontologyId, name: dsName})
+CREATE (mt)-[:USES]->(ds)
 ```
 
 #### Delete Ontology Graph
@@ -328,6 +327,16 @@ RETURN d, f, r, d2
 MATCH (n {ontologyId: $ontologyId})
 DETACH DELETE n
 ```
+
+### How relationship direction is used
+
+A `RELATES_TO` edge points from the many side (`from`, the dataset that holds the foreign key) to the one side (`to`, the dataset that holds the referenced key). The direction is stored on the edge and is relied on in three places:
+
+1. **Connectivity ignores it.** The join path resolver treats edges as undirected when it looks for paths between datasets, so a path can run against an edge's direction.
+2. **Labelling uses it.** `labelDirections(tree, measureDataset)` walks a resolved tree outward from the dataset that holds the measure and labels each edge `many_to_one` (the walk follows the edge from its `from` side to its `to` side) or `one_to_many` (the walk runs against the edge). It sets `fanOutRisk` when any step is `one_to_many`. Two fact datasets that meet through a shared dimension are labelled this way too: from one fact the walk enters the dimension many-to-one and then leaves it one-to-many toward the other fact. The fan-out guard (see DATA_AGENT.md) consumes these labels.
+3. **The prompt shows it.** The Planner prompt lists each declared relationship as `name: from (many) → to (one) ON from.col = to.col`, and the SQL Builder prompt marks each join of a step's tree as `from many → to one`, so the model knows which side is the dimension.
+
+A relationship is never inferred in code from column names: only relationships the semantic model declares exist in the graph.
 
 ---
 
@@ -467,6 +476,8 @@ GET /api/ontologies
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
 
 **Permission:** `ontologies:read`
+
+**Payload note:** `properties` is the node's property map as stored, so each node also carries its `embedding` vector and its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
 
 **Response (200):**
 ```json
@@ -617,9 +628,9 @@ GET /api/ontologies/:id/graph
         "label": "Field",
         "properties": {
           "name": "customer_id",
-          "type": "integer",
-          "primaryKey": true,
-          "description": "Unique customer identifier"
+          "datasetName": "customers",
+          "description": "Unique customer identifier",
+          "isTime": false
         }
       }
     ],
@@ -1176,8 +1187,8 @@ const fieldNode = {
   val: 3, // Smaller size
   properties: {
     name: field.name,
-    type: field.type,
-    primaryKey: field.primaryKey,
+    datasetName: field.datasetName,
+    isTime: field.isTime,
     yaml: field.yaml,
   },
 };
@@ -1276,297 +1287,12 @@ import BubbleChartIcon from '@mui/icons-material/BubbleChart';
 
 ## Key Patterns for Reuse
 
-### 1. Neo4j Service with Namespace Isolation
+- **Namespace isolation.** Every node carries `ontologyId` and every query filters by it. Two ontologies never see each other's nodes. A range index on `(ontologyId, name)` backs this for `Dataset`, `Field` and `Metric`.
+- **One transaction per build.** `createGraph` writes datasets, fields, relationships, metrics and the `OntologyMeta` node in one write transaction, so a failed build leaves no partial graph. Embeddings are written afterwards and their failure does not fail the build.
+- **Derived data is rebuilt, not edited.** The graph is a projection of the semantic model. Change the semantic model, then rebuild (`POST /api/ontologies/:id/rebuild`). Nothing edits the graph in place.
+- **Caches follow the graph.** The join topology cache and the grounding catalog cache are per ontology and are dropped on rebuild and delete.
 
-**Pattern:** All graph operations scoped to `ontologyId` for multi-tenancy
-
-```typescript
-@Injectable()
-export class NeoOntologyService {
-  constructor(
-    @Inject('NEO4J_DRIVER') private readonly driver: Driver,
-  ) {}
-
-  async createOntologyGraph(
-    ontologyId: string,
-    osiModel: OSIModel,
-  ): Promise<{ datasetCount: number; fieldCount: number; relationshipCount: number }> {
-    const session = this.driver.session();
-    try {
-      // Create datasets
-      for (const dataset of osiModel.datasets) {
-        await session.run(
-          `CREATE (d:Dataset {
-            ontologyId: $ontologyId,
-            name: $name,
-            source: $source,
-            description: $description,
-            yaml: $yaml
-          })`,
-          {
-            ontologyId,
-            name: dataset.name,
-            source: dataset.table,
-            description: dataset.description,
-            yaml: this.generateDatasetYaml(dataset),
-          },
-        );
-
-        // Create fields
-        for (const field of dataset.fields) {
-          await session.run(
-            `MATCH (d:Dataset {ontologyId: $ontologyId, name: $datasetName})
-             CREATE (f:Field {
-               ontologyId: $ontologyId,
-               datasetName: $datasetName,
-               name: $name,
-               type: $type,
-               primaryKey: $primaryKey,
-               nullable: $nullable,
-               description: $description,
-               yaml: $yaml
-             })
-             CREATE (d)-[:HAS_FIELD]->(f)`,
-            {
-              ontologyId,
-              datasetName: dataset.name,
-              name: field.name,
-              type: field.type,
-              primaryKey: field.primary_key || false,
-              nullable: field.nullable || false,
-              description: field.description,
-              yaml: this.generateFieldYaml(field),
-            },
-          );
-        }
-      }
-
-      // Create relationships (batch operation)
-      if (osiModel.relationships.length > 0) {
-        const relationshipData = osiModel.relationships.map(rel => ({
-          fromDataset: rel.from.dataset,
-          toDataset: rel.to.dataset,
-          name: rel.name,
-          from: rel.from.dataset,
-          to: rel.to.dataset,
-          fromColumns: JSON.stringify([rel.from.field]),
-          toColumns: JSON.stringify([rel.to.field]),
-          yaml: this.generateRelationshipYaml(rel),
-        }));
-
-        await session.run(
-          `UNWIND $relationships AS r
-           MATCH (from:Dataset {ontologyId: $ontologyId, name: r.fromDataset})
-           MATCH (to:Dataset {ontologyId: $ontologyId, name: r.toDataset})
-           CREATE (from)-[:RELATES_TO {
-             name: r.name,
-             from: r.from,
-             to: r.to,
-             fromColumns: r.fromColumns,
-             toColumns: r.toColumns,
-             yaml: r.yaml
-           }]->(to)`,
-          {
-            ontologyId,
-            relationships: relationshipData,
-          },
-        );
-      }
-
-      // Count nodes and relationships
-      const counts = await this.getOntologyCounts(ontologyId);
-      return counts;
-    } finally {
-      await session.close();
-    }
-  }
-
-  async deleteOntologyGraph(ontologyId: string): Promise<void> {
-    const session = this.driver.session();
-    try {
-      await session.run(
-        'MATCH (n {ontologyId: $ontologyId}) DETACH DELETE n',
-        { ontologyId },
-      );
-    } finally {
-      await session.close();
-    }
-  }
-
-  async getOntologyGraph(ontologyId: string): Promise<GraphData> {
-    const session = this.driver.session();
-    try {
-      const result = await session.run(
-        `MATCH (d:Dataset {ontologyId: $ontologyId})
-         OPTIONAL MATCH (d)-[:HAS_FIELD]->(f:Field)
-         OPTIONAL MATCH (d)-[r:RELATES_TO]->(d2:Dataset {ontologyId: $ontologyId})
-         RETURN d, f, r, d2`,
-        { ontologyId },
-      );
-
-      return this.transformToGraphData(result.records);
-    } finally {
-      await session.close();
-    }
-  }
-}
-```
-
----
-
-### 2. YAML Generation from OSI Model
-
-**Pattern:** Generate YAML snippets for individual nodes and relationships
-
-```typescript
-private generateDatasetYaml(dataset: Dataset): string {
-  const yaml = {
-    name: dataset.name,
-    description: dataset.description,
-    table: dataset.table,
-    fields: dataset.fields.map(f => ({
-      name: f.name,
-      type: f.type,
-      description: f.description,
-      primary_key: f.primary_key,
-      nullable: f.nullable,
-    })),
-  };
-  return jsYaml.dump(yaml, { indent: 2 });
-}
-
-private generateFieldYaml(field: Field): string {
-  const yaml = {
-    name: field.name,
-    type: field.type,
-    description: field.description,
-    primary_key: field.primary_key,
-    nullable: field.nullable,
-    default_value: field.default_value,
-  };
-  return jsYaml.dump(yaml, { indent: 2 });
-}
-
-private generateRelationshipYaml(relationship: Relationship): string {
-  const yaml = {
-    name: relationship.name,
-    from: {
-      dataset: relationship.from.dataset,
-      field: relationship.from.field,
-    },
-    to: {
-      dataset: relationship.to.dataset,
-      field: relationship.to.field,
-    },
-  };
-  return jsYaml.dump(yaml, { indent: 2 });
-}
-```
-
----
-
-### 3. Neo4j Module Configuration
-
-**Pattern:** Global module providing Neo4j driver singleton
-
-```typescript
-@Global()
-@Module({
-  providers: [
-    {
-      provide: 'NEO4J_DRIVER',
-      useFactory: () => {
-        const uri = process.env.NEO4J_URI || 'bolt://localhost:7687';
-        const user = process.env.NEO4J_USER || 'neo4j';
-        const password = process.env.NEO4J_PASSWORD || 'neo4j';
-        return neo4j.driver(uri, neo4j.auth.basic(user, password));
-      },
-    },
-  ],
-  exports: ['NEO4J_DRIVER'],
-})
-export class NeoGraphModule implements OnModuleDestroy {
-  constructor(@Inject('NEO4J_DRIVER') private readonly driver: Driver) {}
-
-  async onModuleDestroy() {
-    await this.driver.close();
-  }
-}
-```
-
----
-
-### 4. Force Graph Visualization
-
-**Pattern:** Transform Neo4j graph to react-force-graph-2d format
-
-```typescript
-function transformToForceGraph(graphData: GraphData): ForceGraphData {
-  const nodes = [];
-  const links = [];
-
-  // Create dataset nodes
-  for (const dataset of graphData.datasets) {
-    nodes.push({
-      id: dataset.name,
-      name: dataset.name,
-      label: 'Dataset',
-      color: '#2196f3',
-      val: 10,
-      properties: {
-        name: dataset.name,
-        source: dataset.source,
-        description: dataset.description,
-        yaml: dataset.yaml,
-      },
-    });
-  }
-
-  // Create field nodes
-  for (const field of graphData.fields) {
-    nodes.push({
-      id: `${field.datasetName}.${field.name}`,
-      name: field.name,
-      label: 'Field',
-      color: '#9e9e9e',
-      val: 3,
-      properties: {
-        name: field.name,
-        type: field.type,
-        primaryKey: field.primaryKey,
-        yaml: field.yaml,
-      },
-    });
-
-    // HAS_FIELD link
-    links.push({
-      source: field.datasetName,
-      target: `${field.datasetName}.${field.name}`,
-      label: 'HAS_FIELD',
-    });
-  }
-
-  // Create relationship links
-  for (const rel of graphData.relationships) {
-    links.push({
-      source: rel.from,
-      target: rel.to,
-      label: 'RELATES_TO',
-      name: rel.name,
-      properties: {
-        name: rel.name,
-        from: rel.from,
-        to: rel.to,
-        fromColumns: rel.fromColumns,
-        toColumns: rel.toColumns,
-        yaml: rel.yaml,
-      },
-    });
-  }
-
-  return { nodes, links };
-}
-```
+The implementation is in `apps/api/src/ontologies/neo-ontology.service.ts` (graph writes and reads), `apps/api/src/ontologies/utils/graph-v2.util.ts` (node and edge preparation, `resolveMetricDatasets`) and `apps/api/src/ontologies/utils/embedding-text.util.ts` (embedding texts).
 
 ---
 

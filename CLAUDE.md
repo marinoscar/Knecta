@@ -426,7 +426,9 @@ A verified query is created or changed only by a signed-in user with `ontologies
 - `PATCH /api/data-agent/chats/:id` - Update chat name
 - `DELETE /api/data-agent/chats/:id` - Delete chat
 - `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
-- `POST /api/data-agent/chats/:id/messages` - Send message (SSE streaming)
+- `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger)
+- `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
 - `POST /api/data-agent/chats/:id/share` - Create public share link
 - `GET /api/data-agent/chats/:id/share` - Get share status
 - `DELETE /api/data-agent/chats/:id/share` - Revoke share link
@@ -530,6 +532,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
+- `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
@@ -557,6 +560,30 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Every redirect back to a client carries `iss`** (RFC 9207).
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
+
+## Data Agent rules
+
+Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/data-agent/` or `apps/api/src/ontologies/grounding/`, and `docs/specs/ONTOLOGY.md` before changing the graph. Data Agent v2 (epic #108, `docs/research/data-agent-v2.md`) rests on these rules. Do not break them.
+
+- **No LLM call navigates the ontology.** Datasets, joins and metric formulas reach a prompt only through the grounding service (`GroundingService.buildContextPack`) and the join path resolver. Do not add a tool, node or prompt that lets a model list datasets, explore relationships or write Cypher.
+- **A join in generated SQL must be a declared relationship** that the resolver returned for that step. `checkAllQueryJoins` enforces it; do not bypass or loosen it.
+- **Never fabricate a join, a column or a metric.** If the ontology cannot answer, the agent says "cannot answer" and gives the reason (`cannotAnswer`). Do not add a fallback that answers a different question.
+- **Nothing fails silently.** A fallback, a skipped or inconclusive verification, a repair or a truncated result is recorded in message metadata and shown to the user as a caveat (`utils/result-caveats.ts`). A check that cannot run is `inconclusive`, never `passed`.
+- **Warehouse access is read-only by construction**, not by keyword match alone: `validateReadOnly` before any connection, an engine layer in each driver, and a read-only warehouse role. Agent SQL always goes through `runValidatedQuery` (read-only validator, dry run, at most one repair). Never add a path that sends agent SQL to a warehouse around it.
+- **Value-index values follow the ontology's access rules and are never logged or audited.** Log ids, field names, counts and timings only. `GET /api/ontologies/:id/values` never returns values. Traces store prompts and so can hold them; treat them as sensitive.
+- **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
+- **Charts are built in code** from the result rows (`charts/build-chart-spec.ts`). The model chooses a chart type and columns; it never re-types numbers.
+- **A change to prompts, routing, grounding or verification runs the benchmark before merge** and the PR states the result (accuracy by category, LLM calls, latency). No category may fall below the last accepted run without an explanation.
+
+Benchmark (needs a running PostgreSQL and Neo4j, and an LLM key; it spends tokens; details in `docs/TESTING.md`, "Data Agent Benchmark"):
+
+```bash
+cd apps/api
+npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
+npm run benchmark:data-agent -- --runs 1                    # all 76 questions, once (default is 3 runs)
+npm run benchmark:data-agent -- --runs 1 --category join_2  # one category (--id and --limit also narrow)
+npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
+```
 
 ## Access Control: Email Allowlist
 
@@ -652,6 +679,22 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 - `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` / `AZURE_OPENAI_API_VERSION` - Azure OpenAI configuration (env var fallback)
 
 Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback).
+
+**Warehouse connection pool (Data Agent queries):**
+- `WAREHOUSE_POOL_MAX_PER_KEY` - Sessions per connection (default: 4)
+- `WAREHOUSE_POOL_IDLE_MS` - Idle session lifetime (default: 300000)
+- `WAREHOUSE_POOL_VALIDATE_AFTER_MS` - Ping a session idle longer than this before reuse (default: 10000)
+- `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` - Wait for a free session (default: 60000)
+
+`base.compose.yml` passes only `WAREHOUSE_POOL_MAX_PER_KEY` and `WAREHOUSE_POOL_IDLE_MS` to the API container; add the other two to the `api` environment to set them in Docker.
+
+**Data Agent system settings** (`PUT`/`PATCH /api/system-settings`, not environment variables; defaults in `apps/api/src/common/schemas/settings.schema.ts`):
+- `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
+- `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
+- `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
+- `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
+- `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
+- `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".
