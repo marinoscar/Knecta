@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (check-agent-sync.mjs, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, lib/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -261,6 +261,15 @@ The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). 
 ```bash
 # Check AGENTS.md / CLAUDE.md are in sync (also runs in CI)
 node scripts/check-agent-sync.mjs
+
+# Validate everything: migrations, Prisma client, typecheck, tests, restart + health of the dev services
+node scripts/validate.mjs            # npm run validate; flags --skip-db --skip-tests --skip-services; exit 1 on any FAIL
+
+# Apply migrations (inside the dev API container) and generate the Prisma client
+node scripts/run-migrations.mjs      # npm run db:migrate
+
+# Unit tests of the repo scripts (also run in CI)
+npm run test:scripts
 
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
@@ -763,6 +772,6 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 
 - Keep shared instructions in `AGENTS.md`. Put only tool-specific notes in `CLAUDE.md` (or the equivalent file of another tool). Never paste `AGENTS.md` content into `CLAUDE.md`: `node scripts/check-agent-sync.mjs` verifies it and runs in CI.
 - Claude Code delegates by domain to the subagents in `.claude/agents/` (backend, frontend, database, testing, docs, ops); the rules are in `CLAUDE.md`. Other agents follow the same domain docs (`docs/specs/*`, `docs/UX-DESIGN-SYSTEM.md`) directly.
-- Slash commands are not shared between tools (`.claude/commands/` is Claude-only); keep them thin and put real procedures in a script under `scripts/` so any agent can run them.
+- Slash commands are not shared between tools (`.claude/commands/` is Claude-only); keep them thin and put real procedures in a script under `scripts/` so any agent can run them (`/validate` → `scripts/validate.mjs`, `/run-migrations` → `scripts/run-migrations.mjs`; shared helpers in `scripts/lib/`).
 - Agents work in separate worktrees on separate branches (see above), so concurrent agents don't collide.
 - Git operations that change state (pull, merge, push, commit, worktree and branch management, PRs) are done by the agent that owns the issue, never by a helper agent.
