@@ -1514,9 +1514,10 @@ services:
       - neo4j-logs:/logs
     healthcheck:
       test: ["CMD", "cypher-shell", "-u", "${NEO4J_USER}", "-p", "${NEO4J_PASSWORD}", "RETURN 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 20s   # cypher-shell starts a JVM: ~5s on a small VPS
+      retries: 10
+      start_period: 60s
 
 volumes:
   neo4j-data:
