@@ -1,0 +1,180 @@
+import type { VerificationCheck } from '../types';
+import type { FanOutClass } from '../utils/fan-out';
+
+/**
+ * Code checks after execution (DA2.8). Pure functions over the full result
+ * set the Executor holds (bounded by the row cap), not a 10-row sample. They
+ * cost no LLM call and run for every tier.
+ */
+
+export type CodeCheckName = 'row_count' | 'grain' | 'null_keys' | 'fan_out_reconcile' | 'truncated';
+
+/**
+ * - `ok`: the check ran and found nothing.
+ * - `finding`: reported to the Explainer as a caveat; not a failure.
+ * - `failed`: the result is wrong; routes to the SQL Builder with the message as diagnosis.
+ * - `not_applicable`: the check could not or need not run.
+ */
+export type CodeCheckOutcome = 'ok' | 'finding' | 'failed' | 'not_applicable';
+
+export interface CodeCheckResult extends VerificationCheck {
+  name: CodeCheckName;
+  outcome: CodeCheckOutcome;
+}
+
+export interface CodeCheckInput {
+  columns: string[];
+  rows: unknown[][];
+  /** The query's declared group-by columns (output names). */
+  groupByColumns: string[];
+  /** The result hit the row cap. */
+  truncated: boolean;
+  classification: FanOutClass;
+  /**
+   * Totals for `fan_out_reconcile`: `expected` from the reconcile query (the
+   * measure on its own dataset), `actual` from the main result. `column` names
+   * the compared measure column in messages.
+   */
+  reconcile?: { expected: number; actual: number; column?: string };
+}
+
+/** Share of rows with a null group-by value above which `null_keys` reports a finding. */
+export const NULL_KEY_THRESHOLD = 0.2;
+/** Relative tolerance for `fan_out_reconcile` (rounding, float sums). */
+export const RECONCILE_TOLERANCE = 0.005;
+
+function result(name: CodeCheckName, outcome: CodeCheckOutcome, message: string): CodeCheckResult {
+  return { name, outcome, passed: outcome !== 'failed', message };
+}
+
+const isNull = (v: unknown) => v === null || v === undefined;
+
+/** Index of each declared group-by column in the result (case-insensitive), -1 when absent. */
+function groupByIndexes(columns: string[], groupByColumns: string[]): Array<{ name: string; index: number }> {
+  const lower = columns.map((c) => String(c).toLowerCase());
+  return groupByColumns.map((name) => ({ name, index: lower.indexOf(String(name).toLowerCase()) }));
+}
+
+export function checkRowCount(rows: unknown[][]): CodeCheckResult {
+  return rows.length === 0
+    ? result('row_count', 'finding', 'The query returned no rows.')
+    : result('row_count', 'ok', `${rows.length} row(s) returned.`);
+}
+
+export function checkGrain(columns: string[], rows: unknown[][], groupByColumns: string[]): CodeCheckResult {
+  const declared = [...new Set((groupByColumns ?? []).filter(Boolean))];
+  if (declared.length === 0) {
+    return result('grain', 'not_applicable', 'No group-by columns declared.');
+  }
+  const idx = groupByIndexes(columns, declared);
+  const missing = idx.filter((g) => g.index < 0).map((g) => g.name);
+  if (missing.length > 0) {
+    return result(
+      'grain',
+      'finding',
+      `Declared group-by column(s) ${missing.join(', ')} are not in the result (columns: ${columns.join(', ')}); grain not checked.`,
+    );
+  }
+  const seen = new Map<string, number>();
+  let duplicates = 0;
+  let example: string | null = null;
+  for (const row of rows) {
+    const key = JSON.stringify(idx.map((g) => row[g.index] ?? null));
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    if (n === 2) {
+      duplicates += 1;
+      if (example === null) example = idx.map((g) => `${g.name}=${String(row[g.index] ?? 'NULL')}`).join(', ');
+    }
+  }
+  if (duplicates > 0) {
+    return result(
+      'grain',
+      'failed',
+      `Grain check failed: ${duplicates} combination(s) of the group-by columns (${declared.join(', ')}) appear more than once (e.g. ${example}). ` +
+        'Each group must be one row: group by exactly these columns, or aggregate the duplicated rows before the final select.',
+    );
+  }
+  return result('grain', 'ok', `Each combination of ${declared.join(', ')} is unique (${rows.length} rows).`);
+}
+
+export function checkNullKeys(
+  columns: string[],
+  rows: unknown[][],
+  groupByColumns: string[],
+  threshold: number = NULL_KEY_THRESHOLD,
+): CodeCheckResult {
+  const idx = groupByIndexes(columns, [...new Set((groupByColumns ?? []).filter(Boolean))]).filter((g) => g.index >= 0);
+  if (idx.length === 0 || rows.length === 0) {
+    return result('null_keys', 'not_applicable', 'No group-by column in the result to check.');
+  }
+  const high: string[] = [];
+  for (const g of idx) {
+    const nulls = rows.filter((r) => isNull(r[g.index])).length;
+    const share = nulls / rows.length;
+    if (share > threshold) high.push(`${g.name} (${Math.round(share * 100)}% null)`);
+  }
+  if (high.length > 0) {
+    return result(
+      'null_keys',
+      'finding',
+      `Group-by column(s) with many nulls: ${high.join(', ')}. Rows without a key may come from missing join matches.`,
+    );
+  }
+  return result('null_keys', 'ok', `Null share in group-by columns is at most ${Math.round(threshold * 100)}%.`);
+}
+
+export function checkTruncated(truncated: boolean, rowCount: number): CodeCheckResult {
+  return truncated
+    ? result('truncated', 'finding', `The result hit the row cap; only the first ${rowCount} rows were returned.`)
+    : result('truncated', 'ok', 'The result is complete (below the row cap).');
+}
+
+export function checkFanOutReconcile(
+  classification: FanOutClass,
+  reconcile: CodeCheckInput['reconcile'],
+  truncated: boolean,
+  tolerance: number = RECONCILE_TOLERANCE,
+): CodeCheckResult {
+  if (classification === 'safe') {
+    return result('fan_out_reconcile', 'not_applicable', 'Joins are many-to-one from every measure; no reconciliation needed.');
+  }
+  if (!reconcile || !Number.isFinite(reconcile.expected) || !Number.isFinite(reconcile.actual)) {
+    return result(
+      'fan_out_reconcile',
+      'not_applicable',
+      `Join classification is ${classification} but no reconcile total was available; totals were not reconciled.`,
+    );
+  }
+  if (truncated) {
+    return result('fan_out_reconcile', 'not_applicable', 'The result was truncated at the row cap; totals cannot be reconciled.');
+  }
+  const { expected, actual } = reconcile;
+  const diff = Math.abs(actual - expected);
+  const scale = Math.max(Math.abs(expected), 1e-9);
+  const label = reconcile.column ? `"${reconcile.column}"` : 'the measure';
+  if (diff / scale > tolerance && diff > 1e-9) {
+    const ratio = expected !== 0 ? ` (${(actual / expected).toFixed(2)}x)` : '';
+    return result(
+      'fan_out_reconcile',
+      'failed',
+      `Fan-out check failed: the total of ${label} in the result is ${actual} but the same measure aggregated on its own dataset with the same filters is ${expected}${ratio}. ` +
+        'The joins multiplied the measure. Aggregate each measure dataset to the join grain in its own CTE, then join the CTEs.',
+    );
+  }
+  return result('fan_out_reconcile', 'ok', `The total of ${label} (${actual}) matches the measure on its own dataset (${expected}).`);
+}
+
+/** Every code check for one step's result. Always returns the five checks in a fixed order. */
+export function runCodeChecks(input: CodeCheckInput): CodeCheckResult[] {
+  const columns = input.columns ?? [];
+  const rows = input.rows ?? [];
+  const groupBy = input.groupByColumns ?? [];
+  return [
+    checkRowCount(rows),
+    checkGrain(columns, rows, groupBy),
+    checkNullKeys(columns, rows, groupBy),
+    checkFanOutReconcile(input.classification, input.reconcile, input.truncated),
+    checkTruncated(input.truncated, rows.length),
+  ];
+}
