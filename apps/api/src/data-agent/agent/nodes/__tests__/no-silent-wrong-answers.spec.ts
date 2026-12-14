@@ -105,6 +105,8 @@ const querySpecs = [
     fullSql: FULL_SQL,
     expectedColumns: ['region', 'revenue'],
     notes: '',
+    measureDatasets: [],
+    groupByColumns: [],
   },
 ];
 
