@@ -97,7 +97,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 2G   # heap 512m + page cache 256m + JVM + cypher-shell probes; 1G was OOM-killed (exit 137)
     networks:
       - app-network
 
