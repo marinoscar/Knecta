@@ -10,6 +10,7 @@ import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel'
 import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
+import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -49,7 +50,12 @@ export default function DataAgentPage() {
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
 
   const { settings: userSettings } = useUserSettings();
-  const { providers, defaultProvider } = useLlmProviders(userSettings?.defaultProvider);
+  const {
+    providers,
+    defaultProvider,
+    isLoading: providersLoading,
+    error: providersError,
+  } = useLlmProviders(userSettings?.defaultProvider);
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
 
@@ -318,6 +324,11 @@ export default function DataAgentPage() {
         <Box sx={{ flex: 'none', px: 2, pt: 2, '&:empty': { display: 'none' } }}>
           <ErrorBanner error={chatsError} />
           <ErrorBanner error={chatError} onClose={clearError} />
+          <NoLlmProviderBanner
+            isLoading={providersLoading}
+            error={providersError}
+            providerCount={providers.length}
+          />
         </Box>
 
         {/* Content */}
