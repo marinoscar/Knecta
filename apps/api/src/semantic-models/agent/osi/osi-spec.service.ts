@@ -1,10 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OSI_SPEC_TEXT } from './spec';
 
-const OSI_SPEC_YAML_URL =
-  'https://raw.githubusercontent.com/open-semantic-interchange/OSI/refs/heads/main/core-spec/spec.yaml';
-const OSI_SCHEMA_JSON_URL =
-  'https://raw.githubusercontent.com/open-semantic-interchange/OSI/refs/heads/main/core-spec/osi-schema.json';
+/**
+ * Release tag of the OSI core spec in apache/ossie (OSI was renamed Apache Ossie;
+ * the old open-semantic-interchange/OSI repository is retired).
+ *
+ * Pinned on purpose: `main` holds a draft (0.3.0.dev0) with a different root
+ * structure (no `semantic_model` wrapper), while Knecta's bundled spec
+ * (`./spec.ts`) and the structural validator require the 0.1.x `semantic_model`
+ * root array. Moving to a newer tag means migrating the model format (bundled
+ * spec, validator, stored models), not only changing this constant.
+ */
+export const OSI_SPEC_TAG = 'osi-0.1.1-rc1';
+
+const OSI_SPEC_BASE_URL = `https://raw.githubusercontent.com/apache/ossie/refs/tags/${OSI_SPEC_TAG}/core-spec/`;
+
+export const OSI_SPEC_YAML_URL = `${OSI_SPEC_BASE_URL}spec.yaml`;
+export const OSI_SCHEMA_JSON_URL = `${OSI_SPEC_BASE_URL}osi-schema.json`;
 
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 const FETCH_TIMEOUT_MS = 10_000; // 10 seconds
@@ -22,7 +34,8 @@ export class OsiSpecService {
 
   /**
    * Get the OSI spec YAML text for LLM prompt injection.
-   * Fetches from GitHub with cache and fallback to bundled spec.
+   * Fetches the pinned release (OSI_SPEC_TAG) from apache/ossie on GitHub,
+   * with cache and fallback to the bundled spec.
    */
   async getSpecText(): Promise<string> {
     // Check cache

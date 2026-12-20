@@ -1,7 +1,9 @@
 /**
  * OSI (Open Semantic Interchange) Core Specification
  * Bundled as a static constant for use by agent tools and validation.
- * Source: https://github.com/open-semantic-interchange/OSI/blob/main/core-spec/spec.yaml
+ * Source: Apache Ossie (formerly Open Semantic Interchange), https://github.com/apache/ossie
+ * Pinned version: spec 0.1.1, tag osi-0.1.1-rc1 (core-spec/spec.yaml).
+ * The fetch URLs and the reason for the pin are in ./osi-spec.service.ts (OSI_SPEC_TAG).
  */
 export const OSI_SPEC_TEXT = `# OSI Semantic Model Core Specification
 
