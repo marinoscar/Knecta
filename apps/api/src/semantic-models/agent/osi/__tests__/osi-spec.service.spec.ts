@@ -1,4 +1,8 @@
-import { OsiSpecService } from '../osi-spec.service';
+import {
+  OsiSpecService,
+  OSI_SPEC_YAML_URL,
+  OSI_SCHEMA_JSON_URL,
+} from '../osi-spec.service';
 
 describe('OsiSpecService', () => {
   let service: OsiSpecService;
@@ -12,6 +16,39 @@ describe('OsiSpecService', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     service.clearCache();
+  });
+
+  describe('pinned spec source', () => {
+    const EXPECTED_SPEC_URL =
+      'https://raw.githubusercontent.com/apache/ossie/refs/tags/osi-0.1.1-rc1/core-spec/spec.yaml';
+    const EXPECTED_SCHEMA_URL =
+      'https://raw.githubusercontent.com/apache/ossie/refs/tags/osi-0.1.1-rc1/core-spec/osi-schema.json';
+
+    it('should equal the expected literal URLs', () => {
+      expect(OSI_SPEC_YAML_URL).toBe(EXPECTED_SPEC_URL);
+      expect(OSI_SCHEMA_JSON_URL).toBe(EXPECTED_SCHEMA_URL);
+    });
+
+    it('should not track a draft branch or the retired repository', () => {
+      for (const url of [OSI_SPEC_YAML_URL, OSI_SCHEMA_JSON_URL]) {
+        expect(url).not.toContain('refs/heads/');
+        expect(url).not.toContain('open-semantic-interchange');
+      }
+    });
+
+    it('should fetch the spec URL first and the schema URL second', async () => {
+      fetchSpy.mockResolvedValue({
+        ok: true,
+        text: () => Promise.resolve('content'),
+        status: 200,
+        statusText: 'OK',
+      } as Response);
+
+      await service.getSpecText();
+
+      expect(fetchSpy.mock.calls[0][0]).toBe(EXPECTED_SPEC_URL);
+      expect(fetchSpy.mock.calls[1][0]).toBe(EXPECTED_SCHEMA_URL);
+    });
   });
 
   describe('getSpecText', () => {
