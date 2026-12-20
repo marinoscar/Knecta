@@ -95,8 +95,9 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 
 **OsiSpecService** (`apps/api/src/semantic-models/agent/osi/osi-spec.service.ts`):
 - Fetches OSI spec YAML and JSON schema from GitHub:
-  - Spec YAML: `https://raw.githubusercontent.com/open-semantic-interchange/OSI/refs/heads/main/core-spec/spec.yaml`
-  - JSON Schema: `https://raw.githubusercontent.com/open-semantic-interchange/OSI/refs/heads/main/core-spec/osi-schema.json`
+  - Spec YAML: `https://raw.githubusercontent.com/apache/ossie/refs/tags/osi-0.1.1-rc1/core-spec/spec.yaml`
+  - JSON Schema: `https://raw.githubusercontent.com/apache/ossie/refs/tags/osi-0.1.1-rc1/core-spec/osi-schema.json`
+- **Pinned release**: OSI was renamed Apache Ossie (`apache/ossie`). Knecta pins tag `osi-0.1.1-rc1` (spec 0.1.1) instead of `main`, because `main` holds a 0.3.0.dev0 draft with a different root structure (no `semantic_model` wrapper) that Knecta's structural validator does not accept. Moving to a newer spec means migrating the model format first (issue #163).
 - **In-memory caching**: 1-hour TTL to minimize GitHub API calls
 - **Fetch timeout**: 10 seconds (AbortController) to prevent blocking
 - **Graceful fallback**: Uses bundled static spec if fetch fails
