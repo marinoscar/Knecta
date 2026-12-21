@@ -4,6 +4,7 @@ import {
   armSemantics,
   estimateBenchmark,
   profileFromTrials,
+  researchProfileFromCaps,
   trialCost,
   type EstimateBasis,
   type ProfileRange,
@@ -174,6 +175,55 @@ describe('estimateBenchmark', () => {
     it('a schema-only arm marked generated has no semantics', () => {
       expect(armSemantics({ mode: 'schema_only', semantics: 'generated' })).toBeNull();
       expect(armSemantics({ mode: 'ontology' })).toBe('gold');
+    });
+  });
+
+  describe('Deep research arms (DRD.2, #448)', () => {
+    const caps = { maxLlmCalls: 40, maxDurationSeconds: 300, budgetUsd: 2 };
+    const std = { ref: 'std', label: 'Standard', provider: 'openai', model: 'm-a', mode: 'ontology' as const };
+    const res = { ...std, ref: 'res', label: 'Research', agentMode: 'deep_research' as const };
+
+    it('the caps profile: Standard median low, maxLlmCalls calls at the p90 tokens per call and maxDurationSeconds high', () => {
+      const p = researchProfileFromCaps(profile, caps);
+      expect(p.median).toEqual(profile.median);
+      // p90: 20,000 / 5 calls = 4,000 prompt and 800 completion per call, × 40 calls
+      expect(p.p90).toEqual({ promptTokens: 160_000, completionTokens: 32_000, llmCalls: 40, durationMs: 300_000 });
+      expect(p.sampleTrials).toBe(0);
+    });
+
+    const researchBasis = (spendCeilingUsd: number) =>
+      basis({
+        research: {
+          source: 'research_caps',
+          benchmarkId: null,
+          benchmarkName: null,
+          completedAt: null,
+          description: 'caps',
+          profile: researchProfileFromCaps(profile, caps),
+          spendCeilingUsd,
+        },
+      });
+
+    it('prices a research arm from basis.research and a standard arm as before', () => {
+      const e = estimateBenchmark({ questions: 1, trialsPerQuestion: 1, arms: [std, res], basis: researchBasis(2), overrides, budgetUsd: 20 });
+      expect(e.perArm[0]).not.toHaveProperty('agentMode');
+      expect(e.perArm[0].spendUsd).toEqual({ low: 0.03, high: 0.06 });
+      expect(e.perArm[1].agentMode).toBe('deep_research');
+      // high: 160,000 × $1/M + 32,000 × $10/M
+      expect(e.perArm[1].spendUsd).toEqual({ low: 0.03, high: 0.48 });
+      expect(e.durationSeconds).toEqual({ low: 30 + 30, high: 60 + 300 });
+      expect(e.basis.research?.source).toBe('research_caps');
+    });
+
+    it('no trial is priced above the research budget', () => {
+      const e = estimateBenchmark({ questions: 2, trialsPerQuestion: 1, arms: [res], basis: researchBasis(0.25), overrides, budgetUsd: 20 });
+      expect(e.perArm[0].spendUsd).toEqual({ low: 0.06, high: 0.5 });
+    });
+
+    it('without basis.research a research arm falls back to the Standard profile', () => {
+      const e = estimateBenchmark({ questions: 1, trialsPerQuestion: 1, arms: [res], basis: basis(), overrides, budgetUsd: 20 });
+      expect(e.perArm[0].spendUsd).toEqual({ low: 0.03, high: 0.06 });
+      expect(e.perArm[0]).not.toHaveProperty('agentMode');
     });
   });
 

@@ -220,7 +220,7 @@ jobs:
         working-directory: apps/api
 
       - name: Run the benchmarks end-to-end test
-        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg -w 1
+        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg research-e2e.pg -w 1
         working-directory: apps/api
 
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,

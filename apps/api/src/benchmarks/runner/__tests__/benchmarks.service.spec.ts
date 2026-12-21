@@ -71,10 +71,20 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 2000) {
   }
 }
 
-function deps(opts: { outOfDate?: string | null; maxArms?: number; research?: boolean } = {}) {
+function deps(opts: { outOfDate?: string | null; maxArms?: number; research?: boolean; researchMaxDurationSeconds?: number } = {}) {
   const settings = {
     getSettings: jest.fn().mockResolvedValue({
-      dataAgent: { fastPath: { enabled: true }, ...(opts.research !== undefined ? { research: { enabled: opts.research } } : {}) },
+      dataAgent: {
+        fastPath: { enabled: true },
+        ...(opts.research !== undefined
+          ? {
+              research: {
+                enabled: opts.research,
+                ...(opts.researchMaxDurationSeconds !== undefined ? { maxDurationSeconds: opts.researchMaxDurationSeconds } : {}),
+              },
+            }
+          : {}),
+      },
       agentConfigs: { dataAgent: { openai: { model: 'gpt-5' } } },
       benchmarks: {
         enabled: true,
@@ -249,6 +259,38 @@ describe('BenchmarksService.start', () => {
     expect(arms[0]).not.toHaveProperty('agentMode');
     expect(arms[1].agentMode).toBe('deep_research');
     await service.waitForIdle(b.id);
+  });
+
+  describe('trial timeout per arm (DRD.2, #448)', () => {
+    const arms = [
+      { label: 'GPT', provider: 'openai' },
+      { label: 'GPT research', provider: 'openai', agentMode: 'deep_research' as const },
+    ];
+
+    it('a deep_research arm records and gets max(trialTimeoutSeconds, maxDurationSeconds + 60); a standard arm keeps trialTimeoutSeconds', async () => {
+      const prisma = new FakePrisma();
+      const executor = new FakeExecutor(prisma);
+      const service = makeService(prisma, executor, deps({ research: true, researchMaxDurationSeconds: 300 }));
+      const b = await service.start(input({ arms, trialTimeoutSeconds: 180 }), USER);
+      const config = prisma.benchmark.rows[0].config;
+      expect(config.trialTimeoutSeconds).toBe(180);
+      expect(config.arms[0]).not.toHaveProperty('trialTimeoutSeconds');
+      expect(config.arms[1].trialTimeoutSeconds).toBe(360);
+      await service.waitForIdle(b.id);
+      const byArm = new Map(executor.calls.map((c) => [c.armRef, c.timeoutMs]));
+      expect(byArm.get('arm-1')).toBe(180_000);
+      expect(byArm.get('arm-2')).toBe(360_000);
+    });
+
+    it('keeps a longer trialTimeoutSeconds for a deep_research arm', async () => {
+      const prisma = new FakePrisma();
+      const executor = new FakeExecutor(prisma);
+      const service = makeService(prisma, executor, deps({ research: true, researchMaxDurationSeconds: 60 }));
+      const b = await service.start(input({ arms, trialTimeoutSeconds: 600 }), USER);
+      expect(prisma.benchmark.rows[0].config.arms[1].trialTimeoutSeconds).toBe(600);
+      await service.waitForIdle(b.id);
+      expect(new Set(executor.calls.map((c) => c.timeoutMs))).toEqual(new Set([600_000]));
+    });
   });
 
   it('adds the parent of a selected follow-up', async () => {

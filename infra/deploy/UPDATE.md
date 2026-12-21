@@ -43,6 +43,57 @@ The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, 
 
 ---
 
+## Updating to the Deep research release
+
+Deep research (epic #333) ships **switched off**. Updating changes nothing for users until an administrator turns it on.
+
+**What the update does by itself**
+
+- **Migrations.** The database migrations of epics #333 (Deep research) and #381 (password sign-in) apply automatically in step 3 of `update.sh`. They only add tables and columns.
+- **Proxy.** `knecta.conf` already has the long-timeout, unbuffered locations for the chat stream and `/api/data-agent/mcp`; nothing changes there. "Answer now" is a normal short request.
+- **Memory limit.** `compose.yml` raises the API container limit from 512M to 1536M, caps each DuckDB session at 512MB (`DUCKDB_MEMORY_LIMIT`, 2 threads) and the Node heap at 1024 MB. Without this the API can be killed for running out of memory (exit code 137) while combining results.
+
+**Check before you update**
+
+- The VPS needs about **1.5 GB of free memory for the API**, on top of Neo4j's 2G and the other containers. Check with `free -h`.
+- `compose.yml` is copied by `update.sh` (or update it in your infrastructure repo if `/opt/infra` is a git checkout). `.env` is never touched.
+
+**New optional variables** (all default to the old behaviour; see `.env.example`)
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `DUCKDB_MEMORY_LIMIT` | `512MB` (deploy) | Memory of each DuckDB session |
+| `DUCKDB_THREADS` | `2` | Threads of each DuckDB session |
+| `AUTH_PASSWORD_ENABLED` | `false` | Email and password sign-in |
+| `INITIAL_ADMIN_AUTH`, `INITIAL_ADMIN_PASSWORD` | `sso`, unset | First administrator by password; **remove the password line after the first sign-in** |
+| `MICROSOFT_*` | unset | Microsoft sign-in |
+| `OAUTH_REFRESH_TTL_DAYS`, `OAUTH_PRECONFIGURED_CLIENTS` | `30`, unset | AI app connections (MCP) |
+| `BENCHMARK_DB_NAME` | `knecta_benchmark` | Benchmark data database |
+| `WAREHOUSE_POOL_*` | see file | Warehouse session pool |
+
+If you raise `DUCKDB_MEMORY_LIMIT`, raise the memory limit in `compose.yml` by the same amount.
+
+### Test Deep research after deploy
+
+1. **Version.** Open Administration, About. The commit must match `git -C repo rev-parse HEAD`. Check `curl https://knecta.marin.cr/api/health/ready`.
+2. **Provider.** Administration, LLM providers: make sure one provider is enabled and its test passes.
+3. **Switch on.** Administration, the **Deep research** card: turn it on and save. (Until that card is available, use Advanced (JSON) with `{"dataAgent":{"research":{"enabled":true}}}`.)
+4. **Ask.** In Data Agent pick an ontology, choose **Deep research** and ask a multi-part question, for example:
+   - "Compare revenue by region for the last two years, and say which product categories drove the change."
+   - "Which customers ordered less this year than last year, and what did they buy before?"
+5. **Progress.** The progress feed shows the plan, then each sub-question and its query. It should keep updating without freezing for minutes.
+6. **Answer now.** On a second run, press **Answer now** while it works. It should stop and write a report from what it already found.
+7. **Report.** Open the report: summary, findings, evidence and the executed queries. Every number should trace to a query.
+8. **Rate it** with thumbs up or down and a reason.
+9. **Share.** Create a share link and open it in a private window; the report shows without signing in. Revoke the link afterwards.
+10. **MCP.** From a connected AI client, call `ask_question` with `mode: "deep_research"`. It waits up to 230 seconds and returns a report; a longer run returns `partial` with the chat id, and the report appears in that Knecta chat. Check the **Deep research** card is on, or the call returns `RESEARCH_DISABLED`.
+11. **Logs.** Run `docker compose logs --tail 200 api`. Lines must hold ids, counts and timings only: no question text, SQL, result rows, tokens or passwords.
+12. **Memory.** Run `docker stats --no-stream` during a run: `knecta-api` should stay under 1.5 GiB, and `docker inspect knecta-api --format '{{.State.OOMKilled}}'` should print `false`.
+
+**Switch it off again.** Turn the Deep research card off (or PATCH `{"dataAgent":{"research":{"enabled":false}}}`). New Deep research questions are then refused with `RESEARCH_DISABLED`; earlier chats stay readable. To go back to the old memory limit, restore `compose.yml` from the previous commit and run `docker compose up -d`.
+
+---
+
 ## What the Update Script Does
 
 The `update.sh` script performs 6 steps:
