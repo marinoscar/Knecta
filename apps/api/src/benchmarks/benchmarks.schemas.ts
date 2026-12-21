@@ -132,20 +132,36 @@ export const benchmarkSummarySchema = z.object({
 });
 export type BenchmarkSummary = z.infer<typeof benchmarkSummarySchema>;
 
-/** `benchmark_check_runs.results`: per check and per question. */
+/**
+ * `benchmark_check_runs.results`: per check and per question (BM.7, §7).
+ * Holds ids, table, dataset and field names, counts and timings: never a
+ * warehouse value. `reason` says why a check is `inconclusive` or `skipped`.
+ */
+const checkMetricValueSchema = z.number().nullable();
 export const benchmarkCheckRunResultsSchema = z.object({
+  /** Ontology the checks ran on (null when the suite is not installed). */
+  ontologyId: z.string().nullable().optional(),
+  /** Why the whole run failed (an unexpected error or an API restart). */
+  error: z.string().max(2000).optional(),
+  durationMs: z.number().min(0).optional(),
   checks: z.array(
     z.object({
       name: z.string().min(1).max(100),
       outcome: checkOutcomeSchema,
       total: z.number().int().min(0),
       passed: z.number().int().min(0),
+      reason: z.string().max(500).optional(),
+      /** Check-level figures, e.g. `meanRecall`, `strictRecall`, `precision`. */
+      metrics: z.record(z.string(), checkMetricValueSchema).optional(),
+      durationMs: z.number().min(0).optional(),
       perQuestion: z
         .array(
           z.object({
             questionId: z.string().min(1).max(100),
             outcome: checkOutcomeSchema,
             detail: z.string().max(2000).optional(),
+            /** Structured detail: table names, edge keys, counts, timings. */
+            data: z.record(z.string(), z.unknown()).optional(),
           }),
         )
         .default([]),

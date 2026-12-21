@@ -9,6 +9,8 @@ import { SuiteRegistry } from './suites/suite-registry';
 import { SuiteInstallService } from './suites/suite-install.service';
 import { BenchmarkSuitesController } from './benchmark-suites.controller';
 import { TrialExecutor } from './trials/trial-executor.service';
+import { ComponentChecksService } from './checks/component-checks.service';
+import { BenchmarkChecksController } from './benchmark-checks.controller';
 import { BenchmarksService } from './runner/benchmarks.service';
 import { LlmModule } from '../llm/llm.module';
 
@@ -27,8 +29,14 @@ import { LlmModule } from '../llm/llm.module';
     SettingsModule,
     LlmModule,
   ],
-  controllers: [BenchmarkSuitesController],
-  providers: [SuiteRegistry, SuiteInstallService, TrialExecutor, BenchmarksService],
+  controllers: [BenchmarkSuitesController, BenchmarkChecksController],
+  providers: [
+    SuiteRegistry,
+    SuiteInstallService,
+    TrialExecutor,
+    BenchmarksService,
+    ComponentChecksService,
+  ],
   exports: [SuiteRegistry, SuiteInstallService, TrialExecutor, BenchmarksService],
 })
 export class BenchmarksModule {}

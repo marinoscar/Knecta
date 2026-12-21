@@ -2452,6 +2452,77 @@ Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontol
 
 **Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`.
 
+#### Component checks
+
+Checks of the stages that feed the Data Agent, with no chat-model call (spec §7). Grounding embeds each question, so an embedding provider is needed; no LLM provider is. A run is stored in `benchmark_check_runs`.
+
+| Check (`name`) | What it measures | Metrics |
+|---|---|---|
+| `context_pack_recall` | For each question with reference SQL: are all its tables in the pack `GroundingService.buildContextPack` returns? A question passes at recall 1 | `meanRecall`, `strictRecall` (share of questions fully covered), `meanPackDatasets`, `meanPackTokens` (dataset YAML after trimming) |
+| `join_paths` | For each multi-table question: does `JoinPathResolverService.resolve` over the SQL's tables return exactly the joins of the reference SQL, each pointing the way the suite's gold relationships do (many side to one side, the fan-out direction)? An `ambiguous` answer passes when the reference joins are one of its alternatives | `exactMatchRate`, `wrongDirection`, `notDerivable` |
+| `value_index_matches` | For each labelled value phrase of the pack: does `ValueIndexService.matchQuestion` return the labelled dataset, field and value? | `recall` (phrases found), `precision` (correct matches / all matches) |
+
+Outcomes per check and per question: `passed`, `failed`, `inconclusive` or `skipped`. A check passes only when every graded question passed; any failed question fails it; otherwise any question that could not be checked makes it `inconclusive`. A check that cannot run is `inconclusive` with a `reason`, never `passed`: `suite_not_installed`, `suite_not_ready`, `ontology_not_ready`, `suite_version_mismatch`, `embeddings_unavailable` (context pack only), `value_index_off`, `value_index_building`, `value_index_empty` (value index only). Join questions are `skipped` when they read one table, or when the reference SQL joins through a CTE or subquery or joins a table twice in different roles (its joins cannot be compared with a dataset-level resolution).
+
+Results hold ids, table, dataset and field names, edge keys (`orders(customer_id)>customers(customer_id)`), counts and timings: never a warehouse value (the value check names the expected `dataset.field`, not the value).
+
+##### POST /benchmarks/checks
+Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and starts it in the background; answers **202** with the run. A suite that is not installed still gets a run, whose checks are all `inconclusive`. A run interrupted by an API restart is marked `failed` at startup. Audited as `benchmark.checks_run` when the run ends (ids, status, per-check outcome and counts).
+
+**Response (202):**
+```json
+{
+  "data": {
+    "id": "5172a59c-c4f3-4392-9df6-894ca8113aef",
+    "suiteKey": "knecta-fixture",
+    "suiteVersion": "2",
+    "semanticsFingerprint": "sha256:fd3c...",
+    "status": "running",
+    "commit": null,
+    "startedAt": "2026-12-21T08:00:50.202Z",
+    "completedAt": null,
+    "results": null
+  }
+}
+```
+`semanticsFingerprint` hashes the suite's semantic model hash, verified examples hash and ontology build; `commit` is `KNECTA_GIT_SHA` (null when not recorded).
+
+**Error Cases:** 400 missing or malformed `suite`; 403 missing `benchmarks:run`; 404 unknown suite; 409 `CHECKS_RUNNING` (a run of the suite is going).
+
+##### GET /benchmarks/checks/latest?suite=
+The most recent run of a suite (`benchmarks:read`). Once `status` is `completed`, `results` holds:
+
+```json
+{
+  "ontologyId": "…",
+  "durationMs": 8174,
+  "checks": [
+    {
+      "name": "join_paths",
+      "outcome": "passed",
+      "total": 43,
+      "passed": 43,
+      "metrics": { "questions": 43, "exactMatchRate": 1, "wrongDirection": 0, "notDerivable": 5, "inconclusive": 0 },
+      "durationMs": 9,
+      "perQuestion": [
+        {
+          "questionId": "j2_revenue_by_category",
+          "outcome": "passed",
+          "detail": "2 edge(s) match",
+          "data": { "tables": ["categories", "order_items", "products"], "expectedEdges": ["order_items(product_id)>products(product_id)", "products(category_id)>categories(category_id)"], "status": "ok", "expectedFanOut": false, "resolvedFanOut": false }
+        }
+      ]
+    }
+  ]
+}
+```
+A `failed` run has `results.error` and no checks.
+
+**Error Cases:** 400 missing `suite`; 404 unknown suite or no run yet.
+
+##### GET /benchmarks/checks/:id
+One run, same shape (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404 not found.
+
 ---
 
 ### Health
