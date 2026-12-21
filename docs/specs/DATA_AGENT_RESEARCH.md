@@ -285,6 +285,8 @@ interface SqlAnalysis {
 }
 ```
 
+As built (#336): a join side is named by `tableKey` (`schema.name`, or `name`), the key of its entry in `tables`; a side on a CTE or subquery is traced to the base table of its join column, and is the derived alias (matching no entry of `tables`) when the column is computed. Filter `value` is the literal's SQL text (`'EU'`, `10`, `('a', 'b')`, `1 AND 5`, `NULL`) or null. The module also exports `sqlDialectOf` (connection type to dialect), `datasetOfTable` (table to dataset through `source`) and `SQL_PARSER_GRAMMARS`. The join check records `joinCheckSource: 'parsed_sql' | 'declared'` on each grounded step, and `DataLineage.source` is `'parsed_sql' | 'plan'` (`docs/specs/DATA_AGENT.md` sections 5 and 8).
+
 ### The primary finding
 
 The benchmark (#350) grades a research trial on one result table. The **primary finding** is the one whose result answers the question: the last finding in dependency order that is not `not_answerable`, preferring `confirmed` over `inconclusive`. Code sets `Finding.primary = true` on exactly one finding (none when every finding is `not_answerable`). MCP and the benchmark read it from the report.

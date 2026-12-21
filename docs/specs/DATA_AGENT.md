@@ -402,7 +402,31 @@ On a revision (the Verifier sent the run back) the same grounding is used and th
 
 ### The join check
 
-`checkAllQueryJoins` (`utils/join-check.ts`) compares each query's `relationshipsUsed` and `datasetsUsed` with the step's resolved tree: every relationship named must be declared for the step, and together they must connect every dataset the query reads. A violation triggers one regeneration (`purpose` `query_generation_join_check_retry`) with the violations quoted, and the SSE event `join_check_failed` (`attempt` 1). A second violation emits it with `attempt` 2 and ends the run as `cannotAnswer` with detail `join_check_failed: ...`; no query is run. This is a check on the model's own declaration plus the dataset set, not a SQL parser: it prevents the model from joining through an undeclared path it admits to, and it is the reason `relationshipsUsed` is mandatory.
+`checkAllQueryJoins` (`utils/join-check.ts`) checks each query in two ways.
+
+- **The declaration.** The query's `relationshipsUsed` and `datasetsUsed` are compared with the step's resolved tree: every relationship named must be declared for the step, and together they must connect every dataset the query reads.
+- **The statement (DA4.3, #336).** The SQL itself is parsed with `analyzeSql` (`agent/sql/sql-analysis.ts`, below) in the connection's dialect. Each table is matched to a dataset of the join plan by its `source` (table, and schema when the SQL names one; else by dataset name). Every join in the statement, including joins inside CTEs and subqueries and comma joins read from the WHERE equalities, must be a relationship of the step's join tree or alternatives with exactly the same ON column pairs (either direction), and that relationship must be listed in `relationshipsUsed`. A join of two CTEs pre-aggregated to the same key (the fan-out pattern of section 4) matches when both sides are the many-side columns of two allowed relationships to the same dataset on the same key, and both are listed. A join with no column equality, or on other columns, matches nothing. The violation names the two datasets, the ON columns the SQL used and the relationship the step allows for that pair.
+
+A violation of either kind triggers one regeneration (`purpose` `query_generation_join_check_retry`) with the violations quoted, and the SSE event `join_check_failed` (`attempt` 1). A second violation emits it with `attempt` 2 and ends the run as `cannotAnswer` with detail `join_check_failed: ...`; no query is run.
+
+Each grounded step records what was compared: `joinCheckSource` is `parsed_sql` when every join of its statement was checked, `declared` when only the declaration was, with `joinCheckReason` (reason code and text): the parser does not support the dialect (`unsupported_dialect`), could not read the statement (`parse_error`), the statement is not a single query (`multiple_statements`, `not_a_query`), a joined table matched no dataset (`table_not_mapped`) or a join on a CTE or subquery could not be traced to its tables (`join_not_traced`). A `declared` step adds the caveat "Step N: the joins were checked against the relationships the query declared, not against the SQL itself: <reason>." (`joinCheckCaveats` in `utils/result-caveats.ts`). It is never reported as parsed. The benchmark's `declared_joins` grading still calls `checkAllQueryJoins` without a dialect, so it checks the declaration only.
+
+### SQL analysis (DA4.3, #336)
+
+`analyzeSql(sql, dialect)` (`agent/sql/sql-analysis.ts`, pure, no I/O, no logging) returns a `SqlAnalysis` (type in `docs/specs/DATA_AGENT_RESEARCH.md`): the base tables with alias and schema (CTE names excluded), the joins (each side named by `tableKey`, `schema.name` or `name`; a CTE or subquery side traced to the base table of its join column, else named by its alias), the columns referenced, the filters (a column, or the one column inside a function or cast, compared with a literal in WHERE, HAVING or a join condition; `value` is the literal's SQL text or null), the outer GROUP BY, whether anything aggregates and the outer row limit (LIMIT, TOP, FETCH). Anything else returns `{ parsed: false, reason }`; the reason never contains the SQL.
+
+The parser is `node-sql-parser` (Apache-2.0, CommonJS). `sqlDialectOf` maps the connection type; `SQL_PARSER_GRAMMARS` the grammar tried for each dialect:
+
+| Connection | Dialect | Grammar | Not covered (falls back) |
+|---|---|---|---|
+| PostgreSQL | `postgresql` | `postgresql` | `QUALIFY` |
+| Snowflake | `snowflake` | `snowflake` | — (`QUALIFY`, `ILIKE`, `::` read) |
+| MySQL | `mysql` | `mysql` | `ILIKE`, three-part names |
+| SQL Server | `sqlserver` | `transactsql` | `ILIKE` |
+| Databricks | `databricks` | `hive`, then `bigquery` for `catalog.schema.table` names (both read backtick identifiers and double-quoted strings, as Databricks does) | `ILIKE`, `QUALIFY` |
+| S3, Azure Blob | `duckdb` | `postgresql` | `QUALIFY`, DuckDB-only syntax |
+
+Grammars are the parser's `database` option. A statement no grammar of its dialect reads is `parse_error`, and every consumer falls back: the join check to the declaration, the lineage to the plan, DuckDB view registration to the regular expression.
 
 The SQL Builder also compares `expectedColumns` with the YAML's column names. A column that does not exist is a warning in the step notes, not a failure.
 
@@ -518,7 +542,7 @@ With `dataAgent.businessOntology.enabled` (BO.13) the prompt adds "Business defi
 
 **Answer numbers (DA3.4, #171, off by default).** With `dataAgent.guards.answerNumbers.enabled` on, after the stream ends for a data answer `checkAnswerNumbers` (`utils/answer-numbers.ts`, pure code, ported from NVIDIA `answer_numbers.py`) compares the figures the text cites with the full result rows (up to 500, not the 100 of the prompt). Years, dates, times, ordinals, list numbers, integers 0 to 10 and numbers that appear in the question, SQL or caveats are ignored. A figure is supported when it is a cell, the row count, a column sum, minimum, maximum or average, or (up to 20 rows) a difference, ratio, percent change or share of the total, rounded to the written precision or within 1%. The check fails only when the rows hold numbers, the answer cites at least one, and none is supported. Then one non-streamed call (`narrative_rewrite`) rewrites the answer from the rows and the result is rechecked; if it fails again, the answer is replaced by "Result of the query:" and up to 10 rows. The final `text` event replaces the streamed chunks. Outcome `not_applicable` covers no data steps, no numeric rows, a truncated result or more than 24,000 characters of rows.
 
-The Explainer builds `dataLineage` in code (no LLM): the datasets named in the plan, the joins of the join plan with their ON columns, the time window, filters and grain from the plan, and the total row count.
+The Explainer builds `dataLineage` in code (no LLM, `agent/sql/sql-lineage.ts`, DA4.3). The datasets, joins (`from`, `to`, `on` as `left columns = right columns`) and filters (`dataset.column OPERATOR literal`, `(expression)` for a non-literal, `(after aggregation)` for HAVING) come from `analyzeSql` of the SQL that ran for each step with a result: the repaired statement after a repair, else the generated one. Tables map back to dataset names through the context pack and the join plan (a table that maps to none keeps its name as written). The time window and grain come from the plan. `rowCount` is the row count of the final SQL step in plan order, not a sum. `source` is `parsed_sql`. When any statement cannot be analysed (or the connection has no parser dialect) the whole lineage comes from the plan as before (the plan's datasets, the join plan's joins, the plan's filters), `source` is `plan`, and the caveat "The data lineage comes from the plan, not from the SQL that ran: step N could not be analysed (<reason>)." is stored. With no SQL step (Python only) the lineage comes from the plan without a caveat and without `source`.
 
 ### Streaming
 
@@ -768,7 +792,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 - **The ontology is assumed accurate.** The agent uses the semantic model as given. It does not repair wrong relationships, missing keys or wrong metric formulas.
 - **Join resolution knows declared relationships only.** No relationship is inferred from column names. Self-relationships connect nothing unless a dataset is listed twice. A path longer than 6 hops is not found. Many-to-many relationships are not modelled.
-- **The join check is a declaration check.** It verifies the relationships the SQL Builder reports and that they connect the datasets it reports. It does not parse the SQL.
+- **The join check parses the SQL where it can (DA4.3).** A statement the parser cannot read (section 5 lists what each dialect's grammar does not cover), or a join on a CTE or subquery column that is computed, is checked on the declaration alone and says so in a caveat. The fast path's simple tier (`utils/simple-query-check.ts`) and the benchmark's `declared_joins` grading still check the declaration only. A query repaired by the Executor after its dry run is not join-checked again; its lineage comes from the repaired statement. Filters that compare two columns are recorded with a null value. For `USING` after several tables, the left side is the CTE or subquery that outputs the column, else the table just before the join.
 - **Retrieval can miss.** A dataset that matches neither by meaning nor by name nor by value, and is not a bridge, is not in the pack. Ontologies built before field embeddings fall back to dataset-level retrieval until rebuilt.
 - **Grounding warnings are not answer caveats.** Pack warnings (`schemas_trimmed`, `field_embeddings_missing`, `value_match_failed`) are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to `metadata.caveats`.
 - **Caveats reach the answer through the prompt.** The Explainer is told it must state them and they are stored in `metadata.caveats`, but the answer text is model-written, so the wording is not guaranteed.
@@ -850,6 +874,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat`, `useAgentPreferences`, `useCha
 | Prompts | `agent/prompts/` |
 | Charts, conversation context | `agent/charts/`, `agent/conversation/` |
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
+| SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
 | Grounding | `apps/api/src/ontologies/grounding/` |
