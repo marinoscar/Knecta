@@ -1,5 +1,9 @@
 import type { OntologyMetric, OntologyModelContext } from '../../../ontologies/neo-ontology.service';
 import type { ValueContext } from './values.prompt';
+import type {
+  ContextPackConcept,
+  ContextPackConceptRelationship,
+} from '../../../ontologies/grounding/grounding.types';
 import { osiDialectForDatabaseType, pickExpression } from '../../../ontologies/utils/graph-v2.util';
 
 /**
@@ -12,6 +16,51 @@ export interface SemanticContext {
   modelContext: OntologyModelContext | null;
   /** Stored column values from the value index (DA2.14); see `values.prompt.ts`. */
   values?: ValueContext;
+  /**
+   * Business concepts and relationships that matched the question (BO.13);
+   * absent while `dataAgent.businessOntology.enabled` is off, so the prompts
+   * are unchanged.
+   */
+  businessTerms?: BusinessTermsContext;
+}
+
+export interface BusinessTermsContext {
+  concepts: ContextPackConcept[];
+  relationships: ContextPackConceptRelationship[];
+}
+
+/** The one rule of the Business terms block: meaning only, never SQL structure. */
+export const BUSINESS_TERMS_RULE =
+  'These describe meaning. Use only the datasets, fields and joins listed above to write SQL.';
+
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * The "Business terms" prompt block (BO.13): matched business concepts with
+ * their definitions, synonyms and data status, and matched relationships as
+ * sentences. Empty when there are none. It describes meaning only; a business
+ * relationship is never a join.
+ */
+export function buildBusinessTermsSection(terms: BusinessTermsContext | null | undefined): string {
+  if (!terms || (terms.concepts.length === 0 && terms.relationships.length === 0)) return '';
+  const lines: string[] = [];
+  for (const c of terms.concepts) {
+    const title = c.displayName && c.displayName !== c.name ? `**${c.displayName}** (\`${c.name}\`)` : `**${c.name}**`;
+    let line = `- ${title}`;
+    if (c.description) line += `: ${flat(c.description)}`;
+    if (c.synonyms.length > 0) line += ` Also called: ${c.synonyms.join(', ')}.`;
+    line +=
+      c.status === 'none' || c.mapsTo.length === 0
+        ? ' Data: none mapped yet.'
+        : ` Data: ${c.mapsTo.join(', ')}${c.status && c.status !== 'mapped' ? ` (mapping ${c.status})` : ''}.`;
+    lines.push(line);
+  }
+  if (terms.relationships.length > 0) {
+    if (terms.concepts.length > 0) lines.push('');
+    lines.push('Business relationships:');
+    for (const r of terms.relationships) lines.push(...r.sentences.map((s) => `- ${flat(s)}`));
+  }
+  return `## Business terms\n\n${BUSINESS_TERMS_RULE}\n\n${lines.join('\n')}`;
 }
 
 /**
@@ -83,6 +132,10 @@ export function buildSemanticContextSection(
         entries.join('\n\n'),
     );
   }
+
+  // Business terms (BO.13): last, after the schemas, joins, model context and metrics
+  const businessTerms = buildBusinessTermsSection(context.businessTerms);
+  if (businessTerms) parts.push(businessTerms);
 
   return parts.length > 0 ? `\n${parts.join('\n\n')}\n` : '';
 }

@@ -22,8 +22,10 @@ export const GRAPH_FIT_PADDING = 52;
 
 /** How a legend entry draws its swatch; colours come from the theme. */
 export type LegendSwatch =
-  | { type: 'node'; shape: 'round' | 'cut'; borderColor: string; borderWidth: number; fill: string }
-  | { type: 'edge'; color: string; dashed?: boolean; arrow?: boolean };
+  | { type: 'node'; shape: 'round' | 'cut' | 'pill'; borderColor: string; borderWidth: number; fill: string; dashed?: boolean }
+  | { type: 'edge'; color: string; dashed?: boolean; dotted?: boolean; arrow?: boolean }
+  /** A status dot; hollow for "No data yet". */
+  | { type: 'dot'; color: string; hollow?: boolean };
 
 export interface GraphLegendItem {
   key: string;
@@ -46,9 +48,26 @@ export interface GraphCanvasProps {
   emptyState: ReactNode;
   /** Accessible name of the drawing. */
   ariaLabel?: string;
+  /** Double tap (or double click) on a node. */
+  onNodeDoubleTap?: (data: Record<string, unknown>) => void;
+  /** Receives the instance after creation, and null before it is destroyed (toolbars, overlays). */
+  onCy?: (cy: Core | null) => void;
+  /** Where the legend sits; bottom-left keeps it clear of a toolbar. Default top-right. */
+  legendPlacement?: 'top-right' | 'bottom-left';
+  /** Drawn above the canvas, inside the frame (a toolbar). */
+  toolbar?: ReactNode;
+  /** Drawn over the canvas, in its coordinate box (HTML labels, tooltips). */
+  overlay?: ReactNode;
 }
 
 function Swatch({ swatch }: { swatch: LegendSwatch }) {
+  if (swatch.type === 'dot') {
+    return (
+      <svg width={12} height={12} viewBox="0 0 12 12" aria-hidden focusable="false">
+        <circle cx={6} cy={6} r={4.5} fill={swatch.hollow ? 'none' : swatch.color} stroke={swatch.color} strokeWidth={1.5} />
+      </svg>
+    );
+  }
   if (swatch.type === 'edge') {
     return (
       <svg width={26} height={12} viewBox="0 0 26 12" aria-hidden focusable="false">
@@ -59,7 +78,7 @@ function Swatch({ swatch }: { swatch: LegendSwatch }) {
           y2={6}
           stroke={swatch.color}
           strokeWidth={2}
-          strokeDasharray={swatch.dashed ? '4 3' : undefined}
+          strokeDasharray={swatch.dashed ? '4 3' : swatch.dotted ? '1.5 2.5' : undefined}
         />
         {swatch.arrow && <polygon points="18,2 25,6 18,10" fill={swatch.color} />}
       </svg>
@@ -71,8 +90,18 @@ function Swatch({ swatch }: { swatch: LegendSwatch }) {
   const cut = 4;
   return (
     <svg width={26} height={14} viewBox="0 0 26 14" aria-hidden focusable="false">
-      {swatch.shape === 'round' ? (
-        <rect x={inset} y={inset} width={w} height={h} rx={3} fill={swatch.fill} stroke={swatch.borderColor} strokeWidth={swatch.borderWidth} />
+      {swatch.shape === 'round' || swatch.shape === 'pill' ? (
+        <rect
+          x={inset}
+          y={inset}
+          width={w}
+          height={h}
+          rx={swatch.shape === 'pill' ? h / 2 : 3}
+          fill={swatch.fill}
+          stroke={swatch.borderColor}
+          strokeWidth={swatch.borderWidth}
+          strokeDasharray={swatch.dashed ? '3 2' : undefined}
+        />
       ) : (
         <polygon
           points={[
@@ -90,6 +119,7 @@ function Swatch({ swatch }: { swatch: LegendSwatch }) {
           fill={swatch.fill}
           stroke={swatch.borderColor}
           strokeWidth={swatch.borderWidth}
+          strokeDasharray={swatch.dashed ? '3 2' : undefined}
         />
       )}
     </svg>
@@ -116,6 +146,11 @@ export function GraphCanvas({
   selectedId,
   emptyState,
   ariaLabel,
+  onNodeDoubleTap,
+  onCy,
+  legendPlacement = 'top-right',
+  toolbar,
+  overlay,
 }: GraphCanvasProps) {
   const theme = useTheme();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -127,8 +162,8 @@ export function GraphCanvas({
    * legend strip changed it). Any pan or zoom by the user clears it.
    */
   const autoFitRef = useRef(false);
-  const handlersRef = useRef({ onNodeTap, onBackgroundTap });
-  handlersRef.current = { onNodeTap, onBackgroundTap };
+  const handlersRef = useRef({ onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy });
+  handlersRef.current = { onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy };
 
   // Create the instance once per mount; destroy it on unmount.
   useEffect(() => {
@@ -150,10 +185,14 @@ export function GraphCanvas({
     cy.on('tap', (evt: EventObject) => {
       if (evt.target === cy) handlersRef.current.onBackgroundTap?.();
     });
+    cy.on('dbltap', 'node', (evt: EventObject) => {
+      handlersRef.current.onNodeDoubleTap?.(evt.target.data());
+    });
     cy.on('dragpan scrollzoom pinchzoom', () => {
       autoFitRef.current = false;
     });
     cyRef.current = cy;
+    handlersRef.current.onCy?.(cy);
 
     const observer = new ResizeObserver(() => {
       cy.resize();
@@ -163,6 +202,7 @@ export function GraphCanvas({
 
     return () => {
       observer.disconnect();
+      handlersRef.current.onCy?.(null);
       cy.destroy();
       cyRef.current = null;
       nodeIdsRef.current = null;
@@ -221,7 +261,8 @@ export function GraphCanvas({
     <Box
       sx={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}
     >
-      <Box sx={{ position: 'relative', flex: '1 1 0', minHeight: 0 }}>
+      {toolbar}
+      <Box sx={{ position: 'relative', flex: '1 1 0', minHeight: 0, overflow: 'hidden' }}>
         <div
           ref={containerRef}
           role="img"
@@ -229,6 +270,8 @@ export function GraphCanvas({
           data-testid="graph-canvas"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', visibility: isEmpty ? 'hidden' : 'visible' }}
         />
+
+        {!isEmpty && overlay}
 
         {isEmpty && (
           <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -246,8 +289,9 @@ export function GraphCanvas({
             // Wider: a small card over the top right corner.
             flex: 'none',
             position: { xs: 'static', sm: 'absolute' },
-            top: { sm: 12 },
-            right: { sm: 12 },
+            ...(legendPlacement === 'bottom-left'
+              ? { bottom: { sm: 12 }, left: { sm: 12 } }
+              : { top: { sm: 12 }, right: { sm: 12 } }),
             border: { xs: 0, sm: 1 },
             borderTop: 1,
             borderColor: { xs: 'divider', sm: 'divider' },
@@ -256,14 +300,14 @@ export function GraphCanvas({
             py: { xs: 0.75, sm: 1 },
             bgcolor: alpha(theme.palette.background.paper, 0.92),
             pointerEvents: 'none',
-            maxWidth: { sm: 200 },
+            maxWidth: { sm: legendPlacement === 'bottom-left' ? 'calc(100% - 24px)' : 200 },
           }}
         >
           <Typography
             variant="overline"
             component="p"
             color="text.secondary"
-            sx={{ lineHeight: 1.6, display: { xs: 'none', sm: 'block' } }}
+            sx={{ lineHeight: 1.6, display: { xs: 'none', sm: legendPlacement === 'bottom-left' ? 'none' : 'block' } }}
           >
             Legend
           </Typography>
@@ -274,7 +318,7 @@ export function GraphCanvas({
               m: 0,
               p: 0,
               display: 'flex',
-              flexDirection: { xs: 'row', sm: 'column' },
+              flexDirection: { xs: 'row', sm: legendPlacement === 'bottom-left' ? 'row' : 'column' },
               flexWrap: 'wrap',
               columnGap: 1.5,
               rowGap: 0.5,

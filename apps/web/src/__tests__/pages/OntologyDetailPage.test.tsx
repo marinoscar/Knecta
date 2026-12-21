@@ -29,11 +29,12 @@ vi.mock('../../hooks/usePermissions', () => ({
 vi.mock('cytoscape', () => import('../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../helpers/cytoscapeMock').then((m) => m.dagreModule()));
 
-function renderPage() {
+function renderPage(route = '/') {
   return render(
     <ConfirmProvider>
       <OntologyDetailPage />
     </ConfirmProvider>,
+    { wrapperOptions: { route } },
   );
 }
 
@@ -121,7 +122,8 @@ describe('OntologyDetailPage — Rebuild', () => {
       ),
     );
 
-    renderPage();
+    // The dataset graph is the Physical view (BO.9); the Business view is the default
+    renderPage('/ontologies/onto-1?view=physical');
     // The graph loads lazily, then draws the metric card
     await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0));
     await waitFor(() => expect(lastCy().nodeIds()).toContain('9'));

@@ -355,6 +355,19 @@ export interface CannotAnswerArtifact {
   availableDatasets?: string[];
   /** Concepts of the question the ontology does not hold, in the user's words (reason `no_matching_data`, DA3.1). */
   missingConcepts?: string[];
+  /**
+   * Business concepts of the question that the business model defines but no
+   * data is mapped to yet (reason `no_data_yet`, BO.13).
+   */
+  concepts?: CannotAnswerConcept[];
+}
+
+/** A business concept named in a refusal (BO.13). */
+export interface CannotAnswerConcept {
+  name: string;
+  displayName: string;
+  /** Its business definition (trimmed), or null when none is recorded. */
+  definition: string | null;
 }
 
 // ─── Tool Call Tracking ───
@@ -636,6 +649,8 @@ export interface RequiredConcept {
 export interface ConceptCoverageInfo {
   checked: boolean;
   missing: string[];
+  /** Business concepts with no data mapped yet that the question needs (BO.13); absent when none. */
+  noDataYet?: string[];
 }
 
 // ─── Requirements check (DA3.3, epic #166) ───

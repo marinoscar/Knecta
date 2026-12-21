@@ -2,6 +2,7 @@ import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
 import { McpToolsService, MCP_TOOL_DEFINITIONS } from './mcp-tools.service';
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
+import { makeBusinessLayer } from '../../test/fixtures/business-layer.fixture';
 
 type Handler = { config: any; cb: (args: any, extra?: any) => Promise<any> };
 
@@ -15,6 +16,7 @@ describe('McpToolsService', () => {
   let mcpSettings: { get: jest.Mock };
   let metrics: any;
   let config: any;
+  let businessRead: { loadLayer: jest.Mock; getConcept: jest.Mock };
   let service: McpToolsService;
 
   const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
@@ -81,6 +83,10 @@ describe('McpToolsService', () => {
     };
     metrics = { toolCalled: jest.fn() };
     config = { get: jest.fn().mockReturnValue('https://knecta.example.com') };
+    businessRead = {
+      loadLayer: jest.fn().mockResolvedValue(makeBusinessLayer(ONTOLOGY_ID)),
+      getConcept: jest.fn(),
+    };
     service = new McpToolsService(
       prisma,
       neo,
@@ -91,6 +97,7 @@ describe('McpToolsService', () => {
       mcpSettings as any,
       metrics,
       config,
+      businessRead as any,
     );
   });
 
@@ -99,10 +106,10 @@ describe('McpToolsService', () => {
   });
 
   describe('registration', () => {
-    it('registers four tools with titles, all three hints, schemas and securitySchemes', () => {
+    it('registers six tools with titles, all three hints, schemas and securitySchemes', () => {
       const handlers = register();
       expect(Object.keys(handlers).sort()).toEqual(
-        ['ask_question', 'get_dataset_schema', 'get_ontology', 'list_ontologies'],
+        ['ask_question', 'get_concept', 'get_dataset_schema', 'get_ontology', 'list_concepts', 'list_ontologies'],
       );
       for (const [name, { config: cfg }] of Object.entries(handlers)) {
         const def = MCP_TOOL_DEFINITIONS[name as keyof typeof MCP_TOOL_DEFINITIONS];
@@ -128,6 +135,8 @@ describe('McpToolsService', () => {
       ['list_ontologies', 'ontologies:read', {}],
       ['get_ontology', 'ontologies:read', { ontologyId: ONTOLOGY_ID }],
       ['get_dataset_schema', 'ontologies:read', { ontologyId: ONTOLOGY_ID, dataset: 'orders' }],
+      ['list_concepts', 'ontologies:read', { ontologyId: ONTOLOGY_ID }],
+      ['get_concept', 'ontologies:read', { ontologyId: ONTOLOGY_ID, name: 'Customer' }],
       ['ask_question', 'data_agent:write', { ontologyId: ONTOLOGY_ID, question: 'q?' }],
     ])('%s refuses without %s and carries a step-up challenge', async (tool, scope, args) => {
       const granted = ['data_agent:read'];
@@ -204,7 +213,10 @@ describe('McpToolsService', () => {
         status: 'ready',
         datasets: [{ name: 'orders', description: 'Orders', columnCount: 2 }],
         relationships: [{ from: 'orders', to: 'customers', name: 'orders_customers' }],
+        conceptCount: 5,
+        domains: ['Catalog', 'Sales'],
       });
+      expect(businessRead.loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID);
     });
 
     it('get_dataset_schema returns columns and never sample values', async () => {
@@ -404,6 +416,31 @@ describe('McpToolsService', () => {
         expect.objectContaining({ status: 'cannot_answer', missingConcepts: ['loyalty program'] }),
       );
       expect(result.content[0].text).toContain('loyalty program');
+    });
+
+    it('carries the no_data_yet reason of a business concept without data (BO.13); missingConcepts unchanged', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'I cannot answer this question yet. The business model defines Supplier, but no data is mapped to it yet. No query was run.',
+          metadata: {
+            cannotAnswer: {
+              reason: 'no_data_yet',
+              missingConcepts: ['suppliers'],
+              availableDatasets: ['orders'],
+              concepts: [{ name: 'Supplier', displayName: 'Supplier', definition: 'A company we buy from.' }],
+            },
+            caveats: ['The business model defines Supplier, but no data is mapped to it yet; no query was run.'],
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'How many suppliers do we have?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ status: 'cannot_answer', reason: 'no_data_yet', missingConcepts: ['suppliers'] }),
+      );
+      expect(result.content[0].text).toContain('The business model defines Supplier');
     });
 
     it('returns an information answer (DA3.6) as a normal complete answer with no rows', async () => {

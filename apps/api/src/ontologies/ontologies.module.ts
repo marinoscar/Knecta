@@ -6,6 +6,7 @@ import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
+import { BusinessTermsReader } from './grounding/business-terms.reader';
 import { ValueIndexService } from './value-index/value-index.service';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
@@ -16,6 +17,7 @@ import { BusinessOntologyReadService } from './business/business-ontology-read.s
 import { BusinessProjectionService } from './business/business-projection.service';
 import { BusinessSeedService } from './business/business-seed.service';
 import { BusinessSlicesService } from './business/business-slices.service';
+import { BusinessSearchService } from './business/business-search.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
@@ -29,6 +31,7 @@ import { BusinessSlicesService } from './business/business-slices.service';
     NeoOntologyService,
     JoinPathResolverService,
     GroundingService,
+    BusinessTermsReader,
     ValueIndexService,
     VerifiedQueriesService,
     BusinessOntologyService,
@@ -36,6 +39,7 @@ import { BusinessSlicesService } from './business/business-slices.service';
     BusinessProjectionService,
     BusinessSeedService,
     BusinessSlicesService,
+    BusinessSearchService,
   ],
   exports: [
     OntologiesService,

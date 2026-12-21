@@ -2189,6 +2189,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
 | POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" }` (body optional) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept. 400 when the semantic model has no data. See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
 | POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
+| GET | `/ontologies/:id/business/search?q=&types=&limit=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20); 60 searches per user per minute (429). See **Search** below |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
 
@@ -2224,12 +2225,41 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 
 **Mapping status** (BO.6, derived, never sent by a client): `status` is `none` (No data yet), `partial` (Partly mapped), `conflicting` (Sources disagree), `mapped`, or `null` for value types and calculated concepts and relationships. Reason codes: `no_object_mapping`, `no_link_mapping`, `unmapped_members`, `unknown_dataset`, `unknown_field`, `several_sources`. `sources` is `[{ dataset, via, known }]`: the datasets the mapping reads (`via`: `object` or relationship names; `known: false` when the semantic model lacks the dataset). Rules: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#mapping-status-bo6).
 
+**Search** (BO.8). `GET /ontologies/:id/business/search` ranks the business layer against what the user typed, with no chat-model call:
+
+- **Meaning**: one embedding call for `q`, then cosine similarity against the ontology's `Concept` and `ConceptRelationship` embeddings (vector indexes `concept_embedding`, `concept_relationship_embedding`, filtered to the ontology; an exact ontology-scoped scan when the shared index is crowded by other ontologies or missing) and its `Metric` embeddings. Hits below a cosine of 0.2 are dropped.
+- **Words**: names and display names, synonyms, relationship verbalizations (with display names substituted) and rule text, with the grounding tokeniser (`grounding/lexical.ts`).
+- The two rankings are fused by reciprocal rank fusion (`grounding/fusion.ts`).
+
+```json
+{
+  "results": [
+    { "type": "relationship", "key": "Well.produces", "title": "Well produces Product", "subtitle": "Well · produces", "snippet": null, "score": 0.9918, "matchedBy": "sentence", "concept": "Well" },
+    { "type": "concept", "key": "ProductionVolume", "title": "Production volume", "subtitle": "Entity · Operations", "snippet": "Barrels per day.", "score": 0.4959, "matchedBy": "meaning", "concept": "ProductionVolume" }
+  ],
+  "tookMs": 112,
+  "mode": "hybrid"
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `type` | `concept`, `relationship`, `kpi` (a `Metric` of the semantic model) or `rule` (a `requires` entry) |
+| `key` | Concept name; relationship `Owner.name`; metric name; rule `Concept#n`, `Concept.relationship#n` or `#n` (ontology rule), n from 1 |
+| `title`, `subtitle`, `snippet` | Display name (or name), the first sentence of a relationship, the rule text; subtitle names the kind, domain or owner; snippet is the description (200 characters at most) or `null` |
+| `score` | Fused score in (0, 1]; 1 is rank 1 by both meaning and words |
+| `matchedBy` | `name`, `synonym` or `sentence` (the best lexical match), `meaning` when only the embedding matched |
+| `concept` | The concept to centre the graph on: the concept itself, a relationship's first role (its owner), a rule's owner, a KPI's concept mapped to a dataset the metric uses; `null` when none |
+
+`mode` is `hybrid` when the meaning search ran, `lexical` when it could not: no embedding provider is configured, the embedding call or the graph read failed, or only `rule` was asked for (rules are matched by words). The response then still holds the word matches; the UI says that search by meaning was unavailable. **The query text is never logged or audited**: logs hold the ontology id, the query length, counts, the mode and timings, and request URLs of this endpoint are logged and traced with `q=[redacted]`. 429 answers `details.retryAfterSeconds`.
+
 **Audit** (`targetType: ontology`): `ontology.concept_created`, `ontology.concept_updated` (with `renamedFrom`, `referencesRewritten`), `ontology.concept_deleted`, `ontology.mapping_updated` (mapping counts), `ontology.business_imported` (`mode`, added/changed/removed counts), `ontology.business_seeded` (`mode`, added/changed/removed counts). Ids, names and counts only; never descriptions, expressions or documents.
 
 **Error Cases:**
-- 400 Bad Request - Invalid envelope (import mode, export query), unreadable `If-Match`
+- 400 Bad Request - Invalid envelope (import mode, export query, search `q`, `types` or `limit`), unreadable `If-Match`
 - 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (reads)
 - 404 Not Found - Ontology or concept not found
+- 429 Too Many Requests - More than 60 searches a minute by one user
 - 409 Conflict - Name exists, stale version, referenced concept, or a concurrent write (`details.reason`: `exists`, `stale`, `referenced`, `concurrent_write`)
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`

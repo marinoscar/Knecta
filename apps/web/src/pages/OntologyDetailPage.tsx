@@ -1,15 +1,11 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box,
   Paper,
-  Typography,
   Chip,
-  CircularProgress,
   Alert,
-  FormControlLabel,
   Stack,
-  Switch,
   Snackbar,
   Tab,
   Tabs,
@@ -22,11 +18,8 @@ import { NodeInspector } from '../components/ontologies/NodeInspector';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { usePermissions } from '../hooks/usePermissions';
-
-// The graph library is a separate chunk, loaded when the Graph tab first opens.
-const OntologyGraphComponent = lazy(() =>
-  import('../components/ontologies/OntologyGraph').then((m) => ({ default: m.OntologyGraph })),
-);
+import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
+import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -54,8 +47,7 @@ export default function OntologyDetailPage() {
   const [graphLoading, setGraphLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
-  const [showFields, setShowFields] = useState(false);
-  const [showMetrics, setShowMetrics] = useState(true);
+  const [selectedGroup, setSelectedGroup] = useState<MetricGroupSelection | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -111,7 +103,18 @@ export default function OntologyDetailPage() {
   }, [id, ontology]);
 
   const handleNodeClick = (node: GraphNode) => {
+    setSelectedGroup(null);
     setSelectedNode(node);
+  };
+
+  const handleMetricGroupClick = (group: MetricGroupSelection) => {
+    setSelectedNode(null);
+    setSelectedGroup(group);
+  };
+
+  const closeInspector = () => {
+    setSelectedNode(null);
+    setSelectedGroup(null);
   };
 
   const handleExportRdf = async () => {
@@ -311,49 +314,33 @@ export default function OntologyDetailPage() {
 
       {tab === 'graph' && ontology.status === 'ready' && (
         <>
-          <Box sx={{ flex: 'none', mb: 1 }}>
-            <FormControlLabel
-              control={<Switch checked={showFields} onChange={(e) => setShowFields(e.target.checked)} />}
-              label="Show Fields"
-            />
-            <FormControlLabel
-              control={<Switch checked={showMetrics} onChange={(e) => setShowMetrics(e.target.checked)} />}
-              label="Show Metrics"
-            />
-          </Box>
-
           {/* Takes the height the header leaves, never less than the floor. */}
           <Paper
             variant="outlined"
             sx={{ position: 'relative', flex: '1 1 auto', minHeight: GRAPH_MIN_HEIGHT, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
-              {graphLoading ? (
-                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                  <CircularProgress />
-                </Box>
-              ) : graph ? (
-                <Box sx={{ position: 'absolute', inset: 0 }}>
-                  <Suspense
-                    fallback={
-                      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                        <CircularProgress />
-                      </Box>
-                    }
-                  >
-                    <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} showMetrics={showMetrics} />
-                  </Suspense>
-                </Box>
-              ) : (
-                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                  <Typography color="text.secondary">No graph data available</Typography>
-                </Box>
-              )}
+              <Box sx={{ position: 'absolute', inset: 0 }}>
+                <OntologyGraphPanel
+                  ontologyId={ontology.id}
+                  canWrite={canWrite}
+                  graph={graph}
+                  graphLoading={graphLoading}
+                  onPhysicalNodeClick={handleNodeClick}
+                  onMetricGroupClick={handleMetricGroupClick}
+                />
+              </Box>
             </Box>
           </Paper>
 
           {/* Node Inspector Drawer */}
-          <NodeInspector node={selectedNode} open={!!selectedNode} onClose={() => setSelectedNode(null)} />
+          <NodeInspector
+            node={selectedNode}
+            group={selectedGroup}
+            graph={graph}
+            open={!!selectedNode || !!selectedGroup}
+            onClose={closeInspector}
+          />
         </>
       )}
 

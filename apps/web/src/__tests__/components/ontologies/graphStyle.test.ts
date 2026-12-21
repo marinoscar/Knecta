@@ -75,7 +75,7 @@ describe('graphStyle', () => {
   });
 
   describe('toCardElements', () => {
-    const model = buildElements(graph, { showFields: true, showMetrics: true });
+    const model = buildElements(graph, { showFields: false, showMetrics: true });
     const cards = toCardElements(model, 'Inter', () => (text: string) => text.length * 7);
 
     it('keeps ids, classes and the graph node, and adds the card size', () => {
