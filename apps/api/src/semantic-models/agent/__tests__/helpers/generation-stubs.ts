@@ -131,13 +131,20 @@ export function stubDiscovery() {
 }
 
 export function stubPrisma() {
-  return {
+  const self: any = {
     semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
     semanticModelRun: {
       update: jest.fn(async (_args: any) => ({})),
       findUnique: jest.fn(async () => ({ report: null })),
     },
+    // SMQ.5: the model, its element rows and the run are written in one transaction
+    $transaction: jest.fn(async (fn: (tx: any) => unknown) => fn(self)),
+    semanticModelElement: {
+      findMany: jest.fn(async () => []),
+      createMany: jest.fn(async ({ data }: any) => ({ count: data.length })),
+    },
   };
+  return self;
 }
 
 export const service = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };

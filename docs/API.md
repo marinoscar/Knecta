@@ -2074,6 +2074,19 @@ Export a semantic model as an Ossie document, sent as an attachment. **Permissio
 
 Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
 
+#### Element review (SMQ.5)
+
+Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#element-review-state-smq5). Changes need `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale); `PATCH /semantic-models/:id` accepts it optionally.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models/:id/elements?kind=&status=&check=&q=&dataset=&page=&pageSize=` | `semantic_models:read` | 200 `{ items, total, page, pageSize, totalPages, modelVersion }`; 50 per page, at most 100. Item: `id, kind, key, name, dataset, summary, origin, reviewStatus, checkStatus, reasonCode, evidence, inModel, editedByUser, decidedByUserId, decidedAt, runId, updatedAt` |
+| GET | `/semantic-models/:id/elements/summary` | `semantic_models:read` | 200 `{ modelVersion, total, needs_review, accepted, rejected, checks: { passed, failed, inconclusive, not_checked }, byKind: { dataset, field, relationship, metric } }`, each kind with the same counts |
+| PATCH | `/semantic-models/:id/elements/:elementId` | `semantic_models:write` | Body `{ reviewStatus: needs_review\|accepted\|rejected }`; 200 `{ changed, modelVersion, keys, element }`. Reject removes the element from the document and keeps it as a proposal; accept restores it at its old index. 404 unknown element |
+| POST | `/semantic-models/:id/elements/bulk` | `semantic_models:write` | Body `{ action: accept\|reject\|delete_rejected, kind?, ids? (1-1000), filter?: { status, check, q, dataset } }`; 200 `{ changed \| deleted, modelVersion, keys }`. All or nothing. `accept` with a filter and no ids accepts only `check_status: passed` |
+
+Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved. Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts).
+
 ### Ontologies
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.

@@ -113,9 +113,20 @@ function fakeDiscovery() {
 function fakePrisma() {
   const runs = new Map<string, any>([['run-1', { id: 'run-1', status: 'executing', report: { futureField: { kept: true } } }]]);
   const models: any[] = [];
-  return {
+  const elements: any[] = [];
+  const self: any = {
     runs,
     models,
+    elements,
+    $transaction: jest.fn(async (fn: (tx: any) => unknown) => fn(self)),
+    semanticModelElement: {
+      findMany: jest.fn(async () => []),
+      update: jest.fn(),
+      createMany: jest.fn(async ({ data }: any) => {
+        elements.push(...data);
+        return { count: data.length };
+      }),
+    },
     semanticModel: {
       create: jest.fn(async ({ data }: any) => {
         const row = { id: `model-${models.length + 1}`, ...data };
@@ -132,6 +143,7 @@ function fakePrisma() {
       }),
     },
   };
+  return self;
 }
 
 /** The column evidence section of a describe prompt (the examples below it are not columns). */
@@ -267,6 +279,18 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(report.relationships.kept).toBe(1);
     expect(report.phases.map((p) => p.name)).toEqual(PHASES);
     expect(report.phases.every((p) => p.status === 'done')).toBe(true);
+
+    // SMQ.5: one element row per dataset, field, relationship and metric
+    const els = prisma.elements as any[];
+    const kinds = new Set(els.map((e) => e.kind));
+    expect(kinds.has('dataset')).toBe(true);
+    expect(kinds.has('field')).toBe(true);
+    expect(els.every((e) => e.semanticModelId === prisma.models[0].id && e.runId === 'run-1')).toBe(true);
+    expect(els.every((e) => e.reviewStatus === 'needs_review' && e.checkStatus === 'not_checked')).toBe(true);
+    const rel = els.find((e) => e.kind === 'relationship');
+    expect(rel).toBeDefined();
+    expect(['declared', 'inferred', 'model_suggested']).toContain(rel.origin);
+    expect(els.filter((e) => e.kind !== 'relationship').every((e) => e.origin === 'generated')).toBe(true);
 
     expect(report.profile?.sampleRows).toBe(1000);
     const customers = report.profile!.tables.find((t) => t.table === 'public.customers')!;

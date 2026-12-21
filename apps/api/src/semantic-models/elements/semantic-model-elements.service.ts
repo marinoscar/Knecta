@@ -1,0 +1,561 @@
+import {
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { Prisma, SemanticModelElement } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { validateAndFixModel } from '../agent/validation/structural-validator';
+import { computeModelStats } from '../utils/compute-model-stats';
+import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
+import { BulkElementsBody, ElementQuery } from '../dto/elements.dto';
+import {
+  ElementDocumentError,
+  ElementKind,
+  ElementProposal,
+  childKeys,
+  extractElements,
+  insertElement,
+  referencesTo,
+  removeElement,
+  summarizeFragment,
+} from './element-document';
+import { syncElements } from './element-sync';
+
+type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
+
+/** Order of rejection: dependants leave first, so their parents are free to go. */
+const REJECT_ORDER: Record<ElementKind, number> = { metric: 0, relationship: 1, field: 2, dataset: 3 };
+/** Order of restoring: parents come back first. */
+const ACCEPT_ORDER: Record<ElementKind, number> = { dataset: 0, field: 1, relationship: 2, metric: 3 };
+
+/** At most this many keys go into one audit entry. */
+const AUDIT_KEYS = 50;
+
+/** `If-Match` value: `3`, `"3"` or `W/"3"`. Undefined when absent; 400 when unreadable. */
+export function parseModelVersion(header: string | undefined): number | undefined {
+  if (header === undefined || header === '') return undefined;
+  const m = /^\s*(?:W\/)?"?(\d+)"?\s*$/.exec(header);
+  if (!m) {
+    throw new HttpException(
+      { code: 'INVALID_IF_MATCH', message: 'If-Match must be the model version, for example "3"' },
+      HttpStatus.BAD_REQUEST,
+    );
+  }
+  return Number(m[1]);
+}
+
+interface Conflict {
+  key: string;
+  kind: ElementKind;
+  reason: 'referenced' | 'parent_missing' | 'exists';
+  keys: string[];
+}
+
+interface RowChange {
+  id: string;
+  data: Prisma.SemanticModelElementUpdateInput;
+}
+
+/**
+ * SMQ.5: review state of the datasets, fields, relationships and metrics of a
+ * semantic model. The Ossie document stays the source of truth for content;
+ * a rejected element leaves the document and keeps its fragment in
+ * `proposal`, so accepting it puts it back where it was.
+ */
+@Injectable()
+export class SemanticModelElementsService {
+  private readonly logger = new Logger(SemanticModelElementsService.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ---------------------------------------------------------------- reads
+
+  /**
+   * Rows for a model that has none yet (a model saved before the table
+   * existed, or by a path that writes no rows): reconcile once from the
+   * document. Origin `generated` when a generation run produced the model,
+   * `imported` otherwise.
+   */
+  async ensureRows(semanticModelId: string): Promise<{ id: string; model: unknown; modelVersion: number }> {
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      select: { id: true, model: true, modelVersion: true },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model.model) return model;
+    const count = await this.prisma.semanticModelElement.count({ where: { semanticModelId } });
+    if (count > 0) return model;
+    const run = await this.prisma.semanticModelRun.findFirst({
+      where: { semanticModelId, status: 'completed' },
+      select: { id: true },
+    });
+    const { counts } = await syncElements(this.prisma, semanticModelId, null, model.model, {
+      origin: run ? 'generated' : 'imported',
+      runId: run?.id ?? null,
+    });
+    this.logger.log(`Model ${semanticModelId}: ${counts.created} element rows created from the document`);
+    return model;
+  }
+
+  async list(semanticModelId: string, query: ElementQuery) {
+    const model = await this.ensureRows(semanticModelId);
+    const where = this.whereFor(semanticModelId, model.model, query.kind, query);
+    const skip = (query.page - 1) * query.pageSize;
+    const [rows, total] = await Promise.all([
+      this.prisma.semanticModelElement.findMany({
+        where,
+        orderBy: [{ kind: 'asc' }, { key: 'asc' }],
+        skip,
+        take: query.pageSize,
+      }),
+      this.prisma.semanticModelElement.count({ where }),
+    ]);
+    const byKey = new Map(extractElements(model.model).map((e) => [`${e.kind}:${e.key}`, e]));
+    return {
+      items: rows.map((r) => {
+        const el = byKey.get(`${r.kind}:${r.key}`);
+        const proposal = r.proposal as unknown as ElementProposal | null;
+        const fragment = el?.fragment ?? proposal?.fragment ?? null;
+        return {
+          id: r.id,
+          kind: r.kind,
+          key: r.key,
+          name: el?.name ?? (fragment && typeof fragment.name === 'string' ? fragment.name : r.key),
+          dataset: el?.dataset ?? proposal?.dataset ?? (r.kind === 'dataset' ? r.key : null),
+          summary: summarizeFragment(r.kind as ElementKind, fragment),
+          origin: r.origin,
+          reviewStatus: r.reviewStatus,
+          checkStatus: r.checkStatus,
+          reasonCode: r.reasonCode,
+          evidence: r.evidence,
+          inModel: r.inModel,
+          editedByUser: r.editedByUser,
+          decidedByUserId: r.decidedByUserId,
+          decidedAt: r.decidedAt,
+          runId: r.runId,
+          updatedAt: r.updatedAt,
+        };
+      }),
+      total,
+      page: query.page,
+      pageSize: query.pageSize,
+      totalPages: Math.ceil(total / query.pageSize),
+      modelVersion: model.modelVersion,
+    };
+  }
+
+  async summary(semanticModelId: string) {
+    const model = await this.ensureRows(semanticModelId);
+    const groups = await this.prisma.semanticModelElement.groupBy({
+      by: ['kind', 'reviewStatus', 'checkStatus'],
+      where: { semanticModelId },
+      _count: { _all: true },
+    });
+    const emptyKind = () => ({
+      total: 0,
+      needs_review: 0,
+      accepted: 0,
+      rejected: 0,
+      checks: { passed: 0, failed: 0, inconclusive: 0, not_checked: 0 },
+    });
+    const byKind: Record<ElementKind, ReturnType<typeof emptyKind>> = {
+      dataset: emptyKind(),
+      field: emptyKind(),
+      relationship: emptyKind(),
+      metric: emptyKind(),
+    };
+    const totals = emptyKind();
+    for (const g of groups) {
+      const n = g._count._all;
+      for (const bucket of [byKind[g.kind as ElementKind], totals]) {
+        bucket.total += n;
+        bucket[g.reviewStatus as ReviewStatus] += n;
+        bucket.checks[g.checkStatus as keyof typeof bucket.checks] += n;
+      }
+    }
+    return { modelVersion: model.modelVersion, ...totals, byKind };
+  }
+
+  // --------------------------------------------------------------- writes
+
+  /** `PATCH /elements/:elementId`. */
+  async review(
+    semanticModelId: string,
+    elementId: string,
+    reviewStatus: ReviewStatus,
+    expectedVersion: number | undefined,
+    userId: string,
+  ) {
+    const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
+    if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
+    const result = await this.decide(semanticModelId, [row], reviewStatus, expectedVersion, userId, 'single');
+    const updated = await this.prisma.semanticModelElement.findUnique({ where: { id: elementId } });
+    return { ...result, element: updated };
+  }
+
+  /** `POST /elements/bulk`. */
+  async bulk(semanticModelId: string, body: BulkElementsBody, expectedVersion: number | undefined, userId: string) {
+    const model = await this.ensureRows(semanticModelId);
+    if (body.action === 'delete_rejected') {
+      return this.deleteRejected(semanticModelId, body, expectedVersion, userId);
+    }
+    const filter = { ...(body.filter ?? {}) };
+    let where: Prisma.SemanticModelElementWhereInput;
+    if (body.ids) {
+      where = { semanticModelId, id: { in: body.ids }, ...(body.kind ? { kind: body.kind } : {}) };
+    } else {
+      // "Accept all" without ids accepts only elements whose checks passed
+      if (body.action === 'accept') (filter as any).check = 'passed';
+      where = this.whereFor(semanticModelId, model.model, body.kind, filter);
+    }
+    const rows = await this.prisma.semanticModelElement.findMany({ where });
+    return this.decide(
+      semanticModelId,
+      rows,
+      body.action === 'accept' ? 'accepted' : 'rejected',
+      expectedVersion,
+      userId,
+      'bulk',
+    );
+  }
+
+  /**
+   * Apply one review status to rows: reject removes in-model elements from
+   * the document and keeps their fragment; accept (or back to needs_review)
+   * puts a rejected proposal back. All or nothing: any conflict refuses the
+   * whole request with the keys involved.
+   */
+  private async decide(
+    semanticModelId: string,
+    targets: SemanticModelElement[],
+    status: ReviewStatus,
+    expectedVersion: number | undefined,
+    userId: string,
+    mode: 'single' | 'bulk',
+  ) {
+    const version = this.requireVersion(expectedVersion);
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      select: { id: true, model: true, modelVersion: true },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    this.checkVersion(model.modelVersion, version);
+    if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
+
+    const changing = targets.filter((r) => r.reviewStatus !== status || (status !== 'rejected' && !r.inModel));
+    if (changing.length === 0) {
+      return { changed: 0, modelVersion: model.modelVersion, keys: [] as string[] };
+    }
+
+    const before = model.model;
+    let doc: unknown = model.model;
+    const changes: RowChange[] = [];
+    const conflicts: Conflict[] = [];
+    const decided = { decidedAt: new Date(), decidedByUser: { connect: { id: userId } } };
+    const allRows =
+      status === 'rejected'
+        ? await this.prisma.semanticModelElement.findMany({
+            where: { semanticModelId, inModel: true },
+            select: { id: true, kind: true, key: true },
+          })
+        : [];
+    const rowIdByKey = new Map(allRows.map((r) => [`${r.kind}:${r.key}`, r.id]));
+
+    if (status === 'rejected') {
+      const batchDatasets = new Set(changing.filter((r) => r.kind === 'dataset').map((r) => r.key));
+      const ordered = [...changing].sort((a, b) => REJECT_ORDER[a.kind as ElementKind] - REJECT_ORDER[b.kind as ElementKind]);
+      for (const row of ordered) {
+        const kind = row.kind as ElementKind;
+        if (!row.inModel) {
+          changes.push({ id: row.id, data: { reviewStatus: 'rejected', ...decided } });
+          continue;
+        }
+        // A field's dataset key reference is no conflict when the dataset leaves too
+        const refs = referencesTo(doc, kind, row.key).filter((k) => !(kind === 'field' && batchDatasets.has(k)));
+        if (refs.length > 0) {
+          conflicts.push({ key: row.key, kind, reason: 'referenced', keys: refs });
+          continue;
+        }
+        try {
+          const children = kind === 'dataset' ? childKeys(doc, row.key) : [];
+          const removed = removeElement(doc, kind, row.key);
+          doc = removed.document;
+          changes.push({
+            id: row.id,
+            data: {
+              reviewStatus: 'rejected',
+              inModel: false,
+              proposal: removed.proposal as unknown as Prisma.InputJsonValue,
+              ...decided,
+            },
+          });
+          // Fields and metrics of a rejected dataset leave with it; their rows stay, out of the model
+          for (const c of children) {
+            const id = rowIdByKey.get(`${c.kind}:${c.key}`);
+            if (id && !changing.some((r) => r.id === id)) changes.push({ id, data: { inModel: false } });
+          }
+        } catch (e) {
+          this.collectDocumentError(e, row, conflicts);
+        }
+      }
+    } else {
+      const ordered = [...changing].sort((a, b) => ACCEPT_ORDER[a.kind as ElementKind] - ACCEPT_ORDER[b.kind as ElementKind]);
+      for (const row of ordered) {
+        const kind = row.kind as ElementKind;
+        if (row.inModel) {
+          changes.push({ id: row.id, data: { reviewStatus: status, ...decided } });
+          continue;
+        }
+        const proposal = row.proposal as unknown as ElementProposal | null;
+        if (!proposal || !proposal.fragment) {
+          // A field or metric of a rejected dataset: the dataset comes back first
+          const dataset = row.key.includes('::') ? row.key.split('::')[0] : row.key.split('.')[0];
+          conflicts.push({ key: row.key, kind, reason: 'parent_missing', keys: [dataset] });
+          continue;
+        }
+        try {
+          doc = insertElement(doc, proposal);
+          changes.push({
+            id: row.id,
+            data: { reviewStatus: status, inModel: true, proposal: Prisma.DbNull, ...decided },
+          });
+        } catch (e) {
+          this.collectDocumentError(e, row, conflicts);
+        }
+      }
+    }
+
+    if (conflicts.length > 0) {
+      const referenced = conflicts.every((c) => c.reason === 'referenced');
+      throw new ConflictException({
+        code: referenced ? 'ELEMENT_REFERENCED' : 'ELEMENT_CONFLICT',
+        message: referenced
+          ? 'Other elements of the model use this element; change or reject them first'
+          : 'The element cannot be restored while the elements it needs are not in the model',
+        details: { conflicts },
+      });
+    }
+
+    const docChanged = doc !== before;
+    let stored: unknown = doc;
+    let checked: CheckedOssieDocument | undefined;
+    if (docChanged) {
+      const copy = JSON.parse(JSON.stringify(doc));
+      const validation = validateAndFixModel(copy);
+      if (!validation.isValid) {
+        throw new UnprocessableEntityException({
+          code: 'MODEL_INVALID',
+          message: 'The semantic model would not be valid after this change',
+          details: { fatalIssues: validation.fatalIssues },
+        });
+      }
+      // The document must also stay valid against the Ossie schema (SMQ.4):
+      // normalize, validate, and store the normalized copy with its spec columns
+      checked = checkOssieDocument(copy);
+      if (!checked.schema.valid) {
+        this.logger.warn(
+          `Model ${semanticModelId}: review change refused, ${checked.schema.problems.length} Ossie schema problem(s)`,
+        );
+        throw new UnprocessableEntityException({
+          code: 'OSSIE_SCHEMA_INVALID',
+          message: `The semantic model would not match the Ossie ${checked.schema.specVersion} schema after this change`,
+          details: {
+            specVersion: checked.schema.specVersion,
+            problems: checked.schema.problems,
+            truncated: checked.schema.truncated,
+          },
+        });
+      }
+      stored = checked.document;
+    }
+
+    const newVersion = await this.prisma.$transaction(async (tx) => {
+      const bumped = await tx.semanticModel.updateMany({
+        where: { id: semanticModelId, modelVersion: version },
+        data: {
+          modelVersion: { increment: 1 },
+          ...(docChanged
+            ? {
+                model: stored as Prisma.InputJsonValue,
+                ...computeModelStats(stored as Record<string, unknown>),
+                ...(checked ? ossieSpecColumns(checked) : {}),
+              }
+            : {}),
+        },
+      });
+      if (bumped.count === 0) this.stale();
+      for (const c of changes) {
+        await tx.semanticModelElement.update({ where: { id: c.id }, data: c.data });
+      }
+      if (docChanged) {
+        await syncElements(tx, semanticModelId, before, stored, { origin: 'user' });
+      }
+      return version + 1;
+    });
+
+    const keys = changing.map((r) => r.key);
+    await this.audit(userId, semanticModelId, {
+      action: mode === 'single' ? 'review' : status === 'accepted' ? 'bulk_accept' : status === 'rejected' ? 'bulk_reject' : 'bulk_needs_review',
+      reviewStatus: status,
+      count: changing.length,
+      elementIds: changing.slice(0, AUDIT_KEYS).map((r) => r.id),
+      keys: keys.slice(0, AUDIT_KEYS),
+      documentChanged: docChanged,
+      modelVersion: newVersion,
+    });
+    this.logger.log(`Model ${semanticModelId}: ${changing.length} element(s) set to ${status} (version ${newVersion})`);
+    return { changed: changing.length, modelVersion: newVersion, keys };
+  }
+
+  /**
+   * Delete rejected proposals (and the fields and metrics that left the model
+   * with a rejected dataset). The document is not touched: a rejected element
+   * is already out of it.
+   */
+  private async deleteRejected(
+    semanticModelId: string,
+    body: BulkElementsBody,
+    expectedVersion: number | undefined,
+    userId: string,
+  ) {
+    const version = this.requireVersion(expectedVersion);
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      select: { modelVersion: true },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    this.checkVersion(model.modelVersion, version);
+
+    const rejected = await this.prisma.semanticModelElement.findMany({
+      where: {
+        semanticModelId,
+        reviewStatus: 'rejected',
+        inModel: false,
+        ...(body.kind ? { kind: body.kind } : {}),
+        ...(body.ids ? { id: { in: body.ids } } : {}),
+      },
+      select: { id: true, kind: true, key: true },
+    });
+    const datasets = rejected.filter((r) => r.kind === 'dataset').map((r) => r.key);
+    const orphans = datasets.length
+      ? await this.prisma.semanticModelElement.findMany({
+          where: {
+            semanticModelId,
+            inModel: false,
+            reviewStatus: { not: 'rejected' },
+            OR: datasets.flatMap((d) => [{ key: { startsWith: `${d}.` } }, { key: { startsWith: `${d}::` } }]),
+          },
+          select: { id: true, kind: true, key: true },
+        })
+      : [];
+    const ids = [...rejected, ...orphans].map((r) => r.id);
+    if (ids.length === 0) return { deleted: 0, modelVersion: model.modelVersion, keys: [] as string[] };
+
+    const newVersion = await this.prisma.$transaction(async (tx) => {
+      const bumped = await tx.semanticModel.updateMany({
+        where: { id: semanticModelId, modelVersion: version },
+        data: { modelVersion: { increment: 1 } },
+      });
+      if (bumped.count === 0) this.stale();
+      // inModel false again in the filter: never a row of an element in the document
+      await tx.semanticModelElement.deleteMany({ where: { semanticModelId, id: { in: ids }, inModel: false } });
+      return version + 1;
+    });
+    const keys = rejected.map((r) => r.key);
+    await this.audit(userId, semanticModelId, {
+      action: 'delete_rejected',
+      count: ids.length,
+      rejectedCount: rejected.length,
+      elementIds: ids.slice(0, AUDIT_KEYS),
+      keys: keys.slice(0, AUDIT_KEYS),
+      documentChanged: false,
+      modelVersion: newVersion,
+    });
+    this.logger.log(`Model ${semanticModelId}: ${ids.length} rejected element row(s) deleted`);
+    return { deleted: ids.length, modelVersion: newVersion, keys };
+  }
+
+  // -------------------------------------------------------------- helpers
+
+  private whereFor(
+    semanticModelId: string,
+    doc: unknown,
+    kind: ElementKind | undefined,
+    filter: { status?: ReviewStatus; check?: string; q?: string; dataset?: string },
+  ): Prisma.SemanticModelElementWhereInput {
+    const and: Prisma.SemanticModelElementWhereInput[] = [{ semanticModelId }];
+    if (kind) and.push({ kind });
+    if (filter.status) and.push({ reviewStatus: filter.status });
+    if (filter.check) and.push({ checkStatus: filter.check as any });
+    if (filter.q) and.push({ key: { contains: filter.q, mode: 'insensitive' } });
+    if (filter.dataset) {
+      const d = filter.dataset;
+      const relationshipNames = extractElements(doc)
+        .filter((e) => e.kind === 'relationship' && (e.fragment.from === d || e.fragment.to === d))
+        .map((e) => e.key);
+      and.push({
+        OR: [
+          { kind: 'dataset', key: d },
+          { kind: 'field', key: { startsWith: `${d}.` } },
+          { kind: 'metric', key: { startsWith: `${d}::` } },
+          { kind: 'relationship', key: { in: relationshipNames } },
+          { kind: 'relationship', inModel: false, proposal: { path: ['fragment', 'from'], equals: d } },
+          { kind: 'relationship', inModel: false, proposal: { path: ['fragment', 'to'], equals: d } },
+        ],
+      });
+    }
+    return { AND: and };
+  }
+
+  private collectDocumentError(e: unknown, row: SemanticModelElement, conflicts: Conflict[]) {
+    if (e instanceof ElementDocumentError) {
+      conflicts.push({
+        key: row.key,
+        kind: row.kind as ElementKind,
+        reason: e.reason === 'parent_missing' || e.reason === 'exists' ? e.reason : 'referenced',
+        keys: e.keys,
+      });
+      return;
+    }
+    throw e;
+  }
+
+  private requireVersion(expected: number | undefined): number {
+    if (expected === undefined) {
+      throw new HttpException(
+        { code: 'PRECONDITION_REQUIRED', message: 'If-Match with the model version is required' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    return expected;
+  }
+
+  private checkVersion(current: number, expected: number) {
+    if (current !== expected) this.stale(current);
+  }
+
+  private stale(current?: number): never {
+    throw new ConflictException({
+      code: 'MODEL_VERSION_STALE',
+      message: 'The semantic model changed since you loaded it; reload and try again',
+      ...(current !== undefined ? { details: { modelVersion: current } } : {}),
+    });
+  }
+
+  private async audit(userId: string, semanticModelId: string, meta: Record<string, unknown>) {
+    await this.prisma.auditEvent.create({
+      data: {
+        actorUserId: userId,
+        action: 'semantic_model.element_reviewed',
+        targetType: 'semantic_model',
+        targetId: semanticModelId,
+        meta: { semanticModelId, ...meta } as Prisma.InputJsonValue,
+      },
+    });
+  }
+}

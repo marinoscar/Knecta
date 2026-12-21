@@ -10,6 +10,7 @@ import {
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  Headers,
   Res,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
@@ -19,6 +20,7 @@ import {
   ApiResponse,
   ApiParam,
   ApiQuery,
+  ApiHeader,
   ApiProduces,
 } from '@nestjs/swagger';
 
@@ -30,6 +32,7 @@ import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { ValidateModelDto } from './dto/validate-model.dto';
+import { parseModelVersion } from './elements/semantic-model-elements.service';
 import { ExportModelQueryDto } from './dto/export-model-query.dto';
 
 @ApiTags('Semantic Models')
@@ -192,12 +195,15 @@ export class SemanticModelsController {
     description:
       'Model validation failed: structural fatalIssues, or code OSSIE_SCHEMA_INVALID with details.problems = [{ pointer, message }]',
   })
+  @ApiResponse({ status: 409, description: 'If-Match names a model version that is no longer current' })
+  @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateModelDto,
     @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.update(id, dto, userId);
+    return this.service.update(id, dto, userId, parseModelVersion(ifMatch));
   }
 
   @Delete(':id')

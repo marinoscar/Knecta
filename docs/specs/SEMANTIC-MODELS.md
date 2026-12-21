@@ -1855,6 +1855,45 @@ interface Metric {
 
 ---
 
+## Element review state (SMQ.5)
+
+Every dataset, field, relationship and metric of a model has a review row in `semantic_model_elements`, outside the Ossie document, so an exported model stays a clean Ossie file. The document in `semantic_models.model` remains the source of truth for content; the rows hold who proposed an element, whether a person accepted it and what checks found. Code: `apps/api/src/semantic-models/elements/` (`element-document.ts` pure document edits, `reconcile-elements.ts` the planner, `element-sync.ts` the database side, `generation-elements.ts` rows at generation, `semantic-model-elements.service.ts` and `.controller.ts`), DTOs in `dto/elements.dto.ts`.
+
+### Table `semantic_model_elements`
+
+Unique on (`semantic_model_id`, `kind`, `key`); cascades with the model.
+
+| Column | Notes |
+|---|---|
+| `kind` | `dataset`, `field`, `relationship`, `metric` |
+| `key` | `orders`; `orders.order_date`; the relationship name; `metric_name`, or `orders::metric_name` for a metric declared on a dataset |
+| `origin` | `declared` (database constraint), `inferred` (candidate relationship), `model_suggested`, `generated`, `imported`, `user` |
+| `review_status` | `needs_review`, `accepted`, `rejected` |
+| `check_status` | `passed`, `failed`, `inconclusive`, `not_checked` (a check that cannot run is `inconclusive`, never `passed`) |
+| `reason_code` | for example `sums_key`, `duplicate`, `column_missing`, `no_better_than_chance` |
+| `evidence` | JSON of counts and ratios only; never a warehouse value |
+| `in_model` | false: a rejected proposal, absent from the document |
+| `proposal` | the Ossie fragment and its old index (`{ kind, key, dataset?, index, fragment }`) of a rejected element |
+| `edited_by_user` | set when a `PATCH /semantic-models/:id` changes the element |
+| `decided_by_user_id`, `decided_at`, `run_id` | who decided and when; the generation run that wrote the row |
+
+### Reconcile
+
+One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name); a changed element is marked `edited_by_user`. A row with `in_model = false` is never dropped by a reconcile. Rows for models that predate SMQ.5 are created lazily on the first read or write.
+
+Generation persists the model, the spec columns, the element rows and the run report in one transaction. Relationship origin is `declared` or `inferred` from the candidate data, `model_suggested` when no candidate matches, and `generated` for other kinds.
+
+### Review
+
+- **Reject** removes the element from the document and keeps its fragment and index in `proposal`; **accept** or **needs_review** on a rejected element puts it back at its old index, byte for byte. Rejecting a dataset cascades to its fields and metrics.
+- A rejection that would leave a reference dangling (a field used by a relationship or metric, a dataset used by a relationship) is refused with 409 `ELEMENT_REFERENCED` and `details.conflicts` (the referencing keys). Restoring a field or dataset metric whose dataset is not in the model is 409 `ELEMENT_CONFLICT` (`parent_missing`).
+- Every change needs `If-Match: <modelVersion>`: 428 `PRECONDITION_REQUIRED` when absent, 400 `INVALID_IF_MATCH` when unreadable, 409 `MODEL_VERSION_STALE` when not current. It bumps `modelVersion`, re-runs the structural checks (422 `MODEL_INVALID`) and the Ossie schema check (422 `OSSIE_SCHEMA_INVALID`).
+- `PATCH /semantic-models/:id` accepts an optional `If-Match` too and reconciles the rows.
+- **Bulk** is all or nothing. `accept` with a filter and no ids accepts only elements whose checks `passed`; with ids it accepts exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document.
+- Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
+
+Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
+
 ## Frontend Components
 
 ### 1. SemanticModelsPage

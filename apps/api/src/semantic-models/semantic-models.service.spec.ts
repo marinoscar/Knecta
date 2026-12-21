@@ -48,13 +48,23 @@ function setup(stored: Record<string, unknown> = {}) {
     updatedAt: new Date(0),
     ...stored,
   };
-  const prisma = {
+  const prisma: any = {
     semanticModel: {
       findUnique: jest.fn(async () => row),
       update: jest.fn(async (args: any) => ({ ...row, ...args.data })),
     },
     semanticModelRun: { findFirst: jest.fn(async () => null) },
     auditEvent: { create: jest.fn(async () => ({})) },
+    // SMQ.5: a new document reconciles the element rows in the same transaction
+    semanticModelElement: {
+      count: jest.fn(async () => 0),
+      findMany: jest.fn(async () => []),
+      createMany: jest.fn(async ({ data }: any) => ({ count: data.length })),
+      deleteMany: jest.fn(async () => ({ count: 0 })),
+      update: jest.fn(async () => ({})),
+      updateMany: jest.fn(async () => ({ count: 0 })),
+    },
+    $transaction: jest.fn(async (fn: (tx: any) => unknown) => fn(prisma)),
   };
   return { service: new SemanticModelsService(prisma as any), prisma, row };
 }
