@@ -778,6 +778,8 @@ Inside a sub-run the existing events are sent unchanged and gain one optional fi
 
 Block `dataAgent` of system settings (`PUT`/`PATCH /api/system-settings`; defaults in `apps/api/src/common/schemas/settings.schema.ts`; also documented in [SETTINGS.md](SETTINGS.md)). The `research` block is added by #341. A value outside its range is refused by the schema (400).
 
+Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): one switch for `enabled` and a field per cap, each refused in the form outside its range, saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope` and `research_reflect` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
+
 | Key | Type | Default | Range | Meaning |
 |---|---|---|---|---|
 | `dataAgent.research.enabled` | boolean | `false` | | Deep research exists. Off hides the toggle and refuses `mode: deep_research` with 409 `RESEARCH_DISABLED` |
