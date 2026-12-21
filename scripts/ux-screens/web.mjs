@@ -102,16 +102,91 @@ const SM_METRICS = [
   smMetric('sm-9', 'count_distinct_order_id', 'How many orders were placed?', { fail: 'not_duplicate', extra: { expression: 'COUNT(DISTINCT orders.order_id)', evidence: { duplicateOf: 'order_count' } } }),
   smMetric('sm-10', 'total_tax', 'How much tax was charged?', { fail: 'not_plain_aggregate', extra: { expression: 'SUM(orders.tax_amount)', evidence: { defaultAggregation: { field: 'orders.tax_amount', aggregation: 'sum' } } } }),
 ];
+// SMQ.13: the relationships review of a model (mock 3, docs/semantic-models/screens/03-relationships-evidence.png).
+// Evidence in the shape `prove_relationships` writes (SMQ.7, apps/api/src/semantic-models/agent/relationships/prove-relationship.ts).
+const smRel = (id, from, fromCols, to, toCols, origin, { check = 'passed', reason = null, review = 'needs_review', ratio = 1, rows = 5000, orphans = 0, unique = 'declared', decoys = 'passed', best = 0.02, card = 'many_to_one', note = null } = {}) => ({
+  id, kind: 'relationship', key: `${from}_to_${to}`, name: `${from}_to_${to}`, dataset: null,
+  summary: { from, to, fromColumns: fromCols, toColumns: toCols, cardinality: card, ...(note ? { note } : {}) },
+  origin, reviewStatus: review, checkStatus: check, reasonCode: reason, inModel: review !== 'rejected', editedByUser: false,
+  evidence: {
+    origin, uniqueness: { status: unique }, probe: { status: 'hit', castToText: false },
+    containment: { ratio, fromRows: rows, fromDistinct: Math.round(rows / 4), matchedDistinct: Math.round((rows / 4) * ratio) }, orphanRows: orphans,
+    decoys: { status: decoys, count: 2, bestContainment: best, margin: ratio - best, requiredMargin: 0.2 }, denseIntegers: { status: 'not_applicable' },
+    cardinality: card, fullyMatching: ratio === 1 && orphans === 0, warehouseQueries: 5, ms: 412,
+  },
+  decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(30),
+});
+const SM_RELATIONSHIPS = [
+  smRel('sr-1', 'order_items', ['order_id'], 'orders', ['order_id'], 'declared', { review: 'accepted', rows: 184_220 }),
+  smRel('sr-2', 'orders', ['customer_id'], 'customers', ['customer_id'], 'declared', { review: 'accepted', rows: 55_640 }),
+  smRel('sr-3', 'order_items', ['product_id'], 'products', ['product_id'], 'declared', { review: 'accepted', ratio: 0.996, rows: 184_220, orphans: 41 }),
+  smRel('sr-4', 'orders', ['store_code'], 'stores', ['code'], 'inferred', { ratio: 0.989, rows: 55_640, orphans: 612, unique: 'declared', note: 'Use this join for questions about sales by store or region.' }),
+  smRel('sr-5', 'order_items', ['order_id', 'line_no'], 'returns', ['order_id', 'line_no'], 'inferred', { ratio: 0.97, rows: 184_220, orphans: 180_200, decoys: 'skipped', card: 'one_to_one' }),
+  smRel('sr-6', 'customers', ['region_id'], 'stores', ['region_id'], 'model_suggested', { check: 'inconclusive', reason: 'target_not_unique', ratio: 1, unique: 'not_unique' }),
+  smRel('sr-7', 'products', ['supplier_id'], 'stores', ['store_id'], 'inferred', { check: 'failed', reason: 'no_better_than_chance', review: 'rejected', ratio: 0.64, best: 0.61, unique: 'unique', decoys: 'failed' }),
+  smRel('sr-8', 'returns', ['reason_code'], 'products', ['category_code'], 'model_suggested', { check: 'failed', reason: 'low_containment', review: 'rejected', ratio: 0.12, unique: 'unique', decoys: 'not_run' }),
+];
+const SM_REL_COUNTS = { total: 8, needs_review: 3, accepted: 3, rejected: 2, checks: { passed: 5, failed: 2, inconclusive: 1, not_checked: 0 } };
 const smCounts = (total, needs, accepted, rejected, failed, inconclusive = 0) => ({ total, needs_review: needs, accepted, rejected, checks: { passed: total - failed - inconclusive, failed, inconclusive, not_checked: 0 } });
 const SM_SUMMARY = {
   modelVersion: 7, ...smCounts(63, 14, 33, 16, 8, 1),
-  byKind: { dataset: smCounts(12, 0, 11, 1, 0), field: smCounts(27, 4, 22, 1, 0), relationship: smCounts(14, 5, 0, 9, 3), metric: smCounts(10, 5, 0, 5, 5, 1) },
+  byKind: { dataset: smCounts(12, 0, 11, 1, 0), field: smCounts(27, 4, 22, 1, 0), relationship: SM_REL_COUNTS, metric: smCounts(10, 5, 0, 5, 5, 1) },
 };
+// SMQ.12: the dataset and field editor (mock 2, docs/semantic-models/screens/02-dataset-field-editor.png).
+// Datasets and fields in the shape the elements API lists them: review counts per dataset, the profile's counts as
+// evidence (never a value), unique keys with their basis.
+const smExt = (data) => [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: data }) }];
+const smField = (name, label, type, description, extra = {}) => ({
+  name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] }, label, ...(description ? { description } : {}),
+  ...(extra.time ? { dimension: { is_time: true } } : {}),
+  ...(extra.ai ? { ai_context: extra.ai } : {}),
+  custom_extensions: smExt({ data_type: type, ...(extra.pk ? { is_primary_key: true } : {}) }),
+});
+const SM12_ORDER_FIELDS = [
+  smField('order_id', 'Order id', 'integer', 'Identifier of the order.', { pk: true }),
+  smField('order_date', 'Order date', 'date', 'Day the customer placed the order.', { time: true, ai: { synonyms: ['purchase date', 'date ordered'], instructions: 'Use this date for "when was it ordered". Use ship_date for delivery questions.', examples: ['Orders by month'] } }),
+  smField('customer_id', 'Customer id', 'integer', 'Customer who placed the order.'),
+  smField('status', 'Status', 'varchar', 'Stage of the order: placed, shipped, delivered or returned.'),
+  smField('tax_amount', 'Tax amount', 'numeric', 'Tax charged on the order. Default aggregation: sum.'),
+  smField('legacy_flag', 'Legacy flag', 'varchar', 'No description: the column is empty in every row.'),
+];
+const SM12_DATASETS = [
+  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders' }), fields: SM12_ORDER_FIELDS, metrics: [] },
+  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [] })),
+];
+const smRow = (id, kind, key, name, dataset, extra = {}) => ({
+  id, kind, key, name, dataset, summary: extra.summary ?? {}, origin: 'generated', reviewStatus: extra.status ?? 'needs_review', checkStatus: 'not_checked',
+  reasonCode: extra.reason ?? null, evidence: extra.evidence ?? {}, inModel: true, editedByUser: false, decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(90),
+  ...(extra.counts ? { reviewCounts: extra.counts } : {}),
+});
+const SM12_DATASET_ROWS = [
+  smRow('ds-1', 'dataset', 'orders', 'orders', 'orders', { status: 'accepted', counts: { total: 7, needs_review: 2, accepted: 5, rejected: 0 }, evidence: { profileStatus: 'profiled', rowCountEstimate: 48210, sampledRows: 1000, uniqueKeys: [{ columns: ['order_number'], basis: 'declared' }] } }),
+  smRow('ds-2', 'dataset', 'order_items', 'order_items', 'order_items', { status: 'accepted', counts: { total: 9, needs_review: 0, accepted: 9, rejected: 0 } }),
+  smRow('ds-3', 'dataset', 'customers', 'customers', 'customers', { counts: { total: 8, needs_review: 5, accepted: 3, rejected: 0 } }),
+  smRow('ds-4', 'dataset', 'products', 'products', 'products', { status: 'accepted', counts: { total: 6, needs_review: 0, accepted: 6, rejected: 0 } }),
+  smRow('ds-5', 'dataset', 'stores', 'stores', 'stores', { status: 'accepted', counts: { total: 5, needs_review: 0, accepted: 5, rejected: 0 } }),
+];
+const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field', `orders.${f.name}`, f.name, 'orders', {
+  status: ['order_date', 'legacy_flag'].includes(f.name) ? 'needs_review' : 'accepted',
+  reason: f.name === 'legacy_flag' ? 'all_empty' : null,
+  summary: { dataType: JSON.parse(f.custom_extensions[0].data).knecta.data_type, description: f.description, ...(f.dimension ? { isTime: true } : {}) },
+  evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
+    : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
+}));
+function smDatasetElements(q) {
+  let rows = q.get('kind') === 'field' ? SM12_FIELD_ROWS : SM12_DATASET_ROWS;
+  const ds = q.get('dataset');
+  if (ds) rows = rows.filter((r) => r.key === ds || r.key.startsWith(`${ds}.`));
+  const term = (q.get('q') ?? '').toLowerCase();
+  if (term) rows = rows.filter((r) => r.key.toLowerCase().includes(term));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+}
 const SM_DOCUMENT = {
   version: '0.1.1',
   semantic_model: [{
     name: 'Sales and customers',
-    datasets: [{ name: 'orders', source: 'ANALYTICS.SALES.ORDERS', fields: [], metrics: [] }],
+    datasets: SM12_DATASETS,
     relationships: [],
     metrics: SM_METRICS.filter((m) => m.inModel && !m.dataset).map((m) => ({
       name: m.name,
@@ -121,11 +196,14 @@ const SM_DOCUMENT = {
   }],
 };
 function smElements(q) {
-  let rows = q.get('kind') ? SM_METRICS.filter((m) => m.kind === q.get('kind')) : SM_METRICS;
+  if (q.get('kind') === 'dataset' || q.get('kind') === 'field') return smDatasetElements(q);
+  const all = [...SM_METRICS, ...SM_RELATIONSHIPS];
+  let rows = q.get('kind') ? all.filter((m) => m.kind === q.get('kind')) : all;
   if (q.get('status')) rows = rows.filter((m) => m.reviewStatus === q.get('status'));
-  if (q.get('check')) rows = rows.filter((m) => m.checkStatus === q.get('check'));
+  if (q.get('check')) rows = rows.filter((m) => q.get('check').split(',').includes(m.checkStatus));
+  if (q.get('origin')) rows = rows.filter((m) => q.get('origin').split(',').includes(m.origin));
   const term = (q.get('q') ?? '').toLowerCase();
-  if (term) rows = rows.filter((m) => m.key.toLowerCase().includes(term) || (m.summary.question ?? '').toLowerCase().includes(term));
+  if (term) rows = rows.filter((m) => m.key.toLowerCase().includes(term) || (m.summary.question ?? '').toLowerCase().includes(term) || JSON.stringify(m.summary).toLowerCase().includes(term));
   const pageSize = Number(q.get('pageSize') ?? 50);
   return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
 }
@@ -566,7 +644,12 @@ const SHOTS = [
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
   { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  // SMQ.13: the relationships review (mock 3) with the panel of an inferred join; on a phone cards and a full-screen panel.
+  { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },

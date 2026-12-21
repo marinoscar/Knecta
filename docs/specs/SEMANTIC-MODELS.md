@@ -116,8 +116,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 - **NewSemanticModelPage**: 4-step wizard (Select Connection → Select Database → Select Tables → Generate with AI)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
 - **SemanticModelDetailPage**: 5-tab view (Overview, Datasets, Relationships, Metrics, YAML)
-- **ModelViewer**: Visualize generated semantic model structure
-- **YamlPreview**: Syntax-highlighted YAML export preview
+- **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`, `useDiscovery` for state management
 
 #### Backend
@@ -1942,7 +1941,7 @@ Unique on (`semantic_model_id`, `kind`, `key`); cascades with the model.
 
 ### Reconcile
 
-One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name); a changed element is marked `edited_by_user`. A row with `in_model = false` is never dropped by a reconcile. Rows for models that predate SMQ.5 are created lazily on the first read or write.
+One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name); a changed element is marked `edited_by_user`; a relationship whose join changed (datasets, columns or the cardinality in its Knecta extension) also goes back to `not_checked` with evidence `{ joinEdited: true }` (`joinEdited` in the plan, SMQ.13), so an edited join is never shown as proven. A row with `in_model = false` is never dropped by a reconcile. Rows for models that predate SMQ.5 are created lazily on the first read or write.
 
 Generation persists the model, the spec columns, the element rows and the run report in one transaction. Relationship origin is `declared` or `inferred` from the candidate data, `model_suggested` when no candidate matches, and `generated` for other kinds.
 
@@ -1954,6 +1953,17 @@ Generation persists the model, the spec columns, the element rows and the run re
 - `PATCH /semantic-models/:id` accepts an optional `If-Match` too and reconciles the rows.
 - **Bulk** is all or nothing. `accept` with a filter and no ids accepts only elements whose checks `passed`; with ids it accepts exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document.
 - Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
+- **Filters** (SMQ.13): `check` and `origin` take one value or a comma list; `q` also finds a relationship by the datasets and columns it joins.
+
+### Run the proof of a relationship again (SMQ.13, #321)
+
+`POST /semantic-models/:id/elements/:elementId/recheck` (`semantic_models:write`, `If-Match`). Code: `elements/relationship-recheck.ts` (pure: the stored fragment as a `ProposedRelationship`, the row and fragment after the proof) and `relationship-recheck.service.ts` / `.controller.ts`.
+
+- The relationship is read as stored now: from the document, or from `proposal.fragment` of a rejected proposal. Schema and table come from the datasets' `source`; the proof origin is the row's origin, or for `generated`, `imported` and `user` rows the Knecta `source` of the fragment (`database_constraint` reads as declared).
+- The SMQ.7 proof runs unchanged (`proveRelationship`, `DiscoveryService.runRelationshipProof`: SQL built in code, `validateReadOnly`, the driver's read-only path, 60 s per statement). No profile is stored after generation, so target uniqueness is declared only through the dataset's `primary_key`, otherwise counted.
+- It updates the row's `check_status`, `reason_code` and `evidence` (plus `recheckedAt`) and writes the proof's `cardinality` and `check_status` into the relationship's Knecta extension (in the document, or in the proposal). It bumps `modelVersion`. It never moves the relationship in or out of the model and never changes `review_status`: a rejected proposal that now passes is still rejected until a person accepts it, and an accepted join that now fails stays accepted with its failed proof shown.
+- A statement that cannot run gives `inconclusive` with its reason, never `passed`. `semanticModel.proveRelationships.enabled` governs generation only; a person's recheck runs regardless.
+- Audit `semantic_model.relationship_rechecked`: ids, key, outcome, reason code, statement count and ms. Logs hold the same; never a value or SQL.
 
 **Review and repair evidence (SMQ.9).** At generation, an element with a verifier finding gets `evidence.review` (`{ source, kind, message, status, pass }`, the short message only, never the suggested fix) and a repaired or refused repair gets `evidence.repair` (`{ applied, fields, reason }`: property names and reason codes, never the new text). An element with an open finding (not an informational one) is `needs_review`, and takes the reason code `review_<kind>` when it has none (a check reason such as `no_better_than_chance` is kept). Code: `elements/review-elements.ts`.
 
@@ -2170,7 +2180,8 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Tabs.**
 - **Overview**: connection, database, counts, timestamps.
-- **Datasets** and **Relationships**: tables until SMQ.12 and SMQ.13.
+- **Datasets**: the dataset and field editor below (SMQ.12).
+- **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportSummary`): outcome and counts of the last run, from the run `report` (see "Run report").
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
@@ -2182,53 +2193,42 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Metric panel** (`MetricPanel`; a side panel on desktop, full screen on a phone): name and status, **expression**, **question it answers**, **dry run on the warehouse**, the **checks list** (each check `Passed`, `Failed` or `Not checked`; `metricEvidence.ts` reads the evidence), the **reason sentence**, **synonyms** (`ai_context.synonyms`), and the buttons **Accept**, **Reject**, **Edit** (`MetricEditDialog`: saves through `PATCH /semantic-models/:id`) and **View YAML** (the metric's fragment, read-only).
 - **Reason sentences** come from one map, `reasonSentences.ts`, shared by every review screen. An unknown code reads "Reason: <code in words>", never hidden. Evidence holds names and counts only; the screen never shows a warehouse value.
 
-**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+#### Dataset and field editor (`DatasetsReviewTab`, SMQ.12, #320)
 
-**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
+Every Ossie property of a dataset and its fields, visible and editable through forms, with YAML as a second tab. Mock: `docs/semantic-models/screens/02-dataset-field-editor.png`.
+
+- **Layout.** Three columns from `lg` (1200 px): the dataset list, the dataset detail with its fields, the field panel. Below `lg` the field panel is a drawer (full screen on a phone). On a phone the dataset list and the dataset are one screen at a time ("All datasets" goes back). The open dataset and field are in the address (`?dataset=orders&field=orders.order_date`).
+- **Dataset list.** `GET .../elements?kind=dataset&q=&page=`, one page of 50. The search runs on the server over dataset and field names, display names, descriptions and synonyms (a matching field finds its dataset). A chip per dataset from `reviewCounts` (the dataset and its fields together): "N to review" or "Reviewed"; "Failed" for a table of the last run's failed list (`lastRun.failedTables`). A failed table that has no dataset is listed under the datasets (first page, no search) and opens its reason sentence.
+- **Dataset detail** (`DatasetDetail`): name and display name, description, source, primary key, unique keys with **Proven unique** (a declared unique constraint) or **Unique in sampled rows** (only the sample says so) from the dataset element's evidence, synonyms, instructions for AI. **Edit** (`DatasetEditDialog`) changes the display name, description, synonyms and instructions; source and keys come from the database and are read-only. **Regenerate this dataset** is shown disabled until SMQ.16 (#324).
+- **Fields table:** Field (with **Key** and **Time** chips), Datatype, Description, Status; `GET .../elements?kind=field&dataset=`, one page of 50; cards on a phone.
+- **Field panel** (`FieldPanel`), tabs **Form** and **YAML**.
+  - Form: display name (`label`), description, datatype (Knecta `data_type`; read-only when the catalog gave it, editable only when none is recorded), time dimension (`dimension.is_time`), expression (ANSI_SQL dialect), synonyms as chips with Add and remove (`ai_context.synonyms`), instructions for AI (`ai_context.instructions`), examples (`ai_context.examples`, one per line), and **Evidence from the data**: distinct values, empty share, unique on the sample, a detected date format and the rows profiled, from the field element's evidence, plus the sample data the document already stores. No minimum, maximum or other profile value is shown or stored.
+  - YAML: the field's fragment in `YamlDocumentEditor`, checked as you type with `POST /semantic-models/validate` on the whole document; a schema problem whose pointer falls inside the field is marked on its line, others are listed with their pointer.
+  - Buttons: **Save and accept**, **Save**, **Reject** (a rejected field shows **Accept** to put it back).
+- **Saving.** Every edit writes a copy of the document with `PATCH /semantic-models/:id` and `If-Match`; "Save and accept" then sends `PATCH .../elements/:id` with the new version. A 409 says the model changed and offers Reload; a 422 lists the problems. Unsaved changes ask before another field or dataset opens, the panel closes, the Form/YAML tab changes or the window unloads (a change of model tab is not caught: the app uses `BrowserRouter`, which has no navigation blocker).
+- **Read-only** without `semantic_models:write`: the form fields are read-only, the YAML editor is read-only, and no write button is shown.
+
+**Evidence of datasets and fields (API).** A generation run stores the profile's counts on the element rows (`generation-elements.ts`, `datasetEvidence` and `fieldEvidence`): a dataset gets `profileStatus`, `rowCountEstimate`, `sampledRows` and `uniqueKeys` (`{ columns, basis: declared | sample }`); a field gets `profileStatus`, `sampledRows`, `distinctCount`, `emptyCount`, `emptyShare`, `isUnique`, `allEmpty` and `dateFormat`. Never a value: no minimum, maximum or sample value. Models generated before SMQ.12 have empty evidence, and the panel says so.
+
+**Screenshots:** `docs/ux/screenshots/web-semantic-model-datasets-desktop-{light,dark}.png` (three columns), `web-semantic-model-datasets-phone-*.png` (a dataset and its fields on a phone) and `web-semantic-model-datasets-field-phone-*.png` (the field panel full screen).
+
+#### Relationships review screen (`RelationshipsReviewTab`, SMQ.13, #321)
+
+- **Filters with counts**: All and Not proven (check not `passed`: `inconclusive`, `failed` or `not_checked`) from `elements/summary`; Declared in the database (`origin=declared`) and Inferred (`origin=inferred,model_suggested`) from two one-row list requests. Search by dataset or column (`q`). Paged (50).
+- **Table** (cards on a phone): From and to (`dataset.column → dataset.column`, every column of a composite key), Cardinality, How it was found (`Declared key`, `Inferred from names`, `Suggested by the model`, and words of their own for `generated`, `imported` and `user`), Proof (one sentence from the evidence: "Join returned rows. 98.9% match", "Not proven: target is not unique", "Match no better than chance"), Status (`RelationshipStatusChip`: Accepted, Rejected by checks, Rejected, Needs review, Not proven, Proof failed, Not checked; each with an icon and words, never colour alone). Words live in `relationshipEvidence.ts`; reason sentences in `reasonSentences.ts`.
+- **Rejected proposals** (failed proofs) are listed as "Rejected by checks" and can be accepted, which restores them.
+- **Panel** (`RelationshipPanel`; beside the list from `md`, full screen on a phone): the join (`from_columns`, `to_columns`), cardinality, how it was found, the proof list (values found in the target, join probe, better than a decoy column, target unique, the dense-integer guard when it applied, rows with no match; a step that did not run says "Not run" or "Not checked"), a plain sentence that explains the verdict, the note for AI (`ai_context`), and **Accept**, **Reject**, **Run the proof again** and **Edit**.
+- **Run the proof again** calls the recheck endpoint and puts the returned element in the panel and the row at once; the list and counts follow the new model version.
+- **Edit** (`RelationshipEditDialog`): column pairs picked from the fields of the relationship's two datasets, and the cardinality (many to one, one to one); saved with `PATCH /semantic-models/:id` and `If-Match`. A changed join reads "Not checked" until the proof runs again.
+- **Accept all proven**: `bulk` `accept` with `kind: relationship`, `filter: { status: needs_review }` (only `passed` checks are accepted), behind a confirmation with the count.
+
+**Screenshots**: `docs/ux/screenshots/web-semantic-model-relationships-desktop-*.png`, `web-semantic-model-relationships-phone-*.png` (the panel full screen) and `web-semantic-model-relationships-list-phone-*.png`.
+
+**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+
+**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
-
----
-
-### 5. ModelViewer
-
-File: `apps/web/src/components/semantic-models/ModelViewer.tsx`
-
-**Purpose:** Visualize model structure
-
-**Features:**
-- Dataset cards with field lists
-- Relationship arrows (optional, for smaller models)
-- Interactive expand/collapse
-- Search/filter datasets
-- Export to image (optional)
-
----
-
-### 6. YamlPreview
-
-File: `apps/web/src/components/semantic-models/YamlPreview.tsx`
-
-**Purpose:** Syntax-highlighted YAML display
-
-**Features:**
-- React Syntax Highlighter with YAML grammar
-- Copy to clipboard button
-- Download as file button
-- Line numbers
-- Collapsible sections
-
-**Example:**
-
-```tsx
-<SyntaxHighlighter
-  language="yaml"
-  style={docco}
-  showLineNumbers
->
-  {yamlContent}
-</SyntaxHighlighter>
-```
 
 ---
 
@@ -2875,8 +2875,7 @@ apps/web/
     ├── components/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
-    │       ├── ModelViewer.tsx                 # Model visualization
-    │       └── YamlPreview.tsx                 # YAML syntax highlighting
+    │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12)
     ├── hooks/
     │   ├── useSemanticModels.ts                # State + API integration
     │   └── useDiscovery.ts                     # Schema discovery hook

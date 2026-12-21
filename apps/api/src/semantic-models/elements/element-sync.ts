@@ -28,7 +28,7 @@ export interface SyncOptions {
 
 export interface SyncResult {
   plan: ReconcilePlan;
-  counts: { created: number; removed: number; renamed: number; reinstated: number; edited: number };
+  counts: { created: number; removed: number; renamed: number; reinstated: number; edited: number; joinEdited: number };
 }
 
 export async function syncElements(
@@ -57,6 +57,7 @@ export async function syncElements(
       renamed: plan.rename.length,
       reinstated: plan.reinstate.length,
       edited: plan.edited.length,
+      joinEdited: plan.joinEdited.length,
     },
   };
 }
@@ -91,6 +92,13 @@ export async function applyReconcilePlan(
     await db.semanticModelElement.updateMany({
       where: { semanticModelId, id: { in: plan.edited } },
       data: { editedByUser: true },
+    });
+  }
+  if (plan.joinEdited.length) {
+    // SMQ.13: an edited join is not proven until its proof runs again
+    await db.semanticModelElement.updateMany({
+      where: { semanticModelId, id: { in: plan.joinEdited } },
+      data: { checkStatus: 'not_checked', reasonCode: null, evidence: { joinEdited: true } },
     });
   }
   if (plan.create.length) {

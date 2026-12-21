@@ -29,6 +29,10 @@ export interface ElementSummary {
   primaryKey?: string[];
   dataType?: string;
   isTime?: boolean;
+  /** Relationships: `one_to_one` or `many_to_one`, from the proof or a person's edit (SMQ.13). */
+  cardinality?: string;
+  /** Relationships: the note for AI (`ai_context`). */
+  note?: string;
 }
 
 export interface ModelElement {
@@ -52,6 +56,8 @@ export interface ModelElement {
   decidedAt: string | null;
   runId: string | null;
   updatedAt: string;
+  /** Datasets only (SMQ.12): review states of the dataset and its fields together. */
+  reviewCounts?: { total: number; needs_review: number; accepted: number; rejected: number };
 }
 
 export interface ElementPage {
@@ -76,10 +82,16 @@ export interface ElementSummaryCounts extends ElementCounts {
   byKind: Record<ElementKind, ElementCounts>;
 }
 
+/** How an element was found. */
+export type ElementOrigin = 'declared' | 'inferred' | 'model_suggested' | 'generated' | 'imported' | 'user';
+
 export interface ElementQuery {
   kind?: ElementKind;
   status?: ReviewStatus;
-  check?: CheckStatus;
+  /** One check status, or several (sent as a comma list). */
+  check?: CheckStatus | CheckStatus[];
+  /** SMQ.13: one or several origins (sent as a comma list). */
+  origin?: ElementOrigin[];
   q?: string;
   dataset?: string;
   page?: number;

@@ -3,6 +3,7 @@ import { RelationshipCandidate } from '../agent/types/relationship-candidate';
 import { DocElement, ElementKind, ElementProposal, definitionOf, elementId, extractElements } from './element-document';
 import { ElementDb, ElementOrigin } from './element-sync';
 import type { RelationshipOutcome } from '../agent/relationships/relationship-outcome';
+import type { TableProfile } from '../agent/profile/table-profile';
 
 /**
  * SMQ.5: the element rows a generation run writes for the document it
@@ -18,6 +19,12 @@ import type { RelationshipOutcome } from '../agent/relationships/relationship-ou
  * outcome. A relationship that failed the proof is not in the document: it
  * gets a row with `in_model` false, review status `rejected` and its Ossie
  * fragment as the proposal, so accepting it puts it back.
+ *
+ * SMQ.12: datasets and fields carry the profile's counts as evidence, so the
+ * field editor can show "Evidence from the data": distinct and empty counts,
+ * uniqueness on the sample, a detected date format, and a dataset's unique
+ * keys with their basis (declared constraint or the sample). Never a value:
+ * no minimum, maximum or sample value is copied.
  */
 
 export interface GenerationElementRow {
@@ -75,6 +82,35 @@ function relationshipEvidence(c: RelationshipCandidate): Record<string, unknown>
   return ev;
 }
 
+/** Counts of one dataset's profile (SMQ.12): never a warehouse value. */
+export function datasetEvidence(p: TableProfile): Record<string, unknown> {
+  return {
+    profileStatus: p.status,
+    rowCountEstimate: p.rowCountEstimate,
+    sampledRows: p.sampledRows,
+    uniqueKeys: [
+      ...(p.declaredUniqueKeys ?? []).map((columns) => ({ columns, basis: 'declared' })),
+      ...(p.uniqueKeyCandidates ?? []).map((c) => ({ columns: [c], basis: 'sample' })),
+    ],
+  };
+}
+
+/** Counts of one column's profile (SMQ.12): never a warehouse value. */
+export function fieldEvidence(p: TableProfile, column: string): Record<string, unknown> {
+  const c = p.columns.find((x) => norm(x.name) === norm(column));
+  if (!c) return {};
+  return {
+    profileStatus: c.status,
+    sampledRows: p.sampledRows,
+    distinctCount: c.distinctCount,
+    emptyCount: c.emptyCount,
+    emptyShare: c.emptyShare,
+    isUnique: c.isUnique,
+    allEmpty: c.allEmpty,
+    ...(c.dateFormat ? { dateFormat: c.dateFormat } : {}),
+  };
+}
+
 function rowFromOutcome(o: RelationshipOutcome, proposalIndex?: number): GenerationElementRow {
   return {
     kind: 'relationship',
@@ -95,7 +131,9 @@ export function buildGenerationRows(
   doc: unknown,
   candidates: RelationshipCandidate[] = [],
   outcomes: RelationshipOutcome[] = [],
+  profiles: TableProfile[] = [],
 ): GenerationElementRow[] {
+  const profileOf = new Map(profiles.map((p) => [norm(p.name), p]));
   const def = definitionOf(doc);
   const sources = new Map<string, string>();
   for (const ds of Array.isArray(def?.datasets) ? def!.datasets : []) {
@@ -104,7 +142,12 @@ export function buildGenerationRows(
   const byKey = new Map(outcomes.map((o) => [o.key, o]));
   const relationshipCount = Array.isArray(def?.relationships) ? def!.relationships.length : 0;
   const rows: GenerationElementRow[] = extractElements(doc).map((e: DocElement) => {
-    if (e.kind !== 'relationship') return { kind: e.kind, key: e.key, origin: 'generated' as const, evidence: {} };
+    if (e.kind !== 'relationship') {
+      const profile = e.dataset ? profileOf.get(norm(e.dataset)) : undefined;
+      const evidence =
+        profile && e.kind === 'dataset' ? datasetEvidence(profile) : profile && e.kind === 'field' ? fieldEvidence(profile, e.name) : {};
+      return { kind: e.kind, key: e.key, origin: 'generated' as const, evidence };
+    }
     const outcome = byKey.get(e.key);
     if (outcome && outcome.inModel) return rowFromOutcome(outcome);
     const c = candidateFor(e.fragment, sources, candidates);

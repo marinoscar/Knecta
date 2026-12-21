@@ -5,9 +5,20 @@ export const ELEMENT_KIND_VALUES = ['dataset', 'field', 'relationship', 'metric'
 export const REVIEW_STATUS_VALUES = ['needs_review', 'accepted', 'rejected'] as const;
 export const CHECK_STATUS_VALUES = ['passed', 'failed', 'inconclusive', 'not_checked'] as const;
 
+export const ELEMENT_ORIGIN_VALUES = ['declared', 'inferred', 'model_suggested', 'generated', 'imported', 'user'] as const;
+
+/** One value or several: `failed`, `failed,inconclusive` (query) or an array (body). */
+const oneOrMany = <T extends readonly [string, ...string[]]>(values: T) =>
+  z.preprocess(
+    (v) => (typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : v),
+    z.array(z.enum(values)).min(1).max(values.length),
+  );
+
 const elementFilterShape = {
   status: z.enum(REVIEW_STATUS_VALUES).optional(),
-  check: z.enum(CHECK_STATUS_VALUES).optional(),
+  check: oneOrMany(CHECK_STATUS_VALUES).optional(),
+  /** SMQ.13: how an element was found (`declared`, `inferred,model_suggested`). */
+  origin: oneOrMany(ELEMENT_ORIGIN_VALUES).optional(),
   q: z.string().trim().min(1).max(200).optional(),
   dataset: z.string().min(1).max(500).optional(),
 };

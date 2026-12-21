@@ -27,6 +27,7 @@ import {
   summarizeFragment,
 } from './element-document';
 import { syncElements } from './element-sync';
+import { datasetLabel } from '../agent/osi/knecta-extensions';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
 
@@ -127,6 +128,7 @@ export class SemanticModelElementsService {
       this.prisma.semanticModelElement.count({ where }),
     ]);
     const byKey = new Map(extractElements(model.model).map((e) => [`${e.kind}:${e.key}`, e]));
+    const reviewCounts = await this.datasetReviewCounts(semanticModelId, rows);
     return {
       items: rows.map((r) => {
         const el = byKey.get(`${r.kind}:${r.key}`);
@@ -154,6 +156,8 @@ export class SemanticModelElementsService {
           regeneratedProposal: regenerationProposalOf(r)
             ? { runId: (proposal as RegenerationProposal).runId ?? null, summary: summarizeFragment(r.kind as ElementKind, proposal!.fragment) }
             : null,
+          // SMQ.12: a dataset's own review state plus its fields', for the dataset list chip
+          ...(r.kind === 'dataset' ? { reviewCounts: reviewCounts.get(r.key) } : {}),
         };
       }),
       total,
@@ -341,7 +345,7 @@ export class SemanticModelElementsService {
       where = { semanticModelId, id: { in: body.ids }, ...(body.kind ? { kind: body.kind } : {}) };
     } else {
       // "Accept all" without ids accepts only elements whose checks passed
-      if (body.action === 'accept') (filter as any).check = 'passed';
+      if (body.action === 'accept') (filter as any).check = ['passed'];
       where = this.whereFor(semanticModelId, model.model, body.kind, filter);
     }
     const rows = await this.prisma.semanticModelElement.findMany({ where });
@@ -621,16 +625,71 @@ export class SemanticModelElementsService {
     return checked;
   }
 
+  /**
+   * SMQ.12: review counts of each dataset on a page, the dataset row and its
+   * field rows together (one query for the page, never the whole model).
+   */
+  private async datasetReviewCounts(semanticModelId: string, rows: SemanticModelElement[]) {
+    const datasets = rows.filter((r) => r.kind === 'dataset');
+    const out = new Map<string, { total: number; needs_review: number; accepted: number; rejected: number }>();
+    if (datasets.length === 0) return out;
+    for (const d of datasets) {
+      out.set(d.key, { total: 1, needs_review: 0, accepted: 0, rejected: 0 });
+      out.get(d.key)![d.reviewStatus as ReviewStatus] += 1;
+    }
+    const fields = await this.prisma.semanticModelElement.findMany({
+      where: { semanticModelId, kind: 'field', OR: datasets.map((d) => ({ key: { startsWith: `${d.key}.` } })) },
+      select: { key: true, reviewStatus: true },
+    });
+    for (const f of fields) {
+      const counts = out.get(f.key.slice(0, f.key.indexOf('.')));
+      if (!counts) continue;
+      counts.total += 1;
+      counts[f.reviewStatus as ReviewStatus] += 1;
+    }
+    return out;
+  }
+
+  /**
+   * SMQ.12: datasets and fields whose name, display name, description or
+   * synonyms contain the search text. A field that matches also finds its
+   * dataset, so the dataset list answers "search over datasets and fields".
+   */
+  private contentMatches(doc: unknown, q: string): { datasets: string[]; fields: string[] } {
+    const datasets = new Set<string>();
+    const fields: string[] = [];
+    for (const e of extractElements(doc)) {
+      if (e.kind !== 'dataset' && e.kind !== 'field') continue;
+      const f = e.fragment as Record<string, any>;
+      const ctx = f.ai_context && typeof f.ai_context === 'object' ? f.ai_context : null;
+      const label = e.kind === 'dataset' ? datasetLabel(f) : f.label;
+      const texts = [
+        e.name,
+        typeof label === 'string' ? label : '',
+        typeof f.description === 'string' ? f.description : '',
+        ...(Array.isArray(ctx?.synonyms) ? ctx.synonyms.filter((s: unknown) => typeof s === 'string') : []),
+      ];
+      if (!texts.some((t) => t.toLowerCase().includes(q))) continue;
+      if (e.kind === 'field') fields.push(e.key);
+      if (e.dataset) datasets.add(e.dataset);
+    }
+    return { datasets: [...datasets], fields };
+  }
+
   private whereFor(
     semanticModelId: string,
     doc: unknown,
     kind: ElementKind | undefined,
-    filter: { status?: ReviewStatus; check?: string; q?: string; dataset?: string },
+    filter: { status?: ReviewStatus; check?: string | string[]; origin?: string[]; q?: string; dataset?: string },
   ): Prisma.SemanticModelElementWhereInput {
     const and: Prisma.SemanticModelElementWhereInput[] = [{ semanticModelId }];
     if (kind) and.push({ kind });
     if (filter.status) and.push({ reviewStatus: filter.status });
-    if (filter.check) and.push({ checkStatus: filter.check as any });
+    if (filter.check) {
+      const checks = Array.isArray(filter.check) ? filter.check : [filter.check];
+      and.push(checks.length === 1 ? { checkStatus: checks[0] as any } : { checkStatus: { in: checks as any } });
+    }
+    if (filter.origin) and.push({ origin: { in: filter.origin as any } });
     if (filter.q) {
       // The key, or (SMQ.11) the question a metric in the document answers
       const q = filter.q.toLowerCase();
@@ -638,10 +697,22 @@ export class SemanticModelElementsService {
         .filter((e) => e.kind === 'metric' && (!kind || kind === 'metric'))
         .filter((e) => metricContext(e.fragment).question?.toLowerCase().includes(q))
         .map((e) => e.key);
+      // SMQ.13: a relationship by the datasets and columns it joins
+      const byJoin = extractElements(doc)
+        .filter((e) => e.kind === 'relationship' && (!kind || kind === 'relationship'))
+        .filter((e) =>
+          [e.fragment.from, e.fragment.to, ...(Array.isArray(e.fragment.from_columns) ? e.fragment.from_columns : []), ...(Array.isArray(e.fragment.to_columns) ? e.fragment.to_columns : [])]
+            .some((v) => typeof v === 'string' && v.toLowerCase().includes(q)),
+        )
+        .map((e) => e.key);
+      const content = this.contentMatches(doc, q);
       and.push({
         OR: [
           { key: { contains: filter.q, mode: 'insensitive' } },
           ...(byQuestion.length > 0 ? [{ kind: 'metric' as const, key: { in: byQuestion } }] : []),
+          ...(byJoin.length > 0 ? [{ kind: 'relationship' as const, key: { in: byJoin } }] : []),
+          ...(content.datasets.length > 0 ? [{ kind: 'dataset' as const, key: { in: content.datasets } }] : []),
+          ...(content.fields.length > 0 ? [{ kind: 'field' as const, key: { in: content.fields } }] : []),
         ],
       });
     }
