@@ -4,15 +4,14 @@
  * stored text; a deliberate change regenerates the file and raises the suite
  * version (the fingerprint test enforces that).
  */
-import * as fs from 'fs';
 import { BUILT_IN_PACKS } from '../../packs';
-import { packFilePath } from '../../suites/suite-registry';
+import { readPackFile } from '../../suites/suite-registry';
 import { SCHEMA_DUMP_FORMAT, buildSchemaDump, parseSchemaTables } from '../schema-dump';
 
 describe.each(BUILT_IN_PACKS.map((p) => [p.key, p] as const))('stored schema dump of pack %s', (_key, pack) => {
   it('equals the dump regenerated from the pack DDL', () => {
-    const ddl = fs.readFileSync(packFilePath(pack, 'schema'), 'utf8');
-    const stored = fs.readFileSync(packFilePath(pack, 'schemaDump'), 'utf8');
+    const ddl = readPackFile(pack, 'schema').text;
+    const stored = readPackFile(pack, 'schemaDump').text;
     const regenerated = buildSchemaDump(ddl);
     if (regenerated !== stored) {
       throw new Error(
@@ -24,7 +23,7 @@ describe.each(BUILT_IN_PACKS.map((p) => [p.key, p] as const))('stored schema dum
   });
 
   it('lists every table of the pack', () => {
-    const ddl = fs.readFileSync(packFilePath(pack, 'schema'), 'utf8');
+    const ddl = readPackFile(pack, 'schema').text;
     const tables = parseSchemaTables(ddl).map((t) => t.name.split('.').pop());
     expect(tables.sort()).toEqual([...pack.tableOrder].sort());
   });
