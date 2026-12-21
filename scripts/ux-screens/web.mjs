@@ -185,6 +185,46 @@ const evidenceChatDetail = {
     },
   ],
 };
+// DA4.21 (#355): the same answer as a card. Result rows and labelled columns
+// are stored per step, the chart says which types it can switch to.
+const overdueRows = [
+  ['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8],
+  ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7],
+];
+const overdueCardSql = "SELECT a.region, COUNT(*) AS overdue_orders,\n  ROUND(AVG(CURRENT_DATE - w.due_date), 1) AS avg_days_overdue\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const answerCardChatDetail = {
+  ...evidenceChatDetail, id: 'ch-5',
+  messages: [
+    { ...evidenceChatDetail.messages[0], id: 'msg-7', chatId: 'ch-5' },
+    {
+      ...evidenceChatDetail.messages[1], id: 'msg-8', chatId: 'ch-5',
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays (12.8 days on average).\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n' + overdueRows.map((r) => `| ${r.join(' | ')} |`).join('\n'),
+      metadata: {
+        ...evidenceChatDetail.messages[1].metadata,
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueCardSql }, result: '6 rows' }],
+        verifiedQueryUsed: { id: 'vq-9', question: 'Overdue work orders by region for a month' },
+        evidence: {
+          ...evidenceChatDetail.messages[1].metadata.evidence,
+          queries: [{ queryId: 'step-1', sql: overdueCardSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+        },
+        stepResults: [{
+          stepId: 1, description: 'Overdue work orders by region', strategy: 'sql',
+          sqlResult: { rowCount: 6, columns: ['region', 'overdue_orders', 'avg_days_overdue'], data: '', truncated: false, rows: overdueRows },
+          columns: [
+            { name: 'region', label: 'Region', type: 'string' },
+            { name: 'overdue_orders', label: 'overdue_orders', type: 'number' },
+            { name: 'avg_days_overdue', label: 'avg_days_overdue', type: 'number' },
+          ],
+          chartSpec: {
+            type: 'bar', title: 'Overdue work orders by region', xAxisLabel: 'Region', yAxisLabel: 'Overdue orders', layout: 'horizontal',
+            categories: overdueRows.map((r) => r[0]), series: [{ label: 'Overdue orders', data: overdueRows.map((r) => r[1]) }],
+            alternatives: ['bar', 'line', 'pie'],
+          },
+        }],
+      },
+    },
+  ],
+};
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
@@ -344,6 +384,12 @@ async function openEvidenceReceipt(p) {
   await p.waitForTimeout(600);
   await p.getByTestId('answer-limitations').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await p.waitForTimeout(400);
+}
+
+/** Bring a part of the answer card to the top of the thread (DA4.21 shots). */
+async function scrollAnswerTo(p, testId) {
+  await p.getByTestId(testId).first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(600);
 }
 
 // BO.11: the problem the YAML editor shows in the edit shot.
@@ -522,7 +568,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : m[1] === 'ch-4' ? evidenceChatDetail : chatDetail)],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : m[1] === 'ch-4' ? evidenceChatDetail : m[1] === 'ch-5' ? answerCardChatDetail : chatDetail)],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -574,6 +620,9 @@ const SHOTS = [
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
+  // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
+  { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
+  { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },

@@ -1281,6 +1281,19 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
+**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Mark as verified**, then answer actions on the right). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
+
+<table>
+<tr>
+<td align="center"><b>Answer card, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-card-desktop-dark.png" width="420" alt="A data answer as a card: headline, how the question was read, chart"></td>
+<td align="center"><b>Table and actions, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-card-table-desktop-dark.png" width="420" alt="The result table with Copy and Download CSV, limitations and the status row"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
+</tr>
+</table>
+
 ### 9.6 Home
 
 `PageContainer wide`; `PageHeader` title = greeting by time of day + first name ("Good afternoon, Maria"), subtitle one line. Sections in a `Stack spacing={{ xs: 2, sm: 3 }}`; all cards outlined with `h6`-as-`h2` titles. Content: an optional info banner (notifications), the hero ("Ask anything about your data": an input and ontology chips; the one sanctioned wash), a strip of four counters, then Recent conversations and Platform summary. The pipeline steps (Connect → Model → Ontology → Ask) are 2 columns below `md`, 4 from `md`. Screenshots: §2.
