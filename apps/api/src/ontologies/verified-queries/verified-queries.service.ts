@@ -110,17 +110,31 @@ export class VerifiedQueriesService {
     const excluded = new Set(options.excludeIds ?? []);
     const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
       where: { ontologyId, status: 'active', ...(excluded.size > 0 ? { id: { notIn: [...excluded] } } : {}) },
-      select: { id: true, question: true, sql: true, notes: true, embedding: true },
+      select: {
+        id: true,
+        question: true,
+        sql: true,
+        notes: true,
+        embedding: true,
+        // Who saved it and when (DA4.4 evidence receipt); never the email
+        createdAt: true,
+        createdByUser: { select: { displayName: true, providerDisplayName: true } },
+      },
     });
     return rows
       .filter((r) => !excluded.has(r.id))
-      .map((r) => ({
-        id: r.id,
-        question: r.question,
-        sql: r.sql,
-        notes: r.notes,
-        score: Math.round(cosineSimilarity(questionEmbedding, r.embedding) * 1e4) / 1e4,
-      }))
+      .map((r) => {
+        const verifiedBy = r.createdByUser?.displayName ?? r.createdByUser?.providerDisplayName ?? null;
+        return {
+          id: r.id,
+          question: r.question,
+          sql: r.sql,
+          notes: r.notes,
+          score: Math.round(cosineSimilarity(questionEmbedding, r.embedding) * 1e4) / 1e4,
+          ...(r.createdByUser !== undefined ? { verifiedBy } : {}),
+          ...(r.createdAt ? { verifiedAt: new Date(r.createdAt).toISOString() } : {}),
+        };
+      })
       .filter((r) => r.score >= options.threshold)
       .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
       .slice(0, options.limit);

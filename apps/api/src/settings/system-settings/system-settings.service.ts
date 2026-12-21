@@ -206,6 +206,8 @@ export class SystemSettingsService {
         conversation: { ...current.dataAgent.conversation, ...(dto.dataAgent.conversation ?? {}) },
         valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
         verifiedQueries: { ...current.dataAgent.verifiedQueries, ...(dto.dataAgent.verifiedQueries ?? {}) },
+        // Evidence receipt (DA4.4)
+        evidence: { ...current.dataAgent.evidence, ...(dto.dataAgent.evidence ?? {}) },
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),

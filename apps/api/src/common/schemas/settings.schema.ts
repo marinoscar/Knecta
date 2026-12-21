@@ -207,6 +207,15 @@ export const verifiedQuerySettingsSchema = z.object({
 });
 
 /**
+ * Evidence receipt (DA4.4, #337): `inPrompt` adds the "Definitions used"
+ * block to the Explainer's data-answer prompt. Off keeps the prompt
+ * byte-identical.
+ */
+export const evidenceSettingsSchema = z.object({
+  inPrompt: z.boolean().default(false),
+});
+
+/**
  * Fast path (DA2.13): a router call answers a question that one SQL statement
  * can answer with two LLM calls. Turning it off makes the Planner the entry
  * point again (rollback).
@@ -225,6 +234,8 @@ export const fastPathSettingsSchema = z.object({
  * - `requirementsCheck` (DA3.3, #170): check the answer meets the question's requirements.
  * - `answerNumbers` (DA3.4, #171): numbers in the answer come from the result rows.
  * - `information` (DA3.6, #173): metadata questions answered from the context pack.
+ * - `metricConformance` (DA4.4, #337): a pack metric the query uses is applied
+ *   as defined (detection only); `repair` sends the query back once.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -238,6 +249,12 @@ export const guardsSettingsSchema = z.object({
   requirementsCheck: z.object({ enabled: z.boolean().default(false) }).default({}),
   answerNumbers: z.object({ enabled: z.boolean().default(false) }).default({}),
   information: z.object({ enabled: z.boolean().default(true) }).default({}),
+  metricConformance: z
+    .object({
+      enabled: z.boolean().default(true),
+      repair: z.boolean().default(false),
+    })
+    .default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -253,6 +270,7 @@ export const guardsSettingsPatchSchema = z.object({
   requirementsCheck: guardsSettingsSchema.shape.requirementsCheck.removeDefault().partial().optional(),
   answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
+  metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
@@ -282,6 +300,7 @@ export const dataAgentSettingsSchema = z.object({
   conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
+  evidence: evidenceSettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
@@ -295,6 +314,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   conversation: conversationSettingsSchema.partial().optional(),
   valueIndex: valueIndexSettingsSchema.partial().optional(),
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
+  evidence: evidenceSettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),

@@ -802,6 +802,9 @@ export class DataAgentService {
     if (raw.verificationReport !== undefined) safeMetadata.verificationReport = raw.verificationReport;
     if (raw.dataLineage !== undefined) safeMetadata.dataLineage = raw.dataLineage;
     if (raw.cannotAnswer !== undefined) safeMetadata.cannotAnswer = raw.cannotAnswer;
+    // Evidence receipt (DA4.4): kept without ids, timings or who verified a query
+    const evidence = shareEvidence(raw.evidence);
+    if (evidence) safeMetadata.evidence = evidence;
     if (raw.caveats !== undefined) safeMetadata.caveats = raw.caveats;
     if (raw.durationMs !== undefined) safeMetadata.durationMs = raw.durationMs;
     if (raw.revisionsUsed !== undefined) safeMetadata.revisionsUsed = raw.revisionsUsed;
@@ -818,4 +821,25 @@ export class DataAgentService {
       traces: Array.isArray(traces) ? traces : [],
     };
   }
+}
+
+/**
+ * The evidence of a message for the public share view (DA4.4): every id
+ * (`queryId`, the verified query id), `executedAt` and the name of who
+ * verified a query are dropped; the rest is kept. Null when there is none.
+ */
+export function shareEvidence(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { queries, verifiedQuery, ...rest } = raw as Record<string, any>;
+  const out: Record<string, unknown> = { ...rest };
+  if (Array.isArray(queries)) {
+    out.queries = queries.map((q: Record<string, unknown>) => {
+      const { queryId: _id, executedAt: _at, ...kept } = q ?? {};
+      return kept;
+    });
+  }
+  if (verifiedQuery && typeof verifiedQuery === 'object') {
+    out.verifiedQuery = { question: verifiedQuery.question ?? null, verifiedAt: verifiedQuery.verifiedAt ?? null };
+  }
+  return out;
 }

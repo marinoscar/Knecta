@@ -246,5 +246,19 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       expect(prisma.dataAgentVerifiedQuery.findMany.mock.calls[0][0].where).toEqual({ ontologyId: ONTOLOGY, status: 'active' });
       expect(out.map((r) => r.id)).toEqual(['a']);
     });
+
+    it('carries who saved the query and when, for the evidence receipt, never the email (DA4.4)', async () => {
+      prisma.dataAgentVerifiedQuery.findMany.mockResolvedValue([
+        { id: 'a', question: 'A', sql: 'SELECT 1', notes: null, embedding: [1, 0], createdAt: new Date('2026-11-02T08:00:00Z'), createdByUser: { displayName: null, providerDisplayName: 'Ana P' } },
+        { id: 'c', question: 'C', sql: 'SELECT 3', notes: null, embedding: [1, 0], createdAt: new Date('2026-11-03T08:00:00Z'), createdByUser: null },
+      ]);
+      const out = await service.findSimilar(ONTOLOGY, [1, 0], { threshold: 0.75, limit: 3 });
+      const select = prisma.dataAgentVerifiedQuery.findMany.mock.calls[0][0].select;
+      expect(select.createdByUser).toEqual({ select: { displayName: true, providerDisplayName: true } });
+      expect(out).toEqual([
+        expect.objectContaining({ id: 'a', verifiedBy: 'Ana P', verifiedAt: '2026-11-02T08:00:00.000Z' }),
+        expect.objectContaining({ id: 'c', verifiedBy: null, verifiedAt: '2026-11-03T08:00:00.000Z' }),
+      ]);
+    });
   });
 });

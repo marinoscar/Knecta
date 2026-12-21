@@ -37,6 +37,13 @@ export type ValidatedQueryOutcome =
       result: QueryResult;
       repaired: boolean;
       metrics: WarehouseQueryMetrics;
+      /**
+       * Metric conformance repair (DA4.4): `repaired` when the conformance
+       * problem was sent back and the repaired SQL ran, `kept_original` when
+       * the repair returned nothing or failed its dry run and the original
+       * (dry-run passed) SQL ran. Absent when no conformance repair was asked.
+       */
+      conformanceRepair?: 'repaired' | 'kept_original';
     }
   | {
       ok: false;
@@ -67,6 +74,15 @@ export interface RunValidatedQueryOptions {
    * DA2.13): execute it without a second one.
    */
   skipDryRun?: boolean;
+  /**
+   * Metric conformance (DA4.4, `dataAgent.guards.metricConformance.repair`):
+   * called once on SQL whose dry run passed (or was skipped); a non-null
+   * message (the metric definitions to apply) is sent to `repair` as the
+   * one repair of this query. The repaired SQL is dry-run; when the repair
+   * returns nothing or fails its dry run, the original SQL runs. A dry-run
+   * failure that already used the repair is never followed by this one.
+   */
+  conformance?: (sql: string) => string | null;
 }
 
 function messageOf(err: unknown): string {
@@ -125,6 +141,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
 
   let sql = opts.sql;
   let repaired = false;
+  let conformanceRepair: 'repaired' | 'kept_original' | undefined;
   try {
     const firstError = opts.skipDryRun ? null : await dryRun(sql);
     if (firstError !== null) {
@@ -145,6 +162,34 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
       if (secondError !== null) {
         return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics };
       }
+    } else if (opts.conformance) {
+      // The one repair of this query, spent on a metric not applied as defined
+      const issue = opts.conformance(sql);
+      if (issue) {
+        let fixed: string | null = null;
+        try {
+          fixed = await opts.repair(sql, issue);
+        } catch {
+          fixed = null;
+        }
+        const candidate = fixed?.trim();
+        let passes = false;
+        if (candidate && candidate !== sql) {
+          try {
+            passes = (await dryRun(candidate)) === null;
+          } catch {
+            passes = false;
+          }
+        }
+        if (candidate && passes) {
+          sql = candidate;
+          repaired = true;
+          metrics.repaired = true;
+          conformanceRepair = 'repaired';
+        } else {
+          conformanceRepair = 'kept_original';
+        }
+      }
     }
   } catch (err) {
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
@@ -157,7 +202,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     addConnect(timings);
     metrics.rows = data.rowCount;
     metrics.truncated = data.truncated === true;
-    return { ok: true, sql, result: data, repaired, metrics };
+    return { ok: true, sql, result: data, repaired, metrics, ...(conformanceRepair ? { conformanceRepair } : {}) };
   } catch (err) {
     metrics.executeMs = Date.now() - started;
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };

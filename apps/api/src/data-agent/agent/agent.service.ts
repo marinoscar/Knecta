@@ -270,6 +270,8 @@ export class DataAgentAgentService {
       guards: agentSettings.guards,
       // Empty-result probe (DA3.2): no stored values of a denied field
       valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
+      // "Definitions used" block in the Explainer prompt (DA4.4)
+      evidenceInPrompt: agentSettings.evidenceInPrompt,
     });
 
     try {
@@ -417,6 +419,11 @@ export class DataAgentAgentService {
           : {}),
         ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
+        // Evidence receipt (DA4.4): data answers only (the Explainer's data path builds it)
+        ...(explainerOutput?.evidence
+          ? { evidence: explainerOutput.evidence }
+          : {}),
+        ...(explainerOutput?.metricConformance ? { guards: { metricConformance: explainerOutput.metricConformance } } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
           : {}),
@@ -536,6 +543,7 @@ export class DataAgentAgentService {
     fastPathEnabled: boolean;
     guards: GuardSettings;
     valueIndexDenyPatterns: string[];
+    evidenceInPrompt: boolean;
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
@@ -543,6 +551,7 @@ export class DataAgentAgentService {
       fastPathEnabled: defaults.fastPath.enabled,
       guards: defaults.guards,
       valueIndexDenyPatterns: defaults.valueIndex.denyPatterns,
+      evidenceInPrompt: defaults.evidence.inPrompt,
     };
     if (!this.systemSettingsService) {
       return fallback;
@@ -555,6 +564,7 @@ export class DataAgentAgentService {
         fastPathEnabled: dataAgent.fastPath.enabled,
         guards: dataAgent.guards,
         valueIndexDenyPatterns: dataAgent.valueIndex.denyPatterns,
+        evidenceInPrompt: dataAgent.evidence.inPrompt,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
