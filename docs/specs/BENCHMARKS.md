@@ -307,7 +307,7 @@ When the switch is off:
 
 The check lives in one place (a guard function in the Data Agent service used by chat creation, `createMessagePair`, the stream endpoint and the MCP tools), with an architecture test that no other caller sets the bypass.
 
-Benchmark suite ontologies install switched off. The ontologies list marks them with a "Benchmark suite" chip.
+Benchmark suite ontologies install switched off. The ontologies list marks them with a "Benchmark suite" chip (BM.29, #300): `GET /api/ontologies` and `GET /api/ontologies/:id` return `benchmarkSuiteKey`, the key of the suite install whose gold ontology or generated variant it is, or `null`. It is read-only and derived from `benchmark_suite_installs`; no column was added.
 
 ## 7. Component checks (no chat model calls)
 
@@ -456,7 +456,7 @@ Component checks with their last result and a Run checks action; the table of an
 
 ![New benchmark form](../benchmarks/screens/02-new-benchmark.png)
 
-Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
+Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. For a public pack with hints (§4.6), a **Give every arm the pack's hints** switch, off by default, sent as `hints` in the estimate and the start and kept by Run again (`?from=`); the detail page's facts line says "hints given to every arm" or "no hints" when the config records it. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
 
 ### 11.3 Benchmark detail (`/admin/settings/benchmarks/:id`)
 
