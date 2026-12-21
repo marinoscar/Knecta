@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knecta benchmarks mock: Benchmark detail</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+.light{--bg:#f5f7fa;--t:#101828;--m:#556070;--d:#e0e5ec;--p:#155e95;--pd:#0e4570;--ac:#c2410c;--g:#6b7280;--ok:#1e7a3c;--okt:#17602f;--wn:#a15c07;--er:#c62828;--ert:#a31f1f;--act:#9a3412;--okb:#e3f1e7;--acb:#fdebd9;--erb:#fbe4e4;--nb:#eef2f6;--nt:#344054;--bd:#aeb6c2;--bd2:#c5ccd6;--s:#fff;--on:#fff}
+.dark{--bg:#0b1220;--t:#e8edf5;--m:#a0aabb;--d:#253047;--p:#6cb4e8;--pd:#9acff2;--ac:#fb923c;--g:#94a3b8;--ok:#4ade80;--okt:#4ade80;--wn:#fbbf24;--er:#f87171;--ert:#f87171;--act:#fdba74;--okb:#12351f;--acb:#3d2410;--erb:#3f1a1a;--nb:#1f2a3d;--nt:#c5cfdd;--bd:#3b4a63;--bd2:#3b4a63;--s:#141d2e;--on:#0b1220;color-scheme:dark}
+.light,.dark{background:var(--bg);color:var(--t)}
+body{margin:0;background:var(--bg);font-family:Inter,Arial,sans-serif;color:var(--t);font-size:14px}
+a{color:var(--p)}a:hover{color:var(--pd)}
+.card{background:var(--s);border:1px solid var(--d);border-radius:12px;padding:20px}
+.lbl{font-size:12px;color:var(--m);margin:0}
+.h2{font-family:"Space Grotesk",Inter,sans-serif;font-size:18px;font-weight:600;margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;padding:0 16px;border-radius:8px;border:1px solid var(--p);font-weight:600;text-decoration:none;background:var(--s);color:var(--p);font-size:14px;font-family:inherit}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--d);vertical-align:top}
+.t thead th{font-size:12px;color:var(--m);font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</head>
+<body>
+<div class="dark" style="min-height: 100vh">
+<div style="background: var(--s); border-bottom: 1px solid var(--d); padding: 0 32px; min-height: 56px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 20px; color: var(--p)">Knecta</span>
+<span style="color: var(--m)"><a href="01-benchmarks-list.html">Administration</a> / <a href="01-benchmarks-list.html">Benchmarks</a> / DA3 guards, full suite</span>
+</div>
+<div style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: flex-start">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+<h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700">DA3 guards, full suite</h1>
+<span class="chip" style="background: var(--okb); color: var(--okt)">Completed</span>
+<span class="chip" style="background: var(--acb); color: var(--act)">Sample data</span>
+</div>
+<p class="lbl" style="font-size: 13px">Suite knecta-fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec 2026, 09:14 · 1 h 52 min</p>
+</div>
+<div style="display: flex; gap: 10px; flex-wrap: wrap">
+<a class="btn" href="04-compare-with-baseline.html">Compare with…</a>
+<button class="btn" type="button">Export</button>
+<a class="btn" href="02-new-benchmark.html" style="background: var(--p); color: var(--on)">Run again</a>
+</div>
+</div>
+
+<div class="card" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px">
+<div><p class="lbl">Trials</p><p style="margin: 4px 0 0; font-size: 20px; font-weight: 600">747 of 747</p><p class="lbl">548 passed · 193 failed · 6 error</p></div>
+<div><p class="lbl">Run health</p><p style="margin: 4px 0 0; font-size: 20px; font-weight: 600; color: var(--okt)">Healthy</p><p class="lbl">0.8% of calls got no model output (limit 5%)</p></div>
+<div><p class="lbl">Spend</p><p style="margin: 4px 0 0; font-size: 20px; font-weight: 600">$41.20 of $60.00</p><div style="height: 6px; background: var(--d); border-radius: 3px; margin-top: 6px"><div style="width: 69%; height: 6px; background: var(--p); border-radius: 3px"></div></div></div>
+<div><p class="lbl">Ontology lift</p><p style="margin: 4px 0 0; font-size: 20px; font-weight: 600">+31.3 points</p><p class="lbl">Same model, with and without the ontology: 27 questions fixed, 2 broken</p></div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px">
+<h2 class="h2">Leaderboard</h2>
+<p class="lbl">Ranked by accuracy, then cost per correct answer. Intervals are 95%.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
+
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+<span style="width: 12px; height: 12px; border-radius: 3px; background: var(--p)" aria-hidden="true"></span>
+<span style="font-weight: 600; font-size: 15px">Ontology · gpt-5.5</span>
+<span class="chip" style="background: var(--nb); color: var(--nt)">Most accurate · tied</span>
+</div>
+<div style="display: flex; align-items: baseline; gap: 10px">
+<span style="font-family: 'Space Grotesk', sans-serif; font-size: 44px; font-weight: 700; line-height: 1">86.7%</span>
+<span class="lbl" style="font-size: 13px">accuracy · 81.7 to 90.5</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div><p class="lbl">All 3 trials pass</p><p style="margin: 2px 0 0; font-weight: 600">79.5%</p></div>
+<div><p class="lbl">Reliability score</p><p style="margin: 2px 0 0; font-weight: 600">+0.71</p></div>
+<div><p class="lbl">Cost per correct answer</p><p style="margin: 2px 0 0; font-weight: 600">$0.048</p></div>
+<div><p class="lbl">Latency p50 · p90</p><p style="margin: 2px 0 0; font-weight: 600">6.9 s · 14.2 s</p></div>
+<div><p class="lbl">Model calls (median)</p><p style="margin: 2px 0 0; font-weight: 600">2</p></div>
+<div><p class="lbl">Context-pack recall</p><p style="margin: 2px 0 0; font-weight: 600">98.8%</p></div>
+</div>
+</div>
+
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+<span style="width: 12px; height: 12px; border-radius: 3px; background: var(--ac)" aria-hidden="true"></span>
+<span style="font-weight: 600; font-size: 15px">Ontology · sonnet-5.5</span>
+<span class="chip" style="background: var(--nb); color: var(--nt)">Tied · cheapest per correct</span>
+</div>
+<div style="display: flex; align-items: baseline; gap: 10px">
+<span style="font-family: 'Space Grotesk', sans-serif; font-size: 44px; font-weight: 700; line-height: 1">84.3%</span>
+<span class="lbl" style="font-size: 13px">accuracy · 79.0 to 88.5</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div><p class="lbl">All 3 trials pass</p><p style="margin: 2px 0 0; font-weight: 600">77.1%</p></div>
+<div><p class="lbl">Reliability score</p><p style="margin: 2px 0 0; font-weight: 600">+0.66</p></div>
+<div><p class="lbl">Cost per correct answer</p><p style="margin: 2px 0 0; font-weight: 600">$0.039</p></div>
+<div><p class="lbl">Latency p50 · p90</p><p style="margin: 2px 0 0; font-weight: 600">5.8 s · 11.9 s</p></div>
+<div><p class="lbl">Model calls (median)</p><p style="margin: 2px 0 0; font-weight: 600">2</p></div>
+<div><p class="lbl">Context-pack recall</p><p style="margin: 2px 0 0; font-weight: 600">98.8%</p></div>
+</div>
+</div>
+
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+<span style="width: 12px; height: 12px; border-radius: 3px; background: var(--g)" aria-hidden="true"></span>
+<span style="font-weight: 600; font-size: 15px">Schema only · gpt-5.5</span>
+<span class="chip" style="background: var(--nb); color: var(--nt)">Control</span>
+</div>
+<div style="display: flex; align-items: baseline; gap: 10px">
+<span style="font-family: 'Space Grotesk', sans-serif; font-size: 44px; font-weight: 700; line-height: 1">55.4%</span>
+<span class="lbl" style="font-size: 13px">accuracy · 49.0 to 61.6</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div><p class="lbl">All 3 trials pass</p><p style="margin: 2px 0 0; font-weight: 600">43.4%</p></div>
+<div><p class="lbl">Reliability score</p><p style="margin: 2px 0 0; font-weight: 600">+0.12</p></div>
+<div><p class="lbl">Cost per correct answer</p><p style="margin: 2px 0 0; font-weight: 600">$0.031</p></div>
+<div><p class="lbl">Latency p50 · p90</p><p style="margin: 2px 0 0; font-weight: 600">4.1 s · 7.6 s</p></div>
+<div><p class="lbl">Model calls (median)</p><p style="margin: 2px 0 0; font-weight: 600">1</p></div>
+<div><p class="lbl">Context-pack recall</p><p style="margin: 2px 0 0; font-weight: 600">Not applicable</p></div>
+</div>
+</div>
+
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card" style="flex: 3 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center">
+<h2 class="h2">Accuracy by category</h2>
+<div style="display: flex; gap: 14px; flex-wrap: wrap">
+
+<span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--m)"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--p)" aria-hidden="true"></span>Ontology · gpt-5.5</span>
+
+<span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--m)"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--ac)" aria-hidden="true"></span>Ontology · sonnet-5.5</span>
+
+<span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--m)"><span style="width: 10px; height: 10px; border-radius: 2px; background: var(--g)" aria-hidden="true"></span>Schema only · gpt-5.5</span>
+
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">single_table</span> <span class="lbl">8</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 100%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 100%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 92%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">100 · 100 · 92</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">join_2</span> <span class="lbl">7</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 100%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 95%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 71%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">100 · 95 · 71</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">join_3_4</span> <span class="lbl">8</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 96%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 92%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 46%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">96 · 92 · 46</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">metric</span> <span class="lbl">8</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 100%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 96%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 54%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">100 · 96 · 54</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">filter_literal</span> <span class="lbl">8</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 92%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 96%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 58%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">92 · 96 · 58</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">time</span> <span class="lbl">8</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 96%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 88%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 67%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">96 · 88 · 67</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">fan_out</span> <span class="lbl">7</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 100%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 95%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 29%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">100 · 95 · 29</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">ambiguous_join</span> <span class="lbl">8</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 67%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 71%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 38%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">67 · 71 · 38</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">follow_up</span> <span class="lbl">7</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 90%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 86%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 62%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">90 · 86 · 62</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">cannot_answer</span> <span class="lbl">7</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 57%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 52%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 10%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">57 · 52 · 10</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">empty_result</span> <span class="lbl">3</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 78%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 78%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 44%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">78 · 78 · 44</span>
+</div>
+
+<div style="display: grid; grid-template-columns: 150px minmax(0, 1fr) 110px; gap: 12px; align-items: center">
+<div><span style="font-weight: 500">information</span> <span class="lbl">4</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px; border-left: 1px solid var(--bd2)">
+
+<div title="" style="height: 8px; width: 92%; background: var(--p); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 83%; background: var(--ac); border-radius: 0 4px 4px 0"></div>
+
+<div title="" style="height: 8px; width: 50%; background: var(--g); border-radius: 0 4px 4px 0"></div>
+
+</div>
+<span class="lbl" style="text-align: right; font-variant-numeric: tabular-nums">92 · 83 · 50</span>
+</div>
+
+</div>
+<p class="lbl">Percent of trials correct. The number beside each name is its question count; the three figures follow the legend order.</p>
+</div>
+
+<div class="card" style="flex: 2 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<h2 class="h2">Accuracy against cost</h2>
+<svg viewBox="0 0 420 270" role="img" aria-label="Accuracy against cost per correct answer for the three arms" style="width: 100%; height: auto">
+<g style="stroke: var(--d)" stroke-width="1"><line x1="50" y1="20" x2="400" y2="20"></line><line x1="50" y1="87" x2="400" y2="87"></line><line x1="50" y1="153" x2="400" y2="153"></line><line x1="50" y1="220" x2="400" y2="220" style="stroke: var(--bd)"></line></g>
+<g font-size="11" style="fill: var(--m)" font-family="Inter, sans-serif"><text x="42" y="24" text-anchor="end">100%</text><text x="42" y="91" text-anchor="end">80%</text><text x="42" y="157" text-anchor="end">60%</text><text x="42" y="224" text-anchor="end">40%</text><text x="50" y="240" text-anchor="middle">$0.02</text><text x="220" y="240" text-anchor="middle">$0.04</text><text x="390" y="240" text-anchor="middle">$0.06</text><text x="220" y="262" text-anchor="middle">Cost per correct answer</text></g>
+<g stroke-width="2"><line x1="288" y1="50" x2="288" y2="83" style="stroke: var(--p)"></line><line x1="211" y1="57" x2="211" y2="93" style="stroke: var(--ac)"></line><line x1="143" y1="147" x2="143" y2="193" style="stroke: var(--g)"></line></g>
+<g style="stroke: var(--s)" stroke-width="2"><circle cx="288" cy="64" r="7" style="fill: var(--p)"></circle><circle cx="211" cy="72" r="7" style="fill: var(--ac)"></circle><circle cx="143" cy="169" r="7" style="fill: var(--g)"></circle></g>
+<g font-size="12" style="fill: var(--t)" font-family="Inter, sans-serif"><text x="300" y="68">Ontology · gpt-5.5</text><text x="200" y="110" text-anchor="middle">Ontology · sonnet-5.5</text><text x="156" y="173">Schema only</text></g>
+</svg>
+<p class="lbl">Whiskers are the 95% interval. The two ontology arms overlap, so they are tied; run more trials to separate them.</p>
+</div>
+</div>
+
+<div class="card" style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center">
+<h2 class="h2">Every question, every arm</h2>
+<div style="display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--m)">
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 3px; background: var(--ok); box-sizing: border-box" aria-hidden="true"></span>All trials pass</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 3px; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn); box-sizing: border-box" aria-hidden="true"></span>Mixed</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 3px; background: var(--s); border: 2px solid var(--er); box-sizing: border-box" aria-hidden="true"></span>None pass</span>
+<span>Rows: A gpt-5.5 with ontology · B sonnet-5.5 with ontology · C schema only</span>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 18px 28px">
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">single_table</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">join_2</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">join_3_4</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">metric</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">filter_literal</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">time</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">fan_out</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">ambiguous_join</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">follow_up</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">cannot_answer</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">empty_result</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span class="lbl" style="font-weight: 600">information</span>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">A</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">B</span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="Mixed" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: linear-gradient(135deg, var(--wn) 50%, var(--s) 50%); border: 1px solid var(--wn)"></span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+</div>
+
+<div style="display: flex; gap: 3px; align-items: center">
+<span class="lbl" style="width: 14px">C</span>
+
+<span title="All trials pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--ok); border: 0"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+<span title="None pass" style="width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; background: var(--s); border: 2px solid var(--er)"></span>
+
+</div>
+
+</div>
+
+</div>
+</div>
+
+<div class="card" style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center">
+<h2 class="h2">Questions that did not always pass</h2>
+<p class="lbl">Showing 5 of 34 · sorted by arm A</p>
+</div>
+<div style="overflow-x: auto">
+<table class="t" style="min-width: 860px">
+<thead><tr>
+<th scope="col" style="width: 36%">Question</th><th scope="col" style="width: 13%">Category</th><th scope="col" style="width: 6%">A</th><th scope="col" style="width: 6%">B</th><th scope="col" style="width: 6%">C</th><th scope="col" style="width: 23%">Most common reason</th><th scope="col" style="width: 10%"><br></th>
+</tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight: 500">What is the average customer satisfaction score for each store?</th><td>cannot_answer</td><td>0/3</td><td>0/3</td><td>0/3</td><td>Answered instead of saying it cannot answer</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr>
+<tr><th scope="row" style="font-weight: 500">How many orders shipped in March 2024?</th><td>ambiguous_join</td><td>1/3</td><td>2/3</td><td>0/3</td><td>Joined on order date, not ship date</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr>
+<tr><th scope="row" style="font-weight: 500">Which employees manage a store in California?</th><td>ambiguous_join</td><td>2/3</td><td>1/3</td><td>0/3</td><td>Used "works at" in place of "manages"</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr>
+<tr><th scope="row" style="font-weight: 500">List orders that used promo code SPRING10.</th><td>filter_literal</td><td>2/3</td><td>3/3</td><td>1/3</td><td>Empty result: literal case did not match</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr>
+<tr><th scope="row" style="font-weight: 500">And how many of them are in the Corporate segment?</th><td>follow_up</td><td>2/3</td><td>2/3</td><td>1/3</td><td>Lost the filter from the previous turn</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+</div>
+</div>
+</body>
+</html>

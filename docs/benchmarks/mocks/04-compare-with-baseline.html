@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knecta benchmarks mock: Compare benchmarks</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+.light{--bg:#f5f7fa;--t:#101828;--m:#556070;--d:#e0e5ec;--p:#155e95;--pd:#0e4570;--ac:#c2410c;--g:#6b7280;--ok:#1e7a3c;--okt:#17602f;--wn:#a15c07;--er:#c62828;--ert:#a31f1f;--act:#9a3412;--okb:#e3f1e7;--acb:#fdebd9;--erb:#fbe4e4;--nb:#eef2f6;--nt:#344054;--bd:#aeb6c2;--bd2:#c5ccd6;--s:#fff;--on:#fff}
+.dark{--bg:#0b1220;--t:#e8edf5;--m:#a0aabb;--d:#253047;--p:#6cb4e8;--pd:#9acff2;--ac:#fb923c;--g:#94a3b8;--ok:#4ade80;--okt:#4ade80;--wn:#fbbf24;--er:#f87171;--ert:#f87171;--act:#fdba74;--okb:#12351f;--acb:#3d2410;--erb:#3f1a1a;--nb:#1f2a3d;--nt:#c5cfdd;--bd:#3b4a63;--bd2:#3b4a63;--s:#141d2e;--on:#0b1220;color-scheme:dark}
+.light,.dark{background:var(--bg);color:var(--t)}
+body{margin:0;background:var(--bg);font-family:Inter,Arial,sans-serif;color:var(--t);font-size:14px}
+a{color:var(--p)}a:hover{color:var(--pd)}
+.card{background:var(--s);border:1px solid var(--d);border-radius:12px;padding:20px}
+.lbl{font-size:12px;color:var(--m);margin:0}
+.h2{font-family:"Space Grotesk",Inter,sans-serif;font-size:18px;font-weight:600;margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;padding:0 16px;border-radius:8px;border:1px solid var(--p);font-weight:600;text-decoration:none;background:var(--s);color:var(--p);font-size:14px;font-family:inherit}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--d);vertical-align:top}
+.t thead th{font-size:12px;color:var(--m);font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</head>
+<body>
+<div class="dark" style="min-height: 100vh">
+<div style="background: var(--s); border-bottom: 1px solid var(--d); padding: 0 32px; min-height: 56px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 20px; color: var(--p)">Knecta</span>
+<span style="color: var(--m)"><a href="01-benchmarks-list.html">Administration</a> / <a href="01-benchmarks-list.html">Benchmarks</a> / <a href="03-benchmark-detail.html">DA3 guards, full suite</a> / Compare</span>
+</div>
+<div style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700">Compare with baseline</h1><span class="chip" style="background: var(--acb); color: var(--act)">Sample data</span></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card" style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 4px"><p class="lbl">Baseline</p><p style="margin: 0; font-weight: 600; font-size: 16px">Baseline before DA2</p><p class="lbl">Knecta fixture v3 · gpt-5.5 · commit 0cb2488 · 14 Dec 2026</p></div>
+<div class="card" style="flex: 1 1 320px; display: flex; flex-direction: column; gap: 4px"><p class="lbl">This benchmark</p><p style="margin: 0; font-weight: 600; font-size: 16px">DA3 guards, full suite</p><p class="lbl">Knecta fixture v3 · Ontology · gpt-5.5 · commit 1473ff3 · 21 Dec 2026</p></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card" style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px"><h2 class="h2">Headline</h2>
+<div style="overflow-x: auto"><table class="t" style="min-width: 420px"><thead><tr><th scope="col" style="width: 34%">Metric</th><th scope="col" style="width: 18%">Baseline</th><th scope="col" style="width: 18%">This</th><th scope="col" style="width: 30%">Change</th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500">Accuracy</th><td>71.1%</td><td>86.7%</td><td>+15.6 pts <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">All 3 trials pass</th><td>58.0%</td><td>79.5%</td><td>+21.5 pts <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">Reliability score</th><td>+0.38</td><td>+0.71</td><td>+0.33 <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">Cost per correct answer</th><td>$0.112</td><td>$0.048</td><td>−57% <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">Latency p50</th><td>54.0 s</td><td>6.9 s</td><td>−87% <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">Model calls (median)</th><td>7</td><td>2</td><td>−5 <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">Context-pack recall</th><td>98.1%</td><td>98.8%</td><td>+0.7 pts <span class="chip" style="background: var(--nb); color: var(--nt)">Within noise</span></td></tr></tbody></table></div></div>
+<div class="card" style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px"><h2 class="h2">By category</h2>
+<div style="overflow-x: auto"><table class="t" style="min-width: 420px"><thead><tr><th scope="col" style="width: 34%">Category</th><th scope="col" style="width: 18%">Baseline</th><th scope="col" style="width: 18%">This</th><th scope="col" style="width: 30%">Change</th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500">fan_out</th><td>42.9%</td><td>100%</td><td>+57.1 pts <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">join_3_4</th><td>62.5%</td><td>95.8%</td><td>+33.3 pts <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">metric</th><td>75.0%</td><td>100%</td><td>+25.0 pts <span class="chip" style="background: var(--okb); color: var(--okt)">Better</span></td></tr><tr><th scope="row" style="font-weight: 500">time</th><td>87.5%</td><td>95.8%</td><td>+8.3 pts <span class="chip" style="background: var(--nb); color: var(--nt)">Within noise</span></td></tr><tr><th scope="row" style="font-weight: 500">follow_up</th><td>85.7%</td><td>90.5%</td><td>+4.8 pts <span class="chip" style="background: var(--nb); color: var(--nt)">Within noise</span></td></tr><tr><th scope="row" style="font-weight: 500">ambiguous_join</th><td>75.0%</td><td>66.7%</td><td>−8.3 pts <span class="chip" style="background: var(--nb); color: var(--nt)">Within noise</span></td></tr><tr><th scope="row" style="font-weight: 500">cannot_answer</th><td>71.4%</td><td>57.1%</td><td>−14.3 pts <span class="chip" style="background: var(--erb); color: var(--ert)">Worse</span></td></tr></tbody></table></div></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card" style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 10px; align-items: center"><h2 class="h2">Fixed</h2><span class="chip" style="background: var(--okb); color: var(--okt)">14 questions</span></div>
+<div style="overflow-x: auto"><table class="t" style="min-width: 420px"><thead><tr><th scope="col" style="width: 58%">Question</th><th scope="col" style="width: 24%">Category</th><th scope="col" style="width: 18%"><br></th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500">Total revenue by region for 2024</th><td>fan_out</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr><tr><th scope="row" style="font-weight: 500">Units in stock per category at the last snapshot</th><td>join_3_4</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr><tr><th scope="row" style="font-weight: 500">Average order value by customer segment</th><td>metric</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr><tr><th scope="row" style="font-weight: 500">Orders placed in the last quarter of 2024</th><td>time</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr></tbody></table></div></div>
+<div class="card" style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 10px; align-items: center"><h2 class="h2">Broken</h2><span class="chip" style="background: var(--erb); color: var(--ert)">3 questions</span></div>
+<div style="overflow-x: auto"><table class="t" style="min-width: 420px"><thead><tr><th scope="col" style="width: 58%">Question</th><th scope="col" style="width: 24%">Category</th><th scope="col" style="width: 18%"><br></th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500">What is the average customer satisfaction score for each store?</th><td>cannot_answer</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr><tr><th scope="row" style="font-weight: 500">How many returns did we process last month?</th><td>cannot_answer</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr><tr><th scope="row" style="font-weight: 500">How many orders shipped in March 2024?</th><td>ambiguous_join</td><td><a href="05-trial-drill-down.html">Open trial</a></td></tr></tbody></table></div>
+<p class="lbl">A change is "within noise" when the two 95% intervals overlap. It is never coloured as a win or a loss.</p></div></div>
+</div>
+</div>
+</body>
+</html>

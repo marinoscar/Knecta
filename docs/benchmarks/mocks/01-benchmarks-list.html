@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knecta benchmarks mock: Benchmarks list</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+.light{--bg:#f5f7fa;--t:#101828;--m:#556070;--d:#e0e5ec;--p:#155e95;--pd:#0e4570;--ac:#c2410c;--g:#6b7280;--ok:#1e7a3c;--okt:#17602f;--wn:#a15c07;--er:#c62828;--ert:#a31f1f;--act:#9a3412;--okb:#e3f1e7;--acb:#fdebd9;--erb:#fbe4e4;--nb:#eef2f6;--nt:#344054;--bd:#aeb6c2;--bd2:#c5ccd6;--s:#fff;--on:#fff}
+.dark{--bg:#0b1220;--t:#e8edf5;--m:#a0aabb;--d:#253047;--p:#6cb4e8;--pd:#9acff2;--ac:#fb923c;--g:#94a3b8;--ok:#4ade80;--okt:#4ade80;--wn:#fbbf24;--er:#f87171;--ert:#f87171;--act:#fdba74;--okb:#12351f;--acb:#3d2410;--erb:#3f1a1a;--nb:#1f2a3d;--nt:#c5cfdd;--bd:#3b4a63;--bd2:#3b4a63;--s:#141d2e;--on:#0b1220;color-scheme:dark}
+.light,.dark{background:var(--bg);color:var(--t)}
+body{margin:0;background:var(--bg);font-family:Inter,Arial,sans-serif;color:var(--t);font-size:14px}
+a{color:var(--p)}a:hover{color:var(--pd)}
+.card{background:var(--s);border:1px solid var(--d);border-radius:12px;padding:20px}
+.lbl{font-size:12px;color:var(--m);margin:0}
+.h2{font-family:"Space Grotesk",Inter,sans-serif;font-size:18px;font-weight:600;margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;padding:0 16px;border-radius:8px;border:1px solid var(--p);font-weight:600;text-decoration:none;background:var(--s);color:var(--p);font-size:14px;font-family:inherit}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--d);vertical-align:top}
+.t thead th{font-size:12px;color:var(--m);font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</head>
+<body>
+<div class="dark" style="min-height: 100vh">
+<div style="background: var(--s); border-bottom: 1px solid var(--d); padding: 0 32px; min-height: 56px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 20px; color: var(--p)">Knecta</span>
+<span style="color: var(--m)">Administration / Benchmarks</span>
+</div>
+<div style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: flex-start">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700">Benchmarks</h1><span class="chip" style="background: var(--acb); color: var(--act)">Sample data</span></div>
+<p class="lbl" style="font-size: 13px">Measure the Data Agent and the ontology behind it. Answers are graded by running the SQL and comparing rows; no model judges another model.</p></div>
+<a class="btn" href="02-new-benchmark.html" style="background: var(--p); color: var(--on)">New benchmark</a>
+</div>
+<div style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px"><h2 class="h2">Component checks</h2>
+<div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap"><p class="lbl">No chat model calls · last run 21 Dec 2026 on commit 1473ff3 · 48 s</p><button class="btn" type="button">Run checks</button></div></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+<div class="card" style="display: flex; flex-direction: column; gap: 4px"><p class="lbl">Context-pack recall</p><p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700">98.8%</p><p class="lbl">82 of 83 questions had every needed dataset in the pack</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 4px"><p class="lbl">Join paths</p><p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700">96.1%</p><p class="lbl">49 of 51 resolved trees match the reference joins</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 4px"><p class="lbl">Value index matches</p><p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700">93.8%</p><p class="lbl">15 of 16 phrases mapped to the right field and value</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 4px"><p class="lbl">Semantic model against gold</p><p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700">0.89</p><p class="lbl">Relationship F1: 17 of 18 found, 3 extra · calls the model</p></div>
+</div></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 8px">
+<h2 class="h2">Answer benchmarks</h2>
+<div style="overflow-x: auto"><table class="t" style="min-width: 860px"><thead><tr><th scope="col" style="width: 22%">Name</th><th scope="col" style="width: 13%">Status</th><th scope="col" style="width: 15%">Suite</th><th scope="col" style="width: 7%">Arms</th><th scope="col" style="width: 13%">Top accuracy</th><th scope="col" style="width: 10%">Ontology lift</th><th scope="col" style="width: 10%">Spend</th><th scope="col" style="width: 10%">Started</th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500"><a href="03-benchmark-detail.html">DA3 guards, full suite</a></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Completed</span></td><td>Knecta fixture v3</td><td>3</td><td>86.7% (81.7 to 90.5)</td><td>+31.3 pts</td><td>$41.20 of $60</td><td>21 Dec, 09:14</td></tr><tr><th scope="row" style="font-weight: 500"><a href="03-benchmark-detail.html">Sonnet per-phase effort</a></th><td><span class="chip" style="background: var(--acb); color: var(--act)">Running · 212 of 498</span></td><td>Knecta fixture v3</td><td>2</td><td>84.9% so far</td><td>Not measured</td><td>$11.05 of $30</td><td>21 Dec, 11:40</td></tr><tr><th scope="row" style="font-weight: 500"><a href="03-benchmark-detail.html">BIRD Mini-Dev sample</a></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Completed</span></td><td>BIRD Mini-Dev · 150</td><td>2</td><td>71.3% (65.9 to 76.2)</td><td>+18.0 pts</td><td>$27.80 of $40</td><td>19 Dec, 16:02</td></tr><tr><th scope="row" style="font-weight: 500"><a href="03-benchmark-detail.html">Fast path off</a></th><td><span class="chip" style="background: var(--erb); color: var(--ert)">Headline withheld</span></td><td>Knecta fixture v3</td><td>1</td><td>13% of calls got no output</td><td>Not measured</td><td>$6.10 of $30</td><td>18 Dec, 08:30</td></tr><tr><th scope="row" style="font-weight: 500"><a href="03-benchmark-detail.html">Baseline before DA2</a></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Completed</span></td><td>Knecta fixture v2</td><td>1</td><td>71.1% (60.0 to 80.0)</td><td>Not measured</td><td>$19.40</td><td>14 Dec, 10:11</td></tr></tbody></table></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 12px"><h2 class="h2">Suites</h2>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px">
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><a href="06-suite-factory-settings.html" style="font-weight: 600">Knecta fixture</a><span class="chip" style="background: var(--nb); color: var(--nt)">Built in · v3</span></div><p class="lbl">83 questions on a 13-table warehouse. Ships with Knecta: data, semantics and ontology, editable, with a factory reset.</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-weight: 600">BIRD Mini-Dev</span><span class="chip" style="background: var(--nb); color: var(--nt)">Public · PostgreSQL</span></div><p class="lbl">500 questions, corrected annotations. Downloaded at setup, not shipped.</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-weight: 600">LiveSQLBench</span><span class="chip" style="background: var(--nb); color: var(--nt)">Public · not downloaded</span></div><p class="lbl">180 read-only tasks with a knowledge base. <a href="#suites">Download</a></p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"><span style="font-weight: 600">Sales ontology</span><span class="chip" style="background: var(--nb); color: var(--nt)">Your verified queries</span></div><p class="lbl">24 questions. Each tested query is held out of the prompt examples.</p></div>
+</div></div>
+</div>
+</div>
+</body>
+</html>
