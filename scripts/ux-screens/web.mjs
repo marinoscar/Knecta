@@ -517,6 +517,17 @@ function respond(method, path) {
 // ---------------------------------------------------------------------------
 // Shots
 // ---------------------------------------------------------------------------
+/** Password sign-in switched on next to Google and Microsoft (a shot's `mock`). */
+const PASSWORD_ON = (method, path) => (/\/auth\/providers$/.test(path)
+  ? { status: 200, json: { data: { providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }], password: { enabled: true } } } }
+  : undefined);
+/** Fill the sign-in form and press Enter (the shot's mock answers the attempt). */
+async function signInAttempt(p) {
+  await p.getByRole('textbox', { name: 'Email' }).fill('maria.lopez@example.com');
+  await p.locator('input[name=password]').fill('not-the-password');
+  await p.locator('input[name=password]').press('Enter');
+  await p.waitForTimeout(600);
+}
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const SHOTS = [
@@ -585,6 +596,18 @@ const SHOTS = [
   { name: 'benchmarks-trial', path: BENCH_TRIAL, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-suite', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
+  // Email and password sign-in (epic #381, issue #390, mocks 01-04 and 11). `mock` answers a request first.
+  { name: 'login-password', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
+  { name: 'login-password-only', path: '/login', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: (m, p) => (/\/auth\/providers$/.test(p) ? { status: 200, json: { data: { providers: [], password: { enabled: true } } } } : undefined) },
+  { name: 'login-wrong-password', path: '/login', viewports: ['desktop'], modes: ['light', 'dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 401, json: { code: 'INVALID_CREDENTIALS', message: 'The email or password is not correct.' } } : undefined) },
+  { name: 'login-locked', path: '/login', viewports: ['desktop', 'phone'], modes: ['dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 423, json: { code: 'ACCOUNT_LOCKED', message: 'Too many attempts.', details: { retryAfterSeconds: 900 } } } : undefined) },
+  { name: 'login-password-changed', path: '/login?passwordChanged=1', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: PASSWORD_ON },
+  { name: 'forgot-password', path: '/forgot-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
+  {
+    name: 'change-password', path: '/change-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/me$/.test(p) ? { status: 200, json: { data: { ...me, email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', passwordChangeRequired: true } } } : undefined),
+    action: async (p) => { await p.locator('input[name=new-password]').fill('river-lantern-42'); await p.locator('input[name=confirm-password]').fill('river-lant'); await p.waitForTimeout(300); },
+  },
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
@@ -628,6 +651,8 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
+          if (own) return route.fulfill(own);
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }
