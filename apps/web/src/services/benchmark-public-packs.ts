@@ -1,0 +1,16 @@
+// API functions of the public-pack endpoints (BM.21, #258; docs/specs/BENCHMARKS.md §4.4).
+import { api } from './api';
+import type { InstallPublicPackBody, InstallPublicPackResponse, PublicPack } from '../types/benchmark-public-packs';
+
+const enc = encodeURIComponent;
+
+/** Public packs with source, licence, size and install state (`benchmarks:read`). */
+export function getPublicPacks(): Promise<PublicPack[]> {
+  return api.get<PublicPack[]>('/benchmarks/public-packs');
+}
+
+/** Download, verify and install in the background (202; `benchmarks:run`). Nothing downloads without this call. */
+export function installPublicPack(key: string, sampleSize: number | null): Promise<InstallPublicPackResponse> {
+  const body: InstallPublicPackBody = { acknowledgeSourceAndLicence: true, sampleSize };
+  return api.post<InstallPublicPackResponse>(`/benchmarks/public-packs/${enc(key)}/install`, body);
+}

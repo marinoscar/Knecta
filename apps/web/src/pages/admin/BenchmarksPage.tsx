@@ -10,6 +10,7 @@ import { useState, type ReactNode } from 'react';
 
 import { BenchmarksTable } from '../../components/benchmarks/BenchmarksTable';
 import { ComponentChecksSection } from '../../components/benchmarks/ComponentChecksSection';
+import { PublicPacksPanel } from '../../components/benchmarks/PublicPacksPanel';
 import { SuitesSection } from '../../components/benchmarks/SuitesSection';
 import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
@@ -168,6 +169,10 @@ export default function BenchmarksPage() {
           ) : (
             <SuitesSection suites={suites.data ?? []} canInstall={canInstall} installing={installing} onInstall={(key) => void install(key)} />
           )}
+        </Section>
+
+        <Section title="Public packs">
+          <PublicPacksPanel canInstall={canInstall} succeed={succeed} fail={fail} onInstalled={() => void reload()} />
         </Section>
       </Stack>
       {feedback}

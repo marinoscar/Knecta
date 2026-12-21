@@ -45,7 +45,7 @@ export function SuitesSection({ suites, canInstall, installing, onInstall }: Sui
               </Link>
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              Built in · v{suite.version}
+              {suite.kind === 'public' ? 'Public pack' : 'Built in'} · v{suite.version}
             </Typography>
             <Box>
               <StatusChip status={chip.status} label={chip.label} />
