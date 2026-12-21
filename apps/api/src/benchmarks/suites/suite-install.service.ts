@@ -124,7 +124,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     return Promise.all(
       this.registry.list().map(async (summary) => {
         const row = byKey.get(summary.key) ?? null;
-        const semantics = row && row.status === 'ready' ? await this.semantics(this.registry.load(summary.key), row) : null;
+        // A public pack (BM.21) has no gold model: nothing to compare with factory
+        const semantics =
+          row && row.status === 'ready' && row.semanticModelId ? await this.semantics(this.registry.load(summary.key), row) : null;
         return {
           ...summary,
           install: row ? this.installView(row) : null,
@@ -151,7 +153,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       version: manifest.version,
       title: manifest.title,
       description: manifest.description,
-      kind: 'built_in' as const,
+      kind: (manifest.publicPack ? 'public' : 'built_in') as 'built_in' | 'public',
+      /** BM.21: source, licence, grading rule and sample of a downloaded public pack. */
+      publicPack: manifest.publicPack ?? null,
       counts: manifest.counts,
       categories: suite.categories,
       changelog: manifest.changelog,
@@ -231,6 +235,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
    */
   async install(key: string, user: RequestUser) {
     const suite = this.registry.load(key);
+    this.refusePublicPack(suite.manifest, 'installed');
     this.requireOntologiesWrite(user);
     let row = await this.findRow(key);
     if (row?.status === 'ready') return this.statusView(row);
@@ -252,6 +257,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   /** `POST /suites/:key/reload-data` (202): re-create the data from the pack. */
   async reloadData(key: string, user: RequestUser) {
     const suite = this.registry.load(key);
+    this.refusePublicPack(suite.manifest, 'reloaded');
     this.requireOntologiesWrite(user);
     const row = await this.requireInstalled(key);
     await this.assertNoLiveBenchmark(key);
@@ -269,6 +275,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
    */
   async restore(key: string, user: RequestUser, options: { removeGenerated?: boolean } = {}) {
     const suite = this.registry.load(key);
+    this.refusePublicPack(suite.manifest, 'restored');
     this.requireOntologiesWrite(user);
     const row = await this.requireInstalled(key);
     if (!row.ontologyId || !row.semanticModelId || !row.connectionId) {
@@ -289,6 +296,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
    */
   async uninstall(key: string, user: RequestUser) {
     const suite = this.registry.load(key);
+    this.refusePublicPack(suite.manifest, 'uninstalled');
     const row = await this.requireInstalled(key);
     await this.assertNoLiveBenchmark(key);
     if (this.jobs.has(key) || BUSY.includes(row.status as SuiteInstallStatus)) {
@@ -774,6 +782,20 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       knectaDatabase: this.config.get<string>('database.name') ?? 'appdb',
       database: name ?? suiteDatabaseName(this.config.get<string>('BENCHMARK_DB_NAME') ?? DEFAULT_BENCHMARK_DB_NAME, manifest),
     });
+  }
+
+  /**
+   * A public pack (BM.21) has no gold model and its data comes from the
+   * publisher's files: it is installed and removed only through
+   * `/api/benchmarks/public-packs/:key` (`PublicPackService`).
+   */
+  private refusePublicPack(manifest: BenchmarkPackManifest, verb: string): void {
+    if (manifest.publicPack) {
+      throw new ConflictException({
+        code: 'PUBLIC_PACK',
+        message: `"${manifest.key}" is a public pack: it cannot be ${verb} as a built-in suite; install or remove it through /api/benchmarks/public-packs/${manifest.key}`,
+      });
+    }
   }
 
   private requireOntologiesWrite(user: RequestUser): void {

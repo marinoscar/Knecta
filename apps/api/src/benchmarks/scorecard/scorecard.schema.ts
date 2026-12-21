@@ -8,6 +8,7 @@
  * both together and raise `SCORECARD_VERSION`.
  */
 import { z } from 'zod';
+import { GRADING_RULE_NAMES } from '../grading/pack-rules';
 
 export const SCORECARD_FORMAT = 'benchmark-scorecard' as const;
 /** Raise when the shape or a definition changes: cached summaries of another version are recomputed on read. */
@@ -192,6 +193,16 @@ export const scorecardSchema = z.object({
   notAlwaysPassed: z.array(notAlwaysPassedSchema),
   /** One entry per pair; null ("Not measured") when the benchmark has no pair. */
   ontologyLift: z.array(ontologyLiftSchema).nullable(),
+  /**
+   * BM.21 (#258): the rule of the `rows` check, named so a public pack's
+   * figure is read against its publisher's rule. Optional: summaries cached
+   * before it parse unchanged (Knecta's rule).
+   */
+  gradingRule: z
+    .object({ name: z.enum(GRADING_RULE_NAMES), title: z.string(), description: z.string() })
+    .optional(),
+  /** BM.21: per-question hints given to every arm (true), to none (false); null when the suite has none. */
+  hints: z.boolean().nullable().optional(),
 });
 
 export type ArmMode = z.infer<typeof armModeSchema>;

@@ -42,6 +42,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import type { LlmModelConfig } from '../../llm/llm.service';
 import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
 import type { BenchmarkArm } from '../benchmarks.schemas';
+import type { GradingRuleName } from '../grading/pack-rules';
 import { computeRunMetrics, countQueryCalls } from '../grading/metrics';
 import { extractReferenceTables, retrievalRecall } from '../grading/retrieval';
 import { gradeTrial, isWarehouseUnreachable, type TrialGrade, type TrialInfraError } from '../grading/trial-grade';
@@ -72,6 +73,10 @@ export interface TrialRunContext {
   timeoutMs: number;
   /** The suite install; read from `benchmark_suite_installs` when absent. */
   suite?: TrialSuiteTarget;
+  /** BM.21: give the question's hint (a public pack's) with the question; the same for every arm. */
+  hints?: boolean;
+  /** BM.21: the `rows` check's rule; absent is Knecta's own. */
+  gradingRule?: GradingRuleName;
   /**
    * An ontology suite (BM.20, `own-ontology/`): the owner's warehouse.
    * - The reference SQL runs first, through `runValidatedQuery`; when it
@@ -83,6 +88,11 @@ export interface TrialRunContext {
    * Rows are compared in memory only: the trial keeps counts and the mismatch kind.
    */
   ownOntology?: { heldOutVerifiedQueryIds: string[] };
+}
+
+/** The text an arm is asked: the question, plus its hint when the benchmark gives hints (BM.21). */
+export function questionText(question: Pick<BenchmarkQuestion, 'question' | 'hint'>, hints: boolean | undefined): string {
+  return hints && question.hint ? `${question.question}\n\nHint: ${question.hint}` : question.question;
 }
 
 export interface TrialExecutionResult {
@@ -167,6 +177,7 @@ export class TrialExecutor {
 
   async run(trial: Pick<BenchmarkTrial, 'id' | 'questionId' | 'armRef' | 'trialIndex'>, ctx: TrialRunContext): Promise<TrialExecutionResult> {
     const { question, arm, benchmark } = ctx;
+    const asked = questionText(question, ctx.hints);
     const startedAtDate = new Date();
     let chatId: string | null = null;
     let messageId: string | null = null;
@@ -189,7 +200,7 @@ export class TrialExecutor {
       userId = await ensureBenchmarkSystemUser(this.prisma);
       ({ providerConfig, prices } = await this.armConfig(benchmark.settingsSnapshot, arm));
       chatId = await this.chatFor(trial, ctx, suite, userId);
-      const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, question.question, userId, {
+      const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, userId, {
         allowDisabled: true,
       });
       messageId = assistantMessage.id;
@@ -227,7 +238,7 @@ export class TrialExecutor {
       ? this.controlArm.run({
           suiteKey: benchmark.suiteKey,
           messageId,
-          question: question.question,
+          question: asked,
           connectionId: suite.connectionId,
           databaseName: suite.databaseName,
           provider: arm.provider,
@@ -235,10 +246,10 @@ export class TrialExecutor {
           onEvent,
         })
       : ctx.ownOntology
-        ? this.agentService.executeAgent(chatId, messageId, question.question, userId, onEvent, arm.provider, providerConfig, false, {
+        ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, {
             excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds,
           })
-        : this.agentService.executeAgent(chatId, messageId, question.question, userId, onEvent, arm.provider, providerConfig, false);
+        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false);
     const agentRun = run
       .catch((err) => {
         if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: messageOf(err) } });
@@ -329,6 +340,7 @@ export class TrialExecutor {
         // Not applied to a schema_only arm (no ontology, §14).
         joinViolations: metrics.finalSql && !control ? joinViolationsOf(events, metadata) : [],
         infraError,
+        rule: ctx.gradingRule,
       });
     } catch (err) {
       grade = gradeTrial({
@@ -400,13 +412,14 @@ export class TrialExecutor {
       where: { suiteKey },
       select: { status: true, connectionId: true, ontologyId: true, databaseName: true, generatedOntologyId: true },
     });
-    if (!install || !install.connectionId || !install.ontologyId) {
+    // A public pack (BM.21) has no gold ontology, only the generated one
+    if (!install || !install.connectionId || (!install.ontologyId && !install.generatedOntologyId)) {
       throw new Error(`suite ${suiteKey} is not installed`);
     }
     if (install.status !== 'ready') throw new Error(`suite ${suiteKey} is ${install.status}`);
     return {
       connectionId: install.connectionId,
-      ontologyId: install.ontologyId,
+      ontologyId: install.ontologyId ?? '',
       databaseName: install.databaseName,
       generatedOntologyId: install.generatedOntologyId,
     };
@@ -612,5 +625,6 @@ export function ontologyForArm(arm: Pick<BenchmarkArm, 'semantics'>, suite: Tria
     if (!suite.generatedOntologyId) throw new Error('the suite has no generated ontology: generate it first');
     return suite.generatedOntologyId;
   }
+  if (!suite.ontologyId) throw new Error('the suite has no gold ontology (a public pack): use generated semantics');
   return suite.ontologyId;
 }

@@ -58,7 +58,10 @@ function importsOf(path: string): string[] {
 const inControl = (p: string) => p.startsWith(CONTROL_DIR);
 /** The pure dump builder a generated pack may import (BM.22); nothing else of the control path. */
 const PURE_DUMP = 'benchmarks/control/schema-dump.ts';
-const packImport = (importer: string, imported: string) => importer.startsWith('benchmarks/packs/') && imported === PURE_DUMP;
+// Generated packs (BM.22) and public packs (BM.21, #258) build their frozen
+// schema dump with the pure builder; they reach nothing else of the control path.
+const packImport = (importer: string, imported: string) =>
+  (importer.startsWith('benchmarks/packs/') || importer.startsWith('benchmarks/public-packs/')) && imported === PURE_DUMP;
 
 /** Files reachable from `root` through imports, not walking through Nest module files. */
 function reachable(root: string): Set<string> {

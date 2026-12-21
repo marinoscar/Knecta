@@ -11,8 +11,17 @@ describe('questions.yaml', () => {
   });
 
   // Categories added by epic #166 start smaller (empty_result: 3, DA3.2; information: 4, DA3.6).
-  // join_5 and bridge (BM.22) belong to the generated scale pack; the fixture has none.
-  const MIN_QUESTIONS: Partial<Record<string, number>> = { empty_result: 3, information: 4, join_5: 0, bridge: 0 };
+  // join_5 and bridge (BM.22) belong to the generated scale pack, and the
+  // difficulty_* categories (BM.21) to public packs; the fixture has none.
+  const MIN_QUESTIONS: Partial<Record<string, number>> = {
+    empty_result: 3,
+    information: 4,
+    join_5: 0,
+    bridge: 0,
+    difficulty_simple: 0,
+    difficulty_moderate: 0,
+    difficulty_challenging: 0,
+  };
   it.each(CATEGORIES)('has enough questions in category %s', (category) => {
     expect(questions.filter((q) => q.category === category).length).toBeGreaterThanOrEqual(MIN_QUESTIONS[category] ?? 6);
   });
