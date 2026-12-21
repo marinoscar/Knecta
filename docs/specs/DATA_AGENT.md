@@ -21,6 +21,8 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 15. [Limits and known gaps](#15-limits-and-known-gaps)
 16. [Reference](#16-reference)
 
+Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md).
+
 ---
 
 ## 1. Overview and principles
@@ -32,7 +34,7 @@ The agent is a LangGraph `StateGraph` (`apps/api/src/data-agent/agent/graph.ts`)
 ### Principles
 
 1. **The ontology decides structure; the LLM decides meaning.** Which tables exist, how they join, what a metric's formula is and which values a column holds come from the graph through code. The LLM maps the question to those objects and writes SQL around them.
-2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, not built yet) may navigate the business layer through bounded read-only tools.
+2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, not built yet; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) may navigate the business layer through bounded read-only tools.
 3. **One query by default.** A question that one SQL statement can answer does not need the multi-step pipeline.
 4. **Nothing fails silently.** A fallback, a skipped check, a repair or a truncated result is recorded in the message metadata and shown to the user as a caveat.
 5. **Every change is measured** against the benchmark (section 14) for accuracy, LLM call count and latency.
