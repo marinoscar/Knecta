@@ -20,6 +20,7 @@ import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
 import type { FanOutClass } from './utils/fan-out';
 import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from './evidence/types';
+import type { FollowUp } from './suggestions/follow-ups';
 
 // ─── Planner Artifacts ───
 
@@ -605,6 +606,12 @@ export interface DataAgentMessageMetadata {
   evidence?: Evidence;
   /** Guard outcomes (DA4.4: `metricConformance`); absent when no such guard ran. */
   guards?: MessageGuardOutcomes;
+  /**
+   * Next questions under a data answer (DA4.22): at most 3, built in code
+   * from the evidence and the context pack. Absent when none can be built or
+   * `dataAgent.suggestions.enabled` is off.
+   */
+  followUps?: FollowUp[];
 }
 
 // ─── LLM Tracing ───

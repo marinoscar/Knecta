@@ -33,11 +33,36 @@ import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import { PreferenceQueryDto } from './dto/preference-query.dto';
 import { CreateShareDto } from './dto/create-share.dto';
+import { StarterQuestionsService } from '../ontologies/suggestions/starter-questions.service';
 
 @ApiTags('Data Agent')
 @Controller('data-agent')
 export class DataAgentController {
-  constructor(private readonly dataAgentService: DataAgentService) {}
+  constructor(
+    private readonly dataAgentService: DataAgentService,
+    private readonly starterQuestionsService: StarterQuestionsService,
+  ) {}
+
+  // ─── Starter questions (DA4.22, #356) ───
+
+  @Get('ontologies/:id/starter-questions')
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
+  @ApiOperation({
+    summary: 'Starter questions of an ontology for a new chat',
+    description:
+      'At most 6 questions built in code, no model call: the question text of active verified queries (most recently validated first), ' +
+      'then "{metric} by {dimension}" templates over the semantic model. Never a value of a field. ' +
+      'Empty when dataAgent.suggestions.enabled is off.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: '{ ontologyId, questions: [{ text, source: verified_query | template }] }' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_NOT_AVAILABLE: the ontology is switched off for the Data Agent' })
+  async getStarterQuestions(@Param('id', ParseUUIDPipe) id: string) {
+    await this.dataAgentService.assertOntologyAvailableForAgent(id);
+    const questions = await this.starterQuestionsService.getStarterQuestions(id);
+    return { ontologyId: id, questions };
+  }
 
   // ─── Preferences endpoints ───
 

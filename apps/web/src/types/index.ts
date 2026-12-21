@@ -683,6 +683,27 @@ export interface MetricConformanceOutcome {
   repairRequested?: string[];
 }
 
+// ─── Suggested questions (DA4.22, #356): built in code, never by a model ───
+
+/** A starter question of an ontology: `GET /api/data-agent/ontologies/:id/starter-questions`. */
+export interface StarterQuestion {
+  text: string;
+  /** `verified_query`: an active verified query's question; `template`: "{metric} by {dimension}" from the semantic model. */
+  source: 'verified_query' | 'template';
+}
+
+export interface StarterQuestionsResponse {
+  ontologyId: string;
+  questions: StarterQuestion[];
+}
+
+/** A next question offered under a data answer (`metadata.followUps`, at most 3). */
+export interface FollowUp {
+  text: string;
+  /** `drill`: same measure by another dimension; `compare`: previous period; `detail`: the top row on its own. */
+  kind: 'drill' | 'compare' | 'detail';
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -739,6 +760,8 @@ export interface DataChatMessage {
     evidence?: Evidence;
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
     guards?: { metricConformance?: MetricConformanceOutcome };
+    /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
+    followUps?: FollowUp[];
     cannotAnswer?: {
       reason: string;
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
