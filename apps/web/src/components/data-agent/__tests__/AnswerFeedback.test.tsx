@@ -155,4 +155,25 @@ describe('ChatMessage feedback row', () => {
     render(<ChatMessage message={{ ...message, feedback: { rating: 'up', reason: null, reviewRequested: false } } as DataChatMessage} feedbackChatId="c-1" />);
     expect(screen.getByRole('button', { name: /helpful/i })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('inline variant: no divider of its own, 44 px icon buttons named like the full ones, same form', async () => {
+    const calls = captureFeedback();
+    const user = userEvent.setup();
+    render(<AnswerFeedback chatId="c-1" messageId="m-1" inline />);
+
+    const root = screen.getByTestId('answer-feedback');
+    expect(root).toHaveAttribute('data-variant', 'inline');
+    expect(getComputedStyle(root).borderTopStyle).not.toBe('solid');
+    for (const name of ['Helpful', 'Not right', 'Request review']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).not.toHaveTextContent(name);
+      expect(getComputedStyle(button).height).toBe('44px');
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Not right' }));
+    expect(screen.getByRole('button', { name: 'Not right' })).toHaveAttribute('aria-expanded', 'true');
+    await user.click(screen.getByRole('button', { name: /send feedback/i }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]).toMatchObject({ method: 'PUT', body: { rating: 'down', reason: 'wrong_number' } });
+  });
 });

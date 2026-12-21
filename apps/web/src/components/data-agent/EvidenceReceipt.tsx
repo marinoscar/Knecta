@@ -131,6 +131,8 @@ function SqlBlock({ sql, caption }: { sql: string; caption: string }) {
 
 interface EvidenceReceiptProps {
   evidence?: ReceiptEvidence | null;
+  /** Header text; the answer card (DA4.21) shows the receipt as "Details" under "How I read your question". */
+  title?: string;
 }
 
 /**
@@ -138,7 +140,7 @@ interface EvidenceReceiptProps {
  * built in code by the API (`metadata.evidence`, DA4.4). Closed by default;
  * every part with nothing to show is left out. Renders nothing without evidence.
  */
-export function EvidenceReceipt({ evidence }: EvidenceReceiptProps) {
+export function EvidenceReceipt({ evidence, title = 'How this was answered' }: EvidenceReceiptProps) {
   const [open, setOpen] = useState(false);
   if (!evidence) return null;
 
@@ -185,7 +187,7 @@ export function EvidenceReceipt({ evidence }: EvidenceReceiptProps) {
       >
         <ReceiptIcon fontSize="small" color="action" aria-hidden />
         <Typography variant="subtitle2" component="span">
-          How this was answered
+          {title}
         </Typography>
       </AccordionSummary>
       <AccordionDetails sx={{ pt: 0 }}>

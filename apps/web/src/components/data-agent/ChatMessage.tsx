@@ -1,4 +1,6 @@
-import { Box, Paper, Typography, IconButton, useTheme, Chip, Button, Tooltip } from '@mui/material';
+import type { ReactNode } from 'react';
+import { Box, Paper, Typography, IconButton, useTheme, Chip, Button, Tooltip, type Theme } from '@mui/material';
+import type { Components } from 'react-markdown';
 import { ContentCopy as CopyIcon, Verified as VerifiedIcon } from '@mui/icons-material';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -13,6 +15,11 @@ import { StatusChip } from '../../ui';
 import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerLimitations } from './AnswerLimitations';
 import { EvidenceReceipt, answerFacts } from './EvidenceReceipt';
+import { HowIReadQuestion } from './HowIReadQuestion';
+import { ChartPanel } from './ChartPanel';
+import { ResultTable } from './ResultTable';
+import { AnswerStatusRow } from './AnswerStatusRow';
+import { isCardAnswer, splitHeadline, tableSteps } from './answerCard';
 
 interface ChatMessageProps {
   message: DataChatMessage;
@@ -21,6 +28,10 @@ interface ChatMessageProps {
   isStreaming?: boolean;
   /** "Mark as verified" (DA2.15); given only to users with ontologies:write, for answers that ran SQL. */
   onMarkVerified?: () => void;
+  /** "View SQL" of a data answer (DA4.21): opens the Insights panel at its SQL section. */
+  onViewSql?: () => void;
+  /** Extra actions at the end of the answer card's status row, after the answer feedback. */
+  answerActions?: ReactNode;
   /** The chat id, given only where the owner may rate answers (DA4.18): not in shared views or benchmark chats. */
   feedbackChatId?: string;
 }
@@ -109,12 +120,146 @@ function CodeBlock({ language, code }: { language?: string; code: string }) {
   );
 }
 
+/** Markdown renderers of an answer. `hideTables`: the answer card shows the result table from the rows instead (DA4.21). */
+function markdownComponents(theme: Theme, options: { hideTables?: boolean; headline?: boolean } = {}): Components {
+  return {
+    ...getDataTableComponents(),
+    code({ node, inline, className, children, ...props }) {
+      const match = /language-(\w+)/.exec(className || '');
+      const code = String(children).replace(/\n$/, '');
+
+      if (!inline && match) {
+        return <CodeBlock language={match[1]} code={code} />;
+      }
+
+      return (
+        <Box
+          component="code"
+          sx={{
+            bgcolor: theme.palette.action.hover,
+            px: 0.75,
+            py: 0.25,
+            borderRadius: 0.5,
+            fontFamily: 'monospace',
+            fontSize: '0.875em',
+          }}
+          {...props}
+        >
+          {children}
+        </Box>
+      );
+    },
+    img({ src, alt }) {
+      // Handle base64 images
+      if (src?.startsWith('data:image')) {
+        return (
+          <Box
+            component="img"
+            src={src}
+            alt={alt}
+            sx={{
+              maxWidth: '100%',
+              height: 'auto',
+              borderRadius: 1,
+              my: 1,
+            }}
+          />
+        );
+      }
+      return (
+        <Box
+          component="img"
+          src={src}
+          alt={alt}
+          sx={{
+            maxWidth: '100%',
+            height: 'auto',
+            borderRadius: 1,
+            my: 1,
+          }}
+        />
+      );
+    },
+    p({ children }) {
+      return (
+        <Typography variant="body1" component="p" sx={{ mb: 1 }}>
+          {children}
+        </Typography>
+      );
+    },
+    h1: ({ children }) => (
+      <Typography variant="h5" sx={{ mt: 2, mb: 1, fontWeight: 'bold' }}>
+        {children}
+      </Typography>
+    ),
+    h2: ({ children }) => (
+      <Typography variant="h6" sx={{ mt: 2, mb: 1, fontWeight: 'bold' }}>
+        {children}
+      </Typography>
+    ),
+    h3: ({ children }) => (
+      <Typography variant="subtitle1" sx={{ mt: 1.5, mb: 1, fontWeight: 'bold' }}>
+        {children}
+      </Typography>
+    ),
+    ul: ({ children }) => (
+      <Box component="ul" sx={{ pl: 2, my: 1 }}>
+        {children}
+      </Box>
+    ),
+    ol: ({ children }) => (
+      <Box component="ol" sx={{ pl: 2, my: 1 }}>
+        {children}
+      </Box>
+    ),
+    ...(options.hideTables ? { table: () => null } : {}),
+    ...(options.headline
+      ? {
+          p: ({ children }) => (
+            <Typography variant="h6" component="p" sx={{ fontWeight: 500, lineHeight: 1.4, mb: 0.5 }}>
+              {children}
+            </Typography>
+          ),
+        }
+      : {}),
+  } as Components;
+}
+
+/**
+ * The narrative of a data answer (DA4.21): the headline (first paragraph),
+ * then the rest without the Markdown table the model wrote; the result table
+ * is built from the rows.
+ */
+function AnswerNarrative({ content, theme }: { content: string; theme: Theme }) {
+  const { headline, rest } = splitHeadline(content);
+  return (
+    <Box data-testid="answer-narrative">
+      {headline && (
+        <Box data-testid="answer-headline">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents(theme, { headline: true })}>
+            {headline}
+          </ReactMarkdown>
+        </Box>
+      )}
+      {rest && (
+        <Box sx={{ color: 'text.secondary' }}>
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents(theme, { hideTables: true })}>
+            {rest}
+          </ReactMarkdown>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 export function ChatMessage({
   message,
   onClarificationAnswer,
   onProceedWithAssumptions,
   isStreaming,
   onMarkVerified,
+  onViewSql,
+  answerActions,
   feedbackChatId,
 }: ChatMessageProps) {
   const theme = useTheme();
@@ -149,6 +294,23 @@ export function ChatMessage({
 
   // Assistant message
   const showTyping = message.status === 'generating' && !message.content;
+  // A completed data answer with stored rows reads as a card (DA4.21); others keep the bubble
+  const card = isCardAnswer(message);
+  const steps = card ? message.metadata?.stepResults ?? [] : [];
+  const rowsByStep = card ? new Map(tableSteps(message).map((t) => [t.stepId, t])) : new Map();
+  const multiStep = rowsByStep.size > 1;
+  // Answer feedback (DA4.18) leads the answer's actions: inline in the card's status row, else after the receipt
+  const feedback =
+    feedbackChatId && message.status === 'complete' ? (
+      <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} inline={card} />
+    ) : null;
+  const actions =
+    feedback || answerActions ? (
+      <>
+        {feedback}
+        {answerActions}
+      </>
+    ) : undefined;
 
   return (
     <Box
@@ -159,110 +321,26 @@ export function ChatMessage({
       }}
     >
       <Paper
+        variant={card ? 'outlined' : 'elevation'}
+        data-testid={card ? 'answer-card' : undefined}
         sx={{
-          maxWidth: '85%',
-          px: 2,
-          py: 1.5,
+          maxWidth: card ? '100%' : '85%',
+          width: card ? '100%' : undefined,
+          minWidth: 0,
+          px: card ? { xs: 1.5, sm: 2.5 } : 2,
+          py: card ? { xs: 1.5, sm: 2 } : 1.5,
           bgcolor: theme.palette.background.paper,
           borderRadius: 2,
         }}
       >
         {showTyping ? (
           <TypingIndicator />
+        ) : card ? (
+          <AnswerNarrative content={message.content} theme={theme} />
         ) : (
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
-            components={{
-              ...getDataTableComponents(),
-              code({ node, inline, className, children, ...props }) {
-                const match = /language-(\w+)/.exec(className || '');
-                const code = String(children).replace(/\n$/, '');
-
-                if (!inline && match) {
-                  return <CodeBlock language={match[1]} code={code} />;
-                }
-
-                return (
-                  <Box
-                    component="code"
-                    sx={{
-                      bgcolor: theme.palette.action.hover,
-                      px: 0.75,
-                      py: 0.25,
-                      borderRadius: 0.5,
-                      fontFamily: 'monospace',
-                      fontSize: '0.875em',
-                    }}
-                    {...props}
-                  >
-                    {children}
-                  </Box>
-                );
-              },
-              img({ src, alt }) {
-                // Handle base64 images
-                if (src?.startsWith('data:image')) {
-                  return (
-                    <Box
-                      component="img"
-                      src={src}
-                      alt={alt}
-                      sx={{
-                        maxWidth: '100%',
-                        height: 'auto',
-                        borderRadius: 1,
-                        my: 1,
-                      }}
-                    />
-                  );
-                }
-                return (
-                  <Box
-                    component="img"
-                    src={src}
-                    alt={alt}
-                    sx={{
-                      maxWidth: '100%',
-                      height: 'auto',
-                      borderRadius: 1,
-                      my: 1,
-                    }}
-                  />
-                );
-              },
-              p({ children }) {
-                return (
-                  <Typography variant="body1" component="p" sx={{ mb: 1 }}>
-                    {children}
-                  </Typography>
-                );
-              },
-              h1: ({ children }) => (
-                <Typography variant="h5" sx={{ mt: 2, mb: 1, fontWeight: 'bold' }}>
-                  {children}
-                </Typography>
-              ),
-              h2: ({ children }) => (
-                <Typography variant="h6" sx={{ mt: 2, mb: 1, fontWeight: 'bold' }}>
-                  {children}
-                </Typography>
-              ),
-              h3: ({ children }) => (
-                <Typography variant="subtitle1" sx={{ mt: 1.5, mb: 1, fontWeight: 'bold' }}>
-                  {children}
-                </Typography>
-              ),
-              ul: ({ children }) => (
-                <Box component="ul" sx={{ pl: 2, my: 1 }}>
-                  {children}
-                </Box>
-              ),
-              ol: ({ children }) => (
-                <Box component="ol" sx={{ pl: 2, my: 1 }}>
-                  {children}
-                </Box>
-              ),
-            }}
+            components={markdownComponents(theme)}
           >
             {message.content}
           </ReactMarkdown>
@@ -282,13 +360,45 @@ export function ChatMessage({
           </Typography>
         )}
 
-        {/* Interactive Charts from Step Results */}
-        {message.metadata?.stepResults?.map((step) =>
-          step.chartSpec ? (
-            <Box key={`chart-${step.stepId}`}>
-              <ChartRenderer chartSpec={step.chartSpec} />
-            </Box>
-          ) : null
+        {card ? (
+          <>
+            {/* How I read your question, from the evidence receipt (DA4.21) */}
+            <HowIReadQuestion evidence={message.metadata?.evidence} />
+
+            {/* Per step: the chart, then the result table from the stored rows */}
+            {steps.map((step) => {
+              const rows = rowsByStep.get(step.stepId);
+              if (!step.chartSpec && !rows) return null;
+              return (
+                <Box key={`step-${step.stepId}`} sx={{ mt: 2 }}>
+                  {multiStep && (
+                    <Typography variant="overline" component="h3" color="text.secondary" sx={{ display: 'block', lineHeight: 1.8 }}>
+                      Step {step.stepId}: {step.description}
+                    </Typography>
+                  )}
+                  {step.chartSpec && <ChartPanel chartSpec={step.chartSpec} />}
+                  {rows && (
+                    <ResultTable
+                      columns={rows.columns}
+                      rows={rows.rows}
+                      rowCount={rows.rowCount}
+                      truncated={rows.truncated}
+                      title={step.chartSpec?.title ?? step.description}
+                    />
+                  )}
+                </Box>
+              );
+            })}
+          </>
+        ) : (
+          /* Interactive Charts from Step Results */
+          message.metadata?.stepResults?.map((step) =>
+            step.chartSpec ? (
+              <Box key={`chart-${step.stepId}`}>
+                <ChartRenderer chartSpec={step.chartSpec} />
+              </Box>
+            ) : null
+          )
         )}
 
         {/* Limitations of the answer, from metadata (DA4.5) */}
@@ -307,56 +417,65 @@ export function ChatMessage({
             />
           )}
 
-        {/* Verification and lineage info for completed messages */}
-        {message.status === 'complete' && message.metadata?.verificationReport && (
-          <Box sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: 'divider' }}>
-            <Chip
-              label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].messageLabel}
-              color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].color}
-              size="small"
-              variant="outlined"
-              sx={{ mr: 1 }}
-            />
-            {answerFacts(message.metadata) && (
-              <Typography variant="caption" color="text.secondary" component="span">
-                {answerFacts(message.metadata)}
-              </Typography>
+        {card ? (
+          /* Status row and actions (DA4.21) */
+          <AnswerStatusRow
+            message={message}
+            onViewSql={onViewSql}
+            onMarkVerified={onMarkVerified}
+            actions={actions}
+          />
+        ) : (
+          <>
+            {/* Verification and lineage info for completed messages */}
+            {message.status === 'complete' && message.metadata?.verificationReport && (
+              <Box sx={{ mt: 1, pt: 1, borderTop: 1, borderColor: 'divider' }}>
+                <Chip
+                  label={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].messageLabel}
+                  color={VERIFICATION_STATUS_DISPLAY[verificationStatusOf(message.metadata.verificationReport)!].color}
+                  size="small"
+                  variant="outlined"
+                  sx={{ mr: 1 }}
+                />
+                {answerFacts(message.metadata) && (
+                  <Typography variant="caption" color="text.secondary" component="span">
+                    {answerFacts(message.metadata)}
+                  </Typography>
+                )}
+              </Box>
             )}
-          </Box>
-        )}
 
-        {/* Verified query label and action (DA2.15) */}
-        {message.status === 'complete' && (message.metadata?.verifiedQueryUsed || onMarkVerified) && (
-          <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
-            {message.metadata?.verifiedQueryUsed && (
-              <Tooltip title={`Follows the verified query “${message.metadata.verifiedQueryUsed.question}”`}>
-                <span>
-                  <StatusChip status="succeeded" label="Based on a verified query" />
-                </span>
-              </Tooltip>
+            {/* Verified query label and action (DA2.15) */}
+            {message.status === 'complete' && (message.metadata?.verifiedQueryUsed || onMarkVerified) && (
+              <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+                {message.metadata?.verifiedQueryUsed && (
+                  <Tooltip title={`Follows the verified query “${message.metadata.verifiedQueryUsed.question}”`}>
+                    <span>
+                      <StatusChip status="succeeded" label="Based on a verified query" />
+                    </span>
+                  </Tooltip>
+                )}
+                {onMarkVerified && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    startIcon={<VerifiedIcon />}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMarkVerified();
+                    }}
+                  >
+                    Mark as verified
+                  </Button>
+                )}
+              </Box>
             )}
-            {onMarkVerified && (
-              <Button
-                size="small"
-                variant="text"
-                startIcon={<VerifiedIcon />}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onMarkVerified();
-                }}
-              >
-                Mark as verified
-              </Button>
-            )}
-          </Box>
-        )}
 
-        {/* Answer feedback (DA4.18) */}
-        {feedbackChatId && message.status === 'complete' && (
-          <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} />
+            {/* How this was answered: the evidence receipt (DA4.5) */}
+            {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} />}
+            {message.status === 'complete' && actions}
+          </>
         )}
-        {/* How this was answered: the evidence receipt (DA4.5) */}
-        {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} />}
       </Paper>
     </Box>
   );
