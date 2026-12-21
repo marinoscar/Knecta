@@ -17,7 +17,10 @@ const service = vi.hoisted(() => ({
   getConcept: vi.fn(),
   getConceptMapping: vi.fn(),
 }));
-vi.mock('../../../services/businessOntology', () => service);
+vi.mock('../../../services/businessOntology', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../services/businessOntology')>()),
+  ...service,
+}));
 
 import { render } from '../../utils/test-utils';
 import { OntologyGraphPanel } from '../../../components/ontologies/business/OntologyGraphPanel';

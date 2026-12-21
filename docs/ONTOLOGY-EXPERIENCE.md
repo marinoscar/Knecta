@@ -132,6 +132,12 @@ Zooming out turns cards into dots. Names appear only on the most connected conce
 
 The hierarchy on the left follows "is a kind of". A concept with two parents appears under both. The table on the right filters by domain, by "Calculated" and by "Not connected".
 
+In the app (BO.12, #214), each way in keeps its state in the address, so a view can be shared and the Back button works: `?entry=domains|explore|browse|overview`; Explore adds `centre`, `depth` (1 to 3 hops), `limit`, `domain`, `q` (the search) and `rel` (a relationship hit, highlighted around its concept); Browse adds `bdomain`, `filter` (`calculated`, `unconnected`, `attention`), `bq`, `kind` and `page`. An ontology with more than 60 concepts opens at Domains. Explore never draws more than 150 concept cards; "Show more" widens the neighbourhood in steps of 60. When meaning search is unavailable the results say so and show name matches only. Real screenshots: `docs/ux/screenshots/web-ontology-{domains,overview,explore-search,browse,glossary}-*.png`.
+
+### 4.8a Glossary
+
+The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning, a letter index, "Read more" for the full description and other names, and a print layout.
+
 ### 4.9 Long descriptions and concepts with no relationships
 
 ![Cards clamp long descriptions at two lines, a hover preview shows more, and a shelf holds the concepts that are not connected](ux/mocks/ontology/10-long-descriptions-unconnected.png)

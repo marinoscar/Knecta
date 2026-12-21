@@ -3,7 +3,8 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
-vi.mock('../../../services/businessOntology', () => ({
+vi.mock('../../../services/businessOntology', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../services/businessOntology')>()),
   getBusinessModel: vi.fn(),
   getConcept: vi.fn(),
   getConceptMapping: vi.fn(),

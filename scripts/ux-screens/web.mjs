@@ -17,6 +17,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { scaleRespond } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -371,6 +372,11 @@ function respond(method, path) {
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     return {};
   }
+  // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
+  if (p.startsWith('/ontologies/o-2/business')) {
+    const scale = scaleRespond(p, q);
+    if (scale !== undefined) return scale;
+  }
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
@@ -435,6 +441,12 @@ const SHOTS = [
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-mapping', path: '/ontologies/o-1?view=mapping', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  // BO.12: the scale views on the 412-concept ontology, and the Glossary.
+  { name: 'ontology-domains', path: '/ontologies/o-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-overview', path: '/ontologies/o-2?entry=overview', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-explore-search', path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-browse', path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
+  { name: 'ontology-glossary', path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
