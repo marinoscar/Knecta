@@ -640,7 +640,7 @@ A benchmark never runs in the default CI job and is never a merge gate. A change
 
 Everything runs against the API; reading needs `benchmarks:read`, operations need `benchmarks:run` (Admin by default), and install, reload and restore also `ontologies:write`.
 
-1. **Install a suite.** The built-in suite `knecta-fixture` (13 tables, 83 questions in 12 categories) ships in the API image. Install creates its database (`BENCHMARK_DB_NAME`, default `knecta_benchmark`), a read-only login, a connection, the gold semantic model, an ontology (switched off in the Data Agent), the value index and the verified examples. A missing PostgreSQL privilege ends the install as `failed` with the SQL an administrator runs before retrying.
+1. **Install a suite.** The built-in suite `knecta-fixture` (13 tables, 101 questions in 13 categories, including 18 `research` questions; pack version 4) ships in the API image. Install creates its database (`BENCHMARK_DB_NAME`, default `knecta_benchmark`), a read-only login, a connection, the gold semantic model, an ontology (switched off in the Data Agent) with the pack's curated business layer (imported through the business import, in place of the seed), the value index and the verified examples. A missing PostgreSQL privilege ends the install as `failed` with the SQL an administrator runs before retrying.
 2. **Run the component checks.** No chat model; seconds. A check that cannot run is `inconclusive` with a reason, never passed.
 3. **Estimate, then start an answer benchmark.** Choose arms (provider, model, mode `ontology` or `schema_only`, semantics `gold` or `generated`), categories or questions, trials per question and a budget. The estimate gives trials, a spend range and time before anything is spent; the budget is checked before every trial.
 4. **Read the scorecard.** Live while running, cached when it ends. When more than `benchmarks.healthMaxErrorRate` (5%) of trials are `error`, the headline is withheld: every surface shows "Headline withheld" instead of an accuracy figure.
@@ -795,6 +795,16 @@ BENCHMARK_CHECKS_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=<th
 
 The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchmarks/`) need no database, Neo4j or LLM key. `src/benchmarks/trials/__tests__/trial-executor.spec.ts` runs the trial executor against a fake `executeAgent` (events and trace rows a fake provider would produce) for every verdict: pass, wrong result, wrong outcome, agent error, no model output, provider error, timeout, warehouse unreachable; follow-ups reuse the parent chat. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
 
+`test/benchmark/__tests__/research.spec.ts` (DA4.17) checks the research questions and the curated business layer of the fixture pack: 16 answerable questions, four of each kind, plus one `expect: partial` and one `cannot_answer`; every research reference query runs on the DuckDB fixture and returns rows; both business documents validate against the gold model with no problem; every concept a question names exists in the layer; the unanswered concepts are the unmapped ones (`CustomerSatisfaction`); and every mapped entity concept derives the status `mapped`. Grading of research reports (primary finding, `findings`, `unanswered`, `partial`) is covered by `src/benchmarks/grading/__tests__/trial-grade.spec.ts`, the report reader by `src/benchmarks/trials/__tests__/trial-metrics.spec.ts`, and the scorecard's research block by `src/benchmarks/scorecard/__tests__/scorecard.spec.ts`. The research pipeline does not exist yet, so research questions are graded today as Standard answers: `rows` against the same final table, and the partial question fails `unanswered` ([specs/BENCHMARKS.md](specs/BENCHMARKS.md) §8.2).
+
+To check the research reference SQL on PostgreSQL as well, load the fixture into a scratch database and run each query by hand:
+
+```bash
+cd apps/api
+POSTGRES_HOST=localhost POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres BENCHMARK_DB_NAME=knecta_benchmark_check \
+  npm run benchmark:fixture
+```
+
 `test/benchmark/__tests__/report.spec.ts` checks the developer runner's report, including its `scorecard` (valid against `scorecardSchema`, cost, headline withheld, the verdict mapping). The CLI's `app benchmarks` commands run against a fake API in `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
 
 
@@ -810,7 +820,7 @@ GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_N
 
 1. Add an entry to `apps/api/src/benchmarks/packs/knecta-fixture/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
 2. Avoid ties where a question asks for "top N" or "the highest", and say "rounded to 2 decimals" (or set `tolerance`) where rounding could differ.
-3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id.
+3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id. For a `research` question, set `concepts` (business concepts of the pack's curated layer) and `expectFindings`; its `referenceSql` returns the final table (the result the primary finding must reach). A partial question also sets `expect: partial` and `unansweredConcepts`.
 4. Raise the suite version (see "Suite version" below).
 5. Run `npm test -- benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
 
@@ -818,7 +828,7 @@ To change the fixture, edit the pack's `schema.sql`, `data.ts` and `osi-model.ts
 
 #### Suite version
 
-Any change to the pack that can change a result (a question, a reference SQL, the data, the DDL, the gold model, the verified examples, the value phrases, or the grading rule) raises `version` in `pack.ts` and adds a changelog line (newest first). `pack.ts` also stores the content fingerprint (`computePackFingerprint`: SHA-256 over the parsed questions, verified queries and value phrases, the DDL, the generated data and the gold model; YAML comments and key order do not count). `src/benchmarks/suites/pack-fingerprint.spec.ts` fails when the content no longer matches the stored fingerprint and prints the new value: raise the version, add the changelog line and store the printed fingerprint. A change to the grading code is not hashed; raise the version by hand. Keep `counts` in `pack.ts` in step; `suite-registry.spec.ts` and the dist check compare them with the content.
+Any change to the pack that can change a result (a question, a reference SQL, the data, the DDL, the gold model, the verified examples, the value phrases, or the grading rule) raises `version` in `pack.ts` and adds a changelog line (newest first). `pack.ts` also stores the content fingerprint (`computePackFingerprint`: SHA-256 over the parsed questions, verified queries and value phrases, the DDL, the generated data, the gold model and, when the pack has one, the parsed business layer; YAML comments and key order do not count). `src/benchmarks/suites/pack-fingerprint.spec.ts` fails when the content no longer matches the stored fingerprint and prints the new value: raise the version, add the changelog line and store the printed fingerprint. A change to the grading code is not hashed; raise the version by hand. Keep `counts` in `pack.ts` in step; `suite-registry.spec.ts` and the dist check compare them with the content.
 
 #### The pack in the production build
 
