@@ -10,6 +10,7 @@ import {
   SCORECARD_VERSION,
   Scorecard,
   ScorecardArm,
+  ScorecardOntologyLift,
   ScorecardGroupMetrics,
   ScorecardMatrixCell,
   TrialVerdict,
@@ -53,6 +54,9 @@ export interface ScorecardArmInput {
   ref: string;
   label: string;
   mode: ArmMode;
+  /** Provider and model of the arm: a schema_only arm and an ontology arm with the same pair are twins (ontology lift). */
+  provider?: string;
+  model?: string | null;
 }
 
 export interface ComputeScorecardInput {
@@ -275,6 +279,65 @@ export function computeHealth(trials: readonly ScorecardTrialInput[], maxErrorRa
   };
 }
 
+/**
+ * A question's outcome for one arm in the lift: it passes when more than half
+ * of its judged trials passed (with one trial: that trial). Null when the arm
+ * has no judged trial of the question.
+ */
+function majorityPass(rows: readonly ScorecardTrialInput[]): boolean | null {
+  const judged = rows.filter(isJudged);
+  if (judged.length === 0) return null;
+  return judged.filter((t) => t.verdict === 'pass').length * 2 > judged.length;
+}
+
+/** Twin key: same provider and the same model setting (an unset model is the provider's default). */
+const twinKey = (a: ScorecardArmInput): string | null =>
+  a.provider ? `${a.provider}\u0000${a.model ?? ''}` : null;
+
+/**
+ * Ontology lift (§9, §14): for each schema_only arm and each ontology arm with
+ * the same provider and model, the accuracy difference in points (ontology
+ * minus control; null when either arm has no judged trial), the questions the
+ * ontology fixes (control fails, ontology passes) and breaks (the reverse).
+ * Only questions judged in both arms are compared. Null ("Not measured") when
+ * the benchmark has no such pair.
+ */
+export function computeOntologyLift(
+  trials: readonly ScorecardTrialInput[],
+  armInputs: readonly ScorecardArmInput[],
+  arms: ReadonlyArray<Pick<ScorecardArm, 'ref' | 'accuracy'>>,
+): ScorecardOntologyLift[] | null {
+  const rate = new Map(arms.map((a) => [a.ref, a.accuracy.rate]));
+  const byArmQuestion = groupBy(trials, (t) => `${t.armRef}\u0000${t.questionId}`);
+  const questionIds = orderedUnique(trials.map((t) => t.questionId));
+  const lifts: ScorecardOntologyLift[] = [];
+  for (const control of armInputs.filter((a) => a.mode === 'schema_only')) {
+    const key = twinKey(control);
+    if (!key) continue;
+    for (const twin of armInputs.filter((a) => a.mode === 'ontology' && twinKey(a) === key)) {
+      const fixed: string[] = [];
+      const broken: string[] = [];
+      for (const q of questionIds) {
+        const c = majorityPass(byArmQuestion.get(`${control.ref}\u0000${q}`) ?? []);
+        const o = majorityPass(byArmQuestion.get(`${twin.ref}\u0000${q}`) ?? []);
+        if (c === null || o === null) continue;
+        if (!c && o) fixed.push(q);
+        if (c && !o) broken.push(q);
+      }
+      const rc = rate.get(control.ref);
+      const ro = rate.get(twin.ref);
+      lifts.push({
+        controlArmRef: control.ref,
+        ontologyArmRef: twin.ref,
+        accuracyDeltaPoints: rc == null || ro == null ? null : Math.round((ro - rc) * 100 * 100) / 100,
+        fixedQuestionIds: fixed,
+        brokenQuestionIds: broken,
+      });
+    }
+  }
+  return lifts.length > 0 ? lifts : null;
+}
+
 function orderedUnique(values: Iterable<string>, first: readonly string[] = []): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -385,8 +448,7 @@ export function computeScorecard(input: ComputeScorecardInput): Scorecard {
     categories,
     matrix,
     notAlwaysPassed,
-    // Ontology lift is computed by the control-arm issue.
-    ontologyLift: null,
+    ontologyLift: computeOntologyLift(trials, [...armInfo.values()], arms),
   };
   return scorecardSchema.parse(scorecard);
 }
