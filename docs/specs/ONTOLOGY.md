@@ -985,7 +985,7 @@ Invariants (epic 4.1):
 3. **A rebuild of the physical graph never deletes or changes a concept.** It re-validates mappings and re-projects.
 4. **Mapping status is derived in code** from the mapping and the current semantic model. Nobody types a status.
 5. **Only a signed-in user with `ontologies:write` creates or changes a concept, a relationship or a mapping**, through the business API. No agent node, MCP tool, model output or job does, except the deterministic seed at ontology creation, which writes drafts only.
-6. **No LLM call navigates the business layer.** Concepts reach a prompt only through the grounding service.
+6. **In Standard mode no LLM call navigates the business layer.** Concepts reach a prompt only through the grounding service. Deep research mode (epic #333) may navigate it through bounded read-only concept tools that never return a dataset, a column or SQL and never write.
 7. **Audit entries hold ids and names**, never descriptions, expressions or search text.
 
 How the code keeps them (BO.6):
