@@ -8,6 +8,7 @@ import type { BenchmarkQuestion, Category, Expectation } from '../../../src/benc
 // Grading types live in the product with the grading rules (BM.8, #245).
 export type { OutcomeType, ResultSet, TimedEvent, TraceRow, RunMetrics } from '../../../src/benchmarks/grading/types';
 import type { RunMetrics } from '../../../src/benchmarks/grading/types';
+import type { Scorecard } from '../../../src/benchmarks/scorecard';
 
 export interface RunResult {
   run: number;
@@ -15,6 +16,10 @@ export interface RunResult {
   /** why the run was graded incorrect; null when correct */
   failureReason: string | null;
   metrics: RunMetrics;
+  /** BM.23: cost of the run's LLM calls with the price table; absent in older reports. */
+  costUsd?: number | null;
+  /** False when a model of the run had no price (costUsd is then a lower bound). */
+  costKnown?: boolean | null;
 }
 
 export interface QuestionResult {
@@ -69,4 +74,9 @@ export interface BenchmarkReport {
   overall: CategoryStats;
   categories: Partial<Record<Category, CategoryStats>>;
   questions: QuestionResult[];
+  /**
+   * BM.23: the product scorecard (`src/benchmarks/scorecard`, docs/specs/BENCHMARKS.md §9)
+   * computed from the runs, one arm. Absent in reports written before it.
+   */
+  scorecard?: Scorecard;
 }

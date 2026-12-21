@@ -8,6 +8,17 @@ import {
   ReportSettings,
   RunResult,
 } from './types';
+import {
+  computeScorecard,
+  type Scorecard,
+  type ScorecardTrialInput,
+  type TrialVerdict,
+} from '../../../src/benchmarks/scorecard';
+
+/** `benchmarks.healthMaxErrorRate` default (apps/api/src/common/schemas/settings.schema.ts). */
+export const RUNNER_HEALTH_MAX_ERROR_RATE = 0.05;
+/** The runner measures one configuration: one arm. */
+export const RUNNER_ARM_REF = 'arm-1';
 
 // ─── statistics ───
 
@@ -82,6 +93,75 @@ export function buildQuestionResult(
   };
 }
 
+/**
+ * Verdict and reason of one runner run in the product's terms (gradeTrial,
+ * docs/specs/BENCHMARKS.md §8.2). The runner grades with `gradeRun`, which has
+ * no `error` verdict and no `declared_joins` check: a reference that failed to
+ * run (or a missing result) becomes `error` / `grader_error`; an agent error is
+ * a `fail` / `agent_error`; a wrong outcome or SQL on a no-SQL question is
+ * `wrong_outcome`; anything else that failed is `wrong_result`.
+ */
+export function runVerdict(
+  question: Pick<QuestionResult, 'expect'>,
+  run: Pick<RunResult, 'correct' | 'failureReason' | 'metrics'>,
+): { verdict: TrialVerdict; failureReason: string | null } {
+  if (run.correct) return { verdict: 'pass', failureReason: null };
+  const reason = run.failureReason ?? '';
+  if (/^reference (SQL failed|result not available)/.test(reason) || reason === 'agent result not available') {
+    return { verdict: 'error', failureReason: 'grader_error' };
+  }
+  if (run.metrics.outcome === 'error') return { verdict: 'fail', failureReason: 'agent_error' };
+  const expected = question.expect ?? 'answer';
+  if (run.metrics.outcome !== expected || /^expected no SQL/.test(reason)) {
+    return { verdict: 'fail', failureReason: 'wrong_outcome' };
+  }
+  return { verdict: 'fail', failureReason: 'wrong_result' };
+}
+
+/** The runs of a report as scorecard trials (one arm, `RUNNER_ARM_REF`). */
+export function toScorecardTrials(settings: ReportSettings, questions: QuestionResult[]): ScorecardTrialInput[] {
+  const armLabel = `${settings.provider} · ${settings.model || 'default'}`;
+  return questions.flatMap((q) =>
+    q.runs.map((r): ScorecardTrialInput => {
+      const { verdict, failureReason } = runVerdict(q, r);
+      return {
+        questionId: q.id,
+        category: q.category,
+        armRef: RUNNER_ARM_REF,
+        armLabel,
+        armMode: 'ontology',
+        trialIndex: r.run,
+        status: 'completed',
+        verdict,
+        failureReason,
+        expectedOutcome: q.expect ?? 'answer',
+        outcome: r.metrics.outcome,
+        durationMs: r.metrics.durationMs,
+        timeToFirstTextMs: r.metrics.timeToFirstTextMs,
+        llmCalls: r.metrics.llmCalls,
+        promptTokens: r.metrics.promptTokens,
+        completionTokens: r.metrics.completionTokens,
+        costUsd: typeof r.costUsd === 'number' ? r.costUsd : null,
+        costKnown: typeof r.costKnown === 'boolean' ? r.costKnown : null,
+        retrievalRecall: typeof r.metrics.retrievalRecall === 'number' ? r.metrics.retrievalRecall : null,
+        guards: null,
+      };
+    }),
+  );
+}
+
+/** The product scorecard of a runner report (the same pure code as `GET /api/benchmarks/:id/scorecard`). */
+export function buildRunnerScorecard(settings: ReportSettings, questions: QuestionResult[], now: Date = new Date()): Scorecard {
+  return computeScorecard({
+    trials: toScorecardTrials(settings, questions),
+    arms: [{ ref: RUNNER_ARM_REF, label: `${settings.provider} · ${settings.model || 'default'}`, mode: 'ontology', provider: settings.provider, model: settings.model || null }],
+    healthMaxErrorRate: RUNNER_HEALTH_MAX_ERROR_RATE,
+    trialsPerQuestion: settings.runsPerQuestion,
+    categoryOrder: CATEGORIES,
+    now,
+  });
+}
+
 export function buildReport(settings: ReportSettings, questions: QuestionResult[], now: Date = new Date()): BenchmarkReport {
   const categories: Partial<Record<Category, CategoryStats>> = {};
   for (const category of CATEGORIES) {
@@ -95,6 +175,7 @@ export function buildReport(settings: ReportSettings, questions: QuestionResult[
     overall: aggregate(questions),
     categories,
     questions,
+    scorecard: buildRunnerScorecard(settings, questions, now),
   };
 }
 
@@ -133,6 +214,7 @@ export function renderMarkdown(report: BenchmarkReport): string {
   lines.push(`- Verified queries: ${s.verifiedQueries ? s.verifiedQueries : 'none'}`);
   if (s.gitSha) lines.push(`- Git commit: ${s.gitSha}`);
   lines.push('');
+  if (report.scorecard) lines.push(...scorecardLines(report.scorecard));
   lines.push('## Accuracy and latency per category');
   lines.push('');
   lines.push('| Category | Questions | Runs | Accuracy | Duration p50 | Duration p90 | First text p50 | First text p90 | LLM calls p50 | LLM calls p90 |');
@@ -180,6 +262,29 @@ export function renderMarkdown(report: BenchmarkReport): string {
   }
   lines.push('');
   return lines.join('\n');
+}
+
+/** The scorecard headline: accuracy with its 95% interval, or "Headline withheld" on an unhealthy run. */
+function scorecardLines(card: Scorecard): string[] {
+  const arm = card.arms[0];
+  if (!arm) return [];
+  const lines = ['## Scorecard', ''];
+  if (card.health.headlineWithheld) {
+    lines.push(`- Accuracy: Headline withheld (${card.health.reason ?? 'too many errors'})`);
+  } else if (arm.accuracy.rate === null || arm.accuracy.interval === null) {
+    lines.push('- Accuracy: no judged run');
+  } else {
+    lines.push(
+      `- Accuracy: ${pct(arm.accuracy.rate)} (95% interval ${pct(arm.accuracy.interval.low)} to ${pct(arm.accuracy.interval.high)}; ${arm.accuracy.passes}/${arm.accuracy.judged} judged runs)${arm.ranking.provisional ? ', provisional' : ''}`,
+    );
+  }
+  lines.push(`- All runs pass: ${arm.allTrialsPass.questions}/${arm.allTrialsPass.of} questions`);
+  lines.push(`- Reliability score: ${arm.reliabilityScore === null ? '-' : arm.reliabilityScore.toFixed(2)}`);
+  const cost = arm.cost.perCorrectUsd === null ? '-' : `$${arm.cost.perCorrectUsd.toFixed(4)}`;
+  lines.push(`- Cost: $${arm.cost.totalUsd.toFixed(4)} total, ${cost} per correct answer${arm.cost.atLeast ? ' (at least: a model had no price)' : ''}`);
+  lines.push(`- Errors: ${card.health.errorTrials} of ${card.health.executedTrials} runs`);
+  lines.push('');
+  return lines;
 }
 
 function mostCommon(values: string[]): string | null {

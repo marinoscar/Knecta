@@ -60,6 +60,9 @@ import {
 import { planTrialOrder } from './trial-order';
 import { selectBenchmarkQuestions } from './select-questions';
 import { startBenchmarkSchema, type StartBenchmarkInput } from './start-benchmark.schema';
+import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
+import { OwnOntologySuiteService, type OntologySuiteStart } from '../own-ontology/own-ontology-suite.service';
+import type { TrialSuiteTarget } from '../trials/trial-executor.service';
 
 export const LIVE_BENCHMARK_STATUSES = ['queued', 'running'] as const;
 export const TERMINAL_BENCHMARK_STATUSES = ['completed', 'cancelled', 'failed'] as const;
@@ -118,6 +121,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     private readonly systemSettings: SystemSettingsService,
     private readonly llm: LlmService,
     @Optional() private readonly generated?: GeneratedSemanticsService,
+    /** Ontology suites (BM.20, `ontology:<id>`); always provided by BenchmarksModule. */
+    @Optional() private readonly ownOntology?: OwnOntologySuiteService,
   ) {
     const meter = metrics.getMeter('knecta.benchmarks');
     this.startedCounter = meter.createCounter('app.benchmarks.started', { description: 'Benchmarks started' });
@@ -177,45 +182,24 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       throw new ForbiddenException({ code: 'BENCHMARKS_DISABLED', message: 'Benchmarks are switched off in the system settings' });
     }
 
-    // Suite: installed, ready, same version, ontology built from the current model.
-    const suite = this.registry.load(input.suiteKey);
-    const view = await this.suites.get(input.suiteKey);
-    if (!view.install || view.install.status !== 'ready' || !view.semantics || !view.ontology) {
-      throw new ConflictException({
-        code: 'SUITE_NOT_READY',
-        message: `Benchmark suite "${input.suiteKey}" is not installed and ready (${view.state})`,
-      });
-    }
-    if (view.versionMismatch) {
-      throw new ConflictException({
-        code: 'SUITE_VERSION_MISMATCH',
-        message: `Benchmark suite "${input.suiteKey}" is installed at version ${view.install.suiteVersion}, the pack is version ${suite.manifest.version}: restore it first`,
-      });
-    }
-    // Semantics of the ontology arms (BM.19): gold (installed) or generated
-    const ontologyArms = input.arms.filter((a) => (a.mode ?? 'ontology') !== 'schema_only');
-    const usesGenerated = ontologyArms.some((a) => a.semantics === 'generated');
-    const usesGold = ontologyArms.some((a) => (a.semantics ?? 'gold') === 'gold') || ontologyArms.length === 0;
-    for (const a of input.arms) {
-      if (a.mode === 'schema_only' && a.semantics === 'generated') {
-        throw this.invalid(`Arm "${a.label}" is schema_only: it has no semantics, so it cannot use "generated"`);
+    // Suite: a built-in suite installed, ready, same version, ontology built
+    // from the current model; or an ontology suite (BM.20).
+    if (isOntologySuiteKey(input.suiteKey)) {
+      for (const a of input.arms) {
+        // The control arm reads a suite's frozen schema dump; an ontology suite has none.
+        if (a.mode === 'schema_only') {
+          throw this.invalid('A schema_only arm needs a built-in suite: an ontology suite has no frozen schema dump');
+        }
+        // Generated semantics are generated for a built-in suite's database; an ontology suite is measured as it is.
+        if (a.semantics === 'generated') {
+          throw this.invalid(`Arm "${a.label}" uses generated semantics: an ontology suite is measured with its own semantics only`);
+        }
       }
     }
-    let generatedInfo: Awaited<ReturnType<GeneratedSemanticsService['requireCurrent']>> | null = null;
-    if (usesGenerated) {
-      if (!this.generated) {
-        throw new ConflictException({ code: 'GENERATED_SEMANTICS_NOT_READY', message: 'Generated semantics are not available' });
-      }
-      generatedInfo = await this.generated.requireCurrent(input.suiteKey);
-    }
-    if (usesGold && view.ontology.outOfDate) {
-      throw new ConflictException({
-        code: 'ONTOLOGY_OUT_OF_DATE',
-        message: `The ontology of suite "${input.suiteKey}" was not built from its current semantic model (${view.ontology.outOfDate}): rebuild it first`,
-      });
-    }
-
-    const questions = selectBenchmarkQuestions(suite.questions, input.questionIds, input.categories);
+    const target = isOntologySuiteKey(input.suiteKey)
+      ? await this.ownOntologySuites().prepareStart(input.suiteKey, input.questionIds, input.categories)
+      : await this.builtInStart(input);
+    const questions = target.questions;
 
     // Arms: 1..maxArms, unique labels, a configured provider.
     if (input.arms.length > bs.maxArms) {
@@ -260,14 +244,6 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       agentConfigs: { dataAgent: (settings.agentConfigs as any)?.dataAgent ?? {} },
       benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate },
     };
-    const semanticsFingerprint = computeSemanticsFingerprint({
-      suiteKey: suite.manifest.key,
-      suiteVersion: suite.manifest.version,
-      modelHash: view.semantics.currentModelHash,
-      examplesHash: view.semantics.currentExamplesHash,
-      dataFingerprint: view.install.dataFingerprint,
-      generated: generatedInfo ? { modelHash: generatedInfo.modelHash, cacheKey: generatedInfo.cacheKey } : null,
-    });
 
     const benchmark = await this.prisma.$transaction(async (tx) => {
       // Serialise concurrent starts; the live check below then sees committed rows.
@@ -283,12 +259,12 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         data: {
           userId: user.id,
           name: input.name,
-          suiteKey: suite.manifest.key,
-          suiteVersion: String(suite.manifest.version),
+          suiteKey: target.suiteKey,
+          suiteVersion: target.suiteVersion,
           status: 'queued',
           config: config as any,
-          semanticsState: usesGenerated && !usesGold ? 'generated' : view.semantics!.state,
-          semanticsFingerprint,
+          semanticsState: target.semanticsState,
+          semanticsFingerprint: target.semanticsFingerprint,
           settingsSnapshot: settingsSnapshot as any,
           commit: (process.env.KNECTA_GIT_SHA ?? '').trim().slice(0, 64) || null,
           baselineId: input.baselineId ?? null,
@@ -323,6 +299,69 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     this.logger.log(`Benchmark ${benchmark.id} queued: ${planned.length} trials`);
     this.kick(benchmark.id);
     return benchmark;
+  }
+
+  /**
+   * A built-in suite: installed, ready, same version; the gold ontology built
+   * from the current model when an arm uses gold semantics, and current
+   * generated semantics when an arm uses them (BM.19).
+   */
+  private async builtInStart(input: StartBenchmarkInput): Promise<OntologySuiteStart> {
+    const suite = this.registry.load(input.suiteKey);
+    const view = await this.suites.get(input.suiteKey);
+    if (!view.install || view.install.status !== 'ready' || !view.semantics || !view.ontology) {
+      throw new ConflictException({
+        code: 'SUITE_NOT_READY',
+        message: `Benchmark suite "${input.suiteKey}" is not installed and ready (${view.state})`,
+      });
+    }
+    if (view.versionMismatch) {
+      throw new ConflictException({
+        code: 'SUITE_VERSION_MISMATCH',
+        message: `Benchmark suite "${input.suiteKey}" is installed at version ${view.install.suiteVersion}, the pack is version ${suite.manifest.version}: restore it first`,
+      });
+    }
+    // Semantics of the ontology arms (BM.19): gold (installed) or generated
+    const ontologyArms = input.arms.filter((a) => (a.mode ?? 'ontology') !== 'schema_only');
+    const usesGenerated = ontologyArms.some((a) => a.semantics === 'generated');
+    const usesGold = ontologyArms.some((a) => (a.semantics ?? 'gold') === 'gold') || ontologyArms.length === 0;
+    for (const a of input.arms) {
+      if (a.mode === 'schema_only' && a.semantics === 'generated') {
+        throw this.invalid(`Arm "${a.label}" is schema_only: it has no semantics, so it cannot use "generated"`);
+      }
+    }
+    let generatedInfo: Awaited<ReturnType<GeneratedSemanticsService['requireCurrent']>> | null = null;
+    if (usesGenerated) {
+      if (!this.generated) {
+        throw new ConflictException({ code: 'GENERATED_SEMANTICS_NOT_READY', message: 'Generated semantics are not available' });
+      }
+      generatedInfo = await this.generated.requireCurrent(input.suiteKey);
+    }
+    if (usesGold && view.ontology.outOfDate) {
+      throw new ConflictException({
+        code: 'ONTOLOGY_OUT_OF_DATE',
+        message: `The ontology of suite "${input.suiteKey}" was not built from its current semantic model (${view.ontology.outOfDate}): rebuild it first`,
+      });
+    }
+    return {
+      suiteKey: suite.manifest.key,
+      suiteVersion: String(suite.manifest.version),
+      questions: selectBenchmarkQuestions(suite.questions, input.questionIds, input.categories),
+      semanticsState: usesGenerated && !usesGold ? 'generated' : view.semantics.state,
+      semanticsFingerprint: computeSemanticsFingerprint({
+        suiteKey: suite.manifest.key,
+        suiteVersion: suite.manifest.version,
+        modelHash: view.semantics.currentModelHash,
+        examplesHash: view.semantics.currentExamplesHash,
+        dataFingerprint: view.install.dataFingerprint,
+        generated: generatedInfo ? { modelHash: generatedInfo.modelHash, cacheKey: generatedInfo.cacheKey } : null,
+      }),
+    };
+  }
+
+  private ownOntologySuites(): OwnOntologySuiteService {
+    if (!this.ownOntology) throw new Error('Ontology suites are not available (OwnOntologySuiteService missing)');
+    return this.ownOntology;
   }
 
   // ─── Cancel ───────────────────────────────────────────────────────────────
@@ -497,10 +536,23 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
   private async runTrial(benchmark: Benchmark, config: BenchmarkConfig, trial: BenchmarkTrial): Promise<void> {
     const arm = config.arms.find((a) => a.ref === trial.armRef);
     let question: BenchmarkQuestion | undefined;
-    try {
-      question = this.registry.load(benchmark.suiteKey).questions.find((q) => q.id === trial.questionId);
-    } catch {
-      question = undefined;
+    let ownTarget: TrialSuiteTarget | undefined;
+    if (isOntologySuiteKey(benchmark.suiteKey)) {
+      // Ontology suite (BM.20): the verified query, read now; it must still be the one the benchmark started with.
+      const own = await this.ownOntologySuites().trial(benchmark, config.questionIds, trial.questionId);
+      if (!own.ok) {
+        await this.endTrial(trial.id, RUNNER_REASONS.runnerError);
+        this.logger.warn(`Trial ${trial.id}: ${own.reason}`);
+        return;
+      }
+      question = own.question;
+      ownTarget = own.target;
+    } else {
+      try {
+        question = this.registry.load(benchmark.suiteKey).questions.find((q) => q.id === trial.questionId);
+      } catch {
+        question = undefined;
+      }
     }
     if (!arm || !question) {
       await this.endTrial(trial.id, RUNNER_REASONS.runnerError);
@@ -522,6 +574,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         arm,
         question,
         timeoutMs,
+        // The query under test is held out of its own trial's verified examples.
+        ...(ownTarget ? { suite: ownTarget, ownOntology: { heldOutVerifiedQueryIds: [question.id] } } : {}),
       })
       .then(
         (result) => ({ kind: 'done' as const, result }),

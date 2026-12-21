@@ -87,6 +87,23 @@ describe('GroundingService verified examples (DA2.15)', () => {
     expect(pack.verifiedExamples[0].datasets).toEqual(['orders', 'customers', 'regions']);
   });
 
+  it('leaves the held-out ids out of this call only (BM.20); the next call is unchanged', async () => {
+    const held = await service.buildContextPack(ONTOLOGY, 'What is revenue per region?', [], [], {
+      excludeVerifiedQueryIds: ['vq-high'],
+    });
+    expect(prisma.dataAgentVerifiedQuery.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { ontologyId: ONTOLOGY, status: 'active', id: { notIn: ['vq-high'] } } }),
+    );
+    // Filtered in process too, so a held-out row never slips through
+    expect(held.verifiedExamples.map((e) => e.id)).toEqual(['vq-mid', 'vq-edge']);
+
+    const normal = await service.buildContextPack(ONTOLOGY, 'What is revenue per region?');
+    expect(prisma.dataAgentVerifiedQuery.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { ontologyId: ONTOLOGY, status: 'active' } }),
+    );
+    expect(normal.verifiedExamples.map((e) => e.id)).toEqual(['vq-high', 'vq-mid', 'vq-edge']);
+  });
+
   it('returns none below the threshold', async () => {
     settings.getSettings.mockResolvedValue({ dataAgent: { verifiedQueries: { threshold: 0.97 } } });
     const pack = await service.buildContextPack(ONTOLOGY, 'Anything');

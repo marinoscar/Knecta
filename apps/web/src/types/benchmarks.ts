@@ -105,6 +105,38 @@ export interface BenchmarkSuite {
   state: BenchmarkSuiteState;
 }
 
+// ─── Ontology suites (BM.20; GET /api/benchmarks/suites?kind=ontology) ──
+// Shape copied from apps/api/src/benchmarks/own-ontology/own-ontology-suite.service.ts.
+// Listed only for a caller who also has `ontologies:read`.
+
+/** Why an ontology is or is not a runnable suite. */
+export type BenchmarkOntologySuiteState = 'available' | 'too_few_verified_queries' | 'ontology_out_of_date';
+
+/**
+ * An ontology as a benchmark suite (`ontology:<id>`): its active verified
+ * queries are the questions (category `verified`), each held out of its own
+ * trial's prompt. Counts only: never a question or SQL.
+ */
+export interface BenchmarkOntologySuite {
+  /** `ontology:<ontologyId>`. */
+  key: string;
+  kind: 'ontology';
+  ontologyId: string;
+  /** The ontology's name. */
+  title: string;
+  description: string;
+  /** Hash of the active verified queries (`vq:…`); a run of a subset has its own. */
+  version: string;
+  category: 'verified';
+  verifiedQueries: number;
+  /** Active verified queries needed to benchmark the ontology (5). */
+  minVerifiedQueries: number;
+  available: boolean;
+  state: BenchmarkOntologySuiteState;
+  /** Available in the Data Agent; a switched-off ontology can still be benchmarked. */
+  dataAgentEnabled: boolean;
+}
+
 /** `POST /api/benchmarks/suites/:key/install` (202). */
 export interface BenchmarkSuiteOperationResponse {
   key: string;

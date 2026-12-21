@@ -79,7 +79,7 @@ Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's
 | **Verifier** | Code on every question; LLM-written checks only for analytical questions | Checks row count, grain, null keys, truncation and, for joins that can multiply a measure, that totals reconcile. Reports `passed`, `failed` or `inconclusive`; a failure sends the question back to the SQL Builder. |
 | **Explainer** | LLM, streamed | Writes the answer token by token, with caveats first and full data lineage. |
 
-A benchmark of 76 questions measures every change to the agent (`cd apps/api && npm run benchmark:data-agent`). See [docs/TESTING.md](docs/TESTING.md#data-agent-benchmark).
+Benchmarks measure the agent on a built-in suite of 83 questions: in Administration > Benchmarks, with `app benchmarks`, or with the developer runner (`cd apps/api && npm run benchmark:data-agent`). See [docs/TESTING.md](docs/TESTING.md#benchmarks).
 
 ## Features
 

@@ -5,10 +5,11 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
-import type { BenchmarkCheckRun, BenchmarkListItem, BenchmarkListResponse, BenchmarkSuite } from '../../../types/benchmarks';
+import type { BenchmarkCheckRun, BenchmarkListItem, BenchmarkListResponse, BenchmarkOntologySuite, BenchmarkSuite } from '../../../types/benchmarks';
 
 vi.mock('../../../services/benchmarks', () => ({
   getBenchmarkSuites: vi.fn(),
+  getOntologyBenchmarkSuites: vi.fn(),
   getBenchmarks: vi.fn(),
   getLatestBenchmarkChecks: vi.fn(),
   startBenchmarkChecks: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('../../../services/benchmarks', () => ({
 
 import {
   getBenchmarkSuites,
+  getOntologyBenchmarkSuites,
   getBenchmarks,
   getLatestBenchmarkChecks,
   installBenchmarkSuite,
@@ -159,6 +161,7 @@ describe('BenchmarksPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getBenchmarkSuites).mockResolvedValue([suite('factory')]);
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([]);
     vi.mocked(getBenchmarks).mockResolvedValue(list([completed, withheld]));
     vi.mocked(getLatestBenchmarkChecks).mockResolvedValue(checksRun);
   });
@@ -212,6 +215,41 @@ describe('BenchmarksPage', () => {
     expect(within(suites).getByText('Installed · factory settings')).toBeInTheDocument();
     expect(within(suites).getByRole('link', { name: 'Knecta fixture' })).toHaveAttribute('href', '/admin/settings/benchmarks/suites/knecta-fixture');
     expect(within(suites).queryByRole('button', { name: /Install/ })).toBeNull();
+  });
+
+  it('ontology suites (BM.20): an available ontology, and one that explains how to add verified queries', async () => {
+    const ontology = (id: string, title: string, n: number): BenchmarkOntologySuite => ({
+      key: `ontology:${id}`,
+      kind: 'ontology',
+      ontologyId: id,
+      title,
+      description: '',
+      version: 'vq:abc',
+      category: 'verified',
+      verifiedQueries: n,
+      minVerifiedQueries: 5,
+      available: n >= 5,
+      state: n >= 5 ? 'available' : 'too_few_verified_queries',
+      dataAgentEnabled: n >= 5,
+    });
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([ontology('o-1', 'Sales', 7), ontology('o-2', 'Support', 4)]);
+    visit();
+    const own = await screen.findByRole('list', { name: 'Ontology suites' });
+    const sales = within(own).getByRole('listitem', { name: 'Sales' });
+    expect(within(sales).getByText('Available')).toBeInTheDocument();
+    expect(within(sales).getByText('Your ontology · 7 verified queries')).toBeInTheDocument();
+    expect(within(sales).getByRole('link', { name: 'Sales' })).toHaveAttribute('href', '/ontologies/o-1');
+    const support = within(own).getByRole('listitem', { name: 'Support' });
+    expect(within(support).getByText('Needs more verified queries')).toBeInTheDocument();
+    expect(support).toHaveTextContent('· off in the Data Agent');
+    expect(support).toHaveTextContent('Add 1 more active verified query to benchmark it (at least 5)');
+    expect(support).toHaveTextContent('open Verified queries');
+  });
+
+  it('no ontology suites: the section is not shown', async () => {
+    visit();
+    await screen.findByRole('list', { name: 'Suites' });
+    expect(screen.queryByRole('list', { name: 'Ontology suites' })).toBeNull();
   });
 
   it('headline withheld: shows the reason instead of an accuracy and no ontology lift', async () => {
