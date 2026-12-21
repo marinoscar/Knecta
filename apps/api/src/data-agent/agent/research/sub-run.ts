@@ -13,8 +13,10 @@ import {
 } from '../graph';
 import type {
   CannotAnswerArtifact,
+  JoinPlanArtifact,
   PlanArtifact,
   QuerySpec,
+  RequirementsReport,
   RoutingInfo,
   StepResult,
   StepResultData,
@@ -80,6 +82,10 @@ export interface SubRunResult {
   /** The plan's ambiguities and a clarification turned into an assumption. */
   assumptions: string[];
   plan: PlanArtifact | null;
+  /** The join plan (Planner path), for the finding's evidence (#346). */
+  joinPlan: JoinPlanArtifact | null;
+  /** The requirements check (on in every sub-run), read by corroboration (#346). */
+  requirementsReport: RequirementsReport | null;
   /** Rows by step id, up to `rowCap`. */
   resultData: Record<number, StepResultData>;
   /** The sub-run failed (a node error, or the graph threw). */
@@ -233,6 +239,8 @@ function assemble(
     cannotAnswer: s.cannotAnswer ?? null,
     assumptions: [...new Set(assumptions)],
     plan,
+    joinPlan: s.joinPlan ?? null,
+    requirementsReport: s.requirementsReport ?? null,
     resultData: s.resultData ?? {},
     error,
     stoppedBy,

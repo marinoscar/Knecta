@@ -275,6 +275,11 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         llmCalls: result.llmCalls,
         tokensUsed: result.tokensUsed,
         truncated: result.stepResults.some((s) => s.sqlResult?.truncated === true),
+        // Graph state for corroboration (#346): the evidence and the checks read them
+        pack: loc.pack,
+        plan: result.plan,
+        joinPlan: result.joinPlan,
+        requirementsReport: result.requirementsReport,
       });
       const hasResult = result.stepResults.some((s) => !!s.sqlResult);
       const stepError = result.stepResults.find((s) => s.error)?.error;
