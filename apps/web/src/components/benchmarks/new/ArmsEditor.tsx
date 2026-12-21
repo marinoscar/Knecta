@@ -1,13 +1,30 @@
 // The arms of the new benchmark form (BM.15, #252; spec §11.2): label, provider,
-// model and mode per arm; add and remove up to `maxArms`. Each arm is a labelled
-// group so a screen reader hears "Arm 2, Provider".
+// model, mode and semantics per arm; add and remove up to `maxArms`. Each arm is a
+// labelled group so a screen reader hears "Arm 2, Provider". Semantics (BM.19,
+// #295): Gold (the installed model) or Generated (the suite's generated variant);
+// Generated is disabled with the reason when the variant is not ready, is stale,
+// or the suite is an ontology suite. A schema-only arm has no semantics.
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { Box, Button, FormControl, FormHelperText, IconButton, InputLabel, MenuItem, Select, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import {
+  Box,
+  Button,
+  FormControl,
+  FormHelperText,
+  IconButton,
+  InputLabel,
+  ListItemText,
+  MenuItem,
+  Select,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 
-import type { BenchmarkArmMode } from '../../../types/benchmarks';
+import type { BenchmarkArmMode, BenchmarkArmSemantics } from '../../../types/benchmarks';
 import type { LLMProviderInfo } from '../../../types';
-import { MODE_LABELS, effectiveArmLabel, providerOptionLabel, type ArmDraft, type ArmErrors } from './form';
+import { MODE_LABELS, SEMANTICS_LABELS, effectiveArmLabel, providerOptionLabel, type ArmDraft, type ArmErrors } from './form';
 
 export interface ArmsEditorProps {
   arms: ArmDraft[];
@@ -19,21 +36,44 @@ export interface ArmsEditorProps {
   /** Error of the list itself ("Add at least one arm"). */
   listError?: string;
   disabled?: boolean;
+  /** Why Generated semantics cannot be chosen now; null when they can. */
+  generatedReason: string | null;
+  /** The suite is an ontology suite: no schema-only arm (it has no schema dump). */
+  ontologySuite: boolean;
   onChange: (index: number, patch: Partial<ArmDraft>) => void;
   onAdd: () => void;
   onRemove: (index: number) => void;
 }
 
 const MODES: BenchmarkArmMode[] = ['ontology', 'schema_only'];
+const SEMANTICS: BenchmarkArmSemantics[] = ['gold', 'generated'];
+const SCHEMA_ONLY_REASON = 'An ontology suite has no schema dump.';
 
-export function ArmsEditor({ arms, providers, maxArms, errors, showErrors, listError, disabled, onChange, onAdd, onRemove }: ArmsEditorProps) {
+export function ArmsEditor({
+  arms,
+  providers,
+  maxArms,
+  errors,
+  showErrors,
+  listError,
+  disabled,
+  generatedReason,
+  ontologySuite,
+  onChange,
+  onAdd,
+  onRemove,
+}: ArmsEditorProps) {
   const full = arms.length >= maxArms;
   return (
     <Stack spacing={2}>
       {arms.map((arm, i) => {
         const n = i + 1;
         const e = showErrors ? errors[i] ?? {} : {};
-        const ids = { provider: `arm-${arm.key}-provider`, mode: `arm-${arm.key}-mode` };
+        const ids = { provider: `arm-${arm.key}-provider`, mode: `arm-${arm.key}-mode`, semantics: `arm-${arm.key}-semantics` };
+        const schemaOnly = arm.mode === 'schema_only';
+        // A wrong choice (a prefill, or the suite changed) is an error even before the arm is touched.
+        const semanticsError = errors[i]?.semantics;
+        const modeError = errors[i]?.mode;
         const provider = providers.find((p) => p.id === arm.providerId);
         return (
           <Box
@@ -44,7 +84,11 @@ export function ArmsEditor({ arms, providers, maxArms, errors, showErrors, listE
               display: 'grid',
               gap: 1.5,
               alignItems: 'start',
-              gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) auto' },
+              gridTemplateColumns: {
+                xs: '1fr',
+                sm: '1fr 1fr',
+                lg: 'minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.1fr) auto',
+              },
               pb: { xs: 2, lg: 0 },
               borderBottom: { xs: 1, lg: 0 },
               borderColor: 'divider',
@@ -89,21 +133,52 @@ export function ArmsEditor({ arms, providers, maxArms, errors, showErrors, listE
               fullWidth
               InputLabelProps={{ shrink: true }}
             />
-            <FormControl fullWidth disabled={disabled}>
+            <FormControl fullWidth disabled={disabled} error={!!modeError}>
               <InputLabel id={`${ids.mode}-label`}>Mode</InputLabel>
               <Select
                 labelId={`${ids.mode}-label`}
                 id={ids.mode}
                 label="Mode"
                 value={arm.mode}
+                renderValue={(v) => MODE_LABELS[v as BenchmarkArmMode]}
                 onChange={(ev) => onChange(i, { mode: ev.target.value as BenchmarkArmMode })}
               >
-                {MODES.map((m) => (
-                  <MenuItem key={m} value={m}>
-                    {MODE_LABELS[m]}
-                  </MenuItem>
-                ))}
+                {MODES.map((m) => {
+                  const off = m === 'schema_only' && ontologySuite;
+                  return (
+                    <MenuItem key={m} value={m} disabled={off}>
+                      <ListItemText primary={MODE_LABELS[m]} secondary={off ? SCHEMA_ONLY_REASON : undefined} />
+                    </MenuItem>
+                  );
+                })}
               </Select>
+              {modeError && <FormHelperText>{modeError}</FormHelperText>}
+            </FormControl>
+            <FormControl fullWidth disabled={disabled || schemaOnly} error={!schemaOnly && !!semanticsError}>
+              <InputLabel id={`${ids.semantics}-label`}>Semantics</InputLabel>
+              <Select
+                labelId={`${ids.semantics}-label`}
+                id={ids.semantics}
+                label="Semantics"
+                value={schemaOnly ? 'none' : arm.semantics}
+                renderValue={(v) => (v === 'none' ? 'None (schema only)' : SEMANTICS_LABELS[v as BenchmarkArmSemantics])}
+                onChange={(ev) => onChange(i, { semantics: ev.target.value as BenchmarkArmSemantics })}
+              >
+                {schemaOnly && <MenuItem value="none">None (schema only)</MenuItem>}
+                {SEMANTICS.map((sem) => {
+                  const off = sem === 'generated' && !!generatedReason;
+                  return (
+                    <MenuItem key={sem} value={sem} disabled={off}>
+                      <ListItemText primary={SEMANTICS_LABELS[sem]} secondary={off ? generatedReason : undefined} />
+                    </MenuItem>
+                  );
+                })}
+              </Select>
+              <FormHelperText>
+                {schemaOnly
+                  ? 'A schema-only arm has no semantics.'
+                  : semanticsError ?? (arm.semantics === 'generated' ? 'The model Knecta generated for this suite.' : 'The installed model, as you see it.')}
+              </FormHelperText>
             </FormControl>
             <Tooltip title={arms.length <= 1 ? 'A benchmark needs at least one arm' : ''}>
               <span>
@@ -137,7 +212,8 @@ export function ArmsEditor({ arms, providers, maxArms, errors, showErrors, listE
       </Box>
       <Typography variant="body2" color="text.secondary">
         A schema-only arm gets the raw table list in one prompt and no ontology. The gap to its twin, the same provider and model with the
-        ontology, is the ontology lift.
+        ontology, is the ontology lift. Generated semantics answer on the model Knecta wrote for the suite, so the gap to a gold arm measures the
+        whole pipeline.
       </Typography>
     </Stack>
   );

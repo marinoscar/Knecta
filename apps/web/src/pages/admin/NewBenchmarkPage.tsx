@@ -8,6 +8,9 @@
 // page needs `benchmarks:read` (the Benchmarks card's guard); starting needs
 // `benchmarks:run`. `?suite=<key>` preselects a suite (the suite page's Run benchmark).
 // `?from=<id>` prefills the form from that benchmark (the detail page's Run again, #254).
+// BM.28 (#295): the suite list also offers ontology suites (`ontology:<id>`, BM.20),
+// and each arm chooses its semantics (gold or the suite's generated variant, BM.19);
+// Generated is disabled with the reason until the variant is ready and current.
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import {
   Alert,
@@ -37,6 +40,8 @@ import {
   defaultProviderId,
   formFromBenchmark,
   formatSpendRange,
+  generatedUnavailableReason,
+  isOntologySuiteKey,
   isValid,
   newArm,
   toCreateBody,
@@ -52,9 +57,24 @@ import { useBenchmarkEstimate } from '../../hooks/useBenchmarkEstimate';
 import { isSuiteInstalled } from '../../hooks/useBenchmarksOverview';
 import { usePermissions } from '../../hooks/usePermissions';
 import { api, ApiError, getLlmProviders } from '../../services/api';
-import { createBenchmark, getBenchmark, getBenchmarkSuite, getBenchmarkSuites, getBenchmarks } from '../../services/benchmarks';
+import {
+  createBenchmark,
+  getBenchmark,
+  getBenchmarkSuite,
+  getBenchmarkSuites,
+  getBenchmarks,
+  getGeneratedSemantics,
+  getOntologyBenchmarkSuites,
+} from '../../services/benchmarks';
 import type { LLMProviderInfo } from '../../types';
-import { isBenchmarkLive, type BenchmarkDetail, type BenchmarkSuite, type BenchmarkSuiteDetail } from '../../types/benchmarks';
+import {
+  isBenchmarkLive,
+  type BenchmarkDetail,
+  type BenchmarkGeneratedSemantics,
+  type BenchmarkOntologySuite,
+  type BenchmarkSuite,
+  type BenchmarkSuiteDetail,
+} from '../../types/benchmarks';
 import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint, useConfirm } from '../../ui';
 import { BENCHMARKS_PATH } from './BenchmarksPage';
 
@@ -121,6 +141,35 @@ function suiteUnavailable(suite: BenchmarkSuite): string | null {
   return suiteStateChip(suite.state).label;
 }
 
+/** Why an ontology suite cannot be chosen, in words for its card; null when it can. */
+function ontologySuiteUnavailable(suite: BenchmarkOntologySuite): string | null {
+  if (suite.available) return null;
+  if (suite.state === 'ontology_out_of_date') return 'Ontology out of date: rebuild it before benchmarking it';
+  return `Needs at least ${suite.minVerifiedQueries} active verified queries`;
+}
+
+/** "1 verified query", "12 verified queries". */
+function verifiedQueriesText(n: number): string {
+  return `${n} verified ${n === 1 ? 'query' : 'queries'}`;
+}
+
+/** The ontology suites, or none when they cannot be read (they are an extra). */
+async function loadOntologySuites(): Promise<BenchmarkOntologySuite[]> {
+  try {
+    return await getOntologyBenchmarkSuites();
+  } catch {
+    return [];
+  }
+}
+
+/** The clear message of a refused generated arm (409 `GENERATED_SEMANTICS_*`). */
+export const GENERATED_START_MESSAGES: Record<string, string> = {
+  GENERATED_SEMANTICS_NOT_READY:
+    'An arm uses generated semantics, but this suite has no ready generated model. Generate it on the suite page, or set the arm to Gold.',
+  GENERATED_SEMANTICS_STALE:
+    'An arm uses generated semantics, but the generated model was made with other settings, suite version or data. Regenerate it on the suite page, or set the arm to Gold.',
+};
+
 function Section({ title, aside, children }: { title?: string; aside?: ReactNode; children: ReactNode }) {
   return (
     <Paper variant="outlined" component="section" aria-label={title} sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
@@ -152,6 +201,9 @@ export default function NewBenchmarkPage() {
   const canRun = hasPermission('benchmarks:run');
 
   const [suites, setSuites] = useState<BenchmarkSuite[] | null>(null);
+  const [ontologySuites, setOntologySuites] = useState<BenchmarkOntologySuite[]>([]);
+  // The chosen built-in suite's generated variant: undefined while loading, null when unreadable.
+  const [generated, setGenerated] = useState<BenchmarkGeneratedSemantics | null | undefined>(undefined);
   const [providers, setProviders] = useState<LLMProviderInfo[] | null>(null);
   const [defaults, setDefaults] = useState<BenchmarkFormDefaults | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -175,19 +227,21 @@ export default function NewBenchmarkPage() {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [s, p, d, source] = await Promise.all([
+      const [s, own, p, d, source] = await Promise.all([
         getBenchmarkSuites(),
+        loadOntologySuites(),
         getLlmProviders(),
         loadDefaults(),
         loadSource(params.get('from'), setPrefillError),
       ]);
       const enabled = (p.providers ?? []).filter((x) => x.enabled !== false);
       setSuites(s);
+      setOntologySuites(own);
       setProviders(enabled);
       setDefaults(d);
       const wanted = source?.suiteKey ?? params.get('suite');
-      const installed = s.filter(isSuiteInstalled);
-      const suite = installed.find((x) => x.key === wanted)?.key ?? installed[0]?.key ?? '';
+      const selectable = [...s.filter(isSuiteInstalled).map((x) => x.key), ...own.filter((x) => x.available).map((x) => x.key)];
+      const suite = selectable.find((k) => k === wanted) ?? selectable[0] ?? '';
       let initial: BenchmarkFormState = {
         name: '',
         suite,
@@ -200,7 +254,13 @@ export default function NewBenchmarkPage() {
       if (source && !formRef.current) {
         const result = formFromBenchmark(source, enabled, d, suite);
         const notes: string[] = [];
-        if (suite !== source.suiteKey) notes.push(`Its suite ${source.suiteKey} is not installed, so another suite is selected.`);
+        if (suite !== source.suiteKey) {
+          notes.push(
+            isOntologySuiteKey(source.suiteKey)
+              ? 'Its ontology suite is not available now, so another suite is selected.'
+              : `Its suite ${source.suiteKey} is not installed, so another suite is selected.`,
+          );
+        }
         if (result.missingProviders.length > 0) {
           const which = result.missingProviders.length === 1 ? 'that arm' : 'those arms';
           notes.push(`No configured provider matches ${result.missingProviders.join(', ')}: choose one for ${which}.`);
@@ -227,6 +287,19 @@ export default function NewBenchmarkPage() {
       setDetail(null);
       return;
     }
+    if (isOntologySuiteKey(key)) {
+      // An ontology suite has one category (`verified`) and no detail route.
+      setDetail(null);
+      setDetailError(null);
+      if (!keepCategories) {
+        const pending = prefillCategories.current?.suite === key ? prefillCategories.current.categories : null;
+        prefillCategories.current = null;
+        const all = ['verified'];
+        const picked = pending ? all.filter((c) => pending.includes(c)) : all;
+        setForm((f) => (f && f.suite === key ? { ...f, categories: picked.length > 0 ? picked : all } : f));
+      }
+      return;
+    }
     setDetailError(null);
     try {
       const d = await getBenchmarkSuite(key);
@@ -249,11 +322,44 @@ export default function NewBenchmarkPage() {
     void loadDetail(suiteKey, false);
   }, [suiteKey, loadDetail]);
 
+  // ─── The chosen built-in suite's generated semantics (BM.19) ──────────────
+  // The suite chosen now: a late answer for another suite is dropped.
+  const suiteKeyRef = useRef(suiteKey);
+  suiteKeyRef.current = suiteKey;
+  const loadGenerated = useCallback(async (key: string) => {
+    if (!key || isOntologySuiteKey(key)) {
+      setGenerated(undefined);
+      return;
+    }
+    try {
+      const g = await getGeneratedSemantics(key);
+      setGenerated((current) => (key === suiteKeyRef.current ? g : current));
+    } catch {
+      if (key === suiteKeyRef.current) setGenerated(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    setGenerated(undefined);
+    void loadGenerated(suiteKey);
+  }, [suiteKey, loadGenerated]);
+
   // ─── Validation and estimate ──────────────────────────────────────────────
   const maxArms = defaults?.maxArms ?? FALLBACK_DEFAULTS.maxArms;
-  const errors = useMemo(() => (form ? validateForm(form, providers ?? [], maxArms) : null), [form, providers, maxArms]);
-  const allCategories = useMemo(() => Object.keys(detail?.categories ?? {}), [detail]);
-  const detailReady = !!detail && detail.key === suiteKey;
+  const generatedReason = generatedUnavailableReason(suiteKey, generated);
+  const errors = useMemo(
+    () => (form ? validateForm(form, providers ?? [], maxArms, generatedReason) : null),
+    [form, providers, maxArms, generatedReason],
+  );
+  const ontologySuite = isOntologySuiteKey(suiteKey) ? ontologySuites.find((s) => s.key === suiteKey) ?? null : null;
+  const categoryCounts = useMemo<Record<string, number>>(
+    () => (ontologySuite ? { [ontologySuite.category]: ontologySuite.verifiedQueries } : detail?.categories ?? {}),
+    [ontologySuite, detail],
+  );
+  const allCategories = useMemo(() => Object.keys(categoryCounts), [categoryCounts]);
+  const detailReady = ontologySuite ? true : !!detail && detail.key === suiteKey;
+  const suiteTitle = ontologySuite?.title ?? detail?.title ?? '';
+  const questionTotal = ontologySuite ? ontologySuite.verifiedQueries : detail?.layers?.questions?.count ?? detail?.counts.questions ?? 0;
   const estimateBody = useMemo(
     () => (form && errors && detailReady && isValid(errors, true) ? toEstimateBody(form, allCategories) : null),
     [form, errors, detailReady, allCategories],
@@ -264,8 +370,10 @@ export default function NewBenchmarkPage() {
   const touch = (field: Field) => setTouched((t) => (t.has(field) ? t : new Set(t).add(field)));
   const update = (patch: Partial<BenchmarkFormState>) => setForm((f) => (f ? { ...f, ...patch } : f));
 
-  const outOfDate = detailReady ? detail.ontology?.outOfDate ?? null : null;
-  const versionMismatch = detailReady ? detail.versionMismatch : false;
+  // The gold ontology must be current only when an arm answers on it (BM.19).
+  const usesGold = form?.arms.some((a) => a.mode === 'ontology' && a.semantics === 'gold') ?? true;
+  const outOfDate = detailReady && detail && usesGold ? detail.ontology?.outOfDate ?? null : null;
+  const versionMismatch = detailReady && detail ? detail.versionMismatch : false;
   const blocked = outOfDate !== null || versionMismatch;
 
   // ─── Start ────────────────────────────────────────────────────────────────
@@ -289,6 +397,10 @@ export default function NewBenchmarkPage() {
         return { message: text, link: { to: suitePath(suiteKey), label: 'Open the suite' } };
       case 'SUITE_VERSION_MISMATCH':
         return { message: text, link: { to: suitePath(suiteKey), label: 'Restore the suite' } };
+      case 'GENERATED_SEMANTICS_NOT_READY':
+        return { message: GENERATED_START_MESSAGES[err.code], link: { to: suitePath(suiteKey), label: 'Generate on the suite page' } };
+      case 'GENERATED_SEMANTICS_STALE':
+        return { message: GENERATED_START_MESSAGES[err.code], link: { to: suitePath(suiteKey), label: 'Regenerate on the suite page' } };
       case 'PROVIDER_NOT_CONFIGURED':
         return { message: text, link: { to: '/admin/settings/llm-providers', label: 'Open LLM providers' } };
       default:
@@ -301,7 +413,6 @@ export default function NewBenchmarkPage() {
     setAttempted(true);
     setStartError(null);
     if (!isValid(errors) || !detailReady || blocked) return;
-    const suiteTitle = detail.title;
     const budget = Number(form.budget);
     const ok = await confirm({
       title: 'Start this benchmark?',
@@ -330,6 +441,7 @@ export default function NewBenchmarkPage() {
       if (err instanceof ApiError && ['ONTOLOGY_OUT_OF_DATE', 'SUITE_NOT_READY', 'SUITE_VERSION_MISMATCH'].includes(err.code ?? '')) {
         void loadDetail(suiteKey, true);
       }
+      if (err instanceof ApiError && (err.code ?? '').startsWith('GENERATED_SEMANTICS_')) void loadGenerated(suiteKey);
     } finally {
       setStarting(false);
     }
@@ -374,8 +486,8 @@ export default function NewBenchmarkPage() {
     );
   }
 
-  const noSuite = !suites.some(isSuiteInstalled);
-  const selectedCount = allCategories.filter((c) => form.categories.includes(c)).reduce((n, c) => n + (detail?.categories[c] ?? 0), 0);
+  const noSuite = !suites.some(isSuiteInstalled) && !ontologySuites.some((s) => s.available);
+  const selectedCount = allCategories.filter((c) => form.categories.includes(c)).reduce((n, c) => n + (categoryCounts[c] ?? 0), 0);
   const incomplete = !detailReady
     ? noSuite
       ? 'Install a suite to estimate a benchmark.'
@@ -428,7 +540,7 @@ export default function NewBenchmarkPage() {
       )}
       {prefill && (
         <Alert severity={prefill.notes.length > 0 ? 'warning' : 'info'} sx={{ mb: 2, overflowWrap: 'anywhere' }} onClose={() => setPrefill(null)}>
-          Prefilled from {prefill.sourceName}: its suite, categories, arms, trials, budget and timeout. Check them, then start.
+          Prefilled from {prefill.sourceName}: its suite, categories, arms with their semantics, trials, budget and timeout. Check them, then start.
           {prefill.notes.map((note) => (
             <Box component="span" key={note} sx={{ display: 'block', mt: 0.5 }}>
               {note}
@@ -473,7 +585,7 @@ export default function NewBenchmarkPage() {
                   </Button>
                 }
               >
-                No suite is installed. Install one on the Benchmarks page first.
+                No suite is installed. Install one on the Benchmarks page first, or add verified queries to one of your ontologies.
               </Alert>
             ) : (
               <FormControl component="fieldset" fullWidth error={show('suite') && !!errors.suite}>
@@ -510,6 +622,38 @@ export default function NewBenchmarkPage() {
                               </Typography>
                               <Typography variant="body2" color="text.secondary">
                                 {reason ? `${reason}: install it on the Benchmarks page` : `${s.counts.questions} questions · built in`}
+                              </Typography>
+                            </Box>
+                          }
+                        />
+                      </Paper>
+                    );
+                  })}
+                  {ontologySuites.length > 0 && (
+                    <Typography variant="subtitle2" component="h3" sx={{ gridColumn: '1 / -1', mt: 1 }}>
+                      Your ontologies
+                    </Typography>
+                  )}
+                  {ontologySuites.map((s) => {
+                    const reason = ontologySuiteUnavailable(s);
+                    const selected = form.suite === s.key;
+                    return (
+                      <Paper
+                        key={s.key}
+                        variant="outlined"
+                        sx={{ px: 1.5, py: 1, borderColor: selected ? 'primary.main' : undefined, opacity: reason ? 0.7 : 1, minWidth: 0 }}
+                      >
+                        <FormControlLabel
+                          value={s.key}
+                          disabled={!!reason}
+                          control={<Radio />}
+                          sx={{ m: 0, width: '100%', alignItems: 'flex-start', '& .MuiRadio-root': { mt: -0.5 } }}
+                          label={
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{s.title}</Typography>
+                              <Typography variant="body2" color="text.secondary">
+                                {verifiedQueriesText(s.verifiedQueries)} · your ontology
+                                {reason ? ` · ${reason}` : ''}
                               </Typography>
                             </Box>
                           }
@@ -557,6 +701,13 @@ export default function NewBenchmarkPage() {
               </Alert>
             )}
 
+            {ontologySuite && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+                Each verified query is asked as a question and left out of the examples of its own trial; its SQL is the reference answer. An
+                ontology suite is measured with its own semantics, with ontology arms only.
+              </Typography>
+            )}
+
             {detailReady && allCategories.length > 0 && (
               <FormControl component="fieldset" fullWidth error={show('categories') && !!errors.categories} sx={{ mt: 3 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', flexWrap: 'wrap' }} useFlexGap>
@@ -564,7 +715,7 @@ export default function NewBenchmarkPage() {
                     Categories
                   </FormLabel>
                   <Typography variant="body2" color="text.secondary">
-                    {selectedCount} of {detail.layers?.questions?.count ?? detail.counts.questions} questions
+                    {selectedCount} of {questionTotal} questions
                   </Typography>
                   <Button size="small" onClick={() => update({ categories: [...allCategories] })} disabled={form.categories.length === allCategories.length}>
                     Select all
@@ -589,7 +740,7 @@ export default function NewBenchmarkPage() {
                         <>
                           {c}{' '}
                           <Typography component="span" variant="body2" color="text.secondary">
-                            {detail.categories[c]}
+                            {categoryCounts[c]}
                           </Typography>
                         </>
                       }
@@ -623,6 +774,8 @@ export default function NewBenchmarkPage() {
                 showErrors={show('arms')}
                 listError={errors.arms}
                 disabled={starting}
+                generatedReason={generatedReason}
+                ontologySuite={!!ontologySuite || isOntologySuiteKey(suiteKey)}
                 onChange={setArm}
                 onAdd={addArm}
                 onRemove={removeArm}
