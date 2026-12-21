@@ -698,18 +698,22 @@ model DataChat {
   llmProvider      String?  @map("llm_provider") @db.VarChar(50)
   webSearchEnabled Boolean? @map("web_search_enabled")
   ownerId          String   @map("owner_id") @db.Uuid
+  /// Set on chats the benchmark runner creates (BM.8); such chats never appear in chat lists.
+  benchmarkId      String?  @map("benchmark_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
   ontology Ontology          @relation("OntologyDataChats", fields: [ontologyId], references: [id], onDelete: Cascade)
   owner    User              @relation("UserDataChats", fields: [ownerId], references: [id], onDelete: Cascade)
+  benchmark Benchmark?       @relation("BenchmarkChats", fields: [benchmarkId], references: [id], onDelete: SetNull)
   messages DataChatMessage[]
   shares   DataChatShare[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
 
   @@index([ownerId])
   @@index([ontologyId])
+  @@index([benchmarkId])
   @@map("data_chats")
 }
 
@@ -1011,6 +1015,7 @@ model Benchmark {
   baseline  Benchmark?  @relation("BenchmarkBaseline", fields: [baselineId], references: [id], onDelete: SetNull)
   baselineOf Benchmark[] @relation("BenchmarkBaseline")
   trials    BenchmarkTrial[]
+  chats     DataChat[]       @relation("BenchmarkChats")
 
   @@index([userId])
   @@index([status])
