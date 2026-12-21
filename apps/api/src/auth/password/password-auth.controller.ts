@@ -1,8 +1,14 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Res, UseGuards } from '@nestjs/common';
-import { ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { FastifyReply } from 'fastify';
+import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { FastifyReply, FastifyRequest } from 'fastify';
 import { Public } from '../decorators/public.decorator';
-import { COOKIE_OPTIONS, REFRESH_TOKEN_COOKIE } from '../auth.controller';
+import { AllowDuringPasswordChange } from '../decorators/password-change.decorator';
+import { CurrentUser } from '../decorators/current-user.decorator';
+import { RequestUser } from '../interfaces/authenticated-user.interface';
+import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { COOKIE_OPTIONS, REFRESH_TOKEN_COOKIE, assertWebSession } from '../auth.controller';
+import { PasswordChangeService } from './password-change.service';
+import { PasswordChangeDto } from './password-change.dto';
 import { PasswordEnabledGuard } from './password-enabled.guard';
 import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import { PasswordLoginService } from './password-login.service';
@@ -15,7 +21,10 @@ import { PasswordLoginDto, PasswordLoginResponseDto } from './password-login.dto
 @ApiTags('Authentication')
 @Controller('auth')
 export class PasswordAuthController {
-  constructor(private readonly passwordLogin: PasswordLoginService) {}
+  constructor(
+    private readonly passwordLogin: PasswordLoginService,
+    private readonly passwordChange: PasswordChangeService,
+  ) {}
 
   @Public()
   @Post('login')
@@ -54,5 +63,45 @@ export class PasswordAuthController {
         passwordChangeRequired: result.passwordChangeRequired,
       },
     };
+  }
+
+  @Post('password/change')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(PasswordEnabledGuard, JwtAuthGuard)
+  @AllowDuringPasswordChange()
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Change or set your own password',
+    description:
+      'Web session only (a personal access token is refused with 403). Verifies `currentPassword`; a wrong ' +
+      'one is 401 INVALID_CURRENT_PASSWORD and counts toward the sign-in lockout (423 ACCOUNT_LOCKED). ' +
+      '`currentPassword` may be left out only when the user has no password yet or must change it, and ' +
+      'only from a session that signed in less than 10 minutes ago (else 401 REAUTH_REQUIRED). The new ' +
+      'password must pass the policy and differ from the current one (400 PASSWORD_POLICY, ' +
+      '`details.failures` may include `same_as_current`). Clears "must change", signs out every other ' +
+      'session and keeps this one. After a forced change call POST /api/auth/refresh for a token without ' +
+      'the restriction. Audited `auth.password_changed` or `auth.password_set`. 404 when password ' +
+      'sign-in is off.',
+  })
+  @ApiBody({ type: PasswordChangeDto })
+  @ApiResponse({ status: 204, description: 'Password changed' })
+  @ApiResponse({ status: 400, description: 'PASSWORD_POLICY, or the body is not valid' })
+  @ApiResponse({ status: 401, description: 'INVALID_CURRENT_PASSWORD or REAUTH_REQUIRED' })
+  @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED: a personal access token was used' })
+  @ApiResponse({ status: 404, description: 'Password sign-in is off' })
+  @ApiResponse({ status: 423, description: 'ACCOUNT_LOCKED, details.retryAfterSeconds' })
+  async change(
+    @Body() body: PasswordChangeDto,
+    @CurrentUser() user: RequestUser,
+    @Req() req: FastifyRequest,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ): Promise<void> {
+    assertWebSession(req);
+    await this.passwordChange.change(
+      { id: user.id, email: user.email, authTime: user.authTime },
+      body,
+      req.cookies?.[REFRESH_TOKEN_COOKIE],
+    );
+    res.header('Cache-Control', 'no-store');
   }
 }

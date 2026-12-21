@@ -22,6 +22,7 @@ import { LoginRateLimiter, LoginRateLimitGuard } from './password/login-rate-lim
 import { PasswordEnabledGuard } from './password/password-enabled.guard';
 import { PasswordLoginService } from './password/password-login.service';
 import { PasswordAuthController } from './password/password-auth.controller';
+import { PasswordChangeService } from './password/password-change.service';
 import { InitialAdminPasswordBootstrap } from './password/initial-admin-bootstrap.service';
 
 @Module({
@@ -80,6 +81,7 @@ import { InitialAdminPasswordBootstrap } from './password/initial-admin-bootstra
     LoginRateLimitGuard,
     PasswordEnabledGuard,
     PasswordLoginService,
+    PasswordChangeService,
     InitialAdminPasswordBootstrap,
   ],
   exports: [

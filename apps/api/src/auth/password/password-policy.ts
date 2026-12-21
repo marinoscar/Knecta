@@ -6,7 +6,13 @@ import { COMMON_PASSWORDS_TEXT } from './data/common-passwords';
 /** The hard maximum, whatever the settings say (epic #381 section 3.4). */
 export const PASSWORD_MAX_LENGTH = 128;
 
-export type PasswordPolicyFailure = 'too_short' | 'too_long' | 'common' | 'same_as_email';
+export type PasswordPolicyFailure =
+  | 'too_short'
+  | 'too_long'
+  | 'common'
+  | 'same_as_email'
+  /** The new password equals the current one (change route only, AUTH.6). */
+  | 'same_as_current';
 
 export interface PasswordPolicyResult {
   ok: boolean;
@@ -61,14 +67,17 @@ export class PasswordPolicy {
   /** Throws 400 PASSWORD_POLICY with `details.failures` when it fails. */
   async assert(password: string, email?: string | null): Promise<void> {
     const result = await this.check(password, email);
-    if (!result.ok) {
-      throw new BadRequestException({
-        code: 'PASSWORD_POLICY',
-        message: describePolicyFailures(result),
-        details: { failures: result.failures, minLength: result.minLength },
-      });
-    }
+    if (!result.ok) throw passwordPolicyException(result);
   }
+}
+
+/** The 400 PASSWORD_POLICY answer, with `details.failures` and `minLength`. */
+export function passwordPolicyException(result: PasswordPolicyResult): BadRequestException {
+  return new BadRequestException({
+    code: 'PASSWORD_POLICY',
+    message: describePolicyFailures(result),
+    details: { failures: result.failures, minLength: result.minLength },
+  });
 }
 
 /** One readable sentence for the failures (never contains the password). */
@@ -79,6 +88,7 @@ export function describePolicyFailures(result: PasswordPolicyResult): string {
     if (f === 'too_long') parts.push(`use at most ${PASSWORD_MAX_LENGTH} characters`);
     if (f === 'common') parts.push('choose a password that is not a common one');
     if (f === 'same_as_email') parts.push('do not use the email address');
+    if (f === 'same_as_current') parts.push('choose a password different from the current one');
   }
   return parts.length
     ? `The password does not meet the policy: ${parts.join('; ')}.`
