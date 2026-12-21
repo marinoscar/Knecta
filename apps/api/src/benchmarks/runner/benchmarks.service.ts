@@ -64,6 +64,8 @@ import { startBenchmarkSchema, type StartBenchmarkInput } from './start-benchmar
 import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
 import { OwnOntologySuiteService, type OntologySuiteStart } from '../own-ontology/own-ontology-suite.service';
 import type { TrialSuiteTarget } from '../trials/trial-executor.service';
+import { armTrialTimeoutSeconds, snapshotResearchMaxDuration } from './trial-timeout';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 
 export const LIVE_BENCHMARK_STATUSES = ['queued', 'running'] as const;
 export const TERMINAL_BENCHMARK_STATUSES = ['completed', 'cancelled', 'failed'] as const;
@@ -240,7 +242,14 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         });
       }
     }
-    const arms: BenchmarkArm[] = input.arms.map((a, i) => ({ ...a, ref: a.ref ?? `arm-${i + 1}` }));
+    // DRD.2 (#448): a deep_research arm records its effective trial timeout, so a reader sees it
+    const trialTimeoutSeconds = input.trialTimeoutSeconds ?? bs.trialTimeoutSeconds;
+    const researchMaxDuration = resolveDataAgentSettings((settings as { dataAgent?: unknown }).dataAgent).research.maxDurationSeconds;
+    const arms: BenchmarkArm[] = input.arms.map((a, i) => {
+      const arm: BenchmarkArm = { ...a, ref: a.ref ?? `arm-${i + 1}` };
+      const effective = armTrialTimeoutSeconds(trialTimeoutSeconds, arm, researchMaxDuration);
+      return a.agentMode === 'deep_research' && a.mode !== 'schema_only' ? { ...arm, trialTimeoutSeconds: effective } : arm;
+    });
 
     const configParse = benchmarkConfigSchema.safeParse({
       questionIds: questions.map((q) => q.id),
@@ -248,7 +257,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       arms,
       trialsPerQuestion: input.trialsPerQuestion ?? bs.defaultTrials,
       budgetUsd: input.budgetUsd ?? bs.defaultBudgetUsd,
-      trialTimeoutSeconds: input.trialTimeoutSeconds ?? bs.trialTimeoutSeconds,
+      trialTimeoutSeconds,
       orderSeed: input.orderSeed ?? randomInt(0, 2147483647),
       // BM.21: recorded only for a public pack, so built-in configs are unchanged
       ...(publicPack ? { hints: input.hints === true, gradingRule: publicPack.gradingRule } : {}),
@@ -593,7 +602,11 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       return;
     }
 
-    const timeoutMs = config.trialTimeoutSeconds * 1000;
+    // DRD.2 (#448): a deep_research arm gets the time its research budget allows (recorded at start;
+    // a benchmark started before it was recorded falls back to its settings snapshot)
+    const timeoutMs =
+      (arm.trialTimeoutSeconds ??
+        armTrialTimeoutSeconds(config.trialTimeoutSeconds, arm, snapshotResearchMaxDuration(benchmark.settingsSnapshot))) * 1000;
     let stop!: () => void;
     const stopped = new Promise<{ kind: 'stopped' }>((resolve) => (stop = () => resolve({ kind: 'stopped' })));
     this.running.set(benchmark.id, { trialId: trial.id, stop });

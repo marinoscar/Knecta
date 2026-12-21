@@ -68,6 +68,12 @@ export const benchmarkArmSchema = z.object({
   /** DA4.15: absent means `standard`. */
   agentMode: armAgentModeSchema.optional(),
   phases: armPhasesSchema.optional(),
+  /**
+   * DRD.2 (#448): the effective per-trial timeout of a `deep_research` arm,
+   * recorded at start: `max(trialTimeoutSeconds, research.maxDurationSeconds + 60)`.
+   * Absent for a standard or schema-only arm, which uses the config's `trialTimeoutSeconds`.
+   */
+  trialTimeoutSeconds: z.number().int().min(10).max(3660).optional(),
 });
 export type BenchmarkArm = z.infer<typeof benchmarkArmSchema>;
 

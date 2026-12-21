@@ -81,7 +81,7 @@ export interface TrialRunContext {
   benchmark: { id: string; suiteKey: string; settingsSnapshot?: unknown };
   arm: BenchmarkArm;
   question: BenchmarkQuestion;
-  /** `config.trialTimeoutSeconds` in milliseconds. */
+  /** `config.trialTimeoutSeconds` in milliseconds; a deep_research arm's own `trialTimeoutSeconds` (DRD.2). */
   timeoutMs: number;
   /** The suite install; read from `benchmark_suite_installs` when absent. */
   suite?: TrialSuiteTarget;
