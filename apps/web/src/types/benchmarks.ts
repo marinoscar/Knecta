@@ -557,8 +557,12 @@ export interface BenchmarkTrialListResponse {
 
 /** `GET /api/benchmarks/:id/trials/:trialId` (the trial page, #254). */
 export interface BenchmarkTrialDetail extends BenchmarkTrialSummary {
-  /** The named checks of the grading (§8.2). */
-  checks: Array<{ name: string; outcome: string; detail?: string; [key: string]: unknown }>;
+  /**
+   * The named checks of the grading (§8.2): `outcome`, `rows`, `no_sql`,
+   * `declared_joins`. The API sends `pass` (`benchmarkCheckSchema`); `outcome`
+   * is kept for older fixtures. `detail` never holds a result value.
+   */
+  checks: Array<{ name: string; pass?: boolean; outcome?: string; detail?: string | null; [key: string]: unknown }>;
   /** Can hold warehouse literals (`benchmarks:read`). */
   finalSql: string | null;
   /** Row counts and the kind of mismatch: never a row. */
@@ -633,6 +637,11 @@ export interface BenchmarkGenerationEstimate {
   /** Refs of the arms that use the generated semantics. */
   arms: string[];
 }
+
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/** One LLM call of a trial: the same record as the Data Agent traces route. */
+export type BenchmarkTrialTrace = import('./index').LlmTraceRecord;
 
 // ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
 // Hand-written copy of `apps/api/src/benchmarks/compare/compare-benchmarks.ts`
