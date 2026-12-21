@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
+import { deriveLastAnswer } from './utils/derive-last-answer';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -107,7 +108,9 @@ export class DataAgentService {
   }
 
   /**
-   * List chats with pagination, search, filters
+   * List chats with pagination, search, filters. Only the caller's own chats,
+   * never benchmark chats. Each item carries `lastAnswer` (HOME.8, #405). The
+   * search text is never logged (`redactUrl` covers the request URL).
    */
   async findChats(query: ChatQueryDto, userId: string) {
     const { page, pageSize, search, ontologyId, sortBy, sortOrder } = query;
@@ -128,7 +131,7 @@ export class DataAgentService {
     }
 
     // Execute query
-    const [items, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       this.prisma.dataChat.findMany({
         where,
         skip,
@@ -142,13 +145,25 @@ export class DataAgentService {
               dataAgentEnabled: true,
             },
           },
+          // HOME.8 (#405): the last assistant message of every chat on the page,
+          // in this same query (no query per chat). Status and metadata only;
+          // neither is returned, only the derived `lastAnswer`.
+          messages: {
+            where: { role: 'assistant' },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { status: true, metadata: true },
+          },
         },
       }),
       this.prisma.dataChat.count({ where }),
     ]);
 
     return {
-      items,
+      items: rows.map(({ messages, ...chat }) => ({
+        ...chat,
+        lastAnswer: deriveLastAnswer(messages?.[0] ?? null),
+      })),
       total,
       page,
       pageSize,
