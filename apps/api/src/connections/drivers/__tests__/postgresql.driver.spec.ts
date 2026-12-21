@@ -15,7 +15,8 @@ const MockClient = jest.fn().mockImplementation(() => ({
   on: mockOn,
 }));
 
-jest.mock('pg', () => ({ Client: MockClient }));
+// Resolve MockClient lazily: SWC hoists the import below above the const declarations.
+jest.mock('pg', () => ({ Client: jest.fn((...args: unknown[]) => (MockClient as any)(...args)) }));
 
 // Import after the mock is registered
 import { PostgreSQLDriver, PG_STATEMENT_TIMEOUT_MS } from '../postgresql.driver';
