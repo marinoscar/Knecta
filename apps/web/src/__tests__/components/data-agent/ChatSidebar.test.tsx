@@ -1,391 +1,192 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { ChatSidebar } from '../../../components/data-agent/ChatSidebar';
-import type { DataChat } from '../../../types';
+import type { DataChat, LastAnswer } from '../../../types';
+
+const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+
+function makeChat(id: string, name: string, ontologyName: string, updatedAt: string, ontologyId = 'ont-1'): DataChat {
+  return {
+    id,
+    name,
+    ontologyId,
+    ownerId: 'user-1',
+    createdAt: updatedAt,
+    updatedAt,
+    ontology: { id: ontologyId, name: ontologyName, status: 'ready', datasetCount: 3, semanticModelId: 'sm-1' },
+  };
+}
+
+const mockChats: DataChat[] = [
+  makeChat('chat-1', 'First Chat', 'Sales Database', daysAgo(0)),
+  makeChat('chat-2', 'Second Chat', 'Sales Database', daysAgo(1)),
+  makeChat('chat-3', 'Old Chat', 'Inventory DB', daysAgo(4), 'ont-2'),
+];
 
 describe('ChatSidebar', () => {
-  const mockOnNewChat = vi.fn();
-  const mockOnSelectChat = vi.fn();
-  const mockOnDeleteChat = vi.fn();
-  const mockOnRenameChat = vi.fn();
-  const mockOnClose = vi.fn();
+  const onSelectChat = vi.fn();
+  const onDeleteChat = vi.fn();
+  const onRenameChat = vi.fn();
 
-  const mockChats: DataChat[] = [
-    {
-      id: 'chat-1',
-      name: 'First Chat',
-      ontologyId: 'ont-1',
-      ownerId: 'user-1',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      ontology: {
-        name: 'Sales Database',
-        status: 'ready',
-      },
-    },
-    {
-      id: 'chat-2',
-      name: 'Second Chat',
-      ontologyId: 'ont-1',
-      ownerId: 'user-1',
-      createdAt: new Date(Date.now() - 86400000).toISOString(), // Yesterday
-      updatedAt: new Date(Date.now() - 86400000).toISOString(),
-      ontology: {
-        name: 'Sales Database',
-        status: 'ready',
-      },
-    },
-    {
-      id: 'chat-3',
-      name: 'Old Chat',
-      ontologyId: 'ont-2',
-      ownerId: 'user-1',
-      createdAt: new Date(Date.now() - 86400000 * 4).toISOString(), // 4 days ago
-      updatedAt: new Date(Date.now() - 86400000 * 4).toISOString(),
-      ontology: {
-        name: 'Inventory DB',
-        status: 'ready',
-      },
-    },
-  ];
-
-  const defaultProps = {
-    open: true,
-    onClose: mockOnClose,
-    onNewChat: mockOnNewChat,
-    onSelectChat: mockOnSelectChat,
-    onDeleteChat: mockOnDeleteChat,
-    onRenameChat: mockOnRenameChat,
-  };
+  const renderSidebar = (chats: DataChat[] = mockChats, extra: Partial<Parameters<typeof ChatSidebar>[0]> = {}) =>
+    render(
+      <ChatSidebar
+        chats={chats}
+        isLoading={false}
+        onSelectChat={onSelectChat}
+        onDeleteChat={onDeleteChat}
+        onRenameChat={onRenameChat}
+        {...extra}
+      />,
+    );
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockOnDeleteChat.mockResolvedValue(undefined);
-    mockOnRenameChat.mockResolvedValue(undefined);
+    onDeleteChat.mockResolvedValue(undefined);
+    onRenameChat.mockResolvedValue(undefined);
   });
 
   describe('Rendering', () => {
-    it('should render chat list with names', () => {
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
+    it('renders each chat title', () => {
+      renderSidebar();
       expect(screen.getByText('First Chat')).toBeInTheDocument();
       expect(screen.getByText('Second Chat')).toBeInTheDocument();
       expect(screen.getByText('Old Chat')).toBeInTheDocument();
     });
 
-    it('should render New Chat button', () => {
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      expect(
-        screen.getByRole('button', { name: /new chat/i }),
-      ).toBeInTheDocument();
+    it('has a "New question" link to home and no ontology picker', () => {
+      renderSidebar();
+      expect(screen.getByRole('link', { name: 'New question' })).toHaveAttribute('href', '/');
+      expect(screen.queryByRole('button', { name: /new chat/i })).not.toBeInTheDocument();
     });
 
-    it('should render search input', () => {
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      expect(
-        screen.getByPlaceholderText(/search conversations/i),
-      ).toBeInTheDocument();
+    it('has an "All chats" link at the foot of the rail', () => {
+      renderSidebar();
+      expect(screen.getByRole('link', { name: 'All chats' })).toHaveAttribute('href', '/agent');
     });
 
-    it('should show loading state', () => {
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={[]}
-          isLoading={true}
-        />,
-      );
+    it('drops the "All chats" link when the list is the page itself', () => {
+      renderSidebar(mockChats, { variant: 'page' });
+      expect(screen.queryByRole('link', { name: 'All chats' })).not.toBeInTheDocument();
+    });
 
+    it('shows a loading state', () => {
+      renderSidebar([], { isLoading: true });
       expect(screen.getByText(/loading conversations/i)).toBeInTheDocument();
     });
 
-    it('should show empty state when no chats', () => {
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={[]}
-          isLoading={false}
-        />,
-      );
-
+    it('shows an empty state when there are no chats', () => {
+      renderSidebar([]);
       expect(screen.getByText(/no conversations yet/i)).toBeInTheDocument();
     });
   });
 
-  describe('Chat Selection', () => {
-    it('should call onSelectChat when clicking a chat', async () => {
-      const user = userEvent.setup();
-
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      await user.click(screen.getByText('First Chat'));
-
-      expect(mockOnSelectChat).toHaveBeenCalledWith('chat-1');
+  describe('Status line', () => {
+    it('shows the ontology name as the status line, not as a pill', () => {
+      renderSidebar([mockChats[0]]);
+      expect(screen.getByText('Sales Database')).toBeInTheDocument();
+      expect(document.querySelector('.MuiChip-root')).toBeNull();
     });
 
-    it('should highlight active chat', () => {
-      const { container } = render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          activeChatId="chat-1"
-          isLoading={false}
-        />,
-      );
-
-      const selectedButton = container.querySelector('.Mui-selected');
-      expect(selectedButton).toBeInTheDocument();
-      expect(selectedButton?.textContent).toContain('First Chat');
+    it('adds the outcome of the last answer when the list carries it', () => {
+      const lastAnswer: LastAnswer = { status: 'answered', mode: 'standard', verified: true, caveatCount: 0 };
+      const withOutcome = { ...mockChats[0], lastAnswer } as DataChat;
+      const failed = { ...mockChats[1], lastAnswer: { ...lastAnswer, status: 'failed', verified: false } } as DataChat;
+      renderSidebar([withOutcome, failed]);
+      const first = screen.getByText('First Chat').closest('li') as HTMLElement;
+      expect(first).toHaveTextContent('Sales Database · Verified answer');
+      const second = screen.getByText('Second Chat').closest('li') as HTMLElement;
+      expect(second).toHaveTextContent('Sales Database · Failed');
     });
   });
 
-  describe('New Chat', () => {
-    it('should call onNewChat when clicking New Chat button', async () => {
+  describe('Selection', () => {
+    it('calls onSelectChat when a chat is clicked', async () => {
       const user = userEvent.setup();
+      renderSidebar();
+      await user.click(screen.getByText('First Chat'));
+      expect(onSelectChat).toHaveBeenCalledWith('chat-1');
+    });
 
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      await user.click(screen.getByRole('button', { name: /new chat/i }));
-
-      expect(mockOnNewChat).toHaveBeenCalled();
+    it('highlights the active chat', () => {
+      const { container } = renderSidebar(mockChats, { activeChatId: 'chat-1' });
+      const selected = container.querySelector('.Mui-selected');
+      expect(selected?.textContent).toContain('First Chat');
+      expect(selected).toHaveAttribute('aria-current', 'page');
     });
   });
 
   describe('Search', () => {
-    it('should filter chats by search query', async () => {
+    it('filters chats by the query', async () => {
       const user = userEvent.setup();
-
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      const searchInput = screen.getByPlaceholderText(/search conversations/i);
-      await user.type(searchInput, 'First');
-
+      renderSidebar();
+      await user.type(screen.getByRole('textbox', { name: 'Search conversations' }), 'First');
       expect(screen.getByText('First Chat')).toBeInTheDocument();
       expect(screen.queryByText('Second Chat')).not.toBeInTheDocument();
       expect(screen.queryByText('Old Chat')).not.toBeInTheDocument();
     });
 
-    it('should show no results message when no matches', async () => {
+    it('says when nothing matches', async () => {
       const user = userEvent.setup();
-
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      const searchInput = screen.getByPlaceholderText(/search conversations/i);
-      await user.type(searchInput, 'nonexistent');
-
+      renderSidebar();
+      await user.type(screen.getByRole('textbox', { name: 'Search conversations' }), 'nonexistent');
       expect(screen.getByText(/no matching conversations/i)).toBeInTheDocument();
     });
   });
 
-  describe('Date Grouping', () => {
-    it('should group chats by date', () => {
-      render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      expect(screen.getByText('Today')).toBeInTheDocument();
-      expect(screen.getByText('Yesterday')).toBeInTheDocument();
-      expect(screen.getByText('Previous 7 Days')).toBeInTheDocument();
+  describe('Date groups', () => {
+    it('groups chats by date', () => {
+      renderSidebar();
+      expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Yesterday' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Previous 7 Days' })).toBeInTheDocument();
     });
   });
 
-  describe('Rename Chat', () => {
-    it('should show rename dialog when clicking edit icon', async () => {
+  describe('Row menu', () => {
+    it('is reachable by keyboard: Tab from the row reaches its menu button, Enter opens Rename and Delete', async () => {
       const user = userEvent.setup();
-
-      const { container } = render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      // Hover to show action buttons
-      const firstChatItem = container.querySelector('.MuiListItem-root');
-      if (firstChatItem) {
-        await user.hover(firstChatItem);
-      }
-
-      // Find edit button
-      const editButtons = container.querySelectorAll('button[class*="MuiIconButton"]');
-      const editButton = Array.from(editButtons).find((btn) =>
-        btn.querySelector('svg[data-testid="EditIcon"]'),
-      );
-
-      if (editButton) {
-        await user.click(editButton as HTMLElement);
-
-        await waitFor(() => {
-          expect(
-            screen.getByRole('dialog', { name: /rename conversation/i }),
-          ).toBeInTheDocument();
-        });
-      }
+      renderSidebar([mockChats[0]]);
+      const row = screen.getByRole('button', { name: /^First Chat/ });
+      row.focus();
+      await user.tab();
+      const more = screen.getByRole('button', { name: 'More actions for First Chat' });
+      expect(more).toHaveFocus();
+      await user.keyboard('{Enter}');
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Rename', 'Delete']);
     });
 
-    it('should call onRenameChat when confirming rename', async () => {
-      const user = userEvent.setup();
-
-      const { container } = render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      // Trigger rename dialog
-      const firstChatItem = container.querySelector('.MuiListItem-root');
-      if (firstChatItem) {
-        await user.hover(firstChatItem);
-      }
-
-      const editButtons = container.querySelectorAll('button[class*="MuiIconButton"]');
-      const editButton = Array.from(editButtons).find((btn) =>
-        btn.querySelector('svg[data-testid="EditIcon"]'),
-      );
-
-      if (editButton) {
-        await user.click(editButton as HTMLElement);
-
-        await waitFor(() => {
-          expect(screen.getByRole('dialog')).toBeInTheDocument();
-        });
-
-        const input = screen.getByDisplayValue('First Chat');
-        await user.clear(input);
-        await user.type(input, 'Renamed Chat');
-
-        const renameButton = screen.getByRole('button', { name: /rename/i });
-        await user.click(renameButton);
-
-        await waitFor(() => {
-          expect(mockOnRenameChat).toHaveBeenCalledWith('chat-1', 'Renamed Chat');
-        });
-      }
-    });
-  });
-
-  describe('Delete Chat', () => {
-    it('should show delete confirmation when clicking delete icon', async () => {
-      const user = userEvent.setup();
-
-      const { container } = render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      // Hover to show action buttons
-      const firstChatItem = container.querySelector('.MuiListItem-root');
-      if (firstChatItem) {
-        await user.hover(firstChatItem);
-      }
-
-      const deleteButtons = container.querySelectorAll('button[class*="MuiIconButton"]');
-      const deleteButton = Array.from(deleteButtons).find((btn) =>
-        btn.querySelector('svg[data-testid="DeleteIcon"]'),
-      );
-
-      if (deleteButton) {
-        await user.click(deleteButton as HTMLElement);
-
-        await waitFor(() => {
-          expect(
-            screen.getByRole('dialog', { name: /delete conversation/i }),
-          ).toBeInTheDocument();
-        });
-      }
+    it('keeps no always-visible rename or delete icons in the row', () => {
+      renderSidebar([mockChats[0]]);
+      expect(screen.queryByRole('button', { name: 'Rename First Chat' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Delete First Chat' })).not.toBeInTheDocument();
     });
 
-    it('should call onDeleteChat when confirming deletion', async () => {
+    it('renames a chat', async () => {
       const user = userEvent.setup();
+      renderSidebar();
+      await user.click(screen.getByRole('button', { name: 'More actions for First Chat' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Rename conversation' });
+      const input = within(dialog).getByLabelText('Name');
+      await user.clear(input);
+      await user.type(input, 'Renamed Chat');
+      await user.click(within(dialog).getByRole('button', { name: 'Rename' }));
+      await waitFor(() => expect(onRenameChat).toHaveBeenCalledWith('chat-1', 'Renamed Chat'));
+    });
 
-      const { container } = render(
-        <ChatSidebar
-          {...defaultProps}
-          chats={mockChats}
-          isLoading={false}
-        />,
-      );
-
-      const firstChatItem = container.querySelector('.MuiListItem-root');
-      if (firstChatItem) {
-        await user.hover(firstChatItem);
-      }
-
-      const deleteButtons = container.querySelectorAll('button[class*="MuiIconButton"]');
-      const deleteButton = Array.from(deleteButtons).find((btn) =>
-        btn.querySelector('svg[data-testid="DeleteIcon"]'),
-      );
-
-      if (deleteButton) {
-        await user.click(deleteButton as HTMLElement);
-
-        await waitFor(() => {
-          expect(screen.getByRole('dialog')).toBeInTheDocument();
-        });
-
-        const confirmButton = screen.getByRole('button', { name: /delete/i });
-        await user.click(confirmButton);
-
-        await waitFor(() => {
-          expect(mockOnDeleteChat).toHaveBeenCalledWith('chat-1');
-        });
-      }
+    it('asks before deleting and deletes once confirmed', async () => {
+      const user = userEvent.setup();
+      renderSidebar();
+      await user.click(screen.getByRole('button', { name: 'More actions for First Chat' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete conversation?' });
+      expect(onDeleteChat).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(onDeleteChat).toHaveBeenCalledWith('chat-1'));
     });
   });
 });
