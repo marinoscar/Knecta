@@ -271,6 +271,9 @@ import type {
   DataImportRunsResponse,
   SheetPreviewResult,
   AboutInfo,
+  AgentMode,
+  AnswerNowResponse,
+  DataAgentFeatures,
 } from '../types';
 
 // About API (which commit is deployed; `system_settings:read`)
@@ -723,8 +726,24 @@ export async function deleteDataChat(id: string): Promise<void> {
 export async function sendDataAgentMessage(
   chatId: string,
   content: string,
+  mode?: AgentMode,
 ): Promise<{ userMessage: { id: string }; assistantMessage: { id: string } }> {
-  return api.post(`/data-agent/chats/${chatId}/messages`, { content });
+  // DA4.15: `mode` is sent only for Deep research; a standard request body is unchanged
+  return api.post(`/data-agent/chats/${chatId}/messages`, mode === 'deep_research' ? { content, mode } : { content });
+}
+
+/**
+ * Stop a running Deep research answer and write the report from what it
+ * found (DA4.15). 202 `{ status: 'stopping' }`; 409 `RESEARCH_NOT_RUNNING`
+ * when the message is not a running research run.
+ */
+export async function answerResearchNow(chatId: string, messageId: string): Promise<AnswerNowResponse> {
+  return api.post<AnswerNowResponse>(`/data-agent/chats/${chatId}/messages/${messageId}/answer-now`, {});
+}
+
+/** Data Agent switches for the chat (DA4.15): Deep research, web search, suggestions. */
+export async function getDataAgentFeatures(): Promise<DataAgentFeatures> {
+  return api.get<DataAgentFeatures>('/data-agent/features');
 }
 
 /**
