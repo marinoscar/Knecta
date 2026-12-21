@@ -190,7 +190,7 @@ describe('the runner on an ontology suite', () => {
       }),
     };
     const registry = { load: jest.fn(() => { throw new NotFoundException('no pack'); }) };
-    const service = new BenchmarksService(prisma as any, registry as any, {} as any, executor as any, settings as any, llm as any, own);
+    const service = new BenchmarksService(prisma as any, registry as any, {} as any, executor as any, settings as any, llm as any, undefined, own);
     service.retryDelayMs = 1;
     return { service, registry };
   }
@@ -227,15 +227,37 @@ describe('the runner on an ontology suite', () => {
       service.start({ name: 'Own', suiteKey: KEY, arms: [{ label: 'Control', provider: 'openai', mode: 'schema_only' }] }, { id: 'u-1' }),
     ).rejects.toMatchObject({ response: { code: 'INVALID_BENCHMARK' } });
   });
+
+  it('refuses a generated-semantics arm', async () => {
+    const prisma = new FakePrisma();
+    const { service } = make(prisma, []);
+    await expect(
+      service.start({ name: 'Own', suiteKey: KEY, arms: [{ label: 'Gen', provider: 'openai', semantics: 'generated' }] } as any, { id: 'u-1' }),
+    ).rejects.toMatchObject({ response: { code: 'INVALID_BENCHMARK' } });
+    expect(prisma.benchmark.rows).toHaveLength(0);
+  });
 });
 
 describe('the API on an ontology suite', () => {
   it('starting or estimating needs ontologies:read as well', async () => {
     const runner = { start: jest.fn() };
-    const api = new BenchmarksApiService({} as any, {} as any, runner as any, {} as any, {} as any, {} as any);
+    const api = new BenchmarksApiService({} as any, {} as any, runner as any, {} as any, {} as any, {} as any, {} as any);
     const body = { name: 'Own', suite: KEY, arms: [{ provider: 'openai', mode: 'ontology' as const }] } as any;
     await expect(api.start(body, { id: 'u-1', permissions: ['benchmarks:run'] })).rejects.toBeInstanceOf(ForbiddenException);
     await expect(api.estimate(body, { id: 'u-1', permissions: ['benchmarks:read'] })).rejects.toBeInstanceOf(ForbiddenException);
     expect(runner.start).not.toHaveBeenCalled();
+  });
+
+  it('estimating refuses a generated-semantics arm on an ontology suite', async () => {
+    const own = { questions: jest.fn().mockResolvedValue([1, 2, 3, 4, 5].map((n) => toSuiteQuestion(vq(n)))) };
+    const settings = { getSettings: jest.fn().mockResolvedValue({ benchmarks: { defaultTrials: 1, defaultBudgetUsd: 5 }, agentConfigs: {} }) };
+    const llm = { getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
+    const generated = { estimate: jest.fn() };
+    const api = new BenchmarksApiService({} as any, {} as any, {} as any, settings as any, llm as any, generated as any, own as any);
+    const body = { name: 'Own', suite: KEY, arms: [{ provider: 'openai', mode: 'ontology', semantics: 'generated' }] } as any;
+    await expect(api.estimate(body, { id: 'u-1', permissions: ['benchmarks:read', 'ontologies:read'] })).rejects.toMatchObject({
+      response: { code: 'INVALID_BENCHMARK' },
+    });
+    expect(generated.estimate).not.toHaveBeenCalled();
   });
 });

@@ -97,14 +97,18 @@ describe('Benchmark suites API (Integration)', () => {
     ] as any);
 
     const res = await request(context.app.getHttpServer()).get(base).set(authHeader(admin.accessToken)).expect(200);
-    const list = res.body.data;
-    expect(list.map((s: any) => s.key)).toEqual(['knecta-fixture', `ontology:${ready}`, `ontology:${small}`]);
+    const all = res.body.data;
+    // Built-in packs come first, then the ontology suites
+    const builtInKeys = all.filter((s: any) => s.kind !== 'ontology').map((s: any) => s.key);
+    expect(builtInKeys).toContain('knecta-fixture');
+    expect(all.map((s: any) => s.key)).toEqual([...builtInKeys, `ontology:${ready}`, `ontology:${small}`]);
+    const list = [null, ...all.filter((s: any) => s.kind === 'ontology')];
     expect(list[1]).toMatchObject({ kind: 'ontology', title: 'Sales', verifiedQueries: 5, available: true, state: 'available', dataAgentEnabled: false });
     expect(list[2]).toMatchObject({ kind: 'ontology', verifiedQueries: 1, minVerifiedQueries: 5, available: false, state: 'too_few_verified_queries' });
-    expect(JSON.stringify(list)).not.toContain('Secret question');
+    expect(JSON.stringify(all)).not.toContain('Secret question');
 
     const builtIn = await request(context.app.getHttpServer()).get(`${base}?kind=built_in`).set(authHeader(admin.accessToken)).expect(200);
-    expect(builtIn.body.data.map((s: any) => s.key)).toEqual(['knecta-fixture']);
+    expect(builtIn.body.data.map((s: any) => s.key)).toEqual(builtInKeys);
     const own = await request(context.app.getHttpServer()).get(`${base}?kind=ontology`).set(authHeader(admin.accessToken)).expect(200);
     expect(own.body.data).toHaveLength(2);
     await request(context.app.getHttpServer()).get(`${base}?kind=other`).set(authHeader(admin.accessToken)).expect(400);
