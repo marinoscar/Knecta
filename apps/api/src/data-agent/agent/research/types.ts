@@ -3,9 +3,9 @@
  * docs/specs/DATA_AGENT_RESEARCH.md section 3). The web app mirrors them in
  * `apps/web/src/types/index.ts`.
  *
- * This file holds the brief of the scope stage (DA4.9, #342). The later
- * stages add their types here (`LocatedSubQuestion`, `Finding`,
- * `ResearchReport`, ...).
+ * This file holds the brief of the scope stage (DA4.9, #342) and the located
+ * sub-question of the Locate stage (DA4.10, #343). The later stages add their
+ * types here (`Finding`, `ResearchReport`, ...).
  */
 
 export type AgentMode = 'standard' | 'deep_research';
@@ -70,4 +70,46 @@ export interface ResearchBrief {
   dropped: { concepts: number; subQuestions: number };
   /** Concept tool calls the scope stage used (counted against `maxConceptToolCalls`). */
   toolCalls: number;
+}
+
+/** Why Locate marks a sub-question `not_answerable` (it is then not run). */
+export type NotAnswerableReason = 'no_data_yet' | 'no_join_path' | 'input_truncated';
+
+/** Fields a concept's mapping reads in one dataset: what a finding's evidence cites. */
+export interface LocatedMapping {
+  concept: string;
+  dataset: string;
+  /** Field names as the mapping expressions spell them, first-seen order; empty when none could be read. */
+  fields: string[];
+}
+
+/**
+ * Where the data of one sub-question is (DA4.10, #343). Built in code by
+ * `locateSubQuestion`, never by a model; stored at `metadata.research.located[]`.
+ */
+export interface LocatedSubQuestion {
+  subQuestionId: string;
+  /** The sub-question's concepts, as the brief names them (all of them, read by Locate). */
+  concepts: string[];
+  /**
+   * Brief concepts no sub-question names (a filter, a population rule): their
+   * definitions go in every pack's Business terms block. Absent when none.
+   */
+  contextConcepts?: string[];
+  /** One entry per concept and dataset its mapping reads (`MAPS_TO`), for concepts and context concepts. */
+  mappings: LocatedMapping[];
+  /** Pack dataset names (candidates and bridges); empty when not run. */
+  datasets: string[];
+  /** Pack metric names; empty when not run. */
+  metrics: string[];
+  /**
+   * `none_needed`: one dataset, nothing to join; `resolved`: the resolver
+   * connects the concepts' datasets; `no_path`: no declared join path does;
+   * `not_checked`: the sub-question stopped before joins were resolved
+   * (`no_data_yet`).
+   */
+  joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';
+  /** Pack warnings and Locate's own (e.g. `concept_without_own_mapping:<name>`). */
+  warnings: string[];
+  notAnswerable?: { reason: NotAnswerableReason; detail: string };
 }
