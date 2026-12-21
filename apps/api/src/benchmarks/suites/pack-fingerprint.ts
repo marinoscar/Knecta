@@ -3,8 +3,8 @@
  *
  * Covers everything that can change a benchmark result and lives in the pack:
  * the questions with their reference SQL and expectations, the verified
- * examples, the labelled value phrases, the DDL, the seeded data and the gold
- * semantic model. YAML comments and key order do not count. The grading rule
+ * examples, the labelled value phrases, the DDL, the schema dump of the
+ * control arm, the seeded data and the gold semantic model. YAML comments and key order do not count. The grading rule
  * lives in code; a change to it raises the version by the changelog rule
  * (docs/specs/BENCHMARKS.md §4.1), not through this hash.
  */
@@ -28,7 +28,7 @@ function sha256(text: string): string {
 /** Hash of each part, then of all parts together (`sha256:<hex>`). */
 export function computePackFingerprint(
   manifest: BenchmarkPackManifest,
-  suite: Pick<LoadedSuite, 'questions' | 'verifiedQueries' | 'valuePhrases' | 'schemaSql'>,
+  suite: Pick<LoadedSuite, 'questions' | 'verifiedQueries' | 'valuePhrases' | 'schemaSql' | 'schemaDump'>,
 ): { fingerprint: string; parts: Record<string, string> } {
   const data = manifest.buildData();
   const parts: Record<string, string> = {
@@ -36,6 +36,8 @@ export function computePackFingerprint(
     verifiedQueries: sha256(canonicalJson(suite.verifiedQueries)),
     valuePhrases: sha256(canonicalJson(suite.valuePhrases)),
     schema: sha256(suite.schemaSql.replace(/\r\n/g, '\n')),
+    // What the schema-only control arm is told (BM.18): part of the suite.
+    schemaDump: sha256(suite.schemaDump.replace(/\r\n/g, '\n')),
     data: sha256(canonicalJson(manifest.tableOrder.map((t) => data[t]))),
     semanticModel: sha256(canonicalJson(manifest.buildSemanticModel())),
   };

@@ -7,7 +7,7 @@
     "typeCheck": false,
     "deleteOutDir": true,
     "assets": [
-      { "include": "benchmarks/packs/**/*.{sql,yaml}", "watchAssets": true }
+      { "include": "benchmarks/packs/**/*.{sql,yaml,txt}", "watchAssets": true }
     ]
   }
 }

@@ -64,6 +64,11 @@ export interface BenchmarkPackManifest {
     questions: string;
     verifiedQueries: string;
     valuePhrases: string;
+    /**
+     * Frozen schema dump for the schema-only control arm (BM.18,
+     * `control/schema-dump.ts`): tables, columns, types and declared keys.
+     */
+    schemaDump: string;
   };
   /** Deterministic seed data, parents before children. */
   buildData(): Record<string, PackTableData>;
@@ -94,4 +99,6 @@ export interface LoadedSuite {
   verifiedQueries: BenchmarkVerifiedQuery[];
   valuePhrases: BenchmarkValuePhrase[];
   schemaSql: string;
+  /** The stored schema dump the control arm is given (`files.schemaDump`). */
+  schemaDump: string;
 }
