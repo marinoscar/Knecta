@@ -516,18 +516,21 @@ export interface ShellDestination {
   permission?: string;    // hidden unless the viewer has it
   adminOnly?: boolean;    // hidden unless the viewer is an admin
   pinned?: boolean;       // foot of the rail, last on the phone
+  group?: 'build';        // drawn under the group's label (DESTINATION_GROUP_LABELS)
 }
 ```
 
+The rail reads top to bottom: **Home** and **Chats** (asking), then the **Build** group (Connections, Semantic models, Ontologies, Data import), then **Settings** and **Administration** at the foot. "Data Agent" is called **Chats** in the navigation only; the feature, its page titles, the API and the docs keep the name Data Agent.
+
 | Key | Label | Compact | Icon (`@mui/icons-material`) | Path | Visible when |
 |---|---|---|---|---|---|
-| `home` | Home | Home | `DashboardOutlined` | `/` | always |
-| `agent` | Data Agent | Agent | `ChatBubbleOutline` | `/agent` | `data_agent:read` |
-| `connections` | Connections | Connections | `StorageOutlined` | `/connections` | always |
-| `semantic-models` | Semantic Models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read` |
-| `ontologies` | Ontologies | Ontologies | `HubOutlined` | `/ontologies` | `ontologies:read` |
-| `data-imports` | Data Import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read` |
-| `settings` | Settings | Settings | `SettingsOutlined` | `/settings` | always |
+| `home` | Home | Home | `HomeOutlined` | `/` | always |
+| `agent` | Chats | Chats | `ChatBubbleOutline` | `/agent` | `data_agent:read` |
+| `connections` *(build)* | Connections | Connections | `StorageOutlined` | `/connections` | always |
+| `semantic-models` *(build)* | Semantic models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read` |
+| `ontologies` *(build)* | Ontologies | Ontologies | `HubOutlined` | `/ontologies` | `ontologies:read` |
+| `data-imports` *(build)* | Data import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read` |
+| `settings` *(pinned)* | Settings | Settings | `SettingsOutlined` | `/settings` | always |
 | `admin` *(pinned)* | Administration | Admin | `AdminPanelSettingsOutlined` | `/admin/settings` | admin (`adminOnly`) |
 
 There is **one** admin destination, **Administration**. Users, allowlist, LLM providers and system settings are cards inside it (§7), not separate navigation items.
@@ -541,7 +544,7 @@ export const NAVIGATION: ShellNavigation = {
     'semantic-models': ['/semantic-models'], ontologies: ['/ontologies'],
     'data-imports': ['/data-imports'], settings: ['/settings'], admin: ['/admin'] },
   homePath: '/',
-  bottomBarOrder: ['home', 'agent', 'semantic-models', 'ontologies'], // phone priority
+  bottomBarOrder: ['home', 'agent', 'ontologies'], // phone priority
   settingsSurfaces: [ /* admin first, then user settings: drill-down titles */ ],
   console: { prefix: '/admin', sections: ADMIN_SECTIONS, back: { label: 'Back to Knecta', path: '/' } },
 };
@@ -552,6 +555,8 @@ export const NAVIGATION: ShellNavigation = {
 `resolveActiveDestination(pathname)` returns the key of the destination whose route prefix is the **longest** owner of the path. `/` owns only itself (`owns('/', p)` is `p === '/'`); any other prefix owns itself and its children on a segment boundary (`/agent` owns `/agent/ch-1`, not `/agents`). Returns `null` for a path no destination owns (nothing is drawn active). Because `admin` owns `/admin`, the Administration item stays active on every admin card page.
 
 Visibility is decided by one function, `isDestinationVisible(destination, hasPermission, isAdmin)`; `useVisibleDestinations()` applies it. Every surface uses it.
+
+Groups are drawn by `groupDestinations(destinations)`, which splits the visible destinations into runs that share a `group`. A group with no visible destination yields no run, so its label is never drawn over nothing.
 
 ### 6.5 App bar
 
@@ -579,7 +584,8 @@ Contract (`ShellNavigationRail.tsx`):
 - Row (`RailRow`): `ListItemButton` as a router link, `selected` when active, `aria-current="page"`, `aria-label` = full label, `borderRadius: 1`. Selected row = MUI `selected` background, primary-coloured icon and caption; other rows use `text.secondary`.
 - Collapsed row: icon (`fontSize="small"`) over a `0.625rem` caption (`compactLabel`), centred; wrapped in a tooltip (`placement="right"`) with the full label. Long captions are ellipsised (visible in the tablet screenshot: "Connec...", "Ontolog...").
 - Expanded row: icon (40 px column) and label (`body2`, no wrap).
-- Pinned destinations (Administration) sit at the foot under a `Divider`, in a list with `aria-label="Administration"`.
+- **Build group.** Expanded: a small group label "Build" (the console rail's subheader style: `0.65rem`, weight 700, uppercase, `text.disabled`) above the first `build` destination. It is a `ListSubheader`, not a link, and names its list (`aria-labelledby`). Collapsed: a `Divider` in its place (56 px cannot hold the label); the list keeps `aria-label="Build"`. No label or divider when the viewer has no build destination.
+- Pinned destinations (Settings, Administration) sit at the foot under a `Divider`, in a list with `aria-label="Settings and administration"`.
 - Toggle (desktop only, `lg`+): a small `IconButton` at the bottom under a divider; `ChevronLeft` when expanded (`aria-label="Collapse navigation"`), `ChevronRight` when collapsed (`aria-label="Expand navigation"`), `aria-expanded` set.
 - Width transition: `shorter`, off under `prefers-reduced-motion`.
 
@@ -596,7 +602,7 @@ Cards are filtered by the same function as the hub (`visibleSettingsSections`), 
 
 <table>
 <tr>
-<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Bottom bar: Home, Agent, Models, More"></td>
+<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Bottom bar: Home, Chats, Ontologies, More"></td>
 <td align="center"><b>More sheet</b><br><img src="ux/screenshots/web-phone-more-sheet-phone-light.png" width="200" alt="The More bottom sheet"></td>
 </tr>
 </table>
@@ -605,12 +611,12 @@ Contract (`ShellBottomNav.tsx`):
 
 - `Paper elevation={3}`, `position: fixed`, bottom, `zIndex: theme.zIndex.appBar`. Inside it a `BottomNavigation` (56 px) with `showLabels`, `aria-label="Main navigation"`.
 - **At most 4 actions** (`DEFAULT_MAX_ITEMS = 4`), including More. Five labelled tabs do not fit at 360 px.
-- Order (`orderForBottomBar`): the keys in `bottomBarOrder` first (`home`, `agent`, `semantic-models`, `ontologies`), then the rest in table order, **pinned items last**.
+- Order (`orderForBottomBar`): the keys in `bottomBarOrder` first (`home`, `agent`, `ontologies`), then the rest in table order, **pinned items last**.
 - If more destinations are visible than the limit, the bar draws the first **3** and a **More** action (`MoreHoriz` icon, `aria-label="More destinations"`, `aria-haspopup="dialog"`). With 4 or fewer visible destinations there is no More.
 - Tab label = `compactLabel`; the accessible name = the full `label`.
-- More opens a bottom `Drawer`: 16 px top corners, `maxHeight: 70vh`, bottom padding `env(safe-area-inset-bottom)`, a "More" subtitle (`subtitle2`, an `h2`), then a list of the remaining destinations (icon, full label, `selected` + `aria-current` when active). Choosing one closes the sheet.
+- More opens a bottom `Drawer`: 16 px top corners, `maxHeight: 70vh`, bottom padding `env(safe-area-inset-bottom)`, a "More" subtitle (`subtitle2`, an `h2`), then the remaining destinations (icon, full label, `selected` + `aria-current` when active), the build ones under the same "Build" group label as the rail (a list named by it) and the pinned ones after a divider. Choosing one closes the sheet.
 - Active state: the destination's tab is selected if it is in the bar; **More** is selected if the active destination is in the sheet; nothing is selected (value `false`) on a route no destination owns.
-- Example for an admin: bar = Home, Agent, Models, More; sheet = Ontologies, Connections, Data Import, Settings, Administration. For a viewer without admin rights the sheet lacks Administration.
+- Example for an admin: bar = Home, Chats, Ontologies, More; sheet = Build: Connections, Semantic models, Data import; then Settings, Administration. For a viewer without admin rights the sheet lacks Administration.
 
 ### 6.8 User menu and full-bleed main
 
@@ -1497,7 +1503,7 @@ The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-sta
 | Search placeholders say what is searched | "Search settings" |
 | The CLI uses the same words (§12.9) | "Not authenticated" |
 
-Navigation names: use the **full label** (Data Agent, Semantic Models, Data Import, Administration) everywhere except the collapsed rail and the phone bar, which use the compact label (Agent, Models, Import, Admin).
+Navigation names: use the **full label** (Chats, Semantic models, Data import, Administration) everywhere except the collapsed rail and the phone bar, which use the compact label (Chats, Models, Import, Admin). The feature itself is still called the Data Agent outside the navigation.
 
 ---
 
@@ -1988,7 +1994,7 @@ Reference implementation paths (all verified to exist).
 | Status | Mixed colours and wording per page | One `StatusChip`: colour, icon and word ("In progress", "Ready", "Failed") |
 | Titles and logo | System fonts, text-only logo | Space Grotesk titles; the knowledge-graph "K" mark with `knecta` wordmark |
 | Navigation | A drawer or sidebar on every width | A permanent rail on tablet and desktop (collapsible at ≥ 1200 px); a bottom bar on a phone |
-| Phone navigation | Hamburger drawer | Four tabs: Home, Agent, Models, More; More opens a sheet with the rest |
+| Phone navigation | Hamburger drawer | Four tabs: Home, Chats, Ontologies, More; More opens a sheet with the rest |
 | Admin | Separate "Users" and "System Settings" items, tabbed pages | One **Administration** destination: a hub of cards; on desktop a console rail with "Back to Knecta" |
 | Allowlist | A tab on `/admin/users` | A card at `/admin/settings/allowlist` |
 | Settings | One tabbed page | A hub of cards (Profile, Appearance, Default AI provider), each its own page, with search |

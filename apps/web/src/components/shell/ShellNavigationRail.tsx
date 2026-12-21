@@ -8,7 +8,10 @@
 //   medium   (sm-lg) ->  collapsed, 56px, icon over a short caption
 //   expanded (>= lg) ->  220px, labelled rows + a collapse toggle
 //
-// Pinned destinations (the admin pages) sit at the foot, below a divider. A
+// Grouped destinations (Build) follow the ungrouped ones under a small group
+// label when expanded, and below a divider when collapsed (56px cannot hold a
+// label). Pinned destinations (Settings, Administration) sit at the foot, below
+// a divider. A
 // desktop user may collapse the rail (kept in localStorage); the medium tier is
 // ALWAYS collapsed, or a stale preference would spend a third of a 600px screen
 // on chrome.
@@ -37,13 +40,21 @@ import {
   useTheme,
 } from '@mui/material';
 import type { ElementType } from 'react';
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 
 import { visibleSettingsSections } from '../settings/registry';
 import { useCanSeeCard } from '../settings/useCanSeeCard';
 
-import { NAVIGATION, owns, resolveActiveDestination, type ShellNavigation } from './navigation';
+import {
+  DESTINATION_GROUP_LABELS,
+  NAVIGATION,
+  groupDestinations,
+  owns,
+  resolveActiveDestination,
+  type DestinationSection,
+  type ShellNavigation,
+} from './navigation';
 import { useRailPreference } from './railPreference';
 import { useVisibleDestinations } from './useVisibleDestinations';
 
@@ -160,7 +171,7 @@ export function ShellNavigationRail({ navigation = NAVIGATION }: ShellNavigation
   const active = resolveActiveDestination(pathname, navigation);
   const visible = useVisibleDestinations(navigation);
   // Pinned destinations leave the list for the foot; the rest keep order.
-  const listDestinations = visible.filter((d) => !d.pinned);
+  const listSections = groupDestinations(visible.filter((d) => !d.pinned));
   const pinnedDestinations = visible.filter((d) => d.pinned);
   const subheaderSx = {
     fontSize: '0.65rem',
@@ -182,6 +193,45 @@ export function ShellNavigationRail({ navigation = NAVIGATION }: ShellNavigation
       expanded={expanded}
     />
   );
+  const groupIdPrefix = useId();
+  const destinationSection = (section: DestinationSection, index: number) => {
+    if (!section.group) {
+      return (
+        <List key={`section-${index}`} dense disablePadding>
+          {section.destinations.map(destinationRow)}
+        </List>
+      );
+    }
+    const label = DESTINATION_GROUP_LABELS[section.group];
+    if (!expanded) {
+      // Collapsed: a divider in place of the label; the list keeps its name for assistive tech.
+      return (
+        <Box key={`section-${index}`}>
+          <Divider sx={{ my: 1, mx: 1 }} data-testid={`rail-group-divider-${section.group}`} />
+          <List dense disablePadding aria-label={label}>
+            {section.destinations.map(destinationRow)}
+          </List>
+        </Box>
+      );
+    }
+    const labelId = `${groupIdPrefix}-group-${section.group}`;
+    return (
+      <List
+        key={`section-${index}`}
+        dense
+        disablePadding
+        aria-labelledby={labelId}
+        sx={{ mt: 1 }}
+        subheader={
+          <ListSubheader id={labelId} disableSticky sx={subheaderSx}>
+            {label}
+          </ListSubheader>
+        }
+      >
+        {section.destinations.map(destinationRow)}
+      </List>
+    );
+  };
   const focusRing = { '&.Mui-focusVisible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 } };
 
   return (
@@ -236,14 +286,12 @@ export function ShellNavigationRail({ navigation = NAVIGATION }: ShellNavigation
       ) : (
         <>
           <Box sx={{ flexGrow: 1, py: 1, minWidth: 0 }}>
-            <List dense disablePadding>
-              {listDestinations.map(destinationRow)}
-            </List>
+            {listSections.map(destinationSection)}
           </Box>
           {pinnedDestinations.length > 0 && (
             <>
               <Divider />
-              <List dense disablePadding sx={{ py: 0.5 }} aria-label="Administration">
+              <List dense disablePadding sx={{ py: 0.5 }} aria-label="Settings and administration">
                 {pinnedDestinations.map(destinationRow)}
               </List>
             </>
