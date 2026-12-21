@@ -21,6 +21,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { CollectedTrace } from './agent/types';
+import { answerCompletedAuditMeta } from './feedback/answer-feedback.types';
 import {
   OntologyAvailabilityOptions,
   OntologyNotAvailableException,
@@ -318,7 +319,10 @@ export class DataAgentService {
   }
 
   /**
-   * Update assistant message content and status
+   * Update assistant message content and status. Every call ends the message,
+   * so it also writes the `data_agent.answer_completed` audit event (DA4.18)
+   * for chats that are not benchmark trial chats: this one place covers the
+   * web stream and the MCP ask_question tool.
    */
   async updateAssistantMessage(
     messageId: string,
@@ -326,17 +330,58 @@ export class DataAgentService {
     metadata: any,
     status: 'complete' | 'failed' | 'clarification_needed',
   ): Promise<DataChatMessage> {
-    const message = await this.prisma.dataChatMessage.update({
+    const updated = await this.prisma.dataChatMessage.update({
       where: { id: messageId },
       data: {
         content,
         metadata,
         status,
       },
+      include: { chat: { select: { ownerId: true, ontologyId: true, benchmarkId: true } } },
     });
+    const { chat, ...message } = (updated ?? {}) as DataChatMessage & {
+      chat?: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null;
+    };
 
     this.logger.log(`Assistant message ${messageId} updated with status ${status}`);
-    return message;
+    await this.auditAnswerCompleted(messageId, status, metadata, message.chatId, chat ?? null);
+    return message as DataChatMessage;
+  }
+
+  /**
+   * `data_agent.answer_completed`: ids, mode, outcome, tier, LLM calls and
+   * duration only (never the question, the answer, SQL or a value). Benchmark
+   * trial chats are not audited. A failed audit write never fails the answer.
+   */
+  private async auditAnswerCompleted(
+    messageId: string,
+    status: string,
+    metadata: unknown,
+    chatId: string | undefined,
+    chat: { ownerId: string; ontologyId: string; benchmarkId: string | null } | null,
+  ): Promise<void> {
+    if (!chat || !chatId || chat.benchmarkId) return;
+    try {
+      await this.prisma.auditEvent.create({
+        data: {
+          actorUserId: chat.ownerId,
+          action: 'data_agent.answer_completed',
+          targetType: 'data_chat_message',
+          targetId: messageId,
+          meta: answerCompletedAuditMeta({
+            chatId,
+            messageId,
+            ontologyId: chat.ontologyId,
+            status,
+            metadata,
+          }) as unknown as Prisma.InputJsonValue,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Audit data_agent.answer_completed for message ${messageId} not written: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**

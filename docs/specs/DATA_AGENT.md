@@ -865,6 +865,15 @@ An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id
 - Deleting the chat deletes its shares. Only the owner can create, read or revoke a share.
 - The web app serves it at `/share/:shareToken` (`SharedChatPage`, no authentication).
 
+### Answer feedback and audit (DA4.18, #351)
+
+A user can mark an answer as right or wrong and ask for a review; reviewers see the ontology's queue. Code: `apps/api/src/data-agent/feedback/`; routes in [API.md](../API.md) ("Answer feedback", "Answer feedback review queue").
+
+- **Feedback.** On a finished assistant message of their own chat, the owner (`data_agent:write`) records `up` or `down` (`PUT .../messages/:messageId/feedback`); `down` carries a reason (`wrong_number`, `wrong_data`, `misunderstood`, `incomplete`, `other`) and an optional comment of at most 1,000 characters. "Ask for a review" sets `review_status` to `open`. One row per message and user in `data_agent_answer_feedback`; `DELETE` removes it. `GET /api/data-agent/chats/:id` adds `feedback` (the user's own `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or null) to each assistant message. Benchmark trial chats take none.
+- **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment. `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab.
+- **From feedback to a verified query.** "Save as verified query" opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
+- **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`). It is written in `DataAgentService.updateAssistantMessage`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
+
 ### Security
 
 - All Data Agent routes require a JWT and the permissions in the next table, except the public share view. Chats belong to their owner: every chat, message, trace and share operation checks `ownerId`. Creating a chat requires a ready ontology.
@@ -877,10 +886,10 @@ An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id
 | Permission | Roles | Used for |
 |---|---|---|
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
-| `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences |
+| `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
 | `data_agent:delete` | Contributor, Admin | Delete own chats |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
-| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries |
+| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue |
 
 ### Provider and model selection
 
@@ -923,6 +932,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat`, `useAgentPreferences`, `useCha
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`) |
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
+| Answer feedback, review queue, answer audit (DA4.18) | `feedback/` (`answer-feedback.service.ts`, `answer-feedback.controller.ts`, `answer-feedback.types.ts`) |
 | Grounding | `apps/api/src/ontologies/grounding/` |
 | Join path resolver | `apps/api/src/ontologies/join-paths/` |
 | Value index, verified queries | `apps/api/src/ontologies/value-index/`, `apps/api/src/ontologies/verified-queries/` |
