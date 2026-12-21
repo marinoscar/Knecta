@@ -1,5 +1,7 @@
 # Ontology Feature Specification
 
+> Planned: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Nothing in it is built yet; this spec describes the current graph.
+
 ## Table of Contents
 
 1. [Feature Overview](#feature-overview)
