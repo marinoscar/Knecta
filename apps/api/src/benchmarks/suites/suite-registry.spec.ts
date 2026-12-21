@@ -3,16 +3,17 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { KNECTA_FIXTURE_PACK } from '../packs/knecta-fixture/pack';
+import { KNECTA_SCALE_PACK } from '../packs/knecta-scale/pack';
 import { CATEGORIES } from './questions';
-import { SuiteRegistry, loadPack, packFilePath } from './suite-registry';
+import { SuiteRegistry, loadPack, packFilePath, readPackFile } from './suite-registry';
 import type { BenchmarkPackManifest } from './suite.types';
 
 describe('SuiteRegistry', () => {
   const registry = new SuiteRegistry();
 
-  it('lists the built-in knecta-fixture suite with its manifest data', () => {
+  it('lists the built-in suites (knecta-fixture, knecta-scale) with their manifest data', () => {
     const suites = registry.list();
-    expect(suites.map((s) => s.key)).toEqual(['knecta-fixture']);
+    expect(suites.map((s) => s.key)).toEqual(['knecta-fixture', 'knecta-scale']);
     const fixture = suites[0];
     expect(fixture).toMatchObject({
       key: 'knecta-fixture',
@@ -51,8 +52,8 @@ describe('SuiteRegistry', () => {
     expect(() => registry.getManifest('no-such-suite')).toThrow(NotFoundException);
   });
 
-  it('manifest counts match the pack content', () => {
-    const suite = registry.load('knecta-fixture');
+  it.each(['knecta-fixture', 'knecta-scale'])('manifest counts of %s match the pack content', (key) => {
+    const suite = registry.load(key);
     const m = suite.manifest;
     const data = m.buildData();
     const model = m.buildSemanticModel().semantic_model[0];
@@ -69,6 +70,18 @@ describe('SuiteRegistry', () => {
       relationships: m.counts.relationships,
       metrics: m.counts.metrics,
     });
+  });
+
+  it('loads the generated scale pack from memory, with its counts', () => {
+    const scale = registry.load('knecta-scale');
+    expect(scale.manifest.buildFiles).toBeDefined();
+    expect(scale.questions.length).toBe(KNECTA_SCALE_PACK.counts.questions);
+    expect(scale.verifiedQueries).toHaveLength(KNECTA_SCALE_PACK.counts.verifiedQueries);
+    expect(scale.valuePhrases).toHaveLength(KNECTA_SCALE_PACK.counts.valuePhrases);
+    expect(scale.schemaSql).toContain(`CREATE SCHEMA ${KNECTA_SCALE_PACK.schemaName};`);
+    expect(readPackFile(KNECTA_SCALE_PACK, 'schemaDump').text).toBe(scale.schemaDump);
+    // Generated: nothing is read from the pack directory
+    expect(fs.existsSync(packFilePath(KNECTA_SCALE_PACK, 'questions'))).toBe(false);
   });
 
   it('reads pack files relative to the pack directory', () => {

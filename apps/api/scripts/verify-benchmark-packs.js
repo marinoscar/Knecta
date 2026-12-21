@@ -10,6 +10,10 @@
  *
  *   node scripts/verify-benchmark-packs.js [distDir]
  *
+ * A generated pack (the scale pack, BM.22) has no data files: its files are
+ * built in memory by its compiled generator, so loading it from `dist` proves
+ * the compiled code builds the same content (counts and fingerprint).
+ *
  * Exit code 0 when every pack loads and matches; 1 otherwise.
  */
 const path = require('path');
