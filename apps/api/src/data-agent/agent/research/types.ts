@@ -10,6 +10,7 @@
 
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
+import type { ExecutedQuery } from '../executed-queries/types';
 import type {
   AnswerCheckMetadata,
   CannotAnswerArtifact,
@@ -25,6 +26,12 @@ import type {
 } from '../types';
 
 export type AgentMode = 'standard' | 'deep_research';
+
+/** The values of `AgentMode` (send-message `mode`, MCP `ask_question` `mode`, a benchmark arm's `agentMode`). */
+export const AGENT_MODES = ['standard', 'deep_research'] as const;
+
+/** Code of the refusal of a Deep research request while `dataAgent.research.enabled` is off (409; an MCP tool error). */
+export const RESEARCH_DISABLED = 'RESEARCH_DISABLED';
 
 /**
  * Whether data backs a concept. Set in code from the business read service
@@ -258,6 +265,12 @@ export interface ResearchFindingRaw {
    * for a sub-question with no answered dependency.
    */
   combine?: ResearchCombine;
+  /**
+   * The statements the sub-run's executor ran, tagged with the sub-question
+   * and finding (DA4.15, #348); graph state, appended to
+   * `metadata.executedQueries` by the research graph. Never logged.
+   */
+  executedQueries?: ExecutedQuery[];
 }
 
 // ─── Corroborate (DA4.13, #346) ───
@@ -452,4 +465,31 @@ export interface ResearchCombine {
   inputs: ResearchCombineInput[];
   /** The DuckDB statement; absent for push-down (its statement is the sub-run's own). */
   query?: ResearchCombineQuery;
+}
+
+// ─── The research message (DA4.15, #348) ───
+
+/**
+ * `metadata.research` of a Deep research message (DATA_AGENT_RESEARCH.md
+ * section 3). Present only when `metadata.mode` is `deep_research`. Holds the
+ * brief, the located sub-questions, the report and the caps the run used;
+ * never result rows (those stay in graph state).
+ */
+export interface MessageResearchMetadata {
+  /** Null only when scope refused before writing one (an empty business layer) or failed. */
+  brief: ResearchBrief | null;
+  located: LocatedSubQuestion[];
+  /** Absent when the run ended before a report (clarification, refusal at scope, failure). */
+  report?: ResearchReport;
+  reflections: ResearchReflection[];
+  /** The caps this run used, read once at its start. */
+  limits: Omit<ResearchLimits, 'maxParallel'>;
+  /** Per finding: the outcome of both corroboration checks (ids and outcomes only). */
+  corroboration?: FindingCorroboration[];
+  /** Sub-questions a reflection dropped, with its reason. */
+  droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
+  /** The scope stage's outcome. */
+  scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  /** The run's budget when it ended. */
+  budget?: ResearchBudgetSnapshot;
 }

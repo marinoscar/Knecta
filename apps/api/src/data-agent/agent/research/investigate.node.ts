@@ -283,6 +283,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
             truncated: data.truncated,
           },
           executedAt: outcome.combine.query?.executedAt,
+          // DA4.15: the evidence links the step to its entry in metadata.executedQueries
+          ...(outcome.combine.query?.queryId ? { queryId: outcome.combine.query.queryId } : {}),
         };
         // The combine statement is the finding's only statement (`combine.query`); the failed push-down is a caveat
         raw.querySpecs = [];
@@ -401,6 +403,8 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         plan: result.plan,
         joinPlan: result.joinPlan,
         requirementsReport: result.requirementsReport,
+        // DA4.15: the statements that ran, for metadata.executedQueries
+        executedQueries: result.executedQueries ?? [],
       });
       const hasResult = result.stepResults.some((s) => !!s.sqlResult);
       if (hasResult) raw.engine = 'warehouse';

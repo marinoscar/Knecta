@@ -518,7 +518,7 @@ Both tools audit `mcp.tool_called` with `{ tool, clientId, outcome }` only: neve
 
 ### `ask_question`
 
-Input: `{ ontologyId: uuid, question: string (1 to 2000) }`.
+Input: `{ ontologyId: uuid, question: string (1 to 2000), mode?: 'standard' | 'deep_research' }`. `mode` (DA4.15) defaults to `standard`; `deep_research` runs the Deep research mode ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) and is refused with the tool error `RESEARCH_DISABLED`, before a chat is created, while `dataAgent.research.enabled` is off (the default).
 
 Output:
 
@@ -533,7 +533,15 @@ Output:
   followUps?: { text: string, kind: 'drill' | 'compare' | 'detail' }[], // at most 3 next questions built in code from the evidence and the context pack (DA4.22); absent when none or dataAgent.suggestions.enabled is off
   caveats?: string[],                                   // the message's caveats: SQL repair, verification failed/skipped/inconclusive, truncation, assumptions (older messages: failed checks)
   verifiedQueryUsed?: { id: string, question: string }, // set when the answer's SQL matches a verified query of the ontology (DA2.15); the text adds "Based on a verified query."
-  clarificationQuestions?: { question: string, assumption: string }[],
+  clarificationQuestions?: { question: string, assumption: string, options?: { label: string, interpretation: string }[] }[], // options: the readings a Deep research clarification offers
+  mode?: 'deep_research',                               // DA4.15: set when the answer came from Deep research; absent for standard
+  report?: {                                            // DA4.15: the Deep research report
+    answer: string,
+    findings: { id: string, statement: string, status: 'confirmed' | 'inconclusive' | 'not_answerable', reason?: string, primary: boolean, columns: string[], rowCount: number | null, evidence?: object }[],
+    unanswered: { what: string, reason: string }[],
+    assumptions: string[],
+    stoppedBy: string | null                            // the cap that stopped the run, `user` for "Answer now", null when it ended on its own
+  },
   missingConcepts?: string[],                           // with cannot_answer: the question's words the ontology has no data for (can be empty)
   reason?: string,                                      // with cannot_answer: the reason code, e.g. no_matching_data, or no_data_yet (BO.13)
   truncated?: boolean
@@ -556,8 +564,9 @@ Behaviour:
 - The timeout default is 120 seconds and the maximum is 220, under Claude's 240 second limit. The agent keeps running after a timeout and finishes the chat.
 - `evidence` is the message's `metadata.evidence` as stored (shape in [DATA_AGENT.md](DATA_AGENT.md), section 8, "Evidence receipt"); it is built in code from the SQL that ran, never by a model. `lineage` stays for older clients. A metric the query computed differently from its definition appears in `evidence.metrics` with `usage: "adapted"` and in `caveats` as "`<metric>` was not applied as defined: ...". No tool, scope or audit field was added.
 - `followUps` (DA4.22) is the message's `metadata.followUps`: at most 3 next questions (`drill`: the same measure by another dimension; `compare`: the previous period; `detail`: the top row on its own), built in code, never by a model ([DATA_AGENT.md](DATA_AGENT.md), section 8, "Suggested questions"). The text content lists them after the evidence as `Follow-up questions: a | b`. Not on `cannot_answer` or `clarification_needed`. A client asks one with another `ask_question` call. No tool, scope or audit field was added.
-- A large answer drops `charts`, then `evidence`, then `lineage`, then trims `answer`, and sets `truncated`.
-- Failures: `agent_error`, `planning_failed` (the Planner returned no plan after a retry; no data was queried), `no_answer`, `busy`, `not_found`, `ontology_not_ready`. `list_concepts` can also return `invalid_cursor`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
+- **Deep research (DA4.15).** With `mode: "deep_research"` the tool sends `mode` to `createMessagePair` and `executeAgent`; the result adds `mode` and `report`: the report's answer, each finding's statement, status (decided in code), reason, primary flag, columns, row count and evidence receipt, the parts that could not be answered and the assumptions. Every figure in it was placed by code from the result rows. A research run usually takes longer than `mcp.askQuestionTimeoutSeconds`, so it often returns `partial` with the chat id; the report then appears in that chat. A clarification lists the readings of the question in `options`; ask again naming one. The concept tools of Deep research are used inside the run only: no MCP tool lists or navigates concepts for a model, and the client gets none of them. No tool, scope, annotation or audit field was added.
+- A large answer drops `charts`, then each report finding's `evidence`, then `evidence`, then `lineage`, then trims `answer`, and sets `truncated`.
+- Failures: `agent_error`, `planning_failed` (the Planner returned no plan after a retry; no data was queried), `no_answer`, `busy`, `not_found`, `ontology_not_ready`, `RESEARCH_DISABLED` (`mode: "deep_research"` while Deep research is off). `list_concepts` can also return `invalid_cursor`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
 
 ### Scope errors
 

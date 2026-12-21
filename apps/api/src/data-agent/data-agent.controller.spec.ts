@@ -16,6 +16,8 @@ describe('DataAgentController', () => {
   const mockService = {
     getMessageTraces: jest.fn(),
     assertOntologyAvailableForAgent: jest.fn(),
+    createMessagePair: jest.fn(),
+    getFeatures: jest.fn(),
   };
   const mockStarter = { getStarterQuestions: jest.fn() };
 
@@ -37,6 +39,25 @@ describe('DataAgentController', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('Deep research mode (DA4.15)', () => {
+    it('sends a standard message with the same call as before', async () => {
+      await controller.sendMessage(mockChatId, { content: 'Q', mode: 'standard' } as any, mockUserId);
+      expect(mockService.createMessagePair).toHaveBeenCalledWith(mockChatId, 'Q', mockUserId);
+      expect(mockService.createMessagePair.mock.calls[0]).toHaveLength(3);
+    });
+
+    it('passes deep_research to the service', async () => {
+      await controller.sendMessage(mockChatId, { content: 'Q', mode: 'deep_research' } as any, mockUserId);
+      expect(mockService.createMessagePair).toHaveBeenCalledWith(mockChatId, 'Q', mockUserId, { mode: 'deep_research' });
+    });
+
+    it('returns the features of the Data Agent', async () => {
+      const features = { webSearch: { enabled: false }, research: { enabled: true }, suggestions: { enabled: true } };
+      mockService.getFeatures.mockResolvedValue(features);
+      await expect(controller.getFeatures()).resolves.toEqual(features);
+    });
   });
 
   describe('getStarterQuestions (DA4.22)', () => {

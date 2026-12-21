@@ -771,6 +771,220 @@ export interface FollowUp {
   kind: 'drill' | 'compare' | 'detail';
 }
 
+// ─── Deep research (DA4.15, #348): mirrors apps/api/src/data-agent/agent/research/types.ts ───
+
+/** Data Agent mode of a message: absent on a message means `standard`. */
+export type AgentMode = 'standard' | 'deep_research';
+
+/** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
+export interface DataAgentFeatures {
+  webSearch: { enabled: boolean };
+  /** `dataAgent.research.enabled`: hide the Deep research toggle when false. */
+  research: { enabled: boolean };
+  suggestions: { enabled: boolean };
+}
+
+/** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
+export type ResearchPhase =
+  | 'research_scope'
+  | 'research_reflect'
+  | 'research_combine'
+  | 'research_corroborate'
+  | 'research_report'
+  | 'research_outside_context';
+
+export type ResearchConceptStatus = 'full' | 'partial' | 'none';
+
+export interface ResearchBriefConcept {
+  name: string;
+  displayName: string;
+  role: 'measure' | 'entity' | 'attribute' | 'filter';
+  status: ResearchConceptStatus;
+  definition: string | null;
+  source: 'business_model' | 'semantic_model';
+}
+
+export interface ResearchSubQuestion {
+  id: string;
+  text: string;
+  purpose: string;
+  dependsOn: string[];
+  concepts: string[];
+}
+
+/** One reading of an ambiguous question (research clarification). */
+export interface ResearchAlternative {
+  label: string;
+  interpretation: string;
+}
+
+export interface ResearchBrief {
+  interpretation: string;
+  concepts: ResearchBriefConcept[];
+  population: string | null;
+  timeScope: string | null;
+  subQuestions: ResearchSubQuestion[];
+  /** Concepts with no data mapped yet. */
+  noData: string[];
+  assumptions: string[];
+  alternatives?: ResearchAlternative[];
+  dropped: { concepts: number; subQuestions: number };
+  toolCalls: number;
+}
+
+export interface ResearchLocatedSubQuestion {
+  subQuestionId: string;
+  concepts: string[];
+  contextConcepts?: string[];
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
+  datasets: string[];
+  metrics: string[];
+  joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';
+  warnings: string[];
+  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
+}
+
+export type FindingStatus = 'confirmed' | 'inconclusive' | 'not_answerable';
+
+export type ResearchStopReason =
+  | 'enough_evidence'
+  | 'maxSubQuestions'
+  | 'maxQueries'
+  | 'maxLlmCalls'
+  | 'maxConceptToolCalls'
+  | 'maxDurationSeconds'
+  | 'budgetUsd'
+  | 'user'
+  | 'refused';
+
+export type ResearchCap = 'maxSubQuestions' | 'maxQueries' | 'maxLlmCalls' | 'maxDurationSeconds' | 'budgetUsd' | 'user';
+
+export interface ResearchBudgetSnapshot {
+  subQuestions: number;
+  maxSubQuestions: number;
+  queries: number;
+  maxQueries: number;
+  llmCalls: number;
+  maxLlmCalls: number;
+  elapsedSeconds: number;
+  costUsd: number | null;
+  costKnown: boolean;
+}
+
+/** One finding of a research report; every figure in `statement` was placed by code. */
+export interface ResearchFinding {
+  id: string;
+  subQuestionId: string;
+  statement: string;
+  status: FindingStatus;
+  reason?: string;
+  /** The finding whose result answers the question. */
+  primary: boolean;
+  columns: string[];
+  rowCount: number | null;
+  truncated: boolean;
+  chart?: ChartSpec;
+  evidence: Evidence;
+}
+
+export interface ResearchUnanswered {
+  what: string;
+  reason: string;
+}
+
+export interface ResearchReport {
+  /** Markdown: stopped-by line, direct answer, "What we found", "What we could not answer", "Assumptions", "Outside context". */
+  answer: string;
+  findings: ResearchFinding[];
+  unanswered: ResearchUnanswered[];
+  assumptions: string[];
+  /** Null when the run ended on its own. */
+  stoppedBy: ResearchStopReason | null;
+  totals: {
+    subQuestions: number;
+    plannedSubQuestions: number;
+    queries: number;
+    llmCalls: number;
+    durationMs: number;
+    costUsd: number | null;
+    costKnown: boolean;
+  };
+  writer: 'model' | 'rewritten' | 'rows' | 'code';
+  answerCheck?: Record<string, unknown>;
+  slots: { placed: number; unknown: number };
+  outsideContext: string | null;
+}
+
+export interface ResearchCorroborationCheck {
+  name: 'total_check' | 'second_route';
+  outcome: EvidenceCheckOutcome;
+  detail: string;
+  ratio: number | null;
+}
+
+export interface ResearchReflection {
+  afterSubQuestionIds: string[];
+  decision: 'continue' | 'add' | 'drop' | 'stop';
+  reason: string;
+  added?: string[];
+  dropped?: string[];
+  refused?: string[];
+  fallback?: boolean;
+}
+
+/** `metadata.research` of a Deep research message. */
+export interface MessageResearchMetadata {
+  brief: ResearchBrief | null;
+  located: ResearchLocatedSubQuestion[];
+  report?: ResearchReport;
+  reflections: ResearchReflection[];
+  limits: {
+    maxSubQuestions: number;
+    maxQueries: number;
+    maxLlmCalls: number;
+    maxConceptToolCalls: number;
+    maxDurationSeconds: number;
+    budgetUsd: number;
+    intermediateRowCap: number;
+  };
+  corroboration?: Array<{
+    findingId: string;
+    subQuestionId: string;
+    status: FindingStatus;
+    reason?: string;
+    totalCheck: ResearchCorroborationCheck;
+    secondRoute: ResearchCorroborationCheck;
+  }>;
+  droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
+  scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  budget?: ResearchBudgetSnapshot;
+}
+
+/** `metadata.research` of a shared Deep research message: no ids, no corroboration detail. */
+export interface SharedMessageResearch {
+  brief?: {
+    interpretation: string;
+    concepts: Array<Pick<ResearchBriefConcept, 'name' | 'displayName' | 'role' | 'status' | 'definition' | 'source'>>;
+    subQuestions: Array<{ text: string; purpose: string }>;
+    noData: string[];
+  };
+  report?: {
+    answer: string;
+    findings: Array<Omit<ResearchFinding, 'id' | 'subQuestionId' | 'evidence'> & { evidence?: SharedEvidence }>;
+    unanswered: ResearchUnanswered[];
+    assumptions: string[];
+    stoppedBy: ResearchStopReason | null;
+    writer?: ResearchReport['writer'];
+    outsideContext?: string | null;
+  };
+}
+
+/** `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (202). */
+export interface AnswerNowResponse {
+  messageId: string;
+  status: 'stopping';
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -805,7 +1019,12 @@ export interface DataChatMessage {
     startedAt?: number;
     stepResults?: StepResultMetadata[];
     joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
-    clarificationQuestions?: Array<{ question: string; assumption: string }>;
+    /** `options`: the readings of the question a Deep research clarification offers (DA4.15). */
+    clarificationQuestions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
+    /** Data Agent mode (DA4.15): `deep_research`; absent means standard. */
+    mode?: AgentMode;
+    /** Deep research run (DA4.15): brief, located sub-questions, reflections, report, limits, budget. */
+    research?: MessageResearchMetadata;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
     verifiedQueryUsed?: { id: string; question: string };
     /** How the fast path routed the question (DA2.13); absent on older messages. */
@@ -1061,6 +1280,10 @@ export interface SharedChatMessage {
     evidence?: SharedEvidence;
     /** Executed queries (DA4.20): sql, kind, origin and row count only. */
     executedQueries?: SharedExecutedQuery[];
+    /** DA4.15: `deep_research`, absent for standard. */
+    mode?: AgentMode;
+    /** DA4.15: the shared research brief and report. */
+    research?: SharedMessageResearch;
     durationMs?: number;
     revisionsUsed?: number;
   };
@@ -1093,7 +1316,7 @@ export interface DataAgentStreamEvent {
     | 'preference_auto_saved'
     | 'discovery_start'
     | 'discovery_complete'
-    // Deep research (docs/specs/DATA_AGENT_RESEARCH.md §9)
+    // Deep research (DA4.15; docs/specs/DATA_AGENT_RESEARCH.md §9)
     | 'research_brief'
     | 'sub_question_start'
     | 'finding'
@@ -1129,8 +1352,25 @@ export interface DataAgentStreamEvent {
   completionTokens?: number;
   totalTokens?: number;
   durationMs?: number;
+  // Deep research fields (DA4.15). Events of a sub-question's own run carry `subQuestionId`;
+  // scope, reflect, corroborate and report do not.
+  subQuestionId?: string | null;
+  brief?: ResearchBrief;
+  text?: string;
+  dependsOn?: string[];
+  index?: number;
+  total?: number;
+  /** `sub_question_complete`: the provisional finding status is in `status`. */
+  findingId?: string | null;
+  queries?: number;
+  budget?: ResearchBudgetSnapshot;
+  finding?: ResearchFinding;
+  report?: ResearchReport;
+  cap?: ResearchCap;
+  limit?: number | null;
+  used?: number | null;
   // Clarification / preference fields
-  questions?: Array<{ question: string; assumption: string }>;
+  questions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
   suggestions?: Array<{
     key: string;
     value: string;
@@ -1160,18 +1400,6 @@ export interface DataAgentStreamEvent {
   // Context pack fields (DA2.6)
   timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
   retrieval?: Array<{ node: string; type: 'dataset' | 'field' | 'metric'; score: number; source: string }>;
-  // Deep research fields (docs/specs/DATA_AGENT_RESEARCH.md §9); events of a
-  // sub-run carry `subQuestionId`, scope, reflect, corroborate and report do not
-  subQuestionId?: string | null;
-  text?: string;
-  dependsOn?: string[];
-  index?: number;
-  total?: number;
-  findingId?: string | null;
-  queries?: number;
-  cap?: string;
-  limit?: number | null;
-  used?: number | null;
   // Set by the web client when the event arrives (not sent by the API): the
   // progress feed times each step from them
   receivedAt?: number;

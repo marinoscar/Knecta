@@ -2,7 +2,7 @@
 
 This is the specification of the Deep research mode of the Data Agent (epic [#333](https://github.com/marinoscar/Knecta/issues/333), issue #335). It is the contract the other children of the epic build against. The reasoning, the audit and the measurements behind it are in [docs/research/data-agent-deep-research.md](../research/data-agent-deep-research.md). The Standard mode it extends is specified in [DATA_AGENT.md](DATA_AGENT.md); the business layer it reads is specified in [ONTOLOGY.md](ONTOLOGY.md) ("Business layer").
 
-**Status.** Built so far: the SQL analysis (#336), the concept tools (#341), the research benchmark questions (#350) and the scope stage (#342, section 2, "Scope as built"). As each child issue merges it checks this file against the code and fixes any difference (each child lists that in its acceptance criteria). The semantic query compiler (#339, #340) is deferred and is not specified here.
+**Status.** Built: the SQL analysis (#336), the concept tools (#341), the research benchmark questions (#350), the stages scope (#342), Locate (#343), investigate (#344), combine (#345), corroborate (#346) and report (#347), and the research graph with the mode on the API, the stream, MCP and benchmark arms (#348, section 2, "Research graph as built"). Not built yet: the web toggle, progress and report view (#349) and "Investigate further" (section 10.2). As each child issue merges it checks this file against the code and fixes any difference (each child lists that in its acceptance criteria). The semantic query compiler (#339, #340) is deferred and is not specified here.
 
 ## Table of Contents
 
@@ -89,7 +89,7 @@ flowchart TD
 
 ### Scope as built (#342)
 
-Code: `apps/api/src/data-agent/agent/research/scope.node.ts` and `research/prompts/scope.prompt.ts`; types in `research/types.ts`. The node is not wired into any graph yet: the research graph (#348) builds it, and Standard mode never loads it.
+Code: `apps/api/src/data-agent/agent/research/scope.node.ts` and `research/prompts/scope.prompt.ts`; types in `research/types.ts`. The research graph (#348) builds it with `budget.wrapTracer(tracer)` as its tracer; Standard mode never loads it.
 
 **Signature.**
 
@@ -145,7 +145,7 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 
 ### Locate as built (#343)
 
-Code: `apps/api/src/data-agent/agent/research/locate.ts`; types `LocatedSubQuestion` and `LocatedMapping` in `research/types.ts`; the pack method in `GroundingService` ([DATA_AGENT.md](DATA_AGENT.md#research-sub-question-packs-da410-343)). No chat model is called; a grounded sub-question costs one embedding call, a refused one none. Not wired into a graph yet: #344 and #348 call it.
+Code: `apps/api/src/data-agent/agent/research/locate.ts`; types `LocatedSubQuestion` and `LocatedMapping` in `research/types.ts`; the pack method in `GroundingService` ([DATA_AGENT.md](DATA_AGENT.md#research-sub-question-packs-da410-343)). No chat model is called; a grounded sub-question costs one embedding call, a refused one none. The research graph (#348) calls it through the investigate loop (#344).
 
 **Signature.**
 
@@ -189,7 +189,7 @@ briefConsumption(brief, located) => { unreadConcepts: string[]; unlocatedSubQues
 
 ### Investigate as built (#344)
 
-Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `sub-run.ts` (one sub-question), `reflect.node.ts` and `prompts/reflect.prompt.ts` (the reflection), `budget.ts` (caps, counting, event tagging); types `ResearchFindingRaw`, `ResearchReflection`, `ResearchStop`, `ResearchLimits` in `research/types.ts`. Not wired into a graph yet: the research graph (#348) builds the node after scope and Locate's catalog read, and hands its result to corroborate (#346) and report (#347).
+Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `sub-run.ts` (one sub-question), `reflect.node.ts` and `prompts/reflect.prompt.ts` (the reflection), `budget.ts` (caps, counting, event tagging); types `ResearchFindingRaw`, `ResearchReflection`, `ResearchStop`, `ResearchLimits` in `research/types.ts`. The research graph (#348) builds the node after scope and hands its result to corroborate (#346) and report (#347).
 
 **Signature.**
 
@@ -306,7 +306,7 @@ Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `com
 
 ### Corroborate as built (#346)
 
-Code: `apps/api/src/data-agent/agent/research/corroborate.ts` (the stage, the status rule, the primary finding) and `corroboration-sql.ts` (the statements, built in code from the parsed SQL); types `Finding`, `CorroborationCheck`, `CorroborationQuery`, `FindingCorroboration` in `research/types.ts`. No model call. Not wired into a graph yet: the research graph (#348) calls it after the investigate loop with `research.findingsRaw` and hands its findings to the report (#347).
+Code: `apps/api/src/data-agent/agent/research/corroborate.ts` (the stage, the status rule, the primary finding) and `corroboration-sql.ts` (the statements, built in code from the parsed SQL); types `Finding`, `CorroborationCheck`, `CorroborationQuery`, `FindingCorroboration` in `research/types.ts`. No model call. The research graph (#348) calls it after the investigate loop with `research.findingsRaw` and the run's unwrapped discovery service, and hands its findings to the report (#347).
 
 **Signature.**
 
@@ -357,7 +357,7 @@ The raw finding gains graph-state fields the stage reads: `pack` (the sub-run's 
 
 ### Report as built (#347)
 
-Code: `apps/api/src/data-agent/agent/research/report.node.ts` (the stage), `research/report/value-slots.ts` (slots, formatting, placement), `research/report/sentence-buffer.ts` (streaming) and `research/prompts/report.prompt.ts`. Types `ResearchReport` and `ResearchUnanswered` in `research/types.ts`. Not wired into a graph yet: the research graph (#348) calls it after corroboration, behind `dataAgent.research.enabled` (default off).
+Code: `apps/api/src/data-agent/agent/research/report.node.ts` (the stage), `research/report/value-slots.ts` (slots, formatting, placement), `research/report/sentence-buffer.ts` (streaming) and `research/prompts/report.prompt.ts`. Types `ResearchReport` and `ResearchUnanswered` in `research/types.ts`. The research graph (#348) calls it after corroboration, behind `dataAgent.research.enabled` (default off).
 
 **Signature.**
 
@@ -419,7 +419,53 @@ A column key is the column name in lower case with other characters as `_` (a du
 
 **Logs.** Writer, counts of findings, unanswered items, slots placed and unknown, the answer check's outcome and counts, `stoppedBy`, model calls and timing. Never the text, a value, the question or SQL.
 
-**Known gap for #348.** The tracer's `llm_call_end` event carries `responsePreview` (the first 200 characters of the raw response), which for `research_report` holds slot ids; a client must not show it as answer text.
+**`responsePreview` is not answer text.** The tracer's `llm_call_end` event carries `responsePreview` (the first 200 characters of the raw response), which for `research_report` holds slot ids. #348 leaves the event as it is; a client shows the `message_chunk`, `text` and `report` events as the answer, never `responsePreview`.
+
+### Research graph as built (#348)
+
+Code: `apps/api/src/data-agent/agent/research/graph.ts` (`buildResearchGraph`), `research/run-registry.ts` (`ResearchRunRegistry`, "Answer now"), `research/turn-summary.ts` (`buildResearchTurnSummary`); the entry is `DataAgentAgentService.executeAgent(..., webSearchEnabled, { mode: 'deep_research' })` (`agent.service.ts`, private `executeResearch`). Types `AgentMode`, `AGENT_MODES`, `RESEARCH_DISABLED` and `MessageResearchMetadata` in `research/types.ts`.
+
+**Entry.** `executeAgent` runs as in Standard mode up to the context pack (chat, ontology, preferences, conversation context, `discovery_start`, the starting pack, `discovery_complete`, phase models, web search tool). It then reads the settings: while `dataAgent.research.enabled` is off a `deep_research` message is refused (status `failed`, `metadata.error: RESEARCH_DISABLED`, `message_error` with `code: RESEARCH_DISABLED`); it never runs as Standard. With it on, `executeResearch` builds the run's tracer with `tagSubQuestionEvents(emit)` and the research graph. Without the business read services (a module that does not provide them) the message fails with `research_unavailable`. Standard mode below that branch is unchanged: no research code is loaded and the stored Standard metadata has no `mode`.
+
+**The graph** (`buildResearchGraph(deps).invoke(input)`), one `ResearchBudget` per run, created first:
+
+| Step | What it does |
+|---|---|
+| Scope | `createResearchScopeNode` with the `research_scope` model and `budget.wrapTracer(tracer)` (its calls count against `maxLlmCalls` and `budgetUsd`). `failed` or no brief ends the run as `failed`; `clarification` ends it as `clarification`; `cannot_answer` without a brief ends it with the refusal text (no model call); `cannot_answer` with a brief calls the report with no findings (code writes it) |
+| Locate | Lazy: the business catalog is read once per run, the mapping fields of the brief's concepts once; a concept a reflection added makes Locate read its own fields |
+| Investigate | `createResearchInvestigateNode` with the graph deps (`research.sqlOnly`, the shared `queryIds` counter) and `fetchConcept`: a concept a reflection adds is read through `BusinessOntologyReadService.loadLayer` once and counted against `maxConceptToolCalls` (continuing from `brief.toolCalls`); past the cap it is refused |
+| Corroborate | `corroborateFindings(findingsRaw, deps)` with the run's **unwrapped** discovery service (it counts its own statements, section 7); runs after a cap or "Answer now" too. Each statement becomes a `metadata.executedQueries` entry (`kind: 'corroboration'`) through `onQuery` |
+| Report | `createResearchReportNode` with the `explainer` model and the run's **plain** tracer (reserved outside the caps), `stop` = the loop's stop or the budget's latched stop (null when the loop ended on its own, reflect `stop` included), caveats = scope's plus the loop's |
+
+The graph sends the stages' events; `executeAgent` sends `message_start`, `discovery_*` and `message_complete` (or `clarification_requested` then `message_complete`, or `message_error`).
+
+**Executed queries.** One id counter per message: the sub-runs' executors (`createExecutorNode`'s shared counter, research branch only) and corroboration take `q1`, `q2`, … from it, so ids are unique across sub-questions; a DuckDB combine keeps `combine-<subQuestionId>`. Each sub-run tags its entries with `subQuestionId` and `findingId` (`SubRunResult.executedQueries`, kept on `ResearchFindingRaw.executedQueries`). `metadata.executedQueries` is every entry in `executedAt` order (`collectExecutedQueries`).
+
+**What is stored** (`updateAssistantMessage`, so `data_agent.answer_completed` is written with `mode: 'deep_research'`, #351):
+
+| Outcome | Content | Status | Metadata |
+|---|---|---|---|
+| report | `report.answer` | `complete` | `mode`, `research` (below), `evidence` (the report's, the primary finding's), `caveats` (the report's), `cannotAnswer` (when the report refuses), `executedQueries`, `datasetsUsed`, `turnSummary`, `toolCalls` (concept tool calls: name and `"<outcome>: <n> concepts"`, never arguments), `tokensUsed`, `llmCallCount`, `durationMs`, `discovery` |
+| cannot_answer | the report's refusal, or the refusal text when there is no brief | `complete` | as above, `cannotAnswer` from scope |
+| clarification | the question and its options (Markdown) | `clarification_needed` | `clarificationQuestions` (`{ question, assumption, options: [{ label, interpretation }] }`), `research` |
+| failed | a sentence that no data was queried | `failed` | `error: 'research_failed'`, `research`; event `message_error` with `code: 'research_failed'` |
+
+`metadata.research` (`MessageResearchMetadata`): `brief`, `located`, `report`, `reflections`, `limits` (the settings without `maxParallel`), `corroboration`, `droppedSubQuestions`, `scopeOutcome` and the budget `snapshot()`. Never result rows: they stay in graph state.
+
+**Follow-ups.** `turnSummary` comes from the report (`buildResearchTurnSummary`): the datasets, relationships, metrics and filters of the findings' evidence and their SQL, the primary finding first, its grain, time window and result shape, and the report's assumptions. A Standard question after a research answer keeps its context. Null when no finding ran a statement. The automatic preference capture of Standard mode (step 7) is not applied to a research run.
+
+**A clarification reply.** The reply is a new message; the client chooses its mode (#349 sends `deep_research` again). The run's clarification round counts the earlier clarifications of the chat as in Standard mode.
+
+**"Answer now".** `ResearchRunRegistry` (a module provider) holds one `AbortController` per running research message, keyed by message id with its chat and owner; `executeResearch` registers before the graph runs and unregisters when it ends, whatever the outcome. `POST .../messages/:messageId/answer-now` checks the chat owner (404), then `answerNow`: `stopping` (aborted now, 202), `already_stopping` (202), `not_running` (409 `RESEARCH_NOT_RUNNING`: a Standard message, a finished one, or one running on another instance). The budget sees the signal at its next check, the loop emits `research_stopped` with `cap: 'user'`, corroboration and the report run on what exists. Audited `data_agent.answer_now` with ids and the outcome only.
+
+**API, MCP and benchmarks.**
+
+- `POST /api/data-agent/chats/:id/messages` takes `mode` (`standard` default, `deep_research`). A `deep_research` request while the switch is off is 409 `RESEARCH_DISABLED` and writes nothing. The pending assistant message stores `metadata: { mode: 'deep_research' }` (a Standard one keeps `{}`); `claimMessage` claims either shape; the stream route reads the mode (`getMessageMode`) and passes it to `executeAgent`. A message sent while the switch was on but streamed after it was turned off is refused at stream time (above).
+- `GET /api/data-agent/features` (`data_agent:read`): `{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled } }`, so a Contributor's web app can hide the mode control without `system_settings:read`.
+- MCP `ask_question` takes optional `mode`. `deep_research` while the switch is off is a tool error `RESEARCH_DISABLED`, before a chat is created. The result adds `mode` and `report` (`answer`, `findings` with `id`, `statement`, `status`, `reason`, `primary`, `columns`, `rowCount`, `evidence`; `unanswered`; `assumptions`; `stoppedBy`); a clarification's questions carry `options`. Over the size cap the findings' evidence is dropped first. A run longer than the tool timeout returns `status: "partial"` with the chat id, as today. Scope, annotations, audit and the tool list are unchanged; the concept tools are not reachable from MCP.
+- A benchmark arm takes `agentMode` (`standard` default, `deep_research`; ontology arms only, a `schema_only` arm refuses it). Starting a benchmark with a `deep_research` arm while the switch is off is 409 `RESEARCH_DISABLED`. `TrialExecutor` passes `mode: 'deep_research'` to `createMessagePair` and `executeAgent`; grading reads the report (DA4.17). A standard arm keeps the calls of before.
+
+**Logs.** Ids, counts, outcomes, the cap that stopped a run and timings; never the question, a brief, a statement, SQL or a value.
 
 ### Rules that hold in every stage
 
@@ -709,7 +755,7 @@ Inside a sub-run the existing events are sent unchanged and gain one optional fi
 
 ### Answer now
 
-`POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (`data_agent:write`, chat owner; 202; 409 when the message is not running a research run) trips the run's abort signal. Runs are in-process, so it works on the instance that runs the message (#348).
+`POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (`data_agent:write`, chat owner; 202; 409 when the message is not running a research run) trips the run's abort signal and answers `{ messageId, status: 'stopping' }`. Runs are in-process, so it works on the instance that runs the message; elsewhere it is 409 `RESEARCH_NOT_RUNNING` (#348, section 2, "Research graph as built").
 
 ---
 
@@ -858,7 +904,7 @@ Deep research adds a model-driven navigation step and more warehouse queries. It
 - The concept tools log the tool name, the number of results and the timing. Concept names may be logged (they are names, not descriptions); the search text is not (request URLs carry `q=[redacted]` as today).
 - The research caps are logged as the name of the cap that stopped a run and the counts used (`research_stopped cap=maxQueries used=20 messageId=...`).
 - Audit: no new event type is required. If #351 is merged, the answer audit event carries `mode`; it carries no question text.
-- The `answer-now` route is audited like other message actions: ids and outcome only.
+- The `answer-now` route is audited `data_agent.answer_now`: ids and outcome (`stopping`, `already_stopping`, `not_running`) only (#348).
 
 ### Access and guards
 
@@ -899,7 +945,7 @@ The three decisions that the research record (section 13) left for the owner, an
 
 ### 10.2 "Investigate further"
 
-**Decided (2026-12-21, coordinator, owner may revisit).** A completed Standard data answer offers "Investigate further". It reruns the same question in Deep research mode (`mode: deep_research`, a new assistant message in the same chat). The run receives the Standard answer's evidence (its SQL, datasets, filters and caveats) as context for the **first finding's sub-question**, so scope and the sub-run do not start blind. The Standard answer is **not counted as a finding** unless its query is run again inside the research run: a finding exists only for a statement that ran in this run, through the same checks. If the first sub-question's own run returns the same result, the finding stands on that run, not on the earlier message. The button is hidden when `research.enabled` is off and is not offered on a clarification, a `cannotAnswer` or a conversational answer.
+**Decided (2026-12-21, coordinator, owner may revisit).** A completed Standard data answer offers "Investigate further". It reruns the same question in Deep research mode (`mode: deep_research`, a new assistant message in the same chat). The run receives the Standard answer's evidence (its SQL, datasets, filters and caveats) as context for the **first finding's sub-question**, so scope and the sub-run do not start blind. The Standard answer is **not counted as a finding** unless its query is run again inside the research run: a finding exists only for a statement that ran in this run, through the same checks. If the first sub-question's own run returns the same result, the finding stands on that run, not on the earlier message. The button is hidden when `research.enabled` is off and is not offered on a clarification, a `cannotAnswer` or a conversational answer. **Not built yet:** #348 does not pass the Standard answer's evidence to the research run; the button and that context come with #349 or a later issue.
 
 ### 10.3 The brief does not wait
 
