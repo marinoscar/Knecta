@@ -15,6 +15,15 @@ import {
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
 import { WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
+import {
+  ProfileColumnSpec,
+  buildColumnStatsSql,
+  buildTopValuesSql,
+  parseColumnStatsRow,
+  ParsedColumnStats,
+  profileDialectFor,
+  profileTableRef,
+} from './table-profile-sql';
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -447,6 +456,89 @@ LIMIT ${limit}`;
     );
 
     return values;
+  }
+
+  /**
+   * The catalog comment of a table (SMQ.6), or null. Only PostgreSQL reads
+   * one today; other drivers return null.
+   */
+  async getTableComment(connectionId: string, database: string, schema: string, table: string) {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    const comment = await driver.getTableComment(params, database, schema, table);
+    return { data: comment };
+  }
+
+  /** Declared unique constraints of a table (SMQ.6); none for engines that do not expose them. */
+  async listUniqueConstraints(connectionId: string, database: string, schema: string, table: string) {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    const constraints = await driver.listUniqueConstraints(params, database, schema, table);
+    return { data: constraints };
+  }
+
+  /**
+   * Profile statistics of some columns of one table over a sample of its
+   * first `sampleRows` rows (SMQ.6): sampled row count, and per column the
+   * distinct count, empty count and, for numeric and date columns, min and
+   * max as text. One read-only statement built in code, sent through the
+   * read-only validator. Throws when the engine has no profiling dialect or
+   * the statement fails; the caller decides what is inconclusive. Values are
+   * never logged.
+   */
+  async profileColumnStats(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    columns: ProfileColumnSpec[],
+    sampleRows: number,
+  ): Promise<{ data: { sampledRows: number | null; columns: ParsedColumnStats[] } }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) {
+      throw new Error(`Profiling is not supported for ${dbType}`);
+    }
+    const sql = buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows);
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, 1);
+    const row = result.rows[0] ?? [];
+    const parsed = parseColumnStatsRow(row, columns.length);
+    this.logger.log(
+      `Profiled ${columns.length} columns of table ${table} for connection ${connectionId} (${parsed.sampledRows ?? '-'} sampled rows)`,
+    );
+    return { data: parsed };
+  }
+
+  /**
+   * The `limit` most frequent non-blank values of one column in a sample of
+   * the first `sampleRows` rows, as text (SMQ.6). Values are never logged,
+   * only their count.
+   */
+  async getTopColumnValues(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    column: string,
+    sampleRows: number,
+    limit: number,
+  ): Promise<{ data: string[] }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) {
+      throw new Error(`Profiling is not supported for ${dbType}`);
+    }
+    const sql = buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit);
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, limit);
+    const values = result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '');
+    this.logger.log(`Retrieved ${values.length} top values for column ${column} in table ${table} for connection ${connectionId}`);
+    return { data: values };
+  }
+
+  /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
+  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number): Promise<QueryResult> {
+    validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
+    return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows);
   }
 
   /**

@@ -1,0 +1,177 @@
+/**
+ * Shared stubs that replay the semantic model generation graph with a stubbed
+ * chat model and a stubbed discovery service (no warehouse, no paid call).
+ * Tables are profiled from the in-memory ROWS and described through the
+ * `describe_dataset` structured output (SMQ.6). Used by
+ * `ossie-generation.spec.ts` (SMQ.4) and the Ossie 0.3 conformance replay
+ * (`osi/__tests__/helpers/replay-generation.ts`, SMQ.17).
+ */
+import { buildAgentGraph } from '../../graph';
+import { ColumnInfo } from '../../../../connections/drivers/driver.interface';
+
+const col = (name: string, dataType: string, isPrimaryKey = false): ColumnInfo => ({
+  name,
+  dataType,
+  nativeType: dataType,
+  isNullable: !isPrimaryKey,
+  isPrimaryKey,
+});
+
+export const COLUMNS: Record<string, ColumnInfo[]> = {
+  orders: [col('id', 'integer', true), col('customer_id', 'integer'), col('status', 'character varying'), col('amount', 'numeric')],
+  customers: [col('id', 'integer', true), col('name', 'character varying')],
+};
+
+/** Sampled rows per table: what the profile step reads (no warehouse). */
+export const ROWS: Record<string, Record<string, unknown>[]> = {
+  orders: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, customer_id: (i % 3) + 1, status: 'open', amount: 10 * (i + 1) })),
+  customers: Array.from({ length: 3 }, (_, i) => ({ id: i + 1, name: `Customer ${i + 1}` })),
+};
+
+/** What a well-behaved model answers for one table (the describe_datasets output shape). */
+function describeAnswer(table: string) {
+  return {
+    dataset: {
+      name: table,
+      label: table === 'orders' ? 'Customer Orders' : 'Customers',
+      description: `The ${table} table`,
+      synonyms: [table],
+      instructions: null,
+    },
+    fields: COLUMNS[table].map((c) => ({
+      name: c.name,
+      label: c.name.replace(/_/g, ' '),
+      description: `${c.name} column`,
+      is_time: false,
+      synonyms: [c.name.replace(/_/g, ' ')],
+    })),
+  };
+}
+
+export function stubLlm(relationshipAiContext: Record<string, unknown>) {
+  const usage = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
+  const relationships = {
+    relationships: [
+      {
+        name: 'orders_to_customers',
+        from: 'orders',
+        to: 'customers',
+        from_columns: ['customer_id'],
+        to_columns: ['id'],
+        ai_context: relationshipAiContext,
+      },
+    ],
+    model_metrics: [],
+    model_ai_context: { instructions: 'Shop model', synonyms: ['shop'] },
+  };
+  return {
+    invoke: jest.fn(async () => ({ content: 'OK', ...usage })),
+    withStructuredOutput: jest.fn((_schema: unknown, opts?: { name?: string }) => ({
+      invoke: jest.fn(async (messages: Array<{ content: unknown }>) => {
+        if (opts?.name === 'describe_dataset') {
+          const prompt = String(messages[0]?.content ?? '');
+          const table = /Table: (?:public\.)?(\w+)/.exec(prompt)?.[1];
+          if (!table || !COLUMNS[table]) throw new Error('unexpected describe prompt');
+          return { parsed: describeAnswer(table), raw: { content: '', ...usage } };
+        }
+        return { parsed: relationships, raw: { content: '', ...usage } };
+      }),
+    })),
+  };
+}
+
+export function stubDiscovery() {
+  return {
+    listTables: jest.fn(async () => ({
+      data: Object.keys(COLUMNS).map((name) => ({ name, schema: 'public', database: 'shop', type: 'TABLE', rowCountEstimate: ROWS[name].length })),
+    })),
+    listColumns: jest.fn(async (_c: string, _d: string, _s: string, table: string) => ({ data: COLUMNS[table] })),
+    getTableComment: jest.fn(async () => ({ data: null })),
+    listUniqueConstraints: jest.fn(async () => ({ data: [] })),
+    profileColumnStats: jest.fn(async (_c: string, _d: string, _s: string, table: string, specs: Array<{ name: string }>) => {
+      const rows = ROWS[table] ?? [];
+      return {
+        data: {
+          sampledRows: rows.length,
+          columns: specs.map((s) => {
+            const vals = rows.map((r) => r[s.name]).filter((v) => v !== null && v !== undefined);
+            return { distinctCount: new Set(vals.map(String)).size, emptyCount: rows.length - vals.length, min: null, max: null };
+          }),
+        },
+      };
+    }),
+    getTopColumnValues: jest.fn(async (_c: string, _d: string, _s: string, table: string, column: string) => ({
+      data: [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))],
+    })),
+    getForeignKeys: jest.fn(async () => ({
+      data: [
+        {
+          constraintName: 'orders_customer_fk',
+          fromSchema: 'public',
+          fromTable: 'orders',
+          fromColumns: ['customer_id'],
+          toSchema: 'public',
+          toTable: 'customers',
+          toColumns: ['id'],
+        },
+      ],
+    })),
+    getColumnValueOverlap: jest.fn(async () => ({
+      data: {
+        childDistinctCount: 10,
+        childNullCount: 0,
+        childSampleSize: 10,
+        parentDistinctCount: 10,
+        overlapCount: 10,
+        overlapRatio: 1,
+        nullRatio: 0,
+      },
+    })),
+  };
+}
+
+export function stubPrisma() {
+  const self: any = {
+    semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
+    semanticModelRun: {
+      update: jest.fn(async (_args: any) => ({})),
+      findUnique: jest.fn(async () => ({ report: null })),
+    },
+    // SMQ.5: the model, its element rows and the run are written in one transaction
+    $transaction: jest.fn(async (fn: (tx: any) => unknown) => fn(self)),
+    semanticModelElement: {
+      findMany: jest.fn(async () => []),
+      createMany: jest.fn(async ({ data }: any) => ({ count: data.length })),
+    },
+  };
+  return self;
+}
+
+export const service = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
+
+export async function runGeneration(relationshipAiContext: Record<string, unknown>) {
+  const prisma = stubPrisma();
+  const graph = buildAgentGraph(
+    stubLlm(relationshipAiContext) as any,
+    stubDiscovery() as any,
+    prisma as any,
+    service as any,
+    'conn-1',
+    'user-1',
+    'shop',
+    ['public'],
+    ['public.orders', 'public.customers'],
+    'run-1',
+    jest.fn(),
+  );
+  const final = await graph.invoke({
+    connectionId: 'conn-1',
+    userId: 'user-1',
+    databaseName: 'shop',
+    selectedSchemas: ['public'],
+    selectedTables: ['public.orders', 'public.customers'],
+    runId: 'run-1',
+    modelName: 'Shop',
+  });
+  return { prisma, final };
+}

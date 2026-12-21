@@ -84,7 +84,7 @@ describeIfDb('Semantic model run traces on PostgreSQL (integration)', () => {
       { default: { model: 'gpt-5.2', reasoningEffort: null, temperature: 0 } },
       async (row) => rows.push(row),
     );
-    const nodes = ['discover_and_generate', 'discover_and_generate', 'generate_relationships', 'validate_model'];
+    const nodes = ['describe_datasets', 'describe_datasets', 'generate_relationships', 'validate_model'];
     for (const [i, node] of nodes.entries()) {
       await tracer.handleChatModelStart({}, [[new HumanMessage(`prompt ${i}`)]], `lc-${i}`, undefined, {}, [], {
         langgraph_node: node,
@@ -105,8 +105,8 @@ describeIfDb('Semantic model run traces on PostgreSQL (integration)', () => {
       [runId],
     );
     expect(listed.rows).toEqual([
-      { call_index: 0, phase: 'describe', purpose: 'discover_and_generate', message_id: null },
-      { call_index: 1, phase: 'describe', purpose: 'discover_and_generate', message_id: null },
+      { call_index: 0, phase: 'describe', purpose: 'describe_datasets', message_id: null },
+      { call_index: 1, phase: 'describe', purpose: 'describe_datasets', message_id: null },
       { call_index: 2, phase: 'relationships', purpose: 'generate_relationships', message_id: null },
       { call_index: 3, phase: 'verifier', purpose: 'validate_model', message_id: null },
     ]);

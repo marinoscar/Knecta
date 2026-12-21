@@ -12,12 +12,12 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
  * Graph node → the phase whose model it uses and under which its calls are
  * traced. Today's nodes predate the phase list, so each maps to the closest
  * phase:
- * - `discover_and_generate` describes a dataset and its metrics → `describe`
+ * - `describe_datasets` describes a dataset and its fields → `describe` (SMQ.6)
  * - `generate_relationships` names relationships and model metrics → `relationships`
  * - `validate_model` runs the LLM quality review of the assembled model → `verifier`
  */
 export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
-  discover_and_generate: 'describe',
+  describe_datasets: 'describe',
   generate_relationships: 'relationships',
   validate_model: 'verifier',
 };

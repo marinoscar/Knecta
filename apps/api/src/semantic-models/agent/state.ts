@@ -2,7 +2,8 @@ import { Annotation } from '@langchain/langgraph';
 import { OSIDataset, OSIRelationship, OSIMetric, OSIAIContext } from './osi/types';
 import { ForeignKeyInfo } from '../../connections/drivers/driver.interface';
 import { RelationshipCandidate } from './types/relationship-candidate';
-import type { FailedTable, RunPhaseReport, RunReviewReport, RunValidationReport } from './report/run-report';
+import type { FailedTable, RunDescribeReport, RunPhaseReport, RunReviewReport, RunValidationReport } from './report/run-report';
+import type { TableProfile } from './profile/table-profile';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -27,7 +28,20 @@ export const AgentState = Annotation.Root({
     default: () => '',
   }),
 
-  // Per-table discovery results (accumulated by discover_and_generate)
+  // SMQ.6: evidence per selected table (profile_tables). Holds sample values
+  // and min/max for the describe prompt: never logged or written to the report.
+  tableProfiles: Annotation<TableProfile[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // SMQ.6: describe_datasets counters and the fields left for review
+  describeReport: Annotation<RunDescribeReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // Per-table results (profile_tables and describe_datasets)
   datasets: Annotation<OSIDataset[]>({
     reducer: (_, next) => next,
     default: () => [],

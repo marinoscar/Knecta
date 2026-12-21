@@ -23,7 +23,7 @@ import { phaseForNode } from '../phase-models';
 export interface SemanticModelTrace {
   phase: SemanticModelPhaseKey;
   callIndex: number;
-  /** The graph node that made the call (`discover_and_generate`, ...). */
+  /** The graph node that made the call (`describe_datasets`, ...). */
   purpose: string;
   provider: string;
   model: string;
