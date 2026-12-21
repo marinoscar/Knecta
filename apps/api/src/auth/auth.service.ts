@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminBootstrapService } from '../common/services/admin-bootstrap.service';
 import { AllowlistService } from '../allowlist/allowlist.service';
@@ -25,6 +26,23 @@ import {
   isOAuthProviderEnabled,
   isPasswordSignInEnabled,
 } from './sign-in-methods';
+
+/** A user with roles and permissions, the shape the token code expects. */
+const USER_WITH_ROLE_PERMISSIONS = {
+  userRoles: {
+    include: {
+      role: {
+        include: {
+          rolePermissions: {
+            include: {
+              permission: true,
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.UserInclude;
 
 export interface FullTokenResponse {
   accessToken: string;
@@ -219,81 +237,28 @@ export class AuthService {
   }
 
   /**
-   * Creates a new user with default role, settings, and identity
-   * Handles admin bootstrap if applicable
+   * Creates a new user at first single sign-on: the invited role of the
+   * allowlist entry (AUTH.5), else the default role; default settings; the
+   * provider identity. INITIAL_ADMIN_EMAIL still becomes Admin (bootstrap).
    */
   private async createNewUser(profile: OAuthProfile) {
     // Check if this should be the initial admin
     const shouldGrantAdmin =
       await this.adminBootstrapService.shouldGrantAdminRole(profile.email);
 
-    // Get default role
-    const defaultRole = await this.prisma.role.findUnique({
-      where: { name: DEFAULT_ROLE },
-      include: {
-        rolePermissions: {
-          include: {
-            permission: true,
-          },
-        },
-      },
-    });
-
-    if (!defaultRole) {
-      this.logger.error(
-        `CRITICAL: Default role "${DEFAULT_ROLE}" not found in database. ` +
-          'Database seeds have not been run. Cannot create new users.',
-      );
-      throw new DatabaseSeedException(
-        `Role "${DEFAULT_ROLE}"`,
-        'npm run prisma:seed',
-      );
-    }
+    const role = await this.resolveFirstSignInRole(profile.email);
 
     // Create user with identity, role, and settings in transaction
     const user = await this.prisma.$transaction(async (tx) => {
-      // Create user
-      const newUser = await tx.user.create({
-        data: {
-          email: profile.email,
-          providerDisplayName: profile.displayName,
-          providerProfileImageUrl: profile.picture || null,
-          isActive: true,
-          // Create identity
-          identities: {
-            create: {
-              provider: profile.provider,
-              providerSubject: profile.id,
-              providerEmail: profile.email,
-            },
-          },
-          // Assign default role
-          userRoles: {
-            create: {
-              roleId: defaultRole.id,
-            },
-          },
-          // Create default user settings
-          userSettings: {
-            create: {
-              value: DEFAULT_USER_SETTINGS as any,
-            },
-          },
-        },
-        include: {
-          userRoles: {
-            include: {
-              role: {
-                include: {
-                  rolePermissions: {
-                    include: {
-                      permission: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
+      const newUser = await this.createUserInTransaction(tx, {
+        email: profile.email,
+        roleId: role.id,
+        providerDisplayName: profile.displayName,
+        providerProfileImageUrl: profile.picture || null,
+        identity: {
+          provider: profile.provider,
+          providerSubject: profile.id,
+          providerEmail: profile.email,
         },
       });
 
@@ -329,21 +294,7 @@ export class AuthService {
         // Reload user with admin role included
         const userWithAdmin = await tx.user.findUnique({
           where: { id: newUser.id },
-          include: {
-            userRoles: {
-              include: {
-                role: {
-                  include: {
-                    rolePermissions: {
-                      include: {
-                        permission: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
+          include: USER_WITH_ROLE_PERMISSIONS,
         });
 
         return userWithAdmin!;
@@ -352,8 +303,102 @@ export class AuthService {
       return newUser;
     });
 
-    this.logger.log(`User created successfully: ${user.email}`);
+    this.logger.log(`User created successfully: ${user.id}`);
     return user;
+  }
+
+  /**
+   * The role of a user created at first sign-in: the allowlist entry's
+   * invited role when it names a role that exists (an invitation, AUTH.5),
+   * else the default role. Entries added through the allowlist routes carry
+   * no invited role and keep meaning "default role".
+   */
+  private async resolveFirstSignInRole(email: string) {
+    const invitedRoleName = await this.allowlistService.getInvitedRole(email);
+    if (invitedRoleName && invitedRoleName !== DEFAULT_ROLE) {
+      const invitedRole = await this.prisma.role.findUnique({
+        where: { name: invitedRoleName },
+        include: { rolePermissions: { include: { permission: true } } },
+      });
+      if (invitedRole) return invitedRole;
+      this.logger.warn(
+        `Invited role "${invitedRoleName}" not found; the default role "${DEFAULT_ROLE}" is used`,
+      );
+    }
+
+    const defaultRole = await this.prisma.role.findUnique({
+      where: { name: DEFAULT_ROLE },
+      include: {
+        rolePermissions: {
+          include: {
+            permission: true,
+          },
+        },
+      },
+    });
+
+    if (!defaultRole) {
+      this.logger.error(
+        `CRITICAL: Default role "${DEFAULT_ROLE}" not found in database. ` +
+          'Database seeds have not been run. Cannot create new users.',
+      );
+      throw new DatabaseSeedException(
+        `Role "${DEFAULT_ROLE}"`,
+        'npm run prisma:seed',
+      );
+    }
+    return defaultRole;
+  }
+
+  /**
+   * Creates a user with one role inside `tx`: the path an administrator's
+   * "add user" (AUTH.5) shares with the first single sign-on. Default
+   * settings, active, no identity (the caller adds the `local` identity with
+   * the credential). Returns null when the role does not exist.
+   */
+  async createUserWithRole(
+    tx: Prisma.TransactionClient,
+    input: { email: string; roleName: string },
+  ) {
+    const role = await tx.role.findUnique({ where: { name: input.roleName } });
+    if (!role) return null;
+    return this.createUserInTransaction(tx, { email: input.email, roleId: role.id });
+  }
+
+  /** The user row, its role, its default settings and, when given, an identity. */
+  private async createUserInTransaction(
+    tx: Prisma.TransactionClient,
+    input: {
+      email: string;
+      roleId: string;
+      providerDisplayName?: string | null;
+      providerProfileImageUrl?: string | null;
+      identity?: { provider: string; providerSubject: string; providerEmail: string };
+    },
+  ) {
+    return tx.user.create({
+      data: {
+        email: input.email,
+        providerDisplayName: input.providerDisplayName ?? null,
+        providerProfileImageUrl: input.providerProfileImageUrl ?? null,
+        isActive: true,
+        // Create identity
+        ...(input.identity ? { identities: { create: input.identity } } : {}),
+        // Assign the role
+        userRoles: {
+          create: {
+            roleId: input.roleId,
+          },
+        },
+        // Create default user settings
+        userSettings: {
+          create: {
+            value: DEFAULT_USER_SETTINGS as any,
+          },
+        },
+      },
+      include: USER_WITH_ROLE_PERMISSIONS,
+    });
   }
 
   /**

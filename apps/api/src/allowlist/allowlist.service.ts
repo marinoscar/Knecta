@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AddEmailDto } from './dto/add-email.dto';
 import { AllowlistQueryDto } from './dto/allowlist-query.dto';
@@ -166,6 +167,60 @@ export class AllowlistService {
     });
 
     return entry !== null;
+  }
+
+  /**
+   * The role an invitation gives at first sign-in (AUTH.5), or null for an
+   * entry without one (added through the allowlist routes: default role) or
+   * no entry.
+   */
+  async getInvitedRole(email: string): Promise<string | null> {
+    const entry = await this.prisma.allowedEmail.findUnique({
+      where: { email: email.toLowerCase() },
+    });
+    return entry?.invitedRole ?? null;
+  }
+
+  /**
+   * Adds an invitation (AUTH.5): the allowlist entry with the role the user
+   * gets at first single sign-on. An entry that is not claimed yet gets the
+   * new role; a claimed one is left alone and returned with `claimed: true`.
+   */
+  async invite(
+    email: string,
+    invitedRole: string,
+    adminUserId: string,
+  ): Promise<{ id: string; email: string; invitedRole: string | null; claimed: boolean }> {
+    const normalized = email.toLowerCase();
+    const existing = await this.prisma.allowedEmail.findUnique({ where: { email: normalized } });
+    if (existing?.claimedById) {
+      return { id: existing.id, email: existing.email, invitedRole: existing.invitedRole, claimed: true };
+    }
+    const entry = existing
+      ? await this.prisma.allowedEmail.update({ where: { id: existing.id }, data: { invitedRole } })
+      : await this.prisma.allowedEmail.create({
+          data: { email: normalized, invitedRole, addedById: adminUserId },
+        });
+    return { id: entry.id, email: entry.email, invitedRole: entry.invitedRole, claimed: false };
+  }
+
+  /**
+   * For a user an administrator created (AUTH.5): adds the email to the
+   * allowlist when missing and marks the entry claimed by the user.
+   */
+  async claimForCreatedUser(
+    email: string,
+    userId: string,
+    adminUserId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const normalized = email.toLowerCase();
+    const now = new Date();
+    await tx.allowedEmail.upsert({
+      where: { email: normalized },
+      create: { email: normalized, addedById: adminUserId, claimedById: userId, claimedAt: now },
+      update: { claimedById: userId, claimedAt: now },
+    });
   }
 
   /**

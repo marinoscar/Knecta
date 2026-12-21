@@ -10,6 +10,8 @@ function fakePrisma() {
   const prisma: any = {
     userCredential: {
       findUnique: jest.fn(async ({ where, select }: any) => pick(credentials.get(where.userId) ?? null, select)),
+      findMany: jest.fn(async ({ where, select }: any) =>
+        where.userId.in.filter((id: string) => credentials.has(id)).map((id: string) => pick(credentials.get(id), select))),
       create: jest.fn(async ({ data }: any) => {
         if (credentials.has(data.userId)) throw new Error('unique');
         const row = { failedAttempts: 0, lockedUntil: null, lastFailedAt: null, mustChange: false, ...data };
@@ -54,6 +56,25 @@ describe('CredentialService', () => {
   });
 
   afterEach(() => jest.useRealTimers());
+
+  it('getStatuses reads many users in one query, without the hash', async () => {
+    const { prisma } = fakePrisma();
+    const service = new CredentialService(prisma, hasher);
+    const other = { id: '22222222-2222-2222-2222-222222222222', email: 'diego.herrera@example.com' };
+    await service.setPassword(user, 'amber-falcon-river-4471', { mustChange: true, setById: null });
+    await service.setPassword(other, 'amber-falcon-river-4471', { mustChange: false, setById: null });
+    await prisma.userCredential.update({ where: { userId: other.id }, data: { lockedUntil: new Date(Date.now() + 60_000) } });
+
+    const statuses = await service.getStatuses([user.id, other.id, '33333333-3333-3333-3333-333333333333']);
+
+    expect(prisma.userCredential.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.userCredential.findMany.mock.calls[0][0].select.passwordHash).toBeUndefined();
+    expect(statuses.size).toBe(2);
+    expect(statuses.get(user.id)).toMatchObject({ set: true, mustChange: true, locked: false });
+    expect(statuses.get(other.id)).toMatchObject({ set: true, mustChange: false, locked: true });
+    expect(JSON.stringify([...statuses.values()])).not.toContain('$argon2');
+    await expect(service.getStatuses([])).resolves.toEqual(new Map());
+  });
 
   it('setPassword stores a hash (never the password), must_change, setBy and the local identity', async () => {
     const { prisma, credentials, identities } = fakePrisma();
