@@ -353,7 +353,7 @@ phases?: Partial<Record<
 >>
 ```
 
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app both research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
@@ -488,6 +488,8 @@ No model call and no prompt change, so answers are the same either way and no be
 ### Deep research (`dataAgent.research`, epic #333)
 
 The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).
+
+The **Deep research** card in Administration (`/admin/settings/deep-research`; DRD.1, #447) edits this block: the switch, a field per cap with its range (out-of-range values are refused in the form), and a save that sends `PATCH /api/system-settings` with `{ "dataAgent": { "research": { ... } } }` only. Viewing needs `system_settings:read`, saving `system_settings:write`.
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|

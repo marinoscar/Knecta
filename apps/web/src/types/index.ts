@@ -41,7 +41,9 @@ export type DataAgentModelPhase =
   | 'repair'
   | 'verifier'
   | 'explainer'
-  | 'chart';
+  | 'chart'
+  | 'research_scope'
+  | 'research_reflect';
 
 export interface AgentPhaseConfig {
   model?: string;
@@ -131,9 +133,27 @@ export interface BenchmarksSystemSettings {
   prices?: BenchmarkPriceOverride[];
 }
 
+/**
+ * Deep research mode (epic #333, DRD.1 #447): `dataAgent.research` in the
+ * system settings. Ranges and defaults follow `researchSettingsSchema` in
+ * apps/api/src/common/schemas/settings.schema.ts.
+ */
+export interface ResearchSettings {
+  enabled: boolean;
+  maxSubQuestions: number;
+  maxQueries: number;
+  maxLlmCalls: number;
+  maxConceptToolCalls: number;
+  maxDurationSeconds: number;
+  maxParallel: number;
+  budgetUsd: number;
+  intermediateRowCap: number;
+}
+
 export interface DataAgentSystemSettings {
   grounding?: { maxDatasets: number; schemaTokenBudget: number };
   valueIndex?: ValueIndexSettings;
+  research?: ResearchSettings;
   [key: string]: unknown;
 }
 
