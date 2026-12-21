@@ -18,7 +18,18 @@ interface WrapperOptions {
   user?: MockUser | null;
   isLoading?: boolean;
   providers?: AuthProviderType[];
+  /** Email and password sign-in switched on (epic #381). */
   passwordEnabled?: boolean;
+  providersLoaded?: boolean;
+  /** Overrides of the mocked auth functions (login with a password, logout, refreshUser). */
+  authOverrides?: Partial<MockAuthFunctions>;
+}
+
+export interface MockAuthFunctions {
+  login: (provider: string) => void;
+  loginWithPassword: (email: string, password: string) => Promise<{ passwordChangeRequired: boolean }>;
+  logout: (redirectTo?: string) => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 export interface MockUser {
@@ -30,6 +41,7 @@ export interface MockUser {
   permissions: string[];
   isActive: boolean;
   createdAt: string;
+  passwordChangeRequired?: boolean;
 }
 
 export const mockUser: MockUser = {
@@ -75,6 +87,8 @@ interface MockAuthProviderProps {
   isLoading?: boolean;
   providers?: AuthProviderType[];
   passwordEnabled?: boolean;
+  providersLoaded?: boolean;
+  authOverrides?: Partial<MockAuthFunctions>;
 }
 
 function MockAuthProvider({
@@ -84,16 +98,23 @@ function MockAuthProvider({
   isLoading = false,
   providers = defaultMockProviders,
   passwordEnabled = false,
+  providersLoaded = true,
+  authOverrides = {},
 }: MockAuthProviderProps) {
+  const currentUser = authenticated ? user : null;
   const contextValue = {
-    user: authenticated ? user : null,
+    user: currentUser,
     isLoading,
     isAuthenticated: authenticated,
     providers,
     passwordEnabled,
+    providersLoaded,
+    passwordChangeRequired: currentUser?.passwordChangeRequired === true,
     login: vi.fn(),
+    loginWithPassword: vi.fn().mockResolvedValue({ passwordChangeRequired: false }),
     logout: vi.fn().mockResolvedValue(undefined),
     refreshUser: vi.fn().mockResolvedValue(undefined),
+    ...authOverrides,
   };
 
   return (
@@ -118,6 +139,8 @@ function createWrapper(options: WrapperOptions = {}) {
     isLoading = false,
     providers = defaultMockProviders,
     passwordEnabled = false,
+    providersLoaded = true,
+    authOverrides,
   } = options;
 
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -131,6 +154,8 @@ function createWrapper(options: WrapperOptions = {}) {
             isLoading={isLoading}
             providers={providers}
             passwordEnabled={passwordEnabled}
+            providersLoaded={providersLoaded}
+            authOverrides={authOverrides}
           >
             <ConfirmProvider>{children}</ConfirmProvider>
           </MockAuthProvider>
