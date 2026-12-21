@@ -149,6 +149,38 @@ Endpoints returning lists support pagination with the following query parameters
 
 ---
 
+#### POST /auth/login
+**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while `AUTH_PASSWORD_ENABLED` is off.
+
+**Request:**
+```json
+{ "email": "maria.gonzalez@example.com", "password": "velvet-orbit-lantern-4471" }
+```
+The email is trimmed and compared case-insensitively. `password` is 1-1024 characters (a stored password is at most 128).
+
+**Response (200):** the same session as single sign-on. Sets the `refresh_token` HttpOnly cookie (path `/api/auth`, `SameSite=Lax`, `Secure` in production, 14 days) and returns:
+```json
+{
+  "data": {
+    "accessToken": "jwt",
+    "expiresIn": 900,
+    "passwordChangeRequired": false
+  }
+}
+```
+When `passwordChangeRequired` is `true` (a temporary password set by an administrator or by `INITIAL_ADMIN_AUTH=password`), the access token carries the claim `pcr: true` and the user must choose a new password before anything else.
+
+**Error Cases:**
+- 400 - Body is not valid
+- 401 `INVALID_CREDENTIALS` "The email or password is not correct." - the same status and body for an unknown email, a wrong password, a disabled user, an email not on the allowlist and a user without a password
+- 423 `ACCOUNT_LOCKED` "Too many attempts. Try again later, or ask an administrator." with `details.retryAfterSeconds` - after `auth.password.lockoutThreshold` failures in a row (default 5), for `lockoutMinutes` (default 15). Unknown emails lock the same way
+- 429 `TOO_MANY_REQUESTS` with a `Retry-After` header - more than 10 attempts per minute from one client address
+- 404 - Password sign-in is off
+
+Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reason`), `auth.password_locked` (ids and codes only). Security details: `docs/SECURITY-ARCHITECTURE.md`, "Email and password sign-in".
+
+---
+
 #### GET /auth/me
 **Requires Authentication** - Get current user profile.
 

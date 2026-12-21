@@ -11,6 +11,8 @@ export interface AuthenticatedUser extends User {
       }>;
     };
   }>;
+  /** True when the session's access token carries `pcr: true`. */
+  passwordChangeRequired?: boolean;
 }
 
 /**
@@ -22,6 +24,8 @@ export interface RequestUser {
   roles: string[];
   permissions: string[];
   isActive: boolean;
+  /** True when the session's access token carries `pcr: true` (AUTH.6). */
+  passwordChangeRequired?: boolean;
 }
 
 /**
@@ -43,5 +47,6 @@ export function toRequestUser(user: AuthenticatedUser): RequestUser {
     roles,
     permissions,
     isActive: user.isActive,
+    ...(user.passwordChangeRequired ? { passwordChangeRequired: true } : {}),
   };
 }
