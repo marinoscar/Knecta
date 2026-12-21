@@ -332,3 +332,52 @@ export interface ResearchReflection {
   /** The call failed or was refused: the loop continued with the plan. */
   fallback?: boolean;
 }
+
+// ─── Report (DA4.14, #347) ───
+
+/** A part of the question the report could not answer, with its reason (a cap, `no_data_yet`, `no_join_path`, ...). */
+export interface ResearchUnanswered {
+  what: string;
+  reason: string;
+}
+
+/**
+ * The research report (DATA_AGENT_RESEARCH.md section 3), stored at
+ * `metadata.research.report` and sent as the `report` event. Every figure in
+ * `answer` and in each `Finding.statement` was placed by code from a value
+ * slot; a model never typed it.
+ */
+export interface ResearchReport {
+  /** Markdown: the stopped-by line, the direct answer, "What we found", "What we could not answer", "Assumptions", and "Outside context" when web search was on. */
+  answer: string;
+  /** The findings of corroboration, `statement` written by the report. */
+  findings: Finding[];
+  unanswered: ResearchUnanswered[];
+  assumptions: string[];
+  /** Null when the run ended on its own (reflect `stop` included). */
+  stoppedBy: ResearchStopReason | null;
+  totals: {
+    /** Sub-questions run. */
+    subQuestions: number;
+    /** Sub-questions planned (the brief's plus those reflection added). */
+    plannedSubQuestions: number;
+    queries: number;
+    llmCalls: number;
+    durationMs: number;
+    costUsd: number | null;
+    costKnown: boolean;
+  };
+  /**
+   * Who wrote the text: `model` (the report call), `rewritten` (its one
+   * rewrite), `rows` (the row fallback: the call failed, or the rewrite still
+   * typed unsupported figures), `code` (nothing answered: a cannotAnswer
+   * written in code, no model call).
+   */
+  writer: 'model' | 'rewritten' | 'rows' | 'code';
+  /** The answer numbers check of the text (figures the model typed outside a slot); absent when no model text was checked. */
+  answerCheck?: AnswerCheckMetadata;
+  /** Slot ids placed, and slot ids that did not exist (removed and flagged). */
+  slots: { placed: number; unknown: number };
+  /** Text of the separate outside-context call (web search on); null otherwise. Never mixed into findings. */
+  outsideContext: string | null;
+}

@@ -438,7 +438,11 @@ export type DataAgentPhase =
   /** Deep research only (DA4.9, #342): the scope stage's concept tool loop and brief (`research/scope.node.ts`). */
   | 'research_scope'
   /** Deep research only (DA4.11, #344): the reflection after each sub-run or batch (`research/reflect.node.ts`). */
-  | 'research_reflect';
+  | 'research_reflect'
+  /** Deep research only (DA4.14, #347): the report call and its one rewrite (`research/report.node.ts`); the explainer phase model. */
+  | 'research_report'
+  /** Deep research only (DA4.14, #347): the separate outside-context call, web search on (`research/report.node.ts`); the explainer phase model. */
+  | 'research_outside_context';
 
 export type DataAgentEventType =
   | 'message_start'
@@ -477,7 +481,9 @@ export type DataAgentEventType =
   /** Deep research (DA4.11): a cap or "Answer now" stopped the loop, `{ cap, limit, used, message }` */
   | 'research_stopped'
   /** Deep research (DA4.13): a finding with its status decided by corroboration, `{ subQuestionId, finding }` */
-  | 'finding';
+  | 'finding'
+  /** Deep research (DA4.14): the report with numbers placed by code, `{ report: ResearchReport }` */
+  | 'report';
 
 // ─── Routing (fast path, DA2.13) ───
 
