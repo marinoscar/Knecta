@@ -9,6 +9,7 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
+import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
 import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
@@ -189,7 +190,22 @@ export function createExecutorNode(
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               repair: async (failedSql, errMsg) => {
                 const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
-                const repairPrompt = buildExecutorRepairPrompt(step.description, failedSql, errMsg, dialectType, datasetSchemas);
+                // DA3.5: closest real names for an unknown table or column, from the context pack in state only
+                const named = suggestRepairNames({
+                  error: errMsg,
+                  databaseType: state.databaseType,
+                  datasets: state.contextPack?.datasets ?? joinPlan?.relevantDatasets ?? [],
+                  datasetsUsed: querySpec.datasetsUsed ?? groundedById.get(step.id)?.datasets ?? [],
+                });
+                if (named) stepResult.repairSuggestions = named.suggestions;
+                const repairPrompt = buildExecutorRepairPrompt(
+                  step.description,
+                  failedSql,
+                  errMsg,
+                  dialectType,
+                  datasetSchemas,
+                  named ? formatNameSuggestions(named) : undefined,
+                );
                 const repairMessages = [
                   new SystemMessage('You are a SQL repair expert. Fix the broken SQL query and return ONLY the corrected SQL.'),
                   new HumanMessage(repairPrompt),

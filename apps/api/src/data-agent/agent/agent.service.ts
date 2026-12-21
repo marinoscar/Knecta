@@ -246,7 +246,7 @@ export class DataAgentAgentService {
       webSearchTool,
       // Fast path (DA2.13): router first, simple questions in two LLM calls
       fastPath: agentSettings.fastPathEnabled,
-      // Answer-time guards (epic #166); no node reads them yet
+      // Answer-time guards (epic #166)
       guards: agentSettings.guards,
       // Empty-result probe (DA3.2): no stored values of a denied field
       valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
@@ -392,6 +392,7 @@ export class DataAgentAgentService {
         llmCallCount: traces.length,
         discovery: discoveryResult,
         routing: routingMetadata(finalState.routing, finalState.plan),
+        ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
