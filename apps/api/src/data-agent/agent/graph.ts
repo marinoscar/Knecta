@@ -156,34 +156,77 @@ function routeAfterVerification(
   return 'sql_builder';
 }
 
-// ─── Graph builder ───
-export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
+// ─── Node factories of the data path ───
+
+/**
+ * Options of `createDataPathNodes` that only a Deep research sub-run sets
+ * (DA4.11, #344). The Standard graph passes none.
+ */
+export interface DataPathNodeOptions {
+  /** Row cap of each step's full query; absent: the executor's default (`FULL_QUERY_ROW_CAP`). */
+  executorRowCap?: number;
+  /** Also build the Router and Validate nodes (the fast path). */
+  fastPath?: boolean;
+}
+
+/**
+ * Every node of the Standard graph, built from the deps. The Standard graph
+ * (`buildDataAgentGraph`) and the research sub-run graph
+ * (`research/sub-run.ts`) both wire these, so no node code is duplicated.
+ */
+export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathNodeOptions = {}) {
   const { neoOntologyService, joinPathResolver, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
   const m = resolveGraphModels(deps);
-  const fastPath = deps.fastPath === true;
   // Answer-time guards (epic #166), resolved here for the node factories of
   // the guard issues.
   const guards = resolveGraphGuards(deps);
-  void guards;
-
-  const base = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled))
-    .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
-    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled))
-    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, {
+  const executorNode = () => {
+    const probe = {
       // Empty-result probe (DA3.2, #169)
       ...guards.emptyResultProbe,
       denyPatterns: deps.valueIndexDenyPatterns ?? DEFAULT_VALUE_INDEX_DENY_PATTERNS,
-    },
+    };
     // Metric conformance repair (DA4.4): only with the guard on and its repair switch on
-    guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true))
-    .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {
+    const conformanceRepair = guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true;
+    return options.executorRowCap === undefined
+      ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair)
+      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap);
+  };
+  const core = {
+    planner: createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
+    grounding: createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit),
+    sql_builder: createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled),
+    executor: executorNode(),
+    verifier: createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool),
+    explainer: createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {
       answerNumbers: guards.answerNumbers.enabled,
       // Metric conformance guard and the "Definitions used" block (DA4.4)
       metricConformance: guards.metricConformance?.enabled ?? true,
       evidenceInPrompt: deps.evidenceInPrompt === true,
-    }));
+    }),
+  };
+  // The fast path nodes exist only when asked for (the Standard graph without the fast path never builds them)
+  const fast = options.fastPath
+    ? {
+        router: createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled),
+        validate: createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled),
+      }
+    : null;
+  return { ...core, router: fast?.router ?? null, validate: fast?.validate ?? null };
+}
+
+// ─── Graph builder ───
+export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
+  const fastPath = deps.fastPath === true;
+  const nodes = createDataPathNodes(deps, { fastPath });
+
+  const base = new StateGraph(DataAgentState)
+    .addNode('planner', nodes.planner)
+    .addNode('grounding', nodes.grounding)
+    .addNode('sql_builder', nodes.sql_builder)
+    .addNode('executor', nodes.executor)
+    .addNode('verifier', nodes.verifier)
+    .addNode('explainer', nodes.explainer);
 
   // The fast path nodes are added on a loosely typed view of the same graph
   // (addNode mutates it): chaining them onto `base` makes the builder's type
@@ -191,8 +234,8 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled))
-      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled))
+      .addNode('router', nodes.router!)
+      .addNode('validate', nodes.validate!)
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {
         validate: 'validate',

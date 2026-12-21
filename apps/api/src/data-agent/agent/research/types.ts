@@ -8,6 +8,15 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
+import type {
+  CannotAnswerArtifact,
+  QuerySpec,
+  RoutingInfo,
+  StepResult,
+  StepResultData,
+  VerificationReport,
+} from '../types';
+
 export type AgentMode = 'standard' | 'deep_research';
 
 /**
@@ -112,4 +121,131 @@ export interface LocatedSubQuestion {
   /** Pack warnings and Locate's own (e.g. `concept_without_own_mapping:<name>`). */
   warnings: string[];
   notAnswerable?: { reason: NotAnswerableReason; detail: string };
+}
+
+// ─── Investigate (DA4.11, #344) ───
+
+/** Status of a finding (section 3): provisional from the sub-run's own checks, final from corroboration (#346). */
+export type FindingStatus = 'confirmed' | 'inconclusive' | 'not_answerable';
+
+/** Why a run stopped early (DATA_AGENT_RESEARCH.md section 3). */
+export type ResearchStopReason =
+  | 'enough_evidence'
+  | 'maxSubQuestions'
+  | 'maxQueries'
+  | 'maxLlmCalls'
+  | 'maxConceptToolCalls'
+  | 'maxDurationSeconds'
+  | 'budgetUsd'
+  | 'user'
+  | 'refused';
+
+/** A cap the budget object enforces during the investigate loop, or `user` ("Answer now"). */
+export type ResearchCap = 'maxSubQuestions' | 'maxQueries' | 'maxLlmCalls' | 'maxDurationSeconds' | 'budgetUsd' | 'user';
+
+/** The payload of `research_stopped` (section 5). */
+export interface ResearchStop {
+  cap: ResearchCap;
+  /** The cap's value; null for `user`. */
+  limit: number | null;
+  /** The value reached; null for `user`. */
+  used: number | null;
+  /** Plain words for the report's stopped-by line. */
+  message: string;
+}
+
+/** The caps a run uses, read once at its start (`metadata.research.limits` plus `maxParallel`). */
+export interface ResearchLimits {
+  maxSubQuestions: number;
+  maxQueries: number;
+  maxLlmCalls: number;
+  maxConceptToolCalls: number;
+  maxDurationSeconds: number;
+  maxParallel: number;
+  budgetUsd: number;
+  intermediateRowCap: number;
+}
+
+/** The budget so far, as `sub_question_complete` sends it. */
+export interface ResearchBudgetSnapshot {
+  subQuestions: number;
+  maxSubQuestions: number;
+  queries: number;
+  maxQueries: number;
+  llmCalls: number;
+  maxLlmCalls: number;
+  elapsedSeconds: number;
+  /** Null when no priced call ran yet and some call had no price. */
+  costUsd: number | null;
+  /** False when a model had no price: `costUsd` is then a lower bound. */
+  costKnown: boolean;
+}
+
+/**
+ * How a sub-question ended in the investigate loop. #346 turns it into a
+ * `FindingStatus`:
+ * - `answered`: a query ran and returned a result (possibly empty);
+ * - `failed`: the sub-run ran and produced no result (`reason` says why);
+ * - `not_answerable`: Locate refused it, the sub-run's own `cannotAnswer`,
+ *   or a dependency's result was truncated (`input_truncated`);
+ * - `abandoned`: a cap or "Answer now" stopped it before it had a result;
+ * - `not_run`: still planned when the loop stopped (`reason` is the cap).
+ */
+export type ResearchSubRunOutcome = 'answered' | 'failed' | 'not_answerable' | 'abandoned' | 'not_run';
+
+/**
+ * One sub-question's raw result (`research.findingsRaw[]`), in the order the
+ * sub-questions ended. Built in code; #346 and #347 turn it into a `Finding`.
+ * `resultData` holds the rows up to `rowCap` and stays in graph state: it is
+ * never stored in message metadata.
+ */
+export interface ResearchFindingRaw {
+  subQuestionId: string;
+  /** 'f<n>' for 'sq<n>': one finding per sub-question. */
+  findingId: string;
+  subQuestion: ResearchSubQuestion;
+  outcome: ResearchSubRunOutcome;
+  /** Failure text, a `NotAnswerableReason`, `dependency_failed` or the cap's name. */
+  reason?: string;
+  /** Null for `not_run`, and for an added sub-question Locate could not place. */
+  located: LocatedSubQuestion | null;
+  querySpecs: QuerySpec[];
+  stepResults: StepResult[];
+  verificationReport: VerificationReport | null;
+  routing: RoutingInfo | null;
+  /** The Standard caveat list of the sub-run (repairs, truncation, verification, requirements, step errors). */
+  caveats: string[];
+  cannotAnswer: CannotAnswerArtifact | null;
+  /** The sub-run's assumptions, a clarification turned into an assumption included. */
+  assumptions: string[];
+  /** Rows by step id, up to `rowCap`; graph state only. */
+  resultData: Record<number, StepResultData>;
+  /** `intermediateRowCap` when another sub-question depends on this one, else the normal row cap. */
+  rowCap: number;
+  /** A step's result was cut at `rowCap`. */
+  truncated: boolean;
+  /** Dependencies whose outcome was not `answered` when this one ran. */
+  dependencyIssues: string[];
+  /** Statements the sub-run sent to the warehouse (probes and reconcile queries included). */
+  queries: number;
+  llmCalls: number;
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+}
+
+export type ResearchReflectDecision = 'continue' | 'add' | 'drop' | 'stop';
+
+/** One reflection (`metadata.research.reflections[]`), plus what code did with it. */
+export interface ResearchReflection {
+  afterSubQuestionIds: string[];
+  decision: ResearchReflectDecision;
+  reason: string;
+  /** Ids of the sub-questions added (each located before it runs). */
+  added?: string[];
+  /** Ids of planned sub-questions dropped. */
+  dropped?: string[];
+  /** Additions or drops code refused (unknown concept, unknown id, cap), names and ids only. */
+  refused?: string[];
+  /** The call failed or was refused: the loop continued with the plan. */
+  fallback?: boolean;
 }

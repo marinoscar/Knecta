@@ -429,7 +429,9 @@ export type DataAgentPhase =
   /** Benchmark only (BM.18): the schema-only control arm's call and its one repair (`apps/api/src/benchmarks/control/`). */
   | 'control'
   /** Deep research only (DA4.9, #342): the scope stage's concept tool loop and brief (`research/scope.node.ts`). */
-  | 'research_scope';
+  | 'research_scope'
+  /** Deep research only (DA4.11, #344): the reflection after each sub-run or batch (`research/reflect.node.ts`). */
+  | 'research_reflect';
 
 export type DataAgentEventType =
   | 'message_start'
@@ -460,7 +462,13 @@ export type DataAgentEventType =
   /** Simple tier: the query failed its checks twice and the question moved to the analytical tier (DA2.13) */
   | 'route_escalated'
   /** Deep research (DA4.9): the scope stage's brief, `{ brief: ResearchBrief }` (DATA_AGENT_RESEARCH.md section 5) */
-  | 'research_brief';
+  | 'research_brief'
+  /** Deep research (DA4.11): a sub-question starts running (DATA_AGENT_RESEARCH.md section 5) */
+  | 'sub_question_start'
+  /** Deep research (DA4.11): a sub-question ended, with the budget so far */
+  | 'sub_question_complete'
+  /** Deep research (DA4.11): a cap or "Answer now" stopped the loop, `{ cap, limit, used, message }` */
+  | 'research_stopped';
 
 // ─── Routing (fast path, DA2.13) ───
 
