@@ -414,7 +414,9 @@ export type DataAgentPhase =
   | 'verifier'
   | 'explainer'
   /** Benchmark only (BM.18): the schema-only control arm's call and its one repair (`apps/api/src/benchmarks/control/`). */
-  | 'control';
+  | 'control'
+  /** Deep research only (DA4.9, #342): the scope stage's concept tool loop and brief (`research/scope.node.ts`). */
+  | 'research_scope';
 
 export type DataAgentEventType =
   | 'message_start'
@@ -443,7 +445,9 @@ export type DataAgentEventType =
   /** Simple tier: the router's query failed a check (DA2.13) */
   | 'simple_check_failed'
   /** Simple tier: the query failed its checks twice and the question moved to the analytical tier (DA2.13) */
-  | 'route_escalated';
+  | 'route_escalated'
+  /** Deep research (DA4.9): the scope stage's brief, `{ brief: ResearchBrief }` (DATA_AGENT_RESEARCH.md section 5) */
+  | 'research_brief';
 
 // ─── Routing (fast path, DA2.13) ───
 

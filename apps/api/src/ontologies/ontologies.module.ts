@@ -22,7 +22,8 @@ import { BusinessSearchService } from './business/business-search.service';
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
 // only its controller and BusinessSeedService (BO.5) write the business layer;
-// BusinessOntologyReadService is the exported read surface.
+// BusinessOntologyReadService is the exported read surface, with the
+// read-only BusinessSlicesService and BusinessSearchService (DA4.9).
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule],
   controllers: [OntologiesController, VerifiedQueriesController, BusinessOntologyController],
@@ -49,6 +50,9 @@ import { BusinessSearchService } from './business/business-search.service';
     ValueIndexService,
     BusinessOntologyReadService,
     BusinessProjectionService,
+    // Read-only slices and search, for the research scope stage (DA4.9, #342).
+    BusinessSlicesService,
+    BusinessSearchService,
   ],
 })
 export class OntologiesModule {}
