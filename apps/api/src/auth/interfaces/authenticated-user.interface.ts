@@ -13,6 +13,8 @@ export interface AuthenticatedUser extends User {
   }>;
   /** True when the session's access token carries `pcr: true`. */
   passwordChangeRequired?: boolean;
+  /** Session sign-in time from the access token's `auth_time` (seconds). */
+  authTime?: number;
 }
 
 /**
@@ -26,6 +28,8 @@ export interface RequestUser {
   isActive: boolean;
   /** True when the session's access token carries `pcr: true` (AUTH.6). */
   passwordChangeRequired?: boolean;
+  /** Session sign-in time from the access token's `auth_time` (seconds; AUTH.6). */
+  authTime?: number;
 }
 
 /**
@@ -48,5 +52,6 @@ export function toRequestUser(user: AuthenticatedUser): RequestUser {
     permissions,
     isActive: user.isActive,
     ...(user.passwordChangeRequired ? { passwordChangeRequired: true } : {}),
+    ...(typeof user.authTime === 'number' ? { authTime: user.authTime } : {}),
   };
 }

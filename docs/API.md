@@ -182,7 +182,7 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
 ---
 
 #### GET /auth/me
-**Requires Authentication** - Get current user profile.
+**Requires Authentication** - Get current user profile. Answers during a forced password change.
 
 **Response:**
 ```json
@@ -199,9 +199,55 @@ Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reas
       "description": "Administrator with full access"
     }
   ],
-  "permissions": ["users:read", "users:write", "system_settings:read", ...]
+  "permissions": ["users:read", "users:write", "system_settings:read", ...],
+  "signInMethods": [
+    { "provider": "google", "email": "user@example.com", "linkedAt": "2026-11-01T00:00:00.000Z" },
+    { "provider": "local", "email": "user@example.com", "linkedAt": "2026-12-21T10:00:00.000Z" }
+  ],
+  "password": { "set": true, "changedAt": "2026-12-21T10:00:00.000Z", "mustChange": false },
+  "activeSessions": 2,
+  "passwordChangeRequired": false
 }
 ```
+
+- `signInMethods`: the linked identities; `local` is email and password.
+- `password`: status only, never the password or a hash. `set: false`, `changedAt: null` for a user without one.
+- `activeSessions`: refresh tokens neither revoked nor expired.
+- `passwordChangeRequired`: the session's token carries `pcr: true` or the password is marked "must change".
+
+---
+
+#### POST /auth/password/change
+**Requires Authentication (web session)** - Change or set your own password. 404 while password sign-in is off.
+
+**Request:**
+```json
+{ "currentPassword": "the-current-one", "newPassword": "a-new-long-password" }
+```
+
+`currentPassword` may be left out only when the user has no password yet (a single sign-on user setting a first one) or the password is marked "must change" (the forced-change page sends `{ newPassword }` only), and in both cases only when the session signed in less than 10 minutes ago (the token's `auth_time`).
+
+**Response:** HTTP 204 No Content
+- Stores the new password, clears "must change" and any lock
+- Revokes every other session (refresh token) of the user and keeps the one in this request's `refresh_token` cookie
+- After a forced change, call `POST /auth/refresh` to get a token without `pcr`
+
+**Error Cases:**
+- 400 `PASSWORD_POLICY` with `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength`
+- 401 `INVALID_CURRENT_PASSWORD` - wrong or missing current password; a wrong one counts toward the sign-in lockout
+- 401 `REAUTH_REQUIRED` - no current password and the session signed in more than 10 minutes ago: sign in again
+- 403 `WEB_SESSION_REQUIRED` - called with a personal access token
+- 404 - Password sign-in is off
+- 423 `ACCOUNT_LOCKED` with `details.retryAfterSeconds`
+
+Audit: `auth.password_changed` (had a password) or `auth.password_set` (first password), `meta.forced` and `meta.revokedSessions`; `auth.password_change_failed` and `auth.password_locked` on wrong current passwords. Never the password or a hash.
+
+#### Forced password change
+While the access token carries `pcr: true` (the password is marked "must change"; set at password and single sign-on sign-in and kept by refresh), the session reaches only `GET /auth/me`, `POST /auth/logout`, `POST /auth/refresh`, `POST /auth/password/change` and `GET /auth/providers`. Every other route answers 403:
+```json
+{ "code": "PASSWORD_CHANGE_REQUIRED", "message": "Choose a new password before doing anything else." }
+```
+A personal access token of such a user is refused with the same 403 on every route.
 
 ---
 
@@ -247,6 +293,22 @@ Sets new refresh token in HttpOnly cookie (token rotation).
 - Revokes ALL refresh tokens for the current user across all devices
 
 **Use Case:** Security feature to force re-authentication on all sessions (e.g., after password change or suspected compromise).
+
+---
+
+#### POST /auth/logout-others
+**Requires Authentication (web session)** - "Sign out everywhere else".
+
+**Request:** No body required (uses the `refresh_token` cookie to know this session)
+
+**Response:** HTTP 204 No Content
+- Revokes every refresh token of the current user except this request's
+- Audit `auth.sessions_revoked` with `meta.count`
+
+**Error Cases:**
+- 401 `NO_REFRESH_TOKEN` - no refresh cookie (nothing is revoked)
+- 403 `WEB_SESSION_REQUIRED` - called with a personal access token
+- 403 `PASSWORD_CHANGE_REQUIRED` - during a forced password change
 
 ---
 

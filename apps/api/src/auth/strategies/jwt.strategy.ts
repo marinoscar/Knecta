@@ -17,6 +17,13 @@ export interface JwtPayload {
    * new password before anything else (AUTH.4; enforced by AUTH.6).
    */
   pcr?: boolean;
+  /**
+   * When the session signed in (seconds since the epoch, OIDC `auth_time`).
+   * Set at sign-in and kept across refresh: the refresh-token rotation copies
+   * the session's sign-in time (`refresh_tokens.created_at`) to the new row.
+   * Used by the change-password route for its 10-minute fresh-session rule.
+   */
+  auth_time?: number;
   /** Set only on MCP access tokens; web tokens never carry it. */
   token_use?: string;
   /** Set only on MCP access tokens (audience = the MCP resource). */
@@ -67,9 +74,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('Invalid token');
     }
 
-    if (payload.pcr === true) {
-      return { ...user, passwordChangeRequired: true };
-    }
-    return user;
+    const extra: Partial<AuthenticatedUser> = {};
+    if (payload.pcr === true) extra.passwordChangeRequired = true;
+    if (typeof payload.auth_time === 'number') extra.authTime = payload.auth_time;
+    return Object.keys(extra).length ? { ...user, ...extra } : user;
   }
 }

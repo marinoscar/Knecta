@@ -378,7 +378,9 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
-- `GET /api/auth/me` - Get current user
+- `POST /api/auth/logout-others` - Sign out every other session, keep this one (204; web session only, PAT 403; audited `auth.sessions_revoked`)
+- `POST /api/auth/password/change` - Change or set your own password `{ currentPassword?, newPassword }` (204; web session only, PAT 403; 404 when password sign-in is off; 401 `INVALID_CURRENT_PASSWORD`, counted toward lockout; `currentPassword` may be omitted only with no password yet or "must change", and only within 10 minutes of sign-in (`auth_time`), else 401 `REAUTH_REQUIRED`; 400 `PASSWORD_POLICY` incl. `same_as_current`; revokes other sessions; audited `auth.password_changed`/`auth.password_set`). While the JWT has `pcr: true`, `JwtAuthGuard` allows only `me`, `logout`, `refresh`, `providers` and this route; everything else (and the user's PATs) is 403 `PASSWORD_CHANGE_REQUIRED`
+- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions` and `passwordChangeRequired`
 
 ### Personal Access Tokens (any signed-in user, own tokens only)
 - `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
