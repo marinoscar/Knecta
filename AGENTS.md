@@ -444,8 +444,9 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
 
 ### Ontologies
-- `GET /api/ontologies` - List ontologies (paginated)
+- `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
 - `GET /api/ontologies/:id` - Get ontology by ID
+- `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
 - `POST /api/ontologies` - Create ontology from semantic model
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
@@ -582,7 +583,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress)
-- `ontologies` - Graph ontology metadata (status, counts, link to semantic model)
+- `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)

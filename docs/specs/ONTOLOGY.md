@@ -417,6 +417,7 @@ model Ontology {
   datasetCount        Int              @default(0) @map("dataset_count")
   fieldCount          Int              @default(0) @map("field_count")
   relationshipCount   Int              @default(0) @map("relationship_count")
+  dataAgentEnabled    Boolean          @default(true) @map("data_agent_enabled")
   createdByUserId     String?          @map("created_by_user_id") @db.Uuid
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
@@ -444,6 +445,7 @@ model Ontology {
 | `datasetCount` | Integer | Yes | Number of Dataset nodes in graph (default: 0) |
 | `fieldCount` | Integer | Yes | Number of Field nodes in graph (default: 0) |
 | `relationshipCount` | Integer | Yes | Number of RELATES_TO relationships (default: 0) |
+| `dataAgentEnabled` | Boolean | Yes | "Available in the Data Agent" (default: true). Off keeps the ontology out of new chats, new messages and MCP; see "Availability in the Data Agent" |
 | `createdByUserId` | UUID | No | Foreign key to users.id (for audit, nullable) |
 | `createdAt` | Timestamp | Yes | Record creation time |
 | `updatedAt` | Timestamp | Yes | Last update time |
@@ -473,6 +475,7 @@ GET /api/ontologies
 - `pageSize` (number, default: 20) - Items per page
 - `search` (string, optional) - Search in name/description
 - `status` (enum, optional) - Filter by status (creating, ready, failed)
+- `dataAgentEnabled` (`true` | `false`, optional) - Filter by "Available in the Data Agent"; any other value is 400
 - `semanticModelId` (UUID, optional) - Filter by semantic model
 - `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, datasetCount)
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
@@ -495,6 +498,7 @@ GET /api/ontologies
         "datasetCount": 8,
         "fieldCount": 45,
         "relationshipCount": 12,
+        "dataAgentEnabled": true,
         "createdByUserId": "uuid",
         "createdAt": "2024-01-01T00:00:00Z",
         "updatedAt": "2024-01-15T10:30:00Z"
@@ -521,9 +525,51 @@ GET /api/ontologies/:id
 
 **Permission:** `ontologies:read`
 
-**Response (200):** Single ontology object with metadata
+**Response (200):** Single ontology object with metadata, including `dataAgentEnabled`
 
 **Response (404):** Ontology not found
+
+---
+
+### 2a. Switch the ontology on or off for the Data Agent
+
+```http
+PATCH /api/ontologies/:id
+```
+
+**Permission:** `ontologies:write`
+
+**Request Body** (Zod, strict: no other key is accepted):
+```json
+{ "dataAgentEnabled": false }
+```
+
+**Response (200):** The ontology object with the new `dataAgentEnabled`
+
+**Response (400):** Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
+
+**Response (403):** Missing `ontologies:write`
+
+**Response (404):** Ontology not found
+
+**Side Effects:** Audit event `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <new value> }`
+
+#### Availability in the Data Agent
+
+"Available in the Data Agent" (BM.2, `docs/specs/BENCHMARKS.md` §6) lets an owner keep a draft, retired or benchmark ontology out of people's way without deleting it. Ontologies are system-level, so the switch applies to every user. When it is off:
+
+| Surface | Behaviour |
+|---|---|
+| New chat (web) | Not offered in the ontology picker (the picker lists `?status=ready&dataAgentEnabled=true`) |
+| `POST /api/data-agent/chats` | 409, body `code: "ONTOLOGY_NOT_AVAILABLE"` |
+| `POST /api/data-agent/chats/:id/messages` and the stream endpoint | 409 `ONTOLOGY_NOT_AVAILABLE`; the stream refuses before any SSE header is sent |
+| Existing chats | Readable; `GET /api/data-agent/chats/:id` returns `ontology.dataAgentEnabled` so the UI can show a notice |
+| Public share links | Keep working |
+| MCP `list_ontologies` | Not listed, also with `includeAll` |
+| MCP `get_ontology`, `get_dataset_schema`, `ask_question` | `not_found`, exactly as for an unknown id |
+| Ontology pages, graph, rebuild, value index, verified queries | Unchanged |
+
+The rule lives in one place: `apps/api/src/data-agent/ontology-availability.ts` (`isOntologyAvailableForAgent`, `OntologyNotAvailableException`), applied by `DataAgentService.assertOntologyAvailableForAgent` (chat creation, `createMessagePair`, the stream endpoint) and by the MCP tools. Its `allowDisabled` option lets the benchmark runner answer on a switched-off ontology; only code under `apps/api/src/benchmarks/` may pass it, enforced by `apps/api/test/architecture/ontology-availability.spec.ts`.
 
 ---
 
