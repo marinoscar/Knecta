@@ -110,8 +110,8 @@ const setDlg = `<div class="scrim"><div class="dlg" style="width:580px"><h2>Set 
 
 // ---- Admin: Authentication
 const authAdmin = `
-<div class="panel"><h2>Sign-in methods</h2><div class="desc">Which methods this deployment offers. They are switched on by the deployment's environment, so that a wrong setting here can never lock everyone out. Any combination works; at least one must be on.</div>
-  <div class="line">${ic('lock').replace('<svg', '<svg width="22" height="22" fill="#6cb4e8"')}<div class="grow"><div class="t">Email and password</div><div class="d mono">AUTH_PASSWORD_ENABLED=true</div></div><span class="chip ok">On</span><span class="small muted">6 users</span></div>
+<div class="panel"><h2>Sign-in methods</h2><div class="desc">Which methods this deployment offers. Single sign-on providers are switched on by the deployment's environment. Email and password is switched here by the first administrator, and stays on while no single sign-on provider is configured.</div>
+  <div class="line">${ic('lock').replace('<svg', '<svg width="22" height="22" fill="#6cb4e8"')}<div class="grow"><div class="t">Email and password</div><div class="d">Only the first administrator can change this.</div></div><span class="chip ok">On</span><span class="small muted">6 users</span></div>
   <div class="line">${G}<div class="grow"><div class="t">Google</div><div class="d mono">GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET</div></div><span class="chip ok">On</span><span class="small muted">2 users</span></div>
   <div class="line">${MS}<div class="grow"><div class="t">Microsoft</div><div class="d mono">MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET</div></div><span class="chip off">Not configured</span><span class="small muted">1 user</span></div>
   <div class="line">${ic('ok').replace('<svg', '<svg width="22" height="22" fill="#4ade80"')}<div class="grow"><div class="t">First administrator: maria.lopez@example.com</div><div class="d"><span class="mono">INITIAL_ADMIN_AUTH=password</span> · created at first start with the password from the environment, which was replaced at first sign-in</div></div><span class="chip ok">Set up</span></div></div>

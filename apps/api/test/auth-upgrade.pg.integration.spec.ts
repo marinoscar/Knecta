@@ -2,7 +2,7 @@
  * AUTH.11 (#392, epic #381): the upgrade test. A database as it was before
  * this epic (every migration except `20261221130000_add_user_credentials`),
  * holding a user, a session, an identity and an allowlist entry, is migrated
- * and started with no new variable (AUTH_PASSWORD_ENABLED unset, Google
+ * and started with no new variable (the password setting unset, Google
  * configured, as the old `.env` had it). Users, sessions and the allowlist are
  * kept, the sign-in page is unchanged and every password route is a 404.
  * Opt-in: AUTH_E2E_IT=1.

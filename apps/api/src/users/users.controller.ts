@@ -62,7 +62,7 @@ export class UsersController {
   // ===========================================================================
   // Administrator account and password actions (AUTH.5, epic #381).
   // Web session only: a personal access token gets 403. The password routes
-  // answer 404 while AUTH_PASSWORD_ENABLED is off (PasswordEnabledGuard runs
+  // answer 404 while password sign-in is off (#477; PasswordEnabledGuard runs
   // first, like a route that does not exist).
   // ===========================================================================
 

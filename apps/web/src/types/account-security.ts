@@ -102,14 +102,43 @@ export interface InviteUserResponse {
   status: 'invited';
 }
 
+/** `methods.password` of `GET /api/admin/auth-status` (#477). */
+export interface PasswordMethodStatus {
+  enabled: boolean;
+  setting: boolean;
+  forced: boolean;
+  canSwitch: boolean;
+}
+
+/** `PUT /api/admin/auth/password-sign-in` 200 body (unwrapped). */
+export interface PasswordSignInSwitchResult {
+  enabled: boolean;
+  effective: boolean;
+  forced: boolean;
+}
+
 /** `GET /api/admin/auth-status` (`system_settings:read`). */
 export interface AdminAuthStatus {
   methods: {
-    password: { enabled: boolean; variable: string };
+    /**
+     * `enabled` is the effective state; `setting` the stored switch
+     * (`auth.password.enabled`); `forced` means no single sign-on provider is
+     * configured, so it stays on; `canSwitch` means the caller is the super
+     * administrator and may change it (`PUT /api/admin/auth/password-sign-in`).
+     */
+    password: PasswordMethodStatus;
     google: { enabled: boolean; variable: string };
     microsoft: { enabled: boolean; variable: string };
   };
-  users: { total: number; withPassword: number; withSso: number; locked: number; mustChange: number };
+  users: {
+    total: number;
+    withPassword: number;
+    withSso: number;
+    locked: number;
+    mustChange: number;
+    /** Users with a password and no single sign-on identity (#477). */
+    passwordOnly: number;
+  };
   initialAdmin: {
     email: string | null;
     method: 'sso' | 'password';

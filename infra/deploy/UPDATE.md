@@ -64,8 +64,7 @@ Deep research (epic #333) ships **switched off**. Updating changes nothing for u
 |----------|---------|---------|
 | `DUCKDB_MEMORY_LIMIT` | `512MB` (deploy) | Memory of each DuckDB session |
 | `DUCKDB_THREADS` | `2` | Threads of each DuckDB session |
-| `AUTH_PASSWORD_ENABLED` | `false` | Email and password sign-in |
-| `INITIAL_ADMIN_AUTH`, `INITIAL_ADMIN_PASSWORD` | `sso`, unset | First administrator by password; **remove the password line after the first sign-in** |
+| `INITIAL_ADMIN_AUTH`, `INITIAL_ADMIN_PASSWORD` | `sso`, unset | First administrator by password (also switches email and password sign-in on); **remove the password line after the first sign-in** |
 | `MICROSOFT_*` | unset | Microsoft sign-in |
 | `OAUTH_REFRESH_TTL_DAYS`, `OAUTH_PRECONFIGURED_CLIENTS` | `30`, unset | AI app connections (MCP) |
 | `BENCHMARK_DB_NAME` | `knecta_benchmark` | Benchmark data database |
