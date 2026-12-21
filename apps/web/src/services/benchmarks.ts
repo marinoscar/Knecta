@@ -9,7 +9,10 @@ import type {
   BenchmarkEstimate,
   BenchmarkListResponse,
   BenchmarkSuite,
+  BenchmarkSuiteChanges,
+  BenchmarkSuiteDetail,
   BenchmarkSuiteOperationResponse,
+  BenchmarkSuiteQuestions,
   CreateBenchmarkBody,
 } from '../types/benchmarks';
 
@@ -25,6 +28,31 @@ export function getBenchmarkSuites(): Promise<BenchmarkSuite[]> {
 /** Install a suite in the background (202; `benchmarks:run` and `ontologies:write`). Poll the suites. */
 export function installBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
   return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/install`);
+}
+
+/** One suite: install state, layers, factory or modified (`benchmarks:read`; 404 for an unknown suite). */
+export function getBenchmarkSuite(key: string): Promise<BenchmarkSuiteDetail> {
+  return api.get<BenchmarkSuiteDetail>(`/benchmarks/suites/${enc(key)}`);
+}
+
+/** Differences from factory settings (`benchmarks:read`; 404 while not installed). */
+export function getBenchmarkSuiteChanges(key: string): Promise<BenchmarkSuiteChanges> {
+  return api.get<BenchmarkSuiteChanges>(`/benchmarks/suites/${enc(key)}/changes`);
+}
+
+/** Questions, categories and reference SQL (`benchmarks:read`). */
+export function getBenchmarkSuiteQuestions(key: string): Promise<BenchmarkSuiteQuestions> {
+  return api.get<BenchmarkSuiteQuestions>(`/benchmarks/suites/${enc(key)}/questions`);
+}
+
+/** Re-create the suite data from the pack (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). */
+export function reloadBenchmarkSuiteData(key: string): Promise<BenchmarkSuiteOperationResponse> {
+  return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/reload-data`);
+}
+
+/** Restore factory settings (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). Past results are kept. */
+export function restoreBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
+  return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/restore`);
 }
 
 // ─── Component checks ────────────────────────────────────────────────────────
@@ -51,9 +79,13 @@ export function getBenchmarkChecks(id: string): Promise<BenchmarkCheckRun> {
 
 // ─── Answer benchmarks ───────────────────────────────────────────────────────
 
-/** Benchmarks, newest first (`benchmarks:read`). */
-export function getBenchmarks(params?: { page?: number; pageSize?: number }): Promise<BenchmarkListResponse> {
+/**
+ * Benchmarks, newest first (`benchmarks:read`). `suiteKey` asks for one suite's
+ * (`?suite=`); an API that ignores it returns all, so callers filter too.
+ */
+export function getBenchmarks(params?: { page?: number; pageSize?: number; suiteKey?: string }): Promise<BenchmarkListResponse> {
   const search = new URLSearchParams();
+  if (params?.suiteKey) search.set('suite', params.suiteKey);
   if (params?.page) search.set('page', String(params.page));
   if (params?.pageSize) search.set('pageSize', String(params.pageSize));
   const query = search.toString();
