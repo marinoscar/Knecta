@@ -19,6 +19,7 @@ vi.mock('../../../services/benchmarks', () => ({
   getBenchmarkSuites: vi.fn(),
   getBenchmarkSuite: vi.fn(),
   getBenchmarks: vi.fn(),
+  getBenchmark: vi.fn(),
   estimateBenchmark: vi.fn(),
   createBenchmark: vi.fn(),
 }));
@@ -28,7 +29,7 @@ vi.mock('../../../services/api', async (importOriginal) => {
   return { ...actual, getLlmProviders: vi.fn() };
 });
 
-import { createBenchmark, estimateBenchmark, getBenchmarkSuite, getBenchmarkSuites, getBenchmarks } from '../../../services/benchmarks';
+import { createBenchmark, estimateBenchmark, getBenchmark, getBenchmarkSuite, getBenchmarkSuites, getBenchmarks } from '../../../services/benchmarks';
 import { api, ApiError, getLlmProviders } from '../../../services/api';
 import NewBenchmarkPage from '../../../pages/admin/NewBenchmarkPage';
 
@@ -118,6 +119,27 @@ function liveItem(): BenchmarkListItem {
     startedAt: null,
     completedAt: null,
     createdAt: '2026-12-21T10:00:00.000Z',
+  };
+}
+
+/** The benchmark "Run again" prefills from (`?from=src-1`). */
+function sourceBenchmark(over: Partial<BenchmarkDetail> = {}): BenchmarkDetail {
+  return {
+    ...liveItem(),
+    id: 'src-1',
+    name: 'Nightly',
+    status: 'completed',
+    arms: [
+      { ref: 'a1', label: 'GPT with ontology', provider: 'openai', model: 'gpt-5.5', mode: 'ontology' },
+      { ref: 'a2', label: 'Sonnet control', provider: 'anthropic', model: 'claude-opus-5-5', mode: 'schema_only' },
+    ],
+    budgetUsd: 40,
+    trialsPerQuestion: 5,
+    trialTimeoutSeconds: 300,
+    questionFilter: { categories: ['join_2', 'metric'] },
+    errorMessage: null,
+    cancelledAt: null,
+    ...over,
   };
 }
 
@@ -411,5 +433,71 @@ describe('NewBenchmarkPage', () => {
     visit({ user: reader });
     expect(await screen.findByText('You cannot start benchmarks')).toBeInTheDocument();
     expect(screen.queryByRole('form')).not.toBeInTheDocument();
+  });
+  describe('Run again (?from=<id>)', () => {
+    const from = '/admin/settings/benchmarks/new?from=src-1';
+
+    it('prefills name, suite, categories, arms, trials, budget and timeout from that benchmark', async () => {
+      vi.mocked(getBenchmark).mockResolvedValue(sourceBenchmark());
+      visit({ route: from });
+      await screen.findByRole('checkbox', { name: /single_table/ }, WAIT);
+      expect(getBenchmark).toHaveBeenCalledWith('src-1');
+
+      expect(screen.getByText(/Prefilled from Nightly/)).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: /Name/ })).toHaveValue('Nightly (again)');
+      expect(screen.getByRole('radio', { name: /Knecta fixture/ })).toBeChecked();
+      await waitFor(() => expect(screen.getByRole('checkbox', { name: /join_2/ })).toBeChecked(), WAIT);
+      expect(screen.getByRole('checkbox', { name: /metric/ })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /single_table/ })).not.toBeChecked();
+      expect(screen.getByRole('spinbutton', { name: 'Trials per question' })).toHaveValue(5);
+      expect(screen.getByRole('spinbutton', { name: 'Budget (USD)' })).toHaveValue(40);
+      expect(screen.getByRole('spinbutton', { name: 'Trial timeout (seconds)' })).toHaveValue(300);
+
+      const arm1 = screen.getByRole('group', { name: 'Arm 1' });
+      expect(within(arm1).getByRole('textbox', { name: 'Label' })).toHaveValue('GPT with ontology');
+      const arm2 = screen.getByRole('group', { name: 'Arm 2' });
+      expect(within(arm2).getByRole('textbox', { name: 'Label' })).toHaveValue('Sonnet control');
+
+      // The estimate is asked for the same configuration: the saved model is left empty, another model is kept.
+      await waitFor(
+        () =>
+          expect(lastEstimateBody()).toEqual({
+            suite: 'knecta-fixture',
+            arms: [
+              { providerId: providers[0].id, mode: 'ontology', label: 'GPT with ontology' },
+              { providerId: providers[1].id, mode: 'schema_only', model: 'claude-opus-5-5', label: 'Sonnet control' },
+            ],
+            categories: ['join_2', 'metric'],
+            trialsPerQuestion: 5,
+            budgetUsd: 40,
+            trialTimeoutSeconds: 300,
+          }),
+        WAIT,
+      );
+    });
+
+    it('says which arm has no configured provider', async () => {
+      vi.mocked(getBenchmark).mockResolvedValue(
+        sourceBenchmark({ arms: [{ ref: 'a1', label: 'Gemini arm', provider: 'gemini', model: 'g-2', mode: 'ontology' }], questionFilter: null }),
+      );
+      visit({ route: from });
+      expect(await screen.findByText(/No configured provider matches Gemini arm: choose one for that arm/, undefined, WAIT)).toBeInTheDocument();
+      // No category filter: the whole suite.
+      await waitFor(() => expect(screen.getByRole('checkbox', { name: /single_table/ })).toBeChecked(), WAIT);
+    });
+
+    it('says when hand-picked questions cannot be carried over', async () => {
+      vi.mocked(getBenchmark).mockResolvedValue(sourceBenchmark({ questionFilter: { questionIds: ['q01', 'q02'] } }));
+      visit({ route: from });
+      expect(await screen.findByText(/hand-picked set of questions/, undefined, WAIT)).toBeInTheDocument();
+    });
+
+    it('falls back to a blank form when that benchmark cannot be read', async () => {
+      vi.mocked(getBenchmark).mockRejectedValue(new ApiError('Benchmark src-1 not found', 404));
+      visit({ route: from });
+      expect(await screen.findByText(/Could not prefill the form from that benchmark: Benchmark src-1 not found/, undefined, WAIT)).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: /Name/ })).toHaveValue('');
+      expect(screen.getByRole('spinbutton', { name: 'Trials per question' })).toHaveValue(3);
+    });
   });
 });
