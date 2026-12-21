@@ -344,12 +344,25 @@ describe('HttpExceptionFilter', () => {
 
       filter.catch(exception, mockHost);
 
-      // Note: The filter overrides custom code with standard code mapping
+      // A custom machine-readable code wins over the status mapping
       expect(mockResponse.send).toHaveBeenCalledWith(
         expect.objectContaining({
-          code: 'BAD_REQUEST',
+          code: 'CUSTOM_CODE',
           message: 'Custom error',
         }),
+      );
+    });
+
+    it('should keep the status code when the custom code is not SCREAMING_CASE', () => {
+      const exception = new HttpException(
+        { code: 'not a code', message: 'Odd' },
+        HttpStatus.CONFLICT,
+      );
+
+      filter.catch(exception, mockHost);
+
+      expect(mockResponse.send).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'CONFLICT', message: 'Odd' }),
       );
     });
   });

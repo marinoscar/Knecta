@@ -6,6 +6,7 @@ import {
   Logger,
   HttpCode,
   ParseUUIDPipe,
+  NotFoundException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiParam, ApiExcludeEndpoint } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
@@ -58,6 +59,21 @@ export class AgentStreamController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
+    // Verify chat ownership before the stream opens. An unknown chat is still
+    // reported as an SSE error below (unchanged behaviour).
+    const chat = await this.dataAgentService
+      .findChatById(chatId, userId)
+      .catch((error: unknown) => {
+        if (error instanceof NotFoundException) return null;
+        throw error;
+      });
+
+    // Availability guard: a switched-off ontology is refused with a plain
+    // 409 ONTOLOGY_NOT_AVAILABLE response, before any SSE header is sent.
+    if (chat) {
+      await this.dataAgentService.assertOntologyAvailableForAgent(chat.ontologyId);
+    }
+
     // CRITICAL: Hijack the response to prevent Fastify from closing it
     res.hijack();
     const raw = res.raw;
@@ -85,8 +101,6 @@ export class AgentStreamController {
     }, 30_000);
 
     try {
-      // Verify chat ownership
-      const chat = await this.dataAgentService.findChatById(chatId, userId);
       if (!chat) {
         emit({ type: 'message_error', message: 'Chat not found' });
         raw.end();

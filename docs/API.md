@@ -2044,7 +2044,32 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
+
+Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### PATCH /ontologies/:id
+Switch the ontology on or off for the Data Agent. Off keeps it out of new chats, new messages and MCP; existing chats stay readable, share links keep working, and the ontology pages, graph, rebuild, value index and verified queries are unchanged. Audited as `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <value> }`.
+
+**Permission:** `ontologies:write`
+
+**Request Body** (strict; no other key):
+```json
+{ "dataAgentEnabled": false }
+```
+
+**Response (200):** the ontology object (same shape as the rebuild response below) with the new `dataAgentEnabled`.
+
+**Error Cases:**
+- 400 Bad Request - Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+
+**Data Agent on a switched-off ontology:** `POST /data-agent/chats`, `POST /data-agent/chats/:id/messages` and `POST /data-agent/chats/:chatId/messages/:messageId/stream` answer 409 with body code `ONTOLOGY_NOT_AVAILABLE`:
+```json
+{ "statusCode": 409, "code": "ONTOLOGY_NOT_AVAILABLE", "message": "This ontology is not available in the Data Agent", "timestamp": "...", "path": "/api/data-agent/chats" }
+```
+`GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
 
 #### POST /ontologies/:id/rebuild
 Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
@@ -2065,6 +2090,7 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
     "status": "ready",
     "nodeCount": 152,
     "relationshipCount": 171,
+    "dataAgentEnabled": true,
     "errorMessage": null,
     "createdByUserId": "uuid",
     "createdAt": "2026-02-09T00:00:00.000Z",

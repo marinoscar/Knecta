@@ -180,7 +180,7 @@ describe('McpToolsService', () => {
       ]);
       const result = await register().list_ontologies.cb({}, {});
       expect(prisma.ontology.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { status: 'ready' } }),
+        expect.objectContaining({ where: { status: 'ready', dataAgentEnabled: true } }),
       );
       expect(result.structuredContent).toEqual({
         ontologies: [
@@ -189,10 +189,39 @@ describe('McpToolsService', () => {
       });
       expect(result.content[0].text).toContain('Sales');
 
+      // Switched-off ontologies stay out, includeAll or not
       await register().list_ontologies.cb({ includeAll: true }, {});
       expect(prisma.ontology.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: {} }),
+        expect.objectContaining({ where: { dataAgentEnabled: true } }),
       );
+    });
+
+    it('answers a switched-off ontology exactly like an unknown one', async () => {
+      const handlers = register();
+      const calls: Array<[string, any]> = [
+        ['get_ontology', { ontologyId: ONTOLOGY_ID }],
+        ['get_dataset_schema', { ontologyId: ONTOLOGY_ID, dataset: 'orders' }],
+        ['ask_question', { ontologyId: ONTOLOGY_ID, question: 'Sales?' }],
+      ];
+      for (const [tool, args] of calls) {
+        prisma.ontology.findUnique.mockResolvedValueOnce(null);
+        const unknown = await handlers[tool].cb(args, {});
+        prisma.ontology.findUnique.mockResolvedValueOnce({
+          id: ONTOLOGY_ID,
+          name: 'Sales',
+          status: 'ready',
+          dataAgentEnabled: false,
+        });
+        const off = await handlers[tool].cb(args, {});
+        expect(off).toEqual(unknown);
+        expect(off.isError).toBe(true);
+        expect(off.content[0].text).toMatch(/^not_found:/);
+        expect(metrics.toolCalled).toHaveBeenLastCalledWith(tool, 'not_found');
+      }
+      expect(neo.listDatasets).not.toHaveBeenCalled();
+      expect(neo.getDatasetsByNames).not.toHaveBeenCalled();
+      expect(dataAgent.createChat).not.toHaveBeenCalled();
+      expect(agent.executeAgent).not.toHaveBeenCalled();
     });
 
     it('get_ontology returns datasets with column counts and relationships', async () => {

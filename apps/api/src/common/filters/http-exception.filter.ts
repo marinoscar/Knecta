@@ -43,16 +43,20 @@ export class HttpExceptionFilter implements ExceptionFilter {
       status = exception.getStatus();
       const exceptionResponse = exception.getResponse();
 
+      code = this.getCodeFromStatus(status);
+
       if (typeof exceptionResponse === 'string') {
         message = exceptionResponse;
       } else if (typeof exceptionResponse === 'object') {
         const resp = exceptionResponse as Record<string, unknown>;
         message = (resp.message as string) || message;
-        code = (resp.code as string) || this.getCodeFromStatus(status);
+        // A machine-readable code set by the thrower (for example
+        // ONTOLOGY_NOT_AVAILABLE) wins over the status-derived one.
+        if (typeof resp.code === 'string' && /^[A-Z][A-Z0-9_]*$/.test(resp.code)) {
+          code = resp.code;
+        }
         details = resp.details;
       }
-
-      code = this.getCodeFromStatus(status);
     } else if (exception instanceof Error) {
       message = exception.message;
       // Don't expose stack traces in production

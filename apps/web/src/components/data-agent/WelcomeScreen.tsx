@@ -37,8 +37,9 @@ export function WelcomeScreen({ onOntologySelect }: WelcomeScreenProps) {
       setIsLoading(true);
       setError(null);
       try {
-        const response = await getOntologies({ status: 'ready', pageSize: 100 });
-        setOntologies(response.items);
+        // Only ontologies available in the Data Agent (switched-off ones take no new chats).
+        const response = await getOntologies({ status: 'ready', dataAgentEnabled: true, pageSize: 100 });
+        setOntologies(response.items.filter((o) => o.dataAgentEnabled !== false));
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load ontologies');
       } finally {

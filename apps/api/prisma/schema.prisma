@@ -624,6 +624,9 @@ model Ontology {
   nodeCount         Int            @default(0) @map("node_count")
   relationshipCount Int            @default(0) @map("relationship_count")
   errorMessage      String?        @map("error_message")
+  // Available in the Data Agent (BM.2): off keeps the ontology out of new chats,
+  // messages and MCP. Only the benchmark runner may answer on a switched-off one.
+  dataAgentEnabled  Boolean        @default(true) @map("data_agent_enabled")
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 

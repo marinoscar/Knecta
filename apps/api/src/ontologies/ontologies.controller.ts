@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Delete,
+  Patch,
   Param,
   Query,
   Body,
@@ -16,6 +17,7 @@ import {
   ApiResponse,
   ApiParam,
   ApiQuery,
+  ApiBody,
 } from '@nestjs/swagger';
 
 import { OntologiesService } from './ontologies.service';
@@ -24,6 +26,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
+import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { ValueIndexService } from './value-index/value-index.service';
 
 @ApiTags('Ontologies')
@@ -41,6 +44,12 @@ export class OntologiesController {
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
   @ApiQuery({ name: 'status', required: false, enum: ['creating', 'ready', 'failed'] })
+  @ApiQuery({
+    name: 'dataAgentEnabled',
+    required: false,
+    enum: ['true', 'false'],
+    description: 'Filter by "Available in the Data Agent"',
+  })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
   @ApiResponse({ status: 200, description: 'Paginated list of ontologies' })
@@ -69,6 +78,34 @@ export class OntologiesController {
     @CurrentUser('id') userId: string,
   ) {
     return this.service.create(dto, userId);
+  }
+
+  @Patch(':id')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Switch the ontology on or off for the Data Agent',
+    description:
+      'Sets "Available in the Data Agent". When off, the ontology is not offered for new chats, sending a message on its chats is refused with 409 ONTOLOGY_NOT_AVAILABLE, and MCP treats it as unknown; existing chats stay readable and share links keep working. Requires ontologies:write. Audited as ontology.data_agent_availability_changed.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['dataAgentEnabled'],
+      properties: { dataAgentEnabled: { type: 'boolean' } },
+      additionalProperties: false,
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Ontology updated' })
+  @ApiResponse({ status: 400, description: 'Invalid request body' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateOntologyDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.update(id, dto, userId);
   }
 
   @Delete(':id')

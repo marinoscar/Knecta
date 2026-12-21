@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { OntologiesService } from '../ontologies/ontologies.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
+import { isOntologyAvailableForAgent } from '../data-agent/ontology-availability';
 import * as yaml from 'js-yaml';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { McpAuthContext } from './mcp-auth.types';
@@ -76,6 +77,8 @@ export class McpServerService {
           pageSize: 100,
           sortBy: 'name',
           sortOrder: 'asc',
+          // Switched off for the Data Agent: never offered over MCP (BM.2)
+          dataAgentEnabled: true,
         } as any);
 
         // Filter to ready status only
@@ -119,6 +122,10 @@ export class McpServerService {
 
         // Get ontology metadata
         const ontology = await this.ontologiesService.getById(ontologyId);
+        // A switched-off ontology reads exactly like an unknown one (BM.2)
+        if (!isOntologyAvailableForAgent(ontology)) {
+          throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+        }
         if (ontology.status !== 'ready') {
           throw new Error('Ontology is not ready');
         }
@@ -168,6 +175,17 @@ export class McpServerService {
           throw new Error('Invalid dataset URI');
         }
         const [, ontologyId, datasetName] = match;
+
+        // An unknown or switched-off ontology has no datasets to show (BM.2)
+        const ontology = await this.ontologiesService
+          .getById(ontologyId)
+          .catch((error: unknown) => {
+            if (error instanceof NotFoundException) return null;
+            throw error;
+          });
+        if (!ontology || !isOntologyAvailableForAgent(ontology)) {
+          throw new Error(`Dataset ${datasetName} not found`);
+        }
 
         // Get dataset YAML from Neo4j
         const datasets = await this.neoOntologyService.getDatasetsByNames(

@@ -418,6 +418,8 @@ export interface Ontology {
   nodeCount: number;
   relationshipCount: number;
   errorMessage: string | null;
+  /** Offered in the Data Agent (chat picker, new messages, MCP). Absent on older APIs: treat as on. */
+  dataAgentEnabled?: boolean;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -594,6 +596,8 @@ export interface DataChat {
     status: string;
     datasetCount: number;
     semanticModelId: string;
+    /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
+    dataAgentEnabled?: boolean;
   };
   ownerId: string;
   createdAt: string;

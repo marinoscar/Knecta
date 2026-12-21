@@ -746,6 +746,7 @@ export interface CreateMockOntologyOptions {
   status?: 'creating' | 'ready' | 'failed';
   nodeCount?: number | null;
   relationshipCount?: number | null;
+  dataAgentEnabled?: boolean;
   errorMessage?: string | null;
   createdByUserId?: string | null;
   createdAt?: Date;
@@ -764,6 +765,7 @@ export function createMockOntology(
     nodeCount = 25,
     relationshipCount = 30,
     errorMessage = null,
+    dataAgentEnabled = true,
     createdByUserId = null,
     createdAt = new Date(),
     updatedAt = new Date(),
@@ -778,6 +780,7 @@ export function createMockOntology(
     nodeCount,
     relationshipCount,
     errorMessage,
+    dataAgentEnabled,
     createdByUserId,
     createdAt,
     updatedAt,

@@ -456,13 +456,17 @@ Registered with `server.registerTool`. Every tool sets `title`, a zod input sche
 
 ### `list_ontologies`
 
-Input: `{ includeAll?: boolean }` (default false: only ready ontologies).
+Input: `{ includeAll?: boolean }` (default false: only ready ontologies). An ontology switched off for the Data Agent (`ontologies.data_agent_enabled = false`, see "Ontologies switched off for the Data Agent" below) is never listed, also with `includeAll`.
 Output: `{ ontologies: [{ id, name, description, status, datasetCount, relationshipCount }], truncated? }`.
 
 ### `get_ontology`
 
 Input: `{ ontologyId: uuid }`.
-Output: `{ id, name, description, status, datasets: [{ name, description, columnCount }], relationships: [{ from, to, name }], truncated? }`. The ontology must be ready.
+Output: `{ id, name, description, status, datasets: [{ name, description, columnCount }], relationships: [{ from, to, name }], truncated? }`. The ontology must be ready and available in the Data Agent.
+
+### Ontologies switched off for the Data Agent
+
+An owner with `ontologies:write` can switch an ontology off for the Data Agent (`PATCH /api/ontologies/:id` with `{ "dataAgentEnabled": false }`; `docs/specs/ONTOLOGY.md`, "Availability in the Data Agent"). MCP then treats it as if it did not exist: `list_ontologies` and the `knecta://ontologies` resource leave it out; `get_ontology`, `get_dataset_schema` and `ask_question` answer `not_found` with the same text as for an unknown id (audit outcome `not_found`); the `knecta://ontologies/{id}` and dataset resources fail with the same error as for an unknown id. No tool or scope was added. The check is `isOntologyAvailableForAgent` (`apps/api/src/data-agent/ontology-availability.ts`), the same rule the web Data Agent applies.
 
 ### `get_dataset_schema`
 
@@ -541,7 +545,7 @@ Scope `ontologies:read`. Three resources:
 
 | URI | Content |
 |---|---|
-| `knecta://ontologies` | Ready ontologies: `id`, `name`, `description`, `datasetCount`, `fieldCount` |
+| `knecta://ontologies` | Ready ontologies available in the Data Agent: `id`, `name`, `description`, `datasetCount`, `fieldCount` |
 | `knecta://ontologies/{id}` | One ontology and its datasets |
 | `knecta://ontologies/{ontologyId}/datasets/{datasetName}` | Dataset schema as YAML, with `sample_data` removed |
 

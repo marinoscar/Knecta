@@ -64,13 +64,17 @@ export function NewChatDialog({
     setLoadingOntologies(true);
     setError(null);
     try {
+      // Only ontologies available in the Data Agent; the filter is repeated
+      // here so an older API that ignores the query parameter cannot leak one.
       const response = await getOntologies({
         status: 'ready',
+        dataAgentEnabled: true,
         pageSize: 100,
       });
-      setOntologies(response.items);
-      if (response.items.length === 0) {
-        setError('No ready ontologies found. Please create an ontology first.');
+      const available = response.items.filter((o) => o.dataAgentEnabled !== false);
+      setOntologies(available);
+      if (available.length === 0) {
+        setError('No ontologies are available in the Data Agent. Create one, or switch one on in Ontologies.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch ontologies');

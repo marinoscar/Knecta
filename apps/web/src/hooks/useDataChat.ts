@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { getDataChat, sendDataAgentMessage, updateDataChat } from '../services/api';
+import { ONTOLOGY_NOT_AVAILABLE, hasErrorCode } from '../services/errorCodes';
 import { api } from '../services/api';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
 import { useNotifications } from '../contexts/NotificationContext';
@@ -24,6 +25,12 @@ interface UseDataChatResult {
   preferenceSuggestions: PreferenceSuggestion[];
   autoSavedPreferences: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
   error: string | null;
+  /**
+   * The chat's ontology is switched off for the Data Agent: the chat stays
+   * readable but takes no new messages. From the chat's ontology flag, or from
+   * the API's 409 `ONTOLOGY_NOT_AVAILABLE` on a send.
+   */
+  ontologyUnavailable: boolean;
   loadChat: (id: string) => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
   changeProvider: (provider: string) => Promise<void>;
@@ -49,6 +56,7 @@ export function useDataChat(): UseDataChatResult {
     Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>
   >([]);
   const [error, setError] = useState<string | null>(null);
+  const [refusedAsUnavailable, setRefusedAsUnavailable] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatRef = useRef<DataChat | null>(null);
   // Streamed answer text: deltas are buffered and flushed in batches
@@ -86,6 +94,7 @@ export function useDataChat(): UseDataChatResult {
   const loadChat = useCallback(async (id: string) => {
     setIsLoading(true);
     setError(null);
+    setRefusedAsUnavailable(false);
     try {
       const data = await getDataChat(id);
       setChat(data);
@@ -160,7 +169,8 @@ export function useDataChat(): UseDataChatResult {
         );
 
         if (!response.ok) {
-          throw new Error(`Stream failed: ${response.status}`);
+          const body = await response.json().catch(() => ({}));
+          throw Object.assign(new Error(body?.message || `Stream failed: ${response.status}`), { code: body?.code });
         }
 
         // Step 4: Parse SSE stream
@@ -304,7 +314,10 @@ export function useDataChat(): UseDataChatResult {
           }
         }
       } catch (err: any) {
-        if (err.name !== 'AbortError') {
+        if (hasErrorCode(err, ONTOLOGY_NOT_AVAILABLE)) {
+          // The chat shows a notice and a disabled composer instead of an error banner.
+          setRefusedAsUnavailable(true);
+        } else if (err.name !== 'AbortError') {
           setError(err.message || 'Failed to send message');
         }
       } finally {
@@ -364,6 +377,8 @@ export function useDataChat(): UseDataChatResult {
 
   const clearAutoSavedPreferences = useCallback(() => setAutoSavedPreferences([]), []);
 
+  const ontologyUnavailable = refusedAsUnavailable || chat?.ontology?.dataAgentEnabled === false;
+
   return {
     chat,
     messages,
@@ -373,6 +388,7 @@ export function useDataChat(): UseDataChatResult {
     preferenceSuggestions,
     autoSavedPreferences,
     error,
+    ontologyUnavailable,
     loadChat,
     sendMessage,
     changeProvider,

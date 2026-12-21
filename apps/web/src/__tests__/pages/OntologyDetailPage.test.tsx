@@ -192,3 +192,41 @@ describe('OntologyDetailPage — Verified queries (DA2.15)', () => {
     expect(await screen.findByText(/1 verified query no longer runs and was disabled/i)).toBeInTheDocument();
   });
 });
+
+describe('OntologyDetailPage — Available in the Data Agent', () => {
+  beforeEach(() => {
+    mockCanWrite = true;
+  });
+
+  it('shows the switch, and switches off after confirmation', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch('*/api/ontologies/:id', async ({ request }) => {
+        const body = (await request.json()) as { dataAgentEnabled: boolean };
+        bodies.push(body);
+        return HttpResponse.json({ data: { ...rebuilt, nodeCount: 25, relationshipCount: 30, dataAgentEnabled: body.dataAgentEnabled } });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    const toggle = await screen.findByRole('switch', { name: 'Available in the Data Agent: Test Ontology' });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeEnabled();
+    await user.click(toggle);
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' }));
+
+    await waitFor(() => expect(bodies).toEqual([{ dataAgentEnabled: false }]));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('switch', { name: 'Available in the Data Agent: Test Ontology' })).not.toBeChecked();
+    expect(screen.getByText('Off')).toBeInTheDocument();
+  });
+
+  it('shows the state but disables the switch without ontologies:write', async () => {
+    mockCanWrite = false;
+    renderPage();
+    const toggle = await screen.findByRole('switch', { name: 'Available in the Data Agent: Test Ontology' });
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText('On')).toBeInTheDocument();
+  });
+});

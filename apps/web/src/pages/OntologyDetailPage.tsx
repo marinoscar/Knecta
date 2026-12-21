@@ -22,6 +22,7 @@ import { OntologyGraph as OntologyGraphComponent } from '../components/ontologie
 import { NodeInspector } from '../components/ontologies/NodeInspector';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
+import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { usePermissions } from '../hooks/usePermissions';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
@@ -270,6 +271,17 @@ export default function OntologyDetailPage() {
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
             />
           )}
+          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+            <Typography variant="body2" color="text.secondary">
+              {AVAILABILITY_LABEL}
+            </Typography>
+            <OntologyAvailabilitySwitch
+              ontology={ontology}
+              canWrite={canWrite}
+              onChanged={(updated) => setOntology((prev) => (prev ? { ...prev, ...updated } : updated))}
+              onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
+            />
+          </Box>
         </Stack>
       </PageHeader>
 
