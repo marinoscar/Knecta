@@ -31,7 +31,7 @@ function setup(fail = false) {
   };
   const raw = { writableEnded: false, writeHead: jest.fn(), write: jest.fn(), end: jest.fn(function (this: any) { this.writableEnded = true; }) };
   const res = { hijack: jest.fn(), raw } as any;
-  const controller = new AgentStreamController(agentService as any, semanticModelsService as any);
+  const controller = new AgentStreamController(agentService as any, semanticModelsService as any, { loadContext: jest.fn().mockResolvedValue(null) } as any);
   return { controller, semanticModelsService, res };
 }
 
