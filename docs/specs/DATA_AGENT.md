@@ -828,7 +828,8 @@ Components in `apps/web/src/components/data-agent/`:
 
 | Component | Role |
 |---|---|
-| `ChatView`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `WelcomeScreen`, `NewChatDialog`, `ModelSelector` | The chat |
+| `ChatView`, `ChatHeader`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `ModelSelector` | The chat frame: header, thread, docked composer (`components/ask/AskComposer`) and chat list |
+| `pages/ChatsPage.tsx` | The history of chats at `/agent`. A chat is started from home's `AskComposer`, not here |
 | `PhaseIndicator` | Phase progress (still knows `navigator` for old messages) |
 | `StepResultPreview` | Live table from `step_result` |
 | `DataTable`, `ChartRenderer` | Result table and chart from `chartSpec` |
