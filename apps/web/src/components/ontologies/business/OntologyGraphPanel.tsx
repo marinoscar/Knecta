@@ -9,7 +9,7 @@
  * BO.12 adds Domains. Physical draws the dataset graph of `GET /graph`.
  * Data comes only through `services/businessOntology.ts`.
  */
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, CircularProgress, FormControlLabel, Switch } from '@mui/material';
 import { AutoAwesomeOutlined as SeedIcon, HubOutlined as ConceptIcon } from '@mui/icons-material';
@@ -20,15 +20,16 @@ import {
   listConcepts,
   seedBusinessModel,
 } from '../../../services/businessOntology';
-import type { BusinessModelSummary, Neighbourhood } from '../../../services/businessOntology';
+import type { BusinessModelSummary, ConceptWriteResult, Neighbourhood } from '../../../services/businessOntology';
 import type { GraphNode, OntologyGraph as OntologyGraphData } from '../../../types';
-import { EmptyState, ErrorBanner } from '../../../ui';
+import { EmptyState, ErrorBanner, useConfirm } from '../../../ui';
 import type { GraphViewMode } from './GraphToolbar';
 import type { NeighbourhoodDepth, UnconnectedShelf } from './BusinessGraph';
 import type { MetricGroupSelection } from '../OntologyGraph';
 import { attachKpis } from './businessGraphModel';
 import { ConceptDrawer } from './ConceptDrawer';
 import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
+import { download, type DownloadChoice } from './downloads';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
 const BusinessGraph = lazy(() => import('./BusinessGraph'));
@@ -53,6 +54,8 @@ export interface OntologyGraphPanelProps {
   graphLoading?: boolean;
   /** Name of the semantic model, for the concept drawer's Data tab. */
   semanticModelName?: string | null;
+  /** The semantic model, for the drawer's "Semantic model" download (BO.11). */
+  semanticModelId?: string | null;
   onPhysicalNodeClick?: (node: GraphNode) => void;
   onMetricGroupClick?: (group: MetricGroupSelection) => void;
   /** Physical view: select (and centre) this dataset from outside (the inspector's "Related datasets"). */
@@ -70,6 +73,7 @@ export function OntologyGraphPanel({
   graph,
   graphLoading,
   semanticModelName,
+  semanticModelId,
   onPhysicalNodeClick,
   onMetricGroupClick,
   physicalSelectedId,
@@ -93,6 +97,32 @@ export function OntologyGraphPanel({
   const [showFields, setShowFields] = useState(false);
   const [showMetrics, setShowMetrics] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
+  const [hoodKey, setHoodKey] = useState(0);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  // Unsaved edits in the drawer's YAML or mapping editor (BO.11): leaving asks first.
+  const confirm = useConfirm();
+  const dirty = useRef(false);
+  const handleDirtyChange = useCallback((value: boolean) => {
+    dirty.current = value;
+  }, []);
+  const guard = useCallback(
+    <A extends unknown[]>(fn: (...args: A) => void) =>
+      async (...args: A) => {
+        if (dirty.current) {
+          const leave = await confirm({
+            title: 'Discard your changes?',
+            body: 'The YAML you edited is not saved. Leaving the editor throws the changes away.',
+            confirmLabel: 'Discard changes',
+            cancelLabel: 'Keep editing',
+            destructive: true,
+          });
+          if (!leave) return;
+          dirty.current = false;
+        }
+        fn(...args);
+      },
+    [confirm],
+  );
 
   const updateParams = useCallback(
     (changes: Record<string, string | null>) => {
@@ -151,7 +181,7 @@ export function OntologyGraphPanel({
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, businessView, hasConcepts, centre, expand, depth]);
+  }, [ontologyId, businessView, hasConcepts, centre, expand, depth, hoodKey]);
 
   // Concepts not connected to anything (the shelf).
   useEffect(() => {
@@ -165,24 +195,50 @@ export function OntologyGraphPanel({
     };
   }, [ontologyId, businessView, hasConcepts]);
 
-  const handleViewChange = useCallback((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next }), [updateParams]);
+  const handleViewChange = useMemo(() => guard((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next })), [guard, updateParams]);
   // Clearing the selection also drops the drawer's tab.
-  const handleSelect = useCallback((name: string | null) => updateParams(name === null ? { concept: null, tab: null } : { concept: name }), [updateParams]);
-  const handleTabChange = useCallback((tab: ConceptTab) => updateParams({ tab: tab === 'overview' ? null : tab }), [updateParams]);
-  const handleCloseDrawer = useCallback(() => updateParams({ concept: null, tab: null }), [updateParams]);
-  const handleOpenPhysical = useCallback(() => updateParams({ view: 'physical', concept: null, tab: null }), [updateParams]);
+  const handleSelect = useMemo(
+    () => guard((name: string | null) => updateParams(name === null ? { concept: null, tab: null } : { concept: name })),
+    [guard, updateParams],
+  );
+  const handleTabChange = useMemo(() => guard((tab: ConceptTab) => updateParams({ tab: tab === 'overview' ? null : tab })), [guard, updateParams]);
+  const handleCloseDrawer = useMemo(() => guard(() => updateParams({ concept: null, tab: null })), [guard, updateParams]);
+  const handleOpenPhysical = useMemo(() => guard(() => updateParams({ view: 'physical', concept: null, tab: null })), [guard, updateParams]);
+  // After a save in the drawer: reload the model and the graph, and follow a rename.
+  const handleConceptSaved = useCallback(
+    (result?: ConceptWriteResult) => {
+      dirty.current = false;
+      if (result?.renamedFrom) {
+        const renamed = result.concept.name;
+        setCentre((c) => (c === result.renamedFrom ? renamed : c));
+        updateParams({ concept: renamed });
+      }
+      setHoodKey((k) => k + 1);
+    },
+    [updateParams],
+  );
+  const handleDownload = useCallback(
+    (choice: DownloadChoice) => {
+      setDownloadError(null);
+      download(choice, { ontologyId, conceptName: selected, semanticModelId }).catch((err: unknown) =>
+        setDownloadError(err instanceof Error ? err.message : 'The download failed'),
+      );
+    },
+    [ontologyId, selected, semanticModelId],
+  );
   // Recentring (double tap, "Centre here", the shelf) asks for one neighbourhood at the current depth.
   const handleDepthChange = useCallback((next: NeighbourhoodDepth) => {
     setExpand(undefined);
     setDepth(next);
   }, []);
-  const handleRecentre = useCallback(
-    (name: string) => {
-      setExpand(undefined);
-      setCentre(name);
-      updateParams({ concept: name });
-    },
-    [updateParams],
+  const handleRecentre = useMemo(
+    () =>
+      guard((name: string) => {
+        setExpand(undefined);
+        setCentre(name);
+        updateParams({ concept: name });
+      }),
+    [guard, updateParams],
   );
 
   // KPIs of the selected concept, attached through the mapping as on the cards.
@@ -321,7 +377,17 @@ export function OntologyGraphPanel({
         mappingName={model.exists ? mappingDocumentName(model.name) : null}
         semanticModelName={semanticModelName}
         onOpenPhysical={handleOpenPhysical}
+        onDownload={handleDownload}
+        modelName={model.exists ? model.name : null}
+        hasSemanticModel={!!semanticModelId}
+        onConceptSaved={handleConceptSaved}
+        onDirtyChange={handleDirtyChange}
       />
+      {downloadError && (
+        <Box sx={{ position: 'absolute', left: 16, right: 16, bottom: 16, zIndex: 2 }}>
+          <ErrorBanner error={downloadError} onClose={() => setDownloadError(null)} />
+        </Box>
+      )}
     </>
   );
 }
