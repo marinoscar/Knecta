@@ -1,6 +1,6 @@
 # Ontology Feature Specification
 
-> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types and validator exist ([Business layer](#business-layer)); its API, graph projection and screens are not built yet. The rest of this spec describes the current graph.
+> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types, validator and API exist ([Business layer](#business-layer)); its graph projection and screens are not built yet. The rest of this spec describes the current graph.
 
 ## Table of Contents
 
@@ -900,7 +900,7 @@ Values are warehouse data copied into Knecta: read only through the ontology (`o
 
 ## Business layer
 
-Epic [#202](https://github.com/marinoscar/knecta/issues/202), issue BO.3. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.3 and BO.4. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
 
 Invariants (epic 4.1):
 
@@ -956,6 +956,32 @@ All in `apps/api/src/ontologies/business/`, pure (no I/O):
 | Mapping: `concept` exists (error); relationship names exist, a bare name resolved on the concept in context (the mapped concept, an object mapping's `concept`, or the last role of the enclosing relationship) and `Concept.name` on that concept (error); every `dataset.field` in an expression exists in the semantic model, compared case-insensitively (warning, it feeds the mapping status) | `unknown_mapping_target` | error / warning |
 
 Expressions in `requires` and `derived_by` are stored and checked for shape only; they are not evaluated. Tests: `business-validator.spec.ts` (the Ossie examples `flights`, `people`, `sap_business_partner` in `apps/api/test/fixtures/ossie/` pass with no problem; one failing fixture per check), `business-rows.spec.ts` (round trip, unknown annotations kept) and the opt-in `test/business-layer-cascade.pg.integration.spec.ts` (cascades, unique keys and the verbalization check against a real PostgreSQL; set `BUSINESS_IT_DATABASE`).
+
+### API (BO.4)
+
+`BusinessOntologyController` (`/api/ontologies/:id/business`) serves the endpoints of epic 4.6 marked BO.4; request and response shapes are in [`docs/API.md`](../API.md#business-layer-bo4). Bodies are JSON in the Ossie shapes (`ConceptDocument`, `ConceptMapping`, `OntologyDocument`, `MappingDocument`); import also accepts YAML or JSON text.
+
+| File | Role |
+|---|---|
+| `business-ontology.controller.ts` | The HTTP surface. Reads `ontologies:read`, writes `ontologies:write`; web JWT or personal access token |
+| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools and slices |
+| `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `validate`, and `seed` for BO.5. Not exported |
+| `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers`, `annotateProblems` |
+| `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)` and `removeAll(ontologyId)`: no-ops until BO.6 |
+
+The write path, the same for every write (and the seed):
+
+1. One interactive transaction loads the whole layer and the stored semantic model.
+2. The write builds the resulting ontology document and concept mappings (a rename rewrites references; a delete is refused with 409 and the references while another concept, a concept mapping or an ontology rule names the concept).
+3. `validateBusinessModel` runs on the whole result with the mapping document and the semantic model. Any error: 422 with `problems`, each with `concept` and `conceptPath` added so a one-concept editor can find the line. Warnings are returned with the success.
+4. Only what changed is written: added concepts (`createMany`), changed concepts (document or mapping; `version + 1`, relationships and mapping rewritten), removed concepts (cascade). Positions follow the document order. The first write creates the `ontology_business_models` row from the ontology's name; every write increments its `version` with a compare-and-set, so a concurrent write is retried once and then answered with 409.
+5. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write.
+
+`GET /business` answers before any write (an empty model: `exists: false`, version 0, counts 0). A concept's `version` covers its document and its mapping; `PUT /concepts/:name` needs it in `If-Match` (428 without, 409 when stale). Origins: `user` (created through the API), `import` (added by an import), `seeded` (BO.5, review status `draft`); concepts created or imported by a person are `reviewed`, and a later edit leaves the review status as it is.
+
+Export writes `version: 0.3.0.dev0` and names files `<ontology>.ontology.yaml`, `<ontology>.mapping.yaml`, `<concept>.yaml` (or `.json`). The mapping document is rebuilt on export (`<ontology>_mapping`, `ontology_ref` the business model name, `semantic_model_ref` the Knecta semantic model name); its concept mappings follow concept order. Export then import (`replace`) of the three Ossie examples is lossless, unknown annotations included.
+
+Tests: `src/ontologies/business/business-edit.spec.ts` (rename, references, merge, diff, problem annotation), `test/business-ontology.integration.spec.ts` (every endpoint for Admin, Contributor and Viewer over an in-memory store; 422, 409, 428, rename, delete, import/export round trip of the Ossie examples, dry run, audit contents), the opt-in `test/business-ontology.pg.integration.spec.ts` (the write path against a real PostgreSQL; set `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`) and `test/architecture/business-ontology.spec.ts` (only the controller calls the write methods and only the seed calls `seed`; only the write service writes the four tables; nothing under `data-agent/`, `mcp/`, `oauth/` or a job imports the write service; a self-test proves the rule fails on a planted import).
 
 ---
 

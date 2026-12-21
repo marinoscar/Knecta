@@ -10,12 +10,18 @@ import { ValueIndexService } from './value-index/value-index.service';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
+import { BusinessOntologyController } from './business/business-ontology.controller';
+import { BusinessOntologyService } from './business/business-ontology.service';
+import { BusinessOntologyReadService } from './business/business-ontology-read.service';
+import { BusinessProjectionService } from './business/business-projection.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
-// controller writes verified queries.
+// controller writes verified queries. Likewise BusinessOntologyService (BO.4):
+// only its controller (and the seed of BO.5) writes the business layer;
+// BusinessOntologyReadService is the exported read surface.
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule],
-  controllers: [OntologiesController, VerifiedQueriesController],
+  controllers: [OntologiesController, VerifiedQueriesController, BusinessOntologyController],
   providers: [
     OntologiesService,
     NeoOntologyService,
@@ -23,7 +29,18 @@ import { VerifiedQueriesService } from './verified-queries/verified-queries.serv
     GroundingService,
     ValueIndexService,
     VerifiedQueriesService,
+    BusinessOntologyService,
+    BusinessOntologyReadService,
+    BusinessProjectionService,
   ],
-  exports: [OntologiesService, NeoOntologyService, JoinPathResolverService, GroundingService, ValueIndexService],
+  exports: [
+    OntologiesService,
+    NeoOntologyService,
+    JoinPathResolverService,
+    GroundingService,
+    ValueIndexService,
+    BusinessOntologyReadService,
+    BusinessProjectionService,
+  ],
 })
 export class OntologiesModule {}

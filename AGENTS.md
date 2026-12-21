@@ -458,8 +458,19 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
 - `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
 - `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+- `GET /api/ontologies/:id/business` - Business model record: name, layer version, counts (`ontologies:read`; empty model before the first write)
+- `POST /api/ontologies/:id/business/concepts` - Create a concept from an Ossie concept (`ontologies:write`; the whole model is validated, 422 with `problems`)
+- `GET /api/ontologies/:id/business/concepts/:name` - One concept: document, attributes, links, rules, hierarchy, references, version (ETag) (`ontologies:read`)
+- `PUT /api/ontologies/:id/business/concepts/:name` - Replace or rename a concept (`ontologies:write`; `If-Match` version required, 409 when stale; rename rewrites references)
+- `DELETE /api/ontologies/:id/business/concepts/:name` - Delete a concept (`ontologies:write`; 409 while referenced)
+- `GET /api/ontologies/:id/business/concepts/:name/mapping` - The concept mapping in the Ossie shape (`ontologies:read`)
+- `PUT /api/ontologies/:id/business/concepts/:name/mapping` - Replace or remove the concept mapping (`ontologies:write`)
+- `POST /api/ontologies/:id/business/validate` - Validate a concept, a mapping or a whole document without saving (`ontologies:write`)
+- `GET /api/ontologies/:id/business/export?part=ontology|mapping&format=yaml|json` - Export the Ossie document as an attachment (`ontologies:read`)
+- `GET /api/ontologies/:id/business/concepts/:name/export?format=yaml|json` - Export one concept (`ontologies:read`)
+- `POST /api/ontologies/:id/business/import` - Import an Ossie ontology (and mapping) document, `replace` or `merge`, with `dryRun` (`ontologies:write`)
 
-A verified query is created or changed only by a signed-in user with `ontologies:write` through these endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`).
+A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and the seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
