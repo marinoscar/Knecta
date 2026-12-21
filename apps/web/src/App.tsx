@@ -46,6 +46,7 @@ const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettin
 const BenchmarksPage = lazy(() => import('./pages/admin/BenchmarksPage'));
 const BenchmarkSuitePage = lazy(() => import('./pages/admin/BenchmarkSuitePage'));
 const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage'));
+const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -122,6 +123,7 @@ function AppRoutes() {
                   <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />
                   <Route path="/admin/settings/benchmarks" element={<BenchmarksPage />} />
                   <Route path="/admin/settings/benchmarks/suites/:key" element={<BenchmarkSuitePage />} />
+                  <Route path="/admin/settings/benchmarks/new" element={<NewBenchmarkPage />} />
                   {/* Benchmark detail (#253). React Router ranks static segments first, so `/new` and `/suites/…` are never taken as an :id. */}
                   <Route path="/admin/settings/benchmarks/:id" element={<BenchmarkDetailPage />} />
                   <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
