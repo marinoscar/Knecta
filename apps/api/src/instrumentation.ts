@@ -10,6 +10,7 @@ import {
   SEMRESATTRS_DEPLOYMENT_ENVIRONMENT,
 } from '@opentelemetry/semantic-conventions';
 import { diag, DiagConsoleLogger, DiagLogLevel } from '@opentelemetry/api';
+import { redactUrl } from './common/logger/redact-url';
 
 // Enable OTEL diagnostics in development
 if (process.env.NODE_ENV === 'development' && process.env.OTEL_DEBUG === 'true') {
@@ -48,6 +49,18 @@ export function initializeOtel(): NodeSDK | null {
       getNodeAutoInstrumentations({
         // Customize instrumentations
         '@opentelemetry/instrumentation-http': {
+          // Search text in a query string never reaches a trace (BO.8).
+          requestHook: (span, request) => {
+            const url = 'url' in request ? request.url : undefined;
+            if (!url) return;
+            const redacted = redactUrl(url);
+            if (redacted === url) return;
+            const q = redacted.indexOf('?');
+            span.setAttribute('http.target', redacted);
+            span.setAttribute('url.query', q >= 0 ? redacted.slice(q + 1) : '');
+            const host = 'headers' in request ? request.headers?.host : undefined;
+            if (host) span.setAttribute('http.url', `http://${host}${redacted}`);
+          },
           ignoreIncomingRequestHook: (request) => {
             const url = request.url || '';
             return url.includes('/api/health/live') || url.includes('/api/health/ready');

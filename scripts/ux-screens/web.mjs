@@ -435,6 +435,8 @@ const SHOTS = [
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-mapping', path: '/ontologies/o-1?view=mapping', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
+  { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },

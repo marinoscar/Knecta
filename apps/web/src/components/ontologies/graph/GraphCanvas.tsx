@@ -7,12 +7,19 @@
  * change, follows container resizes and draws a legend overlay. Views (the
  * physical graph, the business graph) supply elements, stylesheet, layout
  * and legend.
+ *
+ * Neighbour highlight (BO.17) lives here so every view gets it: the
+ * selected node (or, with nothing selected, the hovered one) keeps its
+ * closed neighbourhood and everything else fades. A tap on the empty canvas
+ * or `Esc` clears the selection. It is applied with classes on the
+ * instance, never by rebuilding the elements.
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Box, Paper, Typography, alpha, useTheme } from '@mui/material';
 import cytoscape from 'cytoscape';
 import type { Core, ElementDefinition, EventObject, StylesheetJson } from 'cytoscape';
+import { applyHighlight } from './graphHighlight';
 
 export const GRAPH_MIN_ZOOM = 0.08;
 export const GRAPH_MAX_ZOOM = 3;
@@ -41,8 +48,12 @@ export interface GraphCanvasProps {
   /** Entries for what is on screen; nothing is drawn when empty. */
   legend: GraphLegendItem[];
   onNodeTap?: (data: Record<string, unknown>) => void;
+  /** Tap on the empty canvas, or `Esc` while a node is selected: clear the selection. */
   onBackgroundTap?: () => void;
-  /** When given, the canvas selects this node (or nothing for null). */
+  /**
+   * When given, the canvas selects this node (or nothing for null) and the
+   * highlight follows it. Without it, the highlight follows the last tapped node.
+   */
   selectedId?: string | null;
   /** Shown instead of the drawing when there are no nodes. */
   emptyState: ReactNode;
@@ -164,6 +175,27 @@ export function GraphCanvas({
   const autoFitRef = useRef(false);
   const handlersRef = useRef({ onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy });
   handlersRef.current = { onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy };
+  const frameRef = useRef<HTMLDivElement>(null);
+  /** The controlled selection, mirrored for the instance's handlers. */
+  const selectedIdRef = useRef<string | null | undefined>(selectedId);
+  selectedIdRef.current = selectedId;
+  /** The last tapped node, when the selection is not controlled. */
+  const tappedRef = useRef<string | null>(null);
+  /** The node under the pointer (pointer devices only). */
+  const hoverRef = useRef<string | null>(null);
+
+  /** The selected node: the controlled one, else the last tapped one. */
+  const currentSelection = useCallback(
+    (): string | null => (selectedIdRef.current !== undefined ? selectedIdRef.current : tappedRef.current),
+    [],
+  );
+
+  /** Re-apply the highlight: the selection wins; the hovered node only while nothing is selected. */
+  const refreshHighlight = useCallback(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    applyHighlight(cy, currentSelection() ?? hoverRef.current);
+  }, [currentSelection]);
 
   // Create the instance once per mount; destroy it on unmount.
   useEffect(() => {
@@ -180,10 +212,25 @@ export function GraphCanvas({
       autoungrabify: false,
     });
     cy.on('tap', 'node', (evt: EventObject) => {
+      tappedRef.current = String(evt.target.id());
       handlersRef.current.onNodeTap?.(evt.target.data());
+      refreshHighlight();
     });
     cy.on('tap', (evt: EventObject) => {
-      if (evt.target === cy) handlersRef.current.onBackgroundTap?.();
+      if (evt.target !== cy) return;
+      tappedRef.current = null;
+      hoverRef.current = null;
+      handlersRef.current.onBackgroundTap?.();
+      refreshHighlight();
+    });
+    // Hover previews the highlight while nothing is selected (mouse only: touch has no hover).
+    cy.on('mouseover', 'node', (evt: EventObject) => {
+      hoverRef.current = String(evt.target.id());
+      if (!currentSelection()) refreshHighlight();
+    });
+    cy.on('mouseout', 'node', () => {
+      hoverRef.current = null;
+      if (!currentSelection()) refreshHighlight();
     });
     cy.on('dbltap', 'node', (evt: EventObject) => {
       handlersRef.current.onNodeDoubleTap?.(evt.target.data());
@@ -235,12 +282,16 @@ export function GraphCanvas({
     });
     layout(cy, containerAspect(containerRef.current));
     nodeIdsRef.current = nextIds;
+    // New elements carry no highlight classes: apply the current one again.
+    hoverRef.current = null;
+    if (tappedRef.current && !nextIds.has(tappedRef.current)) tappedRef.current = null;
+    refreshHighlight();
 
     if ((firstRender || added) && nextIds.size > 0) {
       cy.fit(undefined, GRAPH_FIT_PADDING);
       autoFitRef.current = true;
     }
-  }, [elements, layout]);
+  }, [elements, layout, refreshHighlight]);
 
   // Restyle when the stylesheet (theme) changes.
   useEffect(() => {
@@ -253,12 +304,32 @@ export function GraphCanvas({
     if (!cy || selectedId === undefined) return;
     cy.elements(':selected').unselect();
     if (selectedId) cy.getElementById(selectedId).select();
-  }, [selectedId, elements]);
+    refreshHighlight();
+  }, [selectedId, elements, refreshHighlight]);
+
+  // Esc clears the selection (and the highlight) when the graph has the keyboard:
+  // focus inside the frame, or on nothing in particular (after a tap on the canvas).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!currentSelection()) return;
+      const target = event.target as Node | null;
+      const inFrame = !!target && !!frameRef.current?.contains(target);
+      if (!inFrame && target !== document.body && target !== document.documentElement) return;
+      tappedRef.current = null;
+      cyRef.current?.elements(':selected').unselect();
+      handlersRef.current.onBackgroundTap?.();
+      refreshHighlight();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [currentSelection, refreshHighlight]);
 
   const isEmpty = !elements.some((el) => el.group === 'nodes');
 
   return (
     <Box
+      ref={frameRef}
       sx={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}
     >
       {toolbar}

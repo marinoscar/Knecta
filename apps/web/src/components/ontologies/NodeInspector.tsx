@@ -16,7 +16,8 @@ import { ArrowBack as BackIcon, Close as CloseIcon } from '@mui/icons-material';
 import CodeMirror from '@uiw/react-codemirror';
 import { yaml } from '@codemirror/lang-yaml';
 import type { GraphNode, OntologyGraph } from '../../types';
-import { fieldsByDataset } from './graph/graphModel';
+import { fieldsByDataset, relatedDatasets } from './graph/graphModel';
+import type { RelatedDataset } from './graph/graphModel';
 import type { MetricGroupSelection } from './OntologyGraph';
 
 interface NodeInspectorProps {
@@ -27,17 +28,20 @@ interface NodeInspectorProps {
   graph?: OntologyGraph | null;
   /** A metric group: the inspector lists its metrics (each opens the metric). */
   group?: MetricGroupSelection | null;
+  /** "Related datasets": select (and centre) that dataset in the graph. */
+  onSelectNode?: (node: GraphNode) => void;
 }
 
 /**
  * The inspector of the Physical view. A dataset lists its fields; a metric
  * group lists its metrics; a row opens that node, with a back action.
  */
-export function NodeInspector({ node: rootNode, open, onClose, graph, group }: NodeInspectorProps) {
+export function NodeInspector({ node: rootNode, open, onClose, graph, group, onSelectNode }: NodeInspectorProps) {
   const [stack, setStack] = useState<GraphNode[]>([]);
   useEffect(() => setStack([]), [rootNode, group]);
   const node = stack.length > 0 ? stack[stack.length - 1] : rootNode;
   const fields = useMemo(() => (graph && node?.label === 'Dataset' ? (fieldsByDataset(graph).get(node.id) ?? []) : []), [graph, node]);
+  const related = useMemo(() => (graph && node?.label === 'Dataset' ? relatedDatasets(graph, node.id) : []), [graph, node]);
   const back = stack.length > 0 ? () => setStack((s) => s.slice(0, -1)) : undefined;
 
   if (!node && group) {
@@ -69,7 +73,18 @@ export function NodeInspector({ node: rootNode, open, onClose, graph, group }: N
   }
 
   if (!node) return null;
-  return <NodeDetails node={node} open={open} onClose={onClose} onBack={back} fields={fields} onOpenField={(f) => setStack((s) => [...s, f])} />;
+  return (
+    <NodeDetails
+      node={node}
+      open={open}
+      onClose={onClose}
+      onBack={back}
+      fields={fields}
+      onOpenField={(f) => setStack((s) => [...s, f])}
+      related={related}
+      onSelectRelated={onSelectNode}
+    />
+  );
 }
 
 function NodeDetails({
@@ -79,6 +94,8 @@ function NodeDetails({
   onBack,
   fields,
   onOpenField,
+  related = [],
+  onSelectRelated,
 }: {
   node: GraphNode;
   open: boolean;
@@ -86,6 +103,8 @@ function NodeDetails({
   onBack?: () => void;
   fields: ReturnType<typeof fieldsByDataset> extends Map<string, infer T> ? T : never;
   onOpenField: (field: GraphNode) => void;
+  related?: RelatedDataset[];
+  onSelectRelated?: (node: GraphNode) => void;
 }) {
   const theme = useTheme();
 
@@ -250,6 +269,24 @@ function NodeDetails({
                     </Box>
                   }
                   secondary={typeof f.node.properties.label === 'string' ? f.node.properties.label : undefined}
+                />
+              </ListItemButton>
+            ))}
+          </List>
+        </Box>
+      ) : null}
+
+      {isDataset && related.length > 0 ? (
+        <Box sx={{ mb: 3 }}>
+          <Typography variant="subtitle1" gutterBottom sx={{ fontWeight: 600 }}>
+            Related datasets
+          </Typography>
+          <List dense aria-label="Related datasets" disablePadding>
+            {related.map((r) => (
+              <ListItemButton key={`${r.edgeId}:${r.node.id}`} onClick={() => onSelectRelated?.(r.node)} disabled={!onSelectRelated}>
+                <ListItemText
+                  primary={r.displayLabel}
+                  secondary={r.join ? <Box component="span" sx={{ fontFamily: 'monospace' }}>{r.join}</Box> : undefined}
                 />
               </ListItemButton>
             ))}

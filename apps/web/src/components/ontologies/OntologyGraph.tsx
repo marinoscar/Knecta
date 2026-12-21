@@ -1,14 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Autocomplete, Box, Paper, TextField, Typography, useTheme } from '@mui/material';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Autocomplete, Box, Chip, Paper, TextField, ToggleButton, ToggleButtonGroup, Typography, alpha, useTheme } from '@mui/material';
 import {
   AccountTreeOutlined as GraphIcon,
   Autorenew as RelayoutIcon,
+  CenterFocusStrong as FocusIcon,
   LabelOutlined as JoinLabelIcon,
 } from '@mui/icons-material';
 import type { Core, EventObject } from 'cytoscape';
 import type { OntologyGraph as OntologyGraphData, GraphNode } from '../../types';
 import { EmptyState } from '../../ui';
 import { buildElements, countElements, countText, legendEntries } from './graph/graphModel';
+import type { GraphFocus } from './graph/graphModel';
 import { GraphCanvas } from './graph/GraphCanvas';
 import { buildGraphLegend, buildGraphStylesheet, graphFontFamily, toCardElements } from './graph/graphStyle';
 import { runSchemaLayout } from './graph/graphLayout';
@@ -34,7 +36,17 @@ interface OntologyGraphProps {
   toolbar?: boolean;
   /** Extra toolbar settings, such as the view switch of the ontology page. */
   toolbarProps?: Partial<Pick<GraphToolbarProps, 'view' | 'onViewChange' | 'views' | 'entry' | 'onEntryChange' | 'availableEntries'>>;
+  /**
+   * Select (and centre) this node from outside, such as "Related datasets"
+   * in the inspector. Undefined leaves the selection to taps.
+   */
+  selectedNodeId?: string | null;
+  /** The selected node changed (tap, search, background tap, `Esc`). */
+  onSelectionChange?: (id: string | null) => void;
 }
+
+/** Below this many datasets the graph fits on screen: no Focus control. */
+export const FOCUS_MIN_DATASETS = 6;
 
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -77,6 +89,8 @@ export function OntologyGraph({
   showMetrics = true,
   toolbar = true,
   toolbarProps,
+  selectedNodeId,
+  onSelectionChange,
 }: OntologyGraphProps) {
   const theme = useTheme();
   const fontFamily = graphFontFamily(theme);
@@ -85,10 +99,36 @@ export function OntologyGraph({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [hover, setHover] = useState<JoinHover | null>(null);
+  const [selected, setSelected] = useState<string | null>(selectedNodeId ?? null);
+  const [focus, setFocus] = useState<GraphFocus | null>(null);
+
+  // The selection as last set here, so an echo of it from the page does not move the camera.
+  const selectedRef = useRef(selected);
+  const select = useCallback(
+    (id: string | null) => {
+      selectedRef.current = id;
+      setSelected(id);
+      onSelectionChange?.(id);
+    },
+    [onSelectionChange],
+  );
+
+  // Focus is internal: a new graph starts unfocused.
+  const graphRef = useRef(graph);
+  useEffect(() => {
+    if (graphRef.current === graph) return;
+    graphRef.current = graph;
+    setFocus(null);
+  }, [graph]);
+
+  // Selecting another node while focused moves the focus to it.
+  useEffect(() => {
+    if (focus && selected && selected !== focus.nodeId) setFocus({ ...focus, nodeId: selected });
+  }, [focus, selected]);
 
   const model = useMemo(
-    () => buildElements(graph, { showFields, showMetrics, showJoinLabels, expanded, expandedGroups }),
-    [graph, showFields, showMetrics, showJoinLabels, expanded, expandedGroups],
+    () => buildElements(graph, { showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus }),
+    [graph, showFields, showMetrics, showJoinLabels, expanded, expandedGroups, focus],
   );
   const elements = useMemo(() => toCardElements(model, fontFamily), [model, fontFamily]);
   const stylesheet = useMemo(() => buildGraphStylesheet(theme), [theme]);
@@ -132,6 +172,7 @@ export function OntologyGraph({
 
   const handleNodeTap = useCallback(
     (data: Record<string, unknown>) => {
+      select(String(data.id));
       if (data.kind === 'metricGroup') {
         const dataset = graph.nodes.find((n) => n.id === data.datasetId) ?? null;
         onMetricGroupClick?.({ title: String(data.label ?? ''), dataset, metrics: (data.metrics as GraphNode[]) ?? [] });
@@ -140,8 +181,33 @@ export function OntologyGraph({
       const node = data.graphNode as GraphNode | undefined;
       if (node) onNodeClick?.(node);
     },
-    [graph, onNodeClick, onMetricGroupClick],
+    [graph, onNodeClick, onMetricGroupClick, select],
   );
+
+  // Entering, moving or leaving focus re-runs the layout (new elements) and fits.
+  const focusKey = focus ? `${focus.nodeId}:${focus.depth}` : '';
+  const focusKeyRef = useRef(focusKey);
+  useEffect(() => {
+    if (focusKeyRef.current === focusKey) return;
+    focusKeyRef.current = focusKey;
+    fitGraph(cy);
+  }, [focusKey, cy]);
+
+  // Selection from outside: select and centre the node.
+  useEffect(() => {
+    if (selectedNodeId === undefined || selectedNodeId === selectedRef.current) return;
+    selectedRef.current = selectedNodeId;
+    setSelected(selectedNodeId);
+    if (selectedNodeId) centreOnNode(cy, selectedNodeId);
+    // Centre only when the requested node changes, not when the instance is replaced.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNodeId]);
+
+  const datasetTotal = useMemo(() => (graph.nodes ?? []).filter((n) => n.label === 'Dataset').length, [graph]);
+  const focusAvailable = datasetTotal >= FOCUS_MIN_DATASETS;
+  const focusLabel = focus
+    ? String(model.find((el) => el.data.id === focus.nodeId)?.data.displayLabel ?? graph.nodes.find((n) => n.id === focus.nodeId)?.name ?? focus.nodeId)
+    : '';
 
   const handleDoubleTap = useCallback((data: Record<string, unknown>) => {
     if (data.kind === 'dataset') setExpanded((prev) => toggle(prev, String(data.id)));
@@ -180,6 +246,7 @@ export function OntologyGraph({
       onChange={(_e, option) => {
         if (!option) return;
         centreOnNode(cy, option.id);
+        select(option.id);
         onNodeClick?.(option.node);
       }}
       renderInput={(params) => (
@@ -197,6 +264,8 @@ export function OntologyGraph({
       legend={legend}
       legendPlacement={toolbar ? 'bottom-left' : 'top-right'}
       onNodeTap={handleNodeTap}
+      onBackgroundTap={() => select(null)}
+      selectedId={selected}
       onNodeDoubleTap={handleDoubleTap}
       onCy={handleCy}
       ariaLabel={ariaLabel}
@@ -211,6 +280,18 @@ export function OntologyGraph({
             onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
             onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
             actions={[
+              ...(focusAvailable
+                ? [
+                    {
+                      key: 'focus',
+                      label: focus ? 'Leave focus' : selected ? 'Focus on the selection' : 'Focus (select a node first)',
+                      Icon: FocusIcon,
+                      pressed: !!focus,
+                      disabled: !focus && !selected,
+                      onClick: () => setFocus(focus ? null : selected ? { nodeId: selected, depth: 1 } : null),
+                    },
+                  ]
+                : []),
               { key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout },
               {
                 key: 'join-labels',
@@ -225,7 +306,34 @@ export function OntologyGraph({
         ) : undefined
       }
       overlay={
-        hover ? (
+        <>
+          {focus && (
+            <Box sx={{ position: 'absolute', top: 8, left: 8, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', zIndex: 1, maxWidth: 'calc(100% - 16px)' }}>
+              <Chip
+                size="small"
+                icon={<FocusIcon aria-hidden />}
+                label={`Focused on ${focusLabel}`}
+                onDelete={() => setFocus(null)}
+                sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92), border: 1, borderColor: 'divider', maxWidth: 320 }}
+              />
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={focus.depth}
+                onChange={(_e, next: 1 | 2 | null) => next && setFocus({ ...focus, depth: next })}
+                aria-label="Hops around the focused node"
+                sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92) }}
+              >
+                <ToggleButton value={1} aria-label="1 hop" sx={{ py: 0.25, px: 1, minWidth: 32 }}>
+                  1
+                </ToggleButton>
+                <ToggleButton value={2} aria-label="2 hops" sx={{ py: 0.25, px: 1, minWidth: 32 }}>
+                  2
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
+          )}
+          {hover ? (
           <Paper role="tooltip" elevation={6} sx={{ position: 'absolute', left: hover.x + 14, top: hover.y + 14, p: 1.25, maxWidth: 320, pointerEvents: 'none', zIndex: 2 }}>
             {hover.name && <Typography variant="subtitle2">{hover.name}</Typography>}
             {(hover.fromColumns.length > 0 || hover.toColumns.length > 0) && (
@@ -234,7 +342,8 @@ export function OntologyGraph({
               </Typography>
             )}
           </Paper>
-        ) : undefined
+          ) : null}
+        </>
       }
       emptyState={<EmptyState Icon={GraphIcon} title="Nothing to draw" body="This graph has no datasets to show." />}
     />

@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Inject,
   Param,
   ParseUUIDPipe,
   Post,
@@ -21,6 +22,10 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, fileStem, serializeDocument } from './business-ontology-read.service';
 import { BusinessSeedService } from './business-seed.service';
+import { BusinessSlicesService } from './business-slices.service';
+import { HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
+import { BusinessSearchService } from './business-search.service';
+import { BusinessSearchQueryDto } from './dto/business-search.dto';
 import {
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
@@ -62,6 +67,7 @@ export class BusinessOntologyController {
     private readonly service: BusinessOntologyService,
     private readonly reader: BusinessOntologyReadService,
     private readonly seeder: BusinessSeedService,
+    private readonly slices: BusinessSlicesService,
   ) {}
 
   @Get()
@@ -321,5 +327,124 @@ export class BusinessOntologyController {
     @CurrentUser('id') userId: string,
   ) {
     return this.seeder.seedOntology(id, dto.mode ?? 'initial', userId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Slices for scale (BO.7): served from the Neo4j projection, never the whole layer.
+  // Static paths (summary, overview, hierarchy, concepts) cannot clash with concepts/:name.
+  // -------------------------------------------------------------------------
+
+  @Get('summary')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Domains, counts and status of the business layer (ontologies:read)',
+    description:
+      '{ concepts (entity), valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }] (largest first; no domain is "Unassigned"), domainLinks: [{ from, to, count }] (links between two domains), status: { mapped, partial, conflicting, none } (entity concepts), notConnected (entity concepts with no link to another concept), calculated }. Cached per layer version.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The summary' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 503, description: 'The graph could not be read' })
+  async getSummary(@Param('id', ParseUUIDPipe) id: string) {
+    return this.slices.summary(id);
+  }
+
+  @Get('overview')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Compact arrays for the zoomed-out view (ontologies:read)',
+    description:
+      'Entity concepts only, in name order, as parallel arrays: { names, domain (index into domains), degree, status (0 none, 1 partial, 2 conflicting, 3 mapped, -1 no status), domains, links (flat pairs of indices into names) }. Cached per layer version.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The overview' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 503, description: 'The graph could not be read' })
+  async getOverview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.slices.overview(id);
+  }
+
+  @Get('concepts')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Paged, filtered list of concepts (ontologies:read)',
+    description:
+      'page, pageSize (default 50, at most 100); filters q (prefix or contains on name, display name, synonyms; prefix matches first), domain ("Unassigned" for none), status (comma list), kindOf (transitive), calculated, connected (entity concepts with or without a link), type (entity | value); sort name (ascending) | degree | attributes (descending). { items: [{ name, type, displayName, domain, kindOf, summary (first 160 characters of the description), linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'One page of concepts' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 503, description: 'The graph could not be read' })
+  async listConcepts(@Param('id', ParseUUIDPipe) id: string, @Query() query: ListConceptsQueryDto) {
+    return this.slices.list(id, query);
+  }
+
+  @Get('concepts/:name/neighbourhood')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Concepts and links around one concept, capped (ontologies:read)',
+    description:
+      'depth 1-3 (default 1), limit (default 60, at most 150 concepts, the centre included), expand (group ids, repeated or comma-separated). { center, concepts: [{ ..., summary, status, statusReason, sources, depth, attributes, flags }], relationships (links only: [{ key, owner, name, kind, verbalizes, multiplicity, roles: [{ concept, roleName, position, valueType }], calculated, status, statusReason, inheritedFrom? }]), groups: [{ id, around, relationshipKey, label, count }] (more than 12 concepts behind one relationship name collapse into a group), truncated, total }. Links the centre inherits from a supertype carry inheritedFrom.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'name', type: String })
+  @ApiResponse({ status: 200, description: 'The neighbourhood' })
+  @ApiResponse({ status: 404, description: 'Ontology or concept not found' })
+  @ApiResponse({ status: 503, description: 'The graph could not be read' })
+  async getNeighbourhood(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('name') name: string,
+    @Query() query: NeighbourhoodQueryDto,
+  ) {
+    return this.slices.neighbourhood(id, name, query);
+  }
+
+  @Get('hierarchy')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'One level of the "kind of" hierarchy (ontologies:read)',
+    description:
+      'parent omitted: entity concepts without a declared supertype. [{ name, displayName, children, descendants, parents }] in name order; a concept with several parents appears under each. At most limit rows (default 1000); X-Total-Count gives the full count.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The rows' })
+  @ApiResponse({ status: 404, description: 'Ontology or parent concept not found' })
+  @ApiResponse({ status: 503, description: 'The graph could not be read' })
+  async getHierarchy(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: HierarchyQueryDto,
+    @Res({ passthrough: true }) res: FastifyReply,
+  ) {
+    const { rows, total } = await this.slices.hierarchy(id, query.parent, query.limit);
+    res.header('X-Total-Count', String(total));
+    return rows;
+  }
+
+  // BO.8: injected as a property so the constructor stays as BO.4 left it.
+  @Inject(BusinessSearchService) private readonly searchService!: BusinessSearchService;
+
+  @Get('search')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Search the business layer by meaning (ontologies:read)',
+    description:
+      'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). 60 searches per user per minute. The query text is never logged or audited.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description:
+      "{ results: [{ type, key, title, subtitle, snippet, score, matchedBy: 'meaning' | 'name' | 'synonym' | 'sentence', concept }], tookMs, mode: 'hybrid' | 'lexical' }; concept is the concept to centre the graph on",
+  })
+  @ApiResponse({ status: 400, description: 'q, types or limit invalid' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 429, description: 'Too many searches (details.retryAfterSeconds)' })
+  async search(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: BusinessSearchQueryDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    this.searchService.checkRateLimit(userId);
+    return this.searchService.search(id, query);
   }
 }

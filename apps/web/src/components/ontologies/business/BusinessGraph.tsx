@@ -7,9 +7,13 @@
  *
  * Lazy-loaded by the ontology page (the graph library is its own chunk).
  */
-import { useCallback, useMemo, useState } from 'react';
-import { Box, Button, Divider, Paper, Typography, useTheme } from '@mui/material';
-import { AccountTreeOutlined as GraphIcon, Autorenew as RelayoutIcon } from '@mui/icons-material';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Box, Button, Chip, Divider, Paper, ToggleButton, ToggleButtonGroup, Typography, alpha, useTheme } from '@mui/material';
+import {
+  AccountTreeOutlined as GraphIcon,
+  Autorenew as RelayoutIcon,
+  CenterFocusStrong as CentreIcon,
+} from '@mui/icons-material';
 import type { Core, EventObject } from 'cytoscape';
 import type { ConceptListRow, Neighbourhood } from '../../../services/businessOntology';
 import type { OntologyGraph } from '../../../types';
@@ -32,6 +36,9 @@ import { CardLabelLayer } from './CardLabelLayer';
 import { GraphToolbar } from './GraphToolbar';
 import type { GraphEntry, GraphViewMode } from './GraphToolbar';
 
+export type NeighbourhoodDepth = 1 | 2 | 3;
+export const NEIGHBOURHOOD_DEPTHS: NeighbourhoodDepth[] = [1, 2, 3];
+
 export interface UnconnectedShelf {
   total: number;
   items: ConceptListRow[];
@@ -48,8 +55,11 @@ export interface BusinessGraphProps {
   /** The selected concept (URL `?concept=`); null for none. */
   selectedConcept?: string | null;
   onSelectConcept?: (name: string | null) => void;
-  /** Double tap on a card: recentre the neighbourhood on it. */
+  /** Double tap on a card, or "Centre here": recentre the neighbourhood on it. */
   onRecentre?: (name: string) => void;
+  /** Hops around the centre (1 to 3); with `onDepthChange`, a depth switch shows beside the chip. */
+  depth?: NeighbourhoodDepth;
+  onDepthChange?: (depth: NeighbourhoodDepth) => void;
   /** Tap on a group card: fetch its members (`?expand=`). */
   onExpandGroup?: (groupId: string) => void;
   /** Concepts not connected to anything (BO.7 list with `connected=false`). */
@@ -200,6 +210,8 @@ export function BusinessGraph({
   selectedConcept,
   onSelectConcept,
   onRecentre,
+  depth = 1,
+  onDepthChange,
   onExpandGroup,
   unconnected,
   onShowAllUnconnected,
@@ -208,6 +220,16 @@ export function BusinessGraph({
   const fontFamily = graphFontFamily(theme);
   const [cy, setCy] = useState<Core | null>(null);
   const [hover, setHover] = useState<HoverCard | null>(null);
+  /**
+   * A tapped relationship node (three or more roles): highlighted with its
+   * role players. It is not a concept, so it is not in the URL; selecting a
+   * concept or tapping the background clears it.
+   */
+  const [relationshipNode, setRelationshipNode] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectedConcept) setRelationshipNode(null);
+  }, [selectedConcept]);
+  useEffect(() => setRelationshipNode(null), [neighbourhood]);
 
   const kpis = useMemo(() => attachKpis(neighbourhood.concepts, physicalGraph), [neighbourhood, physicalGraph]);
   const model = useMemo(() => buildBusinessElements(neighbourhood, { view, kpis }), [neighbourhood, view, kpis]);
@@ -232,11 +254,21 @@ export function BusinessGraph({
 
   const handleNodeTap = useCallback(
     (data: Record<string, unknown>) => {
-      if (data.kind === 'concept') onSelectConcept?.(String(data.name));
-      else if (data.kind === 'group') onExpandGroup?.(String(data.groupId));
+      if (data.kind === 'concept') {
+        setRelationshipNode(null);
+        onSelectConcept?.(String(data.name));
+      } else if (data.kind === 'relationshipNode') {
+        setRelationshipNode(String(data.id));
+        if (selectedConcept) onSelectConcept?.(null);
+      } else if (data.kind === 'group') onExpandGroup?.(String(data.groupId));
     },
-    [onSelectConcept, onExpandGroup],
+    [onSelectConcept, onExpandGroup, selectedConcept],
   );
+
+  const handleBackgroundTap = useCallback(() => {
+    setRelationshipNode(null);
+    onSelectConcept?.(null);
+  }, [onSelectConcept]);
 
   const handleDoubleTap = useCallback(
     (data: Record<string, unknown>) => {
@@ -252,6 +284,12 @@ export function BusinessGraph({
   }, [cy]);
 
   const ariaLabel = `Business graph centred on ${neighbourhood.center}: ${countText}`;
+  const nameOf = (name: string) => neighbourhood.concepts.find((c) => c.name === name)?.displayName || name;
+  const centreName = nameOf(neighbourhood.center);
+  // "Centre here": the selected concept, when it is drawn and not already the centre.
+  const canCentre =
+    !!onRecentre && !!selectedConcept && selectedConcept !== neighbourhood.center && neighbourhood.concepts.some((c) => c.name === selectedConcept);
+  const selectedId = selectedConcept ? conceptId(selectedConcept) : relationshipNode;
 
   return (
     <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, width: '100%', height: '100%' }}>
@@ -264,8 +302,8 @@ export function BusinessGraph({
           legendPlacement="bottom-left"
           onNodeTap={handleNodeTap}
           onNodeDoubleTap={handleDoubleTap}
-          onBackgroundTap={() => onSelectConcept?.(null)}
-          selectedId={selectedConcept ? conceptId(selectedConcept) : null}
+          onBackgroundTap={handleBackgroundTap}
+          selectedId={selectedId}
           onCy={handleCy}
           ariaLabel={ariaLabel}
           toolbar={
@@ -277,13 +315,62 @@ export function BusinessGraph({
               onFit={() => fitGraph(cy)}
               onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
               onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
-              actions={[{ key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout }]}
+              actions={[
+                ...(onRecentre
+                  ? [
+                      {
+                        key: 'centre',
+                        label: selectedConcept && canCentre ? `Centre here: ${nameOf(selectedConcept)}` : 'Centre here (select a concept)',
+                        Icon: CentreIcon,
+                        disabled: !canCentre,
+                        onClick: () => selectedConcept && onRecentre(selectedConcept),
+                      },
+                    ]
+                  : []),
+                { key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout },
+              ]}
               countText={countText}
             />
           }
           overlay={
             <>
               <CardLabelLayer cy={cy} version={elements} />
+              <Box
+                sx={{
+                  position: 'absolute',
+                  top: 8,
+                  left: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1,
+                  flexWrap: 'wrap',
+                  zIndex: 1,
+                  maxWidth: 'calc(100% - 16px)',
+                }}
+              >
+                <Chip
+                  size="small"
+                  icon={<CentreIcon aria-hidden />}
+                  label={`Centred on ${centreName}`}
+                  sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92), border: 1, borderColor: 'divider', maxWidth: 320 }}
+                />
+                {onDepthChange && (
+                  <ToggleButtonGroup
+                    size="small"
+                    exclusive
+                    value={depth}
+                    onChange={(_e, next: NeighbourhoodDepth | null) => next && next !== depth && onDepthChange(next)}
+                    aria-label="Hops around the centre"
+                    sx={{ bgcolor: alpha(theme.palette.background.paper, 0.92) }}
+                  >
+                    {NEIGHBOURHOOD_DEPTHS.map((d) => (
+                      <ToggleButton key={d} value={d} aria-label={`${d} ${d === 1 ? 'hop' : 'hops'}`} sx={{ py: 0.25, px: 1, minWidth: 32 }}>
+                        {d}
+                      </ToggleButton>
+                    ))}
+                  </ToggleButtonGroup>
+                )}
+              </Box>
               {hover && <HoverDetails hover={hover} />}
             </>
           }

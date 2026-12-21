@@ -46,10 +46,52 @@ export interface ContextPackDataset {
   matchedFields: string[];
   /** Rolled-up retrieval score (0 when nothing of the dataset matched, e.g. most bridges). */
   score: number;
-  /** Why the dataset is in the pack. */
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge'>;
+  /**
+   * Why the dataset is in the pack. `concept:<name>`: a matched business
+   * concept maps to it (BO.13; only with `dataAgent.businessOntology.enabled`).
+   */
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge' | ConceptReason>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
+}
+
+/** Reason of a dataset brought into the pack by a matched business concept (BO.13). */
+export type ConceptReason = `concept:${string}`;
+
+/** Mapping status of a business concept (BO.6, `mapping-status.ts`). */
+export type ContextPackConceptStatus = 'none' | 'partial' | 'conflicting' | 'mapped' | null;
+
+/**
+ * A business concept that matched the question (BO.13, #215). It describes
+ * meaning only: SQL still uses only the pack's datasets, fields and joins.
+ */
+export interface ContextPackConcept {
+  name: string;
+  displayName: string | null;
+  /** The business definition, trimmed to fit the token budget. */
+  description: string | null;
+  /** True when `description` was cut. */
+  descriptionTrimmed?: boolean;
+  synonyms: string[];
+  /** `none`: the business model defines it, but no data is mapped to it yet. */
+  status: ContextPackConceptStatus;
+  /** Datasets of the semantic model the concept's mapping reads (MAPS_TO). */
+  mapsTo: string[];
+  /** How it matched: name, display name or synonym (`lexical`), embedding (`vector`), or both. */
+  matchedBy: RetrievalSource;
+  /** Rules (Ossie `requires`) of the concept; quoted by the information route only. */
+  rules?: string[];
+}
+
+/** A business relationship that matched the question, as sentences (BO.13). Never a join. */
+export interface ContextPackConceptRelationship {
+  /** `Owner.name` */
+  key: string;
+  /** Its verbalizations with concept display names filled in. */
+  sentences: string[];
+  /** Concepts of its roles, owner first. */
+  concepts: string[];
+  description?: string | null;
 }
 
 /** One connected group of candidates and its join resolution. */
@@ -97,6 +139,8 @@ export interface ContextPackTimings {
   totalMs: number;
   /** Value matching and small-field value lookup (DA2.14). */
   valuesMs?: number;
+  /** Business concept retrieval (BO.13); absent when off. */
+  conceptsMs?: number;
 }
 
 export interface ContextPackTrimming {
@@ -147,6 +191,13 @@ export interface ContextPack {
   verifiedExamples: VerifiedExample[];
   /** User preferences, passed through for the prompts. */
   preferences: GroundingPreference[];
+  /**
+   * Business concepts that matched the question, best first (BO.13). Absent
+   * when `dataAgent.businessOntology.enabled` is off.
+   */
+  concepts?: ContextPackConcept[];
+  /** Business relationships that matched the question, as sentences (BO.13). Absent when off. */
+  conceptRelationships?: ContextPackConceptRelationship[];
   timings: ContextPackTimings;
   /** Top fused hits per node type, best first. */
   retrieval: RetrievalHit[];
@@ -183,4 +234,6 @@ export interface GroundingOptions {
   verifiedQueryThreshold?: number;
   /** Overrides `dataAgent.verifiedQueries.maxExamples`; 0 turns verified examples off (DA2.15). */
   maxVerifiedExamples?: number;
+  /** Overrides `dataAgent.businessOntology.enabled` (BO.13). */
+  businessOntology?: boolean;
 }
