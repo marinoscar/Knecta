@@ -255,6 +255,7 @@ import type {
   OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
+  StarterQuestionsResponse,
   LlmTraceRecord,
   ChatShareInfo,
   SharedChatData,
@@ -682,6 +683,18 @@ export async function sendDataAgentMessage(
   content: string,
 ): Promise<{ userMessage: { id: string }; assistantMessage: { id: string } }> {
   return api.post(`/data-agent/chats/${chatId}/messages`, { content });
+}
+
+/**
+ * Starter questions for a new chat on an ontology (DA4.22): active verified
+ * queries first, then templates over the model's metrics; at most six, built
+ * in code. Empty when suggestions are switched off; 409 when the ontology is
+ * not available in the Data Agent.
+ */
+export async function getStarterQuestions(ontologyId: string): Promise<StarterQuestionsResponse> {
+  return api.get<StarterQuestionsResponse>(
+    `/data-agent/ontologies/${encodeURIComponent(ontologyId)}/starter-questions`,
+  );
 }
 
 export async function getMessageTraces(

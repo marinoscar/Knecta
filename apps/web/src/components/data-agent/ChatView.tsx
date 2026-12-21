@@ -37,6 +37,7 @@ import {
 import { ChatMessage } from './ChatMessage';
 import { PhaseIndicator } from './PhaseIndicator';
 import { StepResultPreview } from './StepResultPreview';
+import { FollowUpSuggestions } from './FollowUpSuggestions';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -57,6 +58,8 @@ interface ChatViewProps {
   onProceedWithAssumptions?: (originalQuestion: string, assumptions: string) => void;
   onOpenPreferences?: () => void;
   onShare?: () => void;
+  /** Sends a suggested follow-up (DA4.22) as the next question, in Standard mode. */
+  onFollowUp?: (question: string) => void;
   selectedMessageId?: string;
   onMessageSelect?: (messageId: string) => void;
   sidebarOpen: boolean;
@@ -76,6 +79,7 @@ export function ChatView({
   onProceedWithAssumptions,
   onOpenPreferences,
   onShare,
+  onFollowUp,
   selectedMessageId,
   onMessageSelect,
   sidebarOpen,
@@ -426,6 +430,15 @@ export function ChatView({
                   </Box>
                 );
               })}
+              {(() => {
+                // Next questions under the latest completed answer, just above the question box.
+                const last = messages[messages.length - 1];
+                const followUps = last?.metadata?.followUps;
+                if (!onFollowUp || isStreaming || last?.role !== 'assistant' || last.status !== 'complete' || !followUps?.length) {
+                  return null;
+                }
+                return <FollowUpSuggestions followUps={followUps} onSelect={onFollowUp} />;
+              })()}
               <div ref={messagesEndRef} />
             </Box>
           )}
