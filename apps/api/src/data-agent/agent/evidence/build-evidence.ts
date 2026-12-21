@@ -276,7 +276,8 @@ export function buildEvidence(input: BuildEvidenceInput): Evidence {
 
   const now = input.now ?? new Date(0).toISOString();
   const queries: Evidence['queries'] = statements.map((s) => ({
-    queryId: `step-${s.stepId}`,
+    // DA4.20: the id of the statement in `metadata.executedQueries`; `step-<id>` only when none was recorded
+    queryId: s.result.queryId ?? `step-${s.stepId}`,
     sql: s.sql,
     engine: 'warehouse',
     rowCount: s.result.sqlResult?.rowCount ?? 0,

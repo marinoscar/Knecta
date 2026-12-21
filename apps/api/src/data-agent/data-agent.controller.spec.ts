@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { DataAgentController } from './data-agent.controller';
 import { DataAgentService } from './data-agent.service';
+import { StarterQuestionsService } from '../ontologies/suggestions/starter-questions.service';
+import { OntologyNotAvailableException } from './ontology-availability';
 
 describe('DataAgentController', () => {
   let controller: DataAgentController;
@@ -13,7 +15,9 @@ describe('DataAgentController', () => {
 
   const mockService = {
     getMessageTraces: jest.fn(),
+    assertOntologyAvailableForAgent: jest.fn(),
   };
+  const mockStarter = { getStarterQuestions: jest.fn() };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -23,6 +27,7 @@ describe('DataAgentController', () => {
           provide: DataAgentService,
           useValue: mockService,
         },
+        { provide: StarterQuestionsService, useValue: mockStarter },
       ],
     }).compile();
 
@@ -32,6 +37,27 @@ describe('DataAgentController', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('getStarterQuestions (DA4.22)', () => {
+    const ontologyId = '11111111-1111-4111-8111-111111111111';
+
+    it('checks availability, then returns the questions', async () => {
+      mockService.assertOntologyAvailableForAgent.mockResolvedValue({ id: ontologyId });
+      const questions = [{ text: 'Gross revenue by product name', source: 'template' }];
+      mockStarter.getStarterQuestions.mockResolvedValue(questions);
+
+      await expect(controller.getStarterQuestions(ontologyId)).resolves.toEqual({ ontologyId, questions });
+      expect(mockService.assertOntologyAvailableForAgent).toHaveBeenCalledWith(ontologyId);
+      expect(mockStarter.getStarterQuestions).toHaveBeenCalledWith(ontologyId);
+    });
+
+    it('answers 409 ONTOLOGY_NOT_AVAILABLE for a switched-off ontology and builds nothing', async () => {
+      mockService.assertOntologyAvailableForAgent.mockRejectedValue(new OntologyNotAvailableException());
+
+      await expect(controller.getStarterQuestions(ontologyId)).rejects.toBeInstanceOf(OntologyNotAvailableException);
+      expect(mockStarter.getStarterQuestions).not.toHaveBeenCalled();
+    });
   });
 
   describe('getMessageTraces', () => {

@@ -9,6 +9,8 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
+import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';
+import type { ExecutedQuery } from '../executed-queries/types';
 import { adaptedMetrics } from '../evidence/build-evidence';
 import { Logger } from '@nestjs/common';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
@@ -125,6 +127,8 @@ export function createExecutorNode(
   // within this node share the same bound LLM instance.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
   const repairInvoker = repairLlm === llm ? invoker : (webSearchTool ? repairLlm.bindTools([webSearchTool]) : repairLlm);
+  // DA4.20: one id counter per answer, so a revision's statements get new ids
+  const queryIds = { next: 1 };
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' });
@@ -142,6 +146,8 @@ export function createExecutorNode(
     let columnLabels: Map<string, string> | null = null;
     const labelsOf = () =>
       (columnLabels ??= buildColumnLabelIndex(state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? []));
+    // DA4.20: every statement this attempt sends to the warehouse, in run order (never logged)
+    const recorder = new ExecutedQueryRecorder(dialectOf(state.databaseType), queryIds);
 
     // Build schema reference string from joinPlan YAML for repair/python prompts
     const joinPlan = state.joinPlan;
@@ -150,7 +156,11 @@ export function createExecutorNode(
       .join('\n\n') || '';
 
     // One extra query, no repair: a failure only makes the fan-out check not applicable.
-    const runReconcileQuery = async (sql: string): Promise<NonNullable<StepResult['reconcile']>> => {
+    const runReconcileQuery = async (
+      sql: string,
+      stepId: number,
+      origin: 'model' | 'repaired',
+    ): Promise<NonNullable<StepResult['reconcile']>> => {
       const outcome = await runValidatedQuery({
         discoveryService,
         connectionId,
@@ -158,6 +168,7 @@ export function createExecutorNode(
         sql,
         maxRows: 2,
         repair: async () => null,
+        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }),
       });
       if (!outcome.ok) return { sql, columns: [], row: null, error: outcome.error };
       // Stored in message metadata: plain JSON values only
@@ -213,6 +224,7 @@ export function createExecutorNode(
                     return metricConformanceRepairMessage(adapted);
                   }
                 : undefined;
+            let answerQuery: ExecutedQuery | null = null;
             const outcome = await runValidatedQuery({
               discoveryService,
               connectionId,
@@ -224,6 +236,10 @@ export function createExecutorNode(
               ...(conformance ? { conformance } : {}),
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
+              // DA4.20: the text that ran, `repaired` after a dry-run or conformance repair
+              onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id }, (q) => {
+                answerQuery = q;
+              }),
               repair: async (failedSql, errMsg) => {
                 const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
                 // DA3.5: closest real names for an unknown table or column, from the context pack in state only
@@ -289,6 +305,7 @@ export function createExecutorNode(
                 isEmptyResult(outcome.sql, data.rows, querySpec.groupByColumns ?? [])
               ) {
                 emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'empty_result_probe', args: {} });
+                let probeRepairQuery: ExecutedQuery | null = null;
                 const probe = await runEmptyResultProbe({
                   discoveryService,
                   connectionId,
@@ -302,6 +319,14 @@ export function createExecutorNode(
                   valueMatches: state.contextPack?.valueMatches,
                   groupByColumns: querySpec.groupByColumns ?? [],
                   maxRows: rowCap,
+                  // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
+                  onExecuted: (role, record) => {
+                    const q = recorder.record(
+                      { kind: 'probe', origin: role === 'repair' ? 'repaired' : 'code', repairedOrigin: false, stepId: step.id },
+                      record,
+                    );
+                    if (role === 'repair') probeRepairQuery = q;
+                  },
                   repair: async (prompt) => {
                     const messages = [
                       new SystemMessage('You are a SQL repair expert. Change only the literal values you are told to change and return ONLY the SQL.'),
@@ -324,6 +349,14 @@ export function createExecutorNode(
                     data = probe.repaired.result;
                     ranSql = probe.repaired.sql;
                     ranMetrics = probe.repaired.metrics;
+                    // The repaired statement answers the step; the empty one becomes a supporting probe
+                    const kept = probeRepairQuery as ExecutedQuery | null;
+                    if (kept) {
+                      recorder.relabel(kept.id, 'answer');
+                      const original = answerQuery as ExecutedQuery | null;
+                      if (original) recorder.relabel(original.id, 'probe');
+                      answerQuery = kept;
+                    }
                     if (reconcileSql) reconcileSql = applyLiteralChanges(reconcileSql, probe.info.changes ?? []);
                   }
                   ranMetrics = { ...ranMetrics, probeMs: probe.info.probeMs };
@@ -372,7 +405,18 @@ export function createExecutorNode(
                 truncated: Boolean(data.truncated),
               });
 
-              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: ranMetrics });
+              const ranQuery = answerQuery as ExecutedQuery | null;
+              if (ranQuery) stepResult.queryId = ranQuery.id;
+              emit({
+                type: 'tool_end',
+                phase: 'executor',
+                stepId: step.id,
+                name: 'query_database',
+                result: `${data.rowCount} rows returned`,
+                warehouse: ranMetrics,
+                // DA4.20: the statement that ran, so the Insights panel fills live
+                ...(ranQuery ? { queryId: ranQuery.id, executedQuery: ranQuery } : {}),
+              });
               // Early result: the client can render the table before the narrative starts
               emit(buildStepResultEvent(step.id, data));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: ranSql }, result: `${data.rowCount} rows` });
@@ -380,7 +424,11 @@ export function createExecutorNode(
               // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──
               const fanOut = groundedById.get(step.id)?.fanOut;
               if (fanOut && fanOut.classification !== 'safe' && reconcileSql) {
-                stepResult.reconcile = await runReconcileQuery(reconcileSql);
+                stepResult.reconcile = await runReconcileQuery(
+                  reconcileSql,
+                  step.id,
+                  reconcileSql === querySpec.reconcileSql ? 'model' : 'repaired',
+                );
                 trackedToolCalls.push({
                   phase: 'executor',
                   stepId: step.id,
@@ -391,7 +439,19 @@ export function createExecutorNode(
               }
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
-              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: outcome.error, warehouse: outcome.metrics });
+              stepResult.failedStage = outcome.stage;
+              // A statement that reached the warehouse and failed is still listed (DA4.20)
+              const failedQuery = answerQuery as ExecutedQuery | null;
+              if (failedQuery) stepResult.queryId = failedQuery.id;
+              emit({
+                type: 'tool_error',
+                phase: 'executor',
+                stepId: step.id,
+                name: 'query_database',
+                error: outcome.error,
+                warehouse: outcome.metrics,
+                ...(failedQuery ? { queryId: failedQuery.id, executedQuery: failedQuery } : {}),
+              });
             }
           }
         }
@@ -514,6 +574,7 @@ export function createExecutorNode(
       return {
         stepResults,
         resultData: resultDataOf(),
+        executedQueries: recorder.list(),
         currentPhase: 'executor',
         toolCalls: trackedToolCalls,
         tokensUsed: nodeTokens,
@@ -524,6 +585,7 @@ export function createExecutorNode(
       return {
         stepResults,
         resultData: resultDataOf(),
+        executedQueries: recorder.list(),
         currentPhase: 'executor',
         error: `Executor error: ${msg}`,
         tokensUsed: nodeTokens,

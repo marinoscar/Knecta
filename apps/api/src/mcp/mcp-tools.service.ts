@@ -172,6 +172,10 @@ const askQuestionOutput = {
   lineage: z.record(z.unknown()).optional(),
   /** Evidence receipt of a data answer (DA4.4): built in code from the SQL that ran; `lineage` stays for compatibility. */
   evidence: z.record(z.unknown()).optional(),
+  /** Next questions built in code from the evidence and the context pack (DA4.22): at most 3; absent when none. */
+  followUps: z
+    .array(z.object({ text: z.string(), kind: z.enum(['drill', 'compare', 'detail']) }))
+    .optional(),
   caveats: z.array(z.string()).optional(),
   verifiedQueryUsed: z.object({ id: z.string(), question: z.string() }).optional(),
   clarificationQuestions: z
@@ -923,6 +927,14 @@ export class McpToolsService {
     if (metadata.evidence && typeof metadata.evidence === 'object' && !cannotAnswer) {
       structured.evidence = metadata.evidence as unknown as Record<string, unknown>;
     }
+    // DA4.22: follow-up questions (data answers only; never written by a model)
+    const followUps = Array.isArray(metadata.followUps) && !cannotAnswer
+      ? metadata.followUps
+          .filter((f: any) => f && typeof f.text === 'string' && ['drill', 'compare', 'detail'].includes(f.kind))
+          .slice(0, 3)
+          .map((f: any) => ({ text: f.text as string, kind: f.kind as 'drill' | 'compare' | 'detail' }))
+      : [];
+    if (followUps.length) structured.followUps = followUps;
     if (caveats.length) structured.caveats = caveats;
     // DA2.15: the answer's SQL matched a verified query of the ontology
     const verified = metadata.verifiedQueryUsed;
@@ -939,6 +951,7 @@ export class McpToolsService {
       structured.charts ? JSON.stringify({ charts: structured.charts }) : '',
       structured.lineage ? JSON.stringify({ lineage: structured.lineage }) : '',
       structured.evidence ? JSON.stringify({ evidence: structured.evidence }) : '',
+      followUps.length ? `Follow-up questions: ${followUps.map((f) => f.text).join(' | ')}` : '',
       `Chat id: ${chatId}`,
     ]
       .filter(Boolean)

@@ -148,6 +148,14 @@ describe('ChatMessage answer card (DA4.21)', () => {
     expect(within(screen.getByTestId('answer-actions')).getByRole('button', { name: 'Helpful' })).toBeInTheDocument();
   });
 
+  it('answer feedback (#351) sits once in the status row, before other actions', () => {
+    render(<ChatMessage message={cardMessage()} feedbackChatId="ch-1" answerActions={<button type="button">Share</button>} />);
+    const actions = screen.getByTestId('answer-actions');
+    expect(screen.getAllByLabelText('Feedback on this answer')).toHaveLength(1);
+    expect(within(actions).getByLabelText('Feedback on this answer')).toBeInTheDocument();
+    expect(within(actions).getByRole('button', { name: 'Share' })).toBeInTheDocument();
+  });
+
   it('a message stored before the card (no rows) renders as before: Markdown table, no card parts', () => {
     const old = cardMessage();
     old.metadata!.stepResults = old.metadata!.stepResults!.map((s) => ({

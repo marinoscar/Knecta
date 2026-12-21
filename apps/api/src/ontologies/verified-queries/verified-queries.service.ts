@@ -82,6 +82,21 @@ export class VerifiedQueriesService {
     return { items, total: items.length };
   }
 
+  /**
+   * Question text of the ontology's active verified queries, most recently
+   * validated first (never validated last), at most `limit` (DA4.22 starter
+   * questions). Read only: no SQL, no embedding.
+   */
+  async listActiveQuestions(ontologyId: string, limit: number): Promise<Array<{ id: string; question: string }>> {
+    if (limit <= 0) return [];
+    return this.prisma.dataAgentVerifiedQuery.findMany({
+      where: { ontologyId, status: 'active' },
+      orderBy: [{ lastValidatedAt: { sort: 'desc', nulls: 'last' } }, { updatedAt: 'desc' }],
+      take: limit,
+      select: { id: true, question: true },
+    });
+  }
+
   async getById(ontologyId: string, id: string) {
     const item = await this.prisma.dataAgentVerifiedQuery.findFirst({
       where: { id, ontologyId },

@@ -8,9 +8,16 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
+import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
+import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
 import type {
+  AnswerCheckMetadata,
   CannotAnswerArtifact,
+  ChartSpec,
+  JoinPlanArtifact,
+  PlanArtifact,
   QuerySpec,
+  RequirementsReport,
   RoutingInfo,
   StepResult,
   StepResultData,
@@ -226,11 +233,98 @@ export interface ResearchFindingRaw {
   truncated: boolean;
   /** Dependencies whose outcome was not `answered` when this one ran. */
   dependencyIssues: string[];
-  /** Statements the sub-run sent to the warehouse (probes and reconcile queries included). */
+  /** Statements the sub-run sent to the warehouse (probes and reconcile queries included), plus the combine statement. */
   queries: number;
   llmCalls: number;
   tokensUsed: { prompt: number; completion: number; total: number };
   durationMs: number;
+  /** The sub-run's context pack (graph state only): corroboration reads its datasets and metrics (#346). */
+  pack?: ContextPack | null;
+  /** The sub-run's plan and join plan (graph state only), for the finding's evidence (#346). */
+  plan?: PlanArtifact | null;
+  joinPlan?: JoinPlanArtifact | null;
+  /** The requirements check of the sub-run; it runs in a research run whatever its Standard switch (#346). */
+  requirementsReport?: RequirementsReport | null;
+  /** The answer numbers check of the finding's text, when one was written (the report, #347). */
+  answerCheck?: AnswerCheckMetadata | null;
+  /**
+   * Where the finding's result was computed (#345): `warehouse` for a sub-run
+   * (a pushed-down statement included), `duckdb` for a combine over earlier
+   * findings. Absent when no result exists.
+   */
+  engine?: 'warehouse' | 'duckdb';
+  /**
+   * How a dependent sub-question combined its dependencies (#345). Absent
+   * for a sub-question with no answered dependency.
+   */
+  combine?: ResearchCombine;
+}
+
+// ─── Corroborate (DA4.13, #346) ───
+
+/** A finding (DATA_AGENT_RESEARCH.md section 3). Built in code by corroboration; the report (#347) writes `statement`. */
+export interface Finding {
+  /** 'f1', 'f2', ... one per sub-question. */
+  id: string;
+  subQuestionId: string;
+  /** Text whose figures are value slots resolved by code. Until the report writes it, the sub-question's text. */
+  statement: string;
+  /** Decided in code (`decideFindingStatus`). */
+  status: FindingStatus;
+  /** Names the check, the cap or the cannotAnswer reason; absent for `confirmed`. */
+  reason?: string;
+  /** True for the finding the benchmark grades (`pickPrimaryFinding`). */
+  primary: boolean;
+  columns: string[];
+  rowCount: number | null;
+  truncated: boolean;
+  chart?: ChartSpec;
+  evidence: Evidence;
+}
+
+export type CorroborationCheckName = 'total_check' | 'second_route';
+
+/** One corroboration check of a finding, as appended to `Finding.evidence.checks`. */
+export interface CorroborationCheck {
+  name: CorroborationCheckName;
+  outcome: EvidenceCheckOutcome;
+  detail: string;
+  /** Sum of the finding's groups (or column) divided by the corroborating total; null when not computed. */
+  ratio: number | null;
+}
+
+/**
+ * A corroboration statement that ran, in the shape of `metadata.executedQueries`
+ * (#353) without its id: the research graph (#348) appends it with
+ * `kind: 'corroboration'`. Holds SQL: message metadata only, never logged.
+ */
+export interface CorroborationQuery {
+  stepId: null;
+  subQuestionId: string;
+  findingId: string;
+  kind: 'corroboration';
+  origin: 'code';
+  engine: 'warehouse';
+  dialect: string;
+  sql: string;
+  runnableOnSource: true;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+  /** Which check ran it. */
+  check: CorroborationCheckName;
+}
+
+/** Per finding: the outcome of both corroboration checks (store with the report; ids and outcomes only). */
+export interface FindingCorroboration {
+  findingId: string;
+  subQuestionId: string;
+  status: FindingStatus;
+  reason?: string;
+  totalCheck: CorroborationCheck;
+  secondRoute: CorroborationCheck;
 }
 
 export type ResearchReflectDecision = 'continue' | 'add' | 'drop' | 'stop';
@@ -248,4 +342,65 @@ export interface ResearchReflection {
   refused?: string[];
   /** The call failed or was refused: the loop continued with the plan. */
   fallback?: boolean;
+}
+
+// ─── Combine (DA4.12, #345) ───
+
+/** One dependency a combine read: its finding, its own statement and engine, and the rows it fed in. */
+export interface ResearchCombineInput {
+  subQuestionId: string;
+  findingId: string;
+  /** `finding_<subQuestionId>`: the CTE name of a push-down, the table name of a DuckDB combine. */
+  tableName: string;
+  /** The statement the dependency ran (the repaired one when repaired). */
+  sql: string;
+  engine: 'warehouse' | 'duckdb';
+  rowCount: number;
+}
+
+/**
+ * The DuckDB combine statement of a finding, in the shape of a
+ * `metadata.executedQueries` entry (#353 records it; kind `combine`, origin
+ * `model` or `repaired`, engine `duckdb`). Never logged.
+ */
+export interface ResearchCombineQuery {
+  queryId: string;
+  kind: 'combine';
+  origin: 'model' | 'repaired';
+  engine: 'duckdb';
+  dialect: 'duckdb';
+  /** Exactly the text that ran (or was last tried). */
+  sql: string;
+  /** False: it reads temporary `finding_<id>` tables. */
+  runnableOnSource: false;
+  /**
+   * The dependencies' SQL as CTEs named `finding_<id>`, then the combine
+   * statement; set only when every dependency ran on the warehouse and the
+   * warehouse dry run of that statement passed.
+   */
+  standaloneSql?: string;
+  /** Plain words when `standaloneSql` is absent. */
+  note?: string;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+}
+
+/**
+ * How a dependent sub-question was answered from its dependencies (#345):
+ * - `push_down`: one warehouse statement with the dependencies' SQL as CTEs
+ *   (the default, no DuckDB);
+ * - `duckdb`: one model-written DuckDB statement over the dependencies'
+ *   complete rows, because a dependency was produced by DuckDB or the
+ *   push-down statement failed validation twice.
+ */
+export interface ResearchCombine {
+  mode: 'push_down' | 'duckdb';
+  /** Why DuckDB was used: `dependency_from_duckdb` or `push_down_failed_validation`. Absent for push-down. */
+  reason?: 'dependency_from_duckdb' | 'push_down_failed_validation';
+  inputs: ResearchCombineInput[];
+  /** The DuckDB statement; absent for push-down (its statement is the sub-run's own). */
+  query?: ResearchCombineQuery;
 }

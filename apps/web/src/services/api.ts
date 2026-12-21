@@ -252,9 +252,16 @@ import type {
   VerifiedQueryPayload,
   VerifiedQueryStatus,
   VerifiedQueryValidation,
+  AnswerFeedback,
+  AnswerFeedbackPayload,
+  AnswerFeedbackQueueItem,
+  AnswerFeedbackQueueResponse,
+  AnswerFeedbackRating,
+  AnswerFeedbackReviewStatus,
   OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
+  StarterQuestionsResponse,
   LlmTraceRecord,
   ChatShareInfo,
   SharedChatData,
@@ -615,6 +622,42 @@ export async function validateVerifiedQuery(
   );
 }
 
+// Answer feedback (DA4.18): the chat owner rates an answer (data_agent:write);
+// reviewers with ontologies:write see the ontology's queue and set a review status.
+
+export async function putAnswerFeedback(
+  chatId: string,
+  messageId: string,
+  data: AnswerFeedbackPayload,
+): Promise<AnswerFeedback> {
+  return api.put<AnswerFeedback>(`/data-agent/chats/${chatId}/messages/${messageId}/feedback`, data);
+}
+
+export async function deleteAnswerFeedback(chatId: string, messageId: string): Promise<void> {
+  await api.delete<void>(`/data-agent/chats/${chatId}/messages/${messageId}/feedback`);
+}
+
+export async function getAnswerFeedbackQueue(
+  ontologyId: string,
+  params: { page?: number; pageSize?: number; reviewStatus?: AnswerFeedbackReviewStatus; rating?: AnswerFeedbackRating } = {},
+): Promise<AnswerFeedbackQueueResponse> {
+  const query = new URLSearchParams();
+  if (params.page) query.set('page', String(params.page));
+  if (params.pageSize) query.set('pageSize', String(params.pageSize));
+  if (params.reviewStatus) query.set('reviewStatus', params.reviewStatus);
+  if (params.rating) query.set('rating', params.rating);
+  const qs = query.toString();
+  return api.get<AnswerFeedbackQueueResponse>(`/ontologies/${ontologyId}/answer-feedback${qs ? `?${qs}` : ''}`);
+}
+
+export async function updateAnswerFeedbackReview(
+  ontologyId: string,
+  feedbackId: string,
+  reviewStatus: AnswerFeedbackReviewStatus,
+): Promise<AnswerFeedbackQueueItem> {
+  return api.patch<AnswerFeedbackQueueItem>(`/ontologies/${ontologyId}/answer-feedback/${feedbackId}`, { reviewStatus });
+}
+
 export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
   return api.get<OntologyValueIndexStatus>(`/ontologies/${id}/values`);
 }
@@ -682,6 +725,18 @@ export async function sendDataAgentMessage(
   content: string,
 ): Promise<{ userMessage: { id: string }; assistantMessage: { id: string } }> {
   return api.post(`/data-agent/chats/${chatId}/messages`, { content });
+}
+
+/**
+ * Starter questions for a new chat on an ontology (DA4.22): active verified
+ * queries first, then templates over the model's metrics; at most six, built
+ * in code. Empty when suggestions are switched off; 409 when the ontology is
+ * not available in the Data Agent.
+ */
+export async function getStarterQuestions(ontologyId: string): Promise<StarterQuestionsResponse> {
+  return api.get<StarterQuestionsResponse>(
+    `/data-agent/ontologies/${encodeURIComponent(ontologyId)}/starter-questions`,
+  );
 }
 
 export async function getMessageTraces(

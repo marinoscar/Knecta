@@ -1,4 +1,12 @@
-import type { DataAgentStreamEvent, OntologyGraph as OntologyGraphType, GraphNode, GraphEdge } from '../../types';
+import type {
+  DataAgentStreamEvent,
+  OntologyGraph as OntologyGraphType,
+  GraphNode,
+  GraphEdge,
+  ExecutedQuery,
+  ExecutedQueryKind,
+  ExecutedQueryOrigin,
+} from '../../types';
 
 // Phase configuration
 export const PHASE_ORDER = [
@@ -635,4 +643,94 @@ export function formatRetrievalScore(score: number): string {
 export function formatDurationMs(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   return formatDuration(ms);
+}
+
+// ─── Executed queries, live (DA4.20, #353) ───
+
+/** The `query_database` tool events' fields the live SQL list reads; absent on older servers. */
+interface QueryToolEvent {
+  type: string;
+  name?: string;
+  stepId?: number;
+  subQuestionId?: string | null;
+  findingId?: string | null;
+  queryId?: string;
+  kind?: ExecutedQueryKind;
+  origin?: ExecutedQueryOrigin;
+  engine?: 'warehouse' | 'duckdb';
+  dialect?: string;
+  sql?: string;
+  args?: Record<string, unknown>;
+  result?: string;
+  durationMs?: number;
+  executedQuery?: ExecutedQuery;
+  warehouse?: { rows?: number; truncated?: boolean; repaired?: boolean; executeMs?: number; validateMs?: number; connectMs?: number };
+}
+
+/**
+ * The statements that ran so far, from the stream (DA4.20): each `tool_end` of
+ * `query_database` is one entry. It carries `queryId` (and, when the server
+ * sends it, the whole entry as `executedQuery`); otherwise the SQL is the one
+ * of the matching `tool_start`. Same `queryId` twice: the later one wins.
+ */
+export function extractLiveExecutedQueries(streamEvents: DataAgentStreamEvent[]): ExecutedQuery[] {
+  const pendingSql = new Map<string, string>();
+  const out: ExecutedQuery[] = [];
+  const indexById = new Map<string, number>();
+  const keyOf = (e: QueryToolEvent) => `${e.subQuestionId ?? ''}|${e.stepId ?? ''}`;
+  for (const raw of streamEvents) {
+    const e = raw as unknown as QueryToolEvent;
+    if (e.name !== 'query_database') continue;
+    if (e.type === 'tool_start') {
+      const sql = typeof e.args?.sql === 'string' ? (e.args.sql as string) : '';
+      if (sql) pendingSql.set(keyOf(e), sql);
+      continue;
+    }
+    if (e.type !== 'tool_end') continue;
+    let entry: ExecutedQuery | null = null;
+    if (e.executedQuery && typeof e.executedQuery.sql === 'string') {
+      entry = e.executedQuery;
+    } else {
+      const sql = e.sql || pendingSql.get(keyOf(e)) || '';
+      if (!sql) continue;
+      const rowsFromResult = typeof e.result === 'string' ? /^(\d+) rows?/.exec(e.result) : null;
+      const executeMs = e.warehouse?.executeMs;
+      entry = {
+        id: e.queryId ?? `live-${out.length + 1}`,
+        stepId: e.stepId ?? null,
+        subQuestionId: e.subQuestionId ?? null,
+        findingId: e.findingId ?? null,
+        kind: e.kind ?? 'answer',
+        origin: e.origin ?? (e.warehouse?.repaired ? 'repaired' : 'model'),
+        engine: e.engine ?? 'warehouse',
+        dialect: e.dialect ?? '',
+        sql,
+        runnableOnSource: (e.engine ?? 'warehouse') === 'warehouse',
+        rowCount: e.warehouse?.rows ?? (rowsFromResult ? Number(rowsFromResult[1]) : null),
+        truncated: Boolean(e.warehouse?.truncated),
+        durationMs: typeof executeMs === 'number' ? executeMs : typeof e.durationMs === 'number' ? e.durationMs : NaN, // unknown: the panel shows no time
+        executedAt: '',
+      };
+    }
+    pendingSql.delete(keyOf(e));
+    const existing = indexById.get(entry.id);
+    if (existing !== undefined) {
+      out[existing] = entry;
+    } else {
+      indexById.set(entry.id, out.length);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+/** The research brief's sub-questions from the scope stage's artifact, while streaming. */
+export function extractLiveSubQuestions(streamEvents: DataAgentStreamEvent[]): Array<{ id: string; text: string }> {
+  for (let i = streamEvents.length - 1; i >= 0; i--) {
+    const e = streamEvents[i];
+    if (e.type !== 'phase_artifact') continue;
+    const sqs = (e.artifact as any)?.brief?.subQuestions;
+    if (Array.isArray(sqs)) return sqs.filter((s: any) => s && typeof s.id === 'string').map((s: any) => ({ id: s.id, text: String(s.text ?? '') }));
+  }
+  return [];
 }

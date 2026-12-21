@@ -37,6 +37,7 @@ import {
 import { ChatMessage } from './ChatMessage';
 import { PhaseIndicator } from './PhaseIndicator';
 import { StepResultPreview } from './StepResultPreview';
+import { FollowUpSuggestions } from './FollowUpSuggestions';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -57,6 +58,8 @@ interface ChatViewProps {
   onProceedWithAssumptions?: (originalQuestion: string, assumptions: string) => void;
   onOpenPreferences?: () => void;
   onShare?: () => void;
+  /** Sends a suggested follow-up (DA4.22) as the next question, in Standard mode. */
+  onFollowUp?: (question: string) => void;
   selectedMessageId?: string;
   onMessageSelect?: (messageId: string) => void;
   /** "View SQL" on an answer card (DA4.21): open the Insights panel at the SQL section for that message. */
@@ -78,6 +81,7 @@ export function ChatView({
   onProceedWithAssumptions,
   onOpenPreferences,
   onShare,
+  onFollowUp,
   selectedMessageId,
   onMessageSelect,
   onViewSql,
@@ -88,6 +92,10 @@ export function ChatView({
   const { hasPermission } = usePermissions();
   // Verified queries change answers for everyone on the ontology: ontologies:write only (DA2.15)
   const canVerify = hasPermission('ontologies:write');
+  // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
+  // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
+  const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
+  const feedbackChatId = chat && !isBenchmarkChat && hasPermission('data_agent:write') ? chat.id : undefined;
   const [verifyTarget, setVerifyTarget] = useState<{ messageId: string; initial: VerifiedQueryFormValues } | null>(null);
   const [verifiedNotice, setVerifiedNotice] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -389,6 +397,7 @@ export function ChatView({
                       message={message}
                       isStreaming={isStreaming}
                       onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
+                      feedbackChatId={feedbackChatId}
                       onMarkVerified={(() => {
                         if (!canVerify || !chat || message.role !== 'assistant' || message.status !== 'complete') return undefined;
                         const sql = executedSqlOf(message);
@@ -430,6 +439,15 @@ export function ChatView({
                   </Box>
                 );
               })}
+              {(() => {
+                // Next questions under the latest completed answer, just above the question box.
+                const last = messages[messages.length - 1];
+                const followUps = last?.metadata?.followUps;
+                if (!onFollowUp || isStreaming || last?.role !== 'assistant' || last.status !== 'complete' || !followUps?.length) {
+                  return null;
+                }
+                return <FollowUpSuggestions followUps={followUps} onSelect={onFollowUp} />;
+              })()}
               <div ref={messagesEndRef} />
             </Box>
           )}

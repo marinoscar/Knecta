@@ -3,8 +3,8 @@
  * brings its SQL section into view. The panel loads the SQL from the answer's
  * traces after it opens, so the section is looked for until it appears.
  *
- * The section is found by `data-insights-section="sql"`; until the panel
- * carries that attribute, by its "SQL" heading inside the panel.
+ * The section is found by `data-insights-section="sql"` (the root of
+ * `SqlQueriesSection`); failing that, by its "SQL" heading inside the panel.
  */
 
 export const INSIGHTS_PANEL_SELECTOR = '[data-insights-panel]';

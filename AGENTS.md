@@ -462,6 +462,8 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
 - `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
 - `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+- `GET /api/ontologies/:id/answer-feedback` - Review queue of answer feedback: question, final SQL, evidence summary, rating, reason, comment (`ontologies:write`; paged, `reviewStatus`, `rating`; benchmark chats excluded)
+- `PATCH /api/ontologies/:id/answer-feedback/:feedbackId` - Set the review status `none|open|resolved|dismissed` (`ontologies:write`; audited `data_agent.feedback_reviewed`). Nothing creates a verified query from feedback: the reviewer saves one through the verified-query endpoint
 - `GET /api/ontologies/:id/business` - Business model record: name, layer version, counts (`ontologies:read`; empty model before the first write)
 - `POST /api/ontologies/:id/business/concepts` - Create a concept from an Ossie concept (`ontologies:write`; the whole model is validated, 422 with `problems`)
 - `GET /api/ontologies/:id/business/concepts/:name` - One concept: document, attributes, links, rules, hierarchy, references, version (ETag) (`ontologies:read`)
@@ -507,10 +509,15 @@ A verified query is created or changed only by a signed-in user with `ontologies
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
+- `PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Rate an answer `up`/`down` with reason, comment (≤ 1,000) and "ask for a review" (`data_agent:write`, chat owner; 409 on benchmark chats; audited `data_agent.feedback_recorded`, ids and rating only). `GET /chats/:id` shows the user's own `message.feedback`
+- `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204)
+
+Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; no MCP tool reads or writes feedback.
 - `POST /api/data-agent/chats/:id/share` - Create public share link
 - `GET /api/data-agent/chats/:id/share` - Get share status
 - `DELETE /api/data-agent/chats/:id/share` - Revoke share link
 - `GET /api/data-agent/share/:shareToken` - View shared chat (Public)
+- `GET /api/data-agent/ontologies/:id/starter-questions` - At most 6 starter questions for a new chat, built in code: active verified queries' question text (most recently validated first), then "{metric} by {dimension}" templates over the semantic model (`data_agent:read`; 409 `ONTOLOGY_NOT_AVAILABLE` when switched off; empty with `dataAgent.suggestions.enabled` off; never a field value)
 - `GET /api/data-agent/preferences` - List user preferences
 - `POST /api/data-agent/preferences` - Create/update preference
 - `PATCH /api/data-agent/preferences/:id` - Update preference
@@ -550,7 +557,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -651,6 +658,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
+- `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
 - `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
@@ -852,6 +860,12 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 
 `base.compose.yml` passes only `WAREHOUSE_POOL_MAX_PER_KEY` and `WAREHOUSE_POOL_IDLE_MS` to the API container; add the other two to the `api` environment to set them in Docker.
 
+**DuckDB sessions (data lake connections, Deep research combine):**
+- `DUCKDB_MEMORY_LIMIT` - `memory_limit` of every DuckDB session (default: 1GB; a size such as 512MB or 2GiB, anything else falls back to the default)
+- `DUCKDB_THREADS` - `threads` of every DuckDB session (default: 2; 1-64)
+
+Both are set when a session opens, before its configuration is locked, and passed to the API container by `base.compose.yml` (`docs/specs/CLOUD-STORAGE-CONNECTIONS.md`, "Limits and quoting").
+
 **Data Agent system settings** (`PUT`/`PATCH /api/system-settings`, not environment variables; defaults in `apps/api/src/common/schemas/settings.schema.ts`):
 - `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
 - `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
@@ -860,6 +874,7 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
+- `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
 - `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `enabled` (false), `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
 

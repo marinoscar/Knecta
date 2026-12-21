@@ -2197,6 +2197,53 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 404 Not Found - Ontology or verified query not found
 - 502 Bad Gateway - The question could not be embedded
 
+#### Answer feedback review queue (DA4.18)
+
+Feedback users left on Data Agent answers over this ontology (see [Answer feedback](#answer-feedback-da418) under Data Agent). A reviewer administers the ontology (`ontologies:write`), so each item shows the question, the final SQL, an evidence summary, the rating, the reason and the comment. Benchmark trial chats are never listed. Nothing here creates a verified query: "Save as verified query" in the web app opens the verified-query dialog prefilled and calls `POST /ontologies/:id/verified-queries` as the signed-in reviewer.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ontologies/:id/answer-feedback?page=&pageSize=&reviewStatus=&rating=` | `ontologies:write` | `{ data: { items, total, page, pageSize, totalPages } }`, newest change first. `page` 1, `pageSize` 20 (at most 100); `reviewStatus` `none` \| `open` \| `resolved` \| `dismissed` (`review_status` also accepted); `rating` `up` \| `down` |
+| PATCH | `/ontologies/:id/answer-feedback/:feedbackId` | `ontologies:write` | Body `{ "reviewStatus": "resolved" }` → 200, the updated item. `resolved` and `dismissed` set `resolvedBy` and `resolvedAt`; `open` and `none` clear them |
+
+**Item:**
+```json
+{
+  "id": "uuid",
+  "chatId": "uuid",
+  "messageId": "uuid",
+  "ontologyId": "uuid",
+  "rating": "down",
+  "reason": "wrong_number",
+  "comment": "The 2024 total looks too high",
+  "reviewRequested": true,
+  "reviewStatus": "open",
+  "question": "Total revenue by region in 2024",
+  "sql": "SELECT region, SUM(amount) ...",
+  "evidenceSummary": {
+    "datasets": ["orders"], "concepts": [], "metrics": ["revenue"],
+    "queryCount": 1, "rowCount": 4, "timeWindow": "2024", "grain": "region",
+    "verification": "passed", "findings": []
+  },
+  "outcome": "answer",
+  "user": { "id": "uuid", "displayName": "Ana" },
+  "resolvedBy": null,
+  "resolvedAt": null,
+  "messageCreatedAt": "2026-12-21T10:00:05.000Z",
+  "createdAt": "2026-12-21T10:02:00.000Z",
+  "updatedAt": "2026-12-21T10:02:00.000Z"
+}
+```
+
+`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL). `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`.
+
+**Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
+
+**Error Cases:**
+- 400 Bad Request - Invalid query or body
+- 403 Forbidden - Missing `ontologies:write` (a Viewer cannot open the queue)
+- 404 Not Found - Ontology not found; feedback not found on this ontology (or on a benchmark chat)
+
 #### Business layer (BO.4)
 
 Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
@@ -2343,8 +2390,11 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message |
 | POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below) |
 | GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
+| PUT | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: rate an answer (below) |
+| DELETE | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: remove the rating (204) |
 | POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
 | GET | `/share/:shareToken` | Public | Shared chat, sanitized |
+| GET | `/ontologies/:id/starter-questions` | `data_agent:read` | At most 6 starter questions built in code (below); 409 `ONTOLOGY_NOT_AVAILABLE` when switched off |
 | GET, POST | `/preferences` | read / write | List, create or update a preference |
 | PATCH, DELETE | `/preferences/:id` | write | Update, delete (204) |
 | DELETE | `/preferences` | write | Clear all (204) |
@@ -2352,6 +2402,54 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
 Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+
+#### GET /data-agent/ontologies/:id/starter-questions
+Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
+
+**Permission:** `data_agent:read`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "ontologyId": "b1f0c7e2-...",
+    "questions": [
+      { "text": "Gross sales by region of the store that sold them", "source": "verified_query" },
+      { "text": "Gross revenue by product name", "source": "template" }
+    ]
+  }
+}
+```
+
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). Templates are cached per ontology and `source_model_hash`. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+
+**Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
+
+#### Answer feedback (DA4.18)
+
+The chat owner rates a finished assistant message. One feedback per message and user (a second `PUT` replaces it).
+
+**PUT body:**
+```json
+{ "rating": "down", "reason": "wrong_number", "comment": "The 2024 total looks too high", "reviewRequested": true }
+```
+`rating` `up` or `down`. `down` needs `reason`: `wrong_number`, `wrong_data`, `misunderstood`, `incomplete` or `other`; `up` takes no `reason` or `comment` (400). `comment` at most 1,000 characters, optional. `reviewRequested` (default false) sets `reviewStatus` to `open`, which puts the item in the ontology's review queue; saving without it clears an open request but keeps a reviewer's `resolved` or `dismissed`.
+
+**PUT response** (200): `{ id, messageId, chatId, ontologyId, rating, reason, comment, reviewRequested, reviewStatus, createdAt, updatedAt }`.
+
+**On `GET /chats/:id`** each assistant message carries `feedback`: your own rating `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or `null` when you left none. User messages have no `feedback` field; benchmark trial chats have none at all.
+
+**Audit** (`targetType: answer_feedback`): `data_agent.feedback_recorded` with `{ feedbackId, chatId, messageId, ontologyId, rating, reviewRequested }`, `data_agent.feedback_removed` with the ids. Never the comment, the question or SQL.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body, or the message is a user message
+- 403 Forbidden - Missing `data_agent:write`
+- 404 Not Found - Chat not found or not yours, message not in the chat, or (DELETE) no feedback
+- 409 Conflict - `BENCHMARK_CHAT_NO_FEEDBACK` (benchmark trial chat), `MESSAGE_NOT_FINISHED` (the answer is still being written)
+
+#### Answer audit (DA4.18)
+
+Every assistant message that ends, in the web chat or through the MCP `ask_question` tool, writes one audit event `data_agent.answer_completed` (`targetType: data_chat_message`, actor: the chat owner) with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }`. `mode` is `standard` or `research`; `outcome` `answer`, `clarification`, `cannot_answer` or `error`; `tier` the routing tier (or null). Never the question, the answer, SQL or a value. Benchmark trial chats are not audited; a failed audit write never fails the answer.
 
 #### Data Agent settings
 Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
@@ -2372,6 +2470,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.metricConformance.enabled` | true | boolean | Compares each ontology metric with the SQL that ran; a metric computed differently gets the caveat "`<metric>` was not applied as defined" and `metadata.guards.metricConformance` (DA4.4). Detection only |
 | `dataAgent.guards.metricConformance.repair` | **false** | boolean | With the guard on, sends a query that computes a metric differently back once through the single repair of `runValidatedQuery`; the original query runs if the repair fails |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
+| `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
@@ -2388,7 +2487,8 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
+| `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
@@ -2466,7 +2566,7 @@ Revoke a share link. Sets `isActive` to false (soft revoke). Takes effect immedi
 #### GET /data-agent/share/:shareToken
 **Public endpoint** - View a publicly shared chat. No authentication required.
 
-Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the response.
+Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the response. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
 
 **Response (200):**
 ```json
@@ -2491,7 +2591,10 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
         "plan": { },
         "stepResults": [ ],
         "verificationReport": { },
-        "dataLineage": { }
+        "dataLineage": { },
+        "executedQueries": [
+          { "sql": "SELECT SUM(line_total) AS revenue FROM sales.order_items", "kind": "answer", "origin": "model", "rowCount": 1, "runnableOnSource": true }
+        ]
       }
     }
   ]

@@ -216,6 +216,16 @@ export const evidenceSettingsSchema = z.object({
 });
 
 /**
+ * Suggested questions (DA4.22, #356): starter questions of an ontology and
+ * follow-up questions under a data answer, both built in code (no model
+ * call, no prompt change). Off: the endpoint returns an empty list and no
+ * `followUps` is stored.
+ */
+export const suggestionsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+/**
  * Fast path (DA2.13): a router call answers a question that one SQL statement
  * can answer with two LLM calls. Turning it off makes the Planner the entry
  * point again (rollback).
@@ -328,6 +338,7 @@ export const dataAgentSettingsSchema = z.object({
   valueIndex: valueIndexSettingsSchema.default({}),
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
   evidence: evidenceSettingsSchema.default({}),
+  suggestions: suggestionsSettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
@@ -343,6 +354,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   valueIndex: valueIndexSettingsSchema.partial().optional(),
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
   evidence: evidenceSettingsSchema.partial().optional(),
+  suggestions: suggestionsSettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),

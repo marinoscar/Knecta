@@ -13,8 +13,10 @@ import {
 } from '../graph';
 import type {
   CannotAnswerArtifact,
+  JoinPlanArtifact,
   PlanArtifact,
   QuerySpec,
+  RequirementsReport,
   RoutingInfo,
   StepResult,
   StepResultData,
@@ -65,8 +67,15 @@ export interface SubRunDeps {
     userPreferences: Array<{ key: string; value: string; source: string }>;
     ontologyDatasetNames: string[];
   };
-  /** Context of the sub-run's prompts (the research question and its dependencies' findings; #345 fills it). Default empty. */
+  /** Context of the sub-run's prompts (the research question). Default empty. */
   conversationContext?: string;
+  /**
+   * The push-down section (#345, `buildDependencyContext`): the SQL of the
+   * findings the sub-question depends on, to reuse as CTEs. It goes into the
+   * Router's and Planner's context (after `conversationContext`) and the SQL
+   * Builder's prompt. Absent for a sub-question with no answered dependency.
+   */
+  dependencyContext?: string;
 }
 
 export interface SubRunResult {
@@ -80,6 +89,10 @@ export interface SubRunResult {
   /** The plan's ambiguities and a clarification turned into an assumption. */
   assumptions: string[];
   plan: PlanArtifact | null;
+  /** The join plan (Planner path), for the finding's evidence (#346). */
+  joinPlan: JoinPlanArtifact | null;
+  /** The requirements check (on in every sub-run), read by corroboration (#346). */
+  requirementsReport: RequirementsReport | null;
   /** Rows by step id, up to `rowCap`. */
   resultData: Record<number, StepResultData>;
   /** The sub-run failed (a node error, or the graph threw). */
@@ -159,6 +172,8 @@ export async function runSubQuestion(
     tracer: deps.budget.wrapTracer(base.tracer, counter),
     discoveryService: deps.budget.wrapDiscovery(base.discoveryService, counter),
     fastPath: true,
+    // Python is not offered for combining in a research run; the dependencies' SQL goes to the SQL Builder (#345)
+    research: { sqlOnly: true, ...(deps.dependencyContext ? { dependencyContext: deps.dependencyContext } : {}) },
     // A research run checks requirements for each finding whatever the Standard switch says
     guards: { ...guards, requirementsCheck: { ...guards.requirementsCheck, enabled: true } },
   };
@@ -184,7 +199,7 @@ export async function runSubQuestion(
         connectionId: base.connectionId,
         databaseName: base.databaseName,
         databaseType: base.databaseType,
-        conversationContext: deps.conversationContext ?? '',
+        conversationContext: [deps.conversationContext ?? '', deps.dependencyContext ?? ''].filter((t) => t.trim()).join('\n\n'),
         previousTurn: null,
         relevantDatasets: pack.datasets.map((d) => d.name),
         relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml })),
@@ -233,6 +248,8 @@ function assemble(
     cannotAnswer: s.cannotAnswer ?? null,
     assumptions: [...new Set(assumptions)],
     plan,
+    joinPlan: s.joinPlan ?? null,
+    requirementsReport: s.requirementsReport ?? null,
     resultData: s.resultData ?? {},
     error,
     stoppedBy,

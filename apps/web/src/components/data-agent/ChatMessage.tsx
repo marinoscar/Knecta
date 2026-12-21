@@ -12,6 +12,7 @@ import { ClarificationCard } from './ClarificationCard';
 import { ChartRenderer } from './ChartRenderer';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 import { StatusChip } from '../../ui';
+import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerLimitations } from './AnswerLimitations';
 import { EvidenceReceipt, answerFacts } from './EvidenceReceipt';
 import { HowIReadQuestion } from './HowIReadQuestion';
@@ -29,8 +30,10 @@ interface ChatMessageProps {
   onMarkVerified?: () => void;
   /** "View SQL" of a data answer (DA4.21): opens the Insights panel at its SQL section. */
   onViewSql?: () => void;
-  /** Actions at the end of the answer card's status row (e.g. answer feedback, #351). */
+  /** Extra actions at the end of the answer card's status row, after the answer feedback. */
   answerActions?: ReactNode;
+  /** The chat id, given only where the owner may rate answers (DA4.18): not in shared views or benchmark chats. */
+  feedbackChatId?: string;
 }
 
 function TypingIndicator() {
@@ -257,6 +260,7 @@ export function ChatMessage({
   onMarkVerified,
   onViewSql,
   answerActions,
+  feedbackChatId,
 }: ChatMessageProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -295,6 +299,18 @@ export function ChatMessage({
   const steps = card ? message.metadata?.stepResults ?? [] : [];
   const rowsByStep = card ? new Map(tableSteps(message).map((t) => [t.stepId, t])) : new Map();
   const multiStep = rowsByStep.size > 1;
+  // Answer feedback (DA4.18) leads the answer's actions: in the card's status row, else after the receipt
+  const feedback =
+    feedbackChatId && message.status === 'complete' ? (
+      <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} />
+    ) : null;
+  const actions =
+    feedback || answerActions ? (
+      <>
+        {feedback}
+        {answerActions}
+      </>
+    ) : undefined;
 
   return (
     <Box
@@ -407,7 +423,7 @@ export function ChatMessage({
             message={message}
             onViewSql={onViewSql}
             onMarkVerified={onMarkVerified}
-            actions={answerActions}
+            actions={actions}
           />
         ) : (
           <>
@@ -457,7 +473,7 @@ export function ChatMessage({
 
             {/* How this was answered: the evidence receipt (DA4.5) */}
             {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} />}
-            {message.status === 'complete' && answerActions}
+            {message.status === 'complete' && actions}
           </>
         )}
       </Paper>

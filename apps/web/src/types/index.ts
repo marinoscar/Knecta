@@ -707,6 +707,40 @@ export type SharedEvidence = Omit<Evidence, 'queries' | 'verifiedQuery'> & {
   verifiedQuery?: { question: string | null; verifiedAt: string | null };
 };
 
+// ─── Executed queries (DA4.20, #353): mirrors apps/api/src/data-agent/agent/executed-queries/types.ts ───
+
+export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+export type ExecutedQueryOrigin = 'model' | 'compiled' | 'repaired' | 'code';
+
+/** One statement that ran for an answer, in run order (`metadata.executedQueries`). */
+export interface ExecutedQuery {
+  id: string;
+  stepId: number | null;
+  subQuestionId: string | null;
+  findingId: string | null;
+  kind: ExecutedQueryKind;
+  origin: ExecutedQueryOrigin;
+  engine: 'warehouse' | 'duckdb';
+  dialect: string;
+  /** Exactly the text sent to the engine, after any repair. */
+  sql: string;
+  /** False for a DuckDB combine over finding tables. */
+  runnableOnSource: boolean;
+  /** One statement that runs on the warehouse, for a combine query; absent when that is not possible. */
+  standaloneSql?: string;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+}
+
+/** An executed query of a shared message: no ids or timings. */
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount'> & {
+  standaloneSql?: string;
+  runnableOnSource?: boolean;
+};
+
 /** `metadata.guards.metricConformance` (DA4.4): `checked: false` is never a pass. */
 export interface MetricConformanceOutcome {
   checked: boolean;
@@ -714,6 +748,27 @@ export interface MetricConformanceOutcome {
   adapted: string[];
   reason?: string;
   repairRequested?: string[];
+}
+
+// ─── Suggested questions (DA4.22, #356): built in code, never by a model ───
+
+/** A starter question of an ontology: `GET /api/data-agent/ontologies/:id/starter-questions`. */
+export interface StarterQuestion {
+  text: string;
+  /** `verified_query`: an active verified query's question; `template`: "{metric} by {dimension}" from the semantic model. */
+  source: 'verified_query' | 'template';
+}
+
+export interface StarterQuestionsResponse {
+  ontologyId: string;
+  questions: StarterQuestion[];
+}
+
+/** A next question offered under a data answer (`metadata.followUps`, at most 3). */
+export interface FollowUp {
+  text: string;
+  /** `drill`: same measure by another dimension; `compare`: previous period; `detail`: the top row on its own. */
+  kind: 'drill' | 'compare' | 'detail';
 }
 
 export interface DataChatMessage {
@@ -772,8 +827,12 @@ export interface DataChatMessage {
     caveats?: string[];
     /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */
     evidence?: Evidence;
+    /** Every statement that ran for the answer, in run order (DA4.20); absent on older messages. */
+    executedQueries?: ExecutedQuery[];
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
     guards?: { metricConformance?: MetricConformanceOutcome };
+    /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
+    followUps?: FollowUp[];
     cannotAnswer?: {
       reason: string;
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
@@ -796,7 +855,99 @@ export interface DataChatMessage {
   status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
   /** Client only: the person pressed Stop while the answer was being written. */
   interrupted?: boolean;
+  /**
+   * The signed-in user's own feedback on this assistant message (DA4.18),
+   * set by GET /api/data-agent/chats/:id; null when none, absent on user
+   * messages and benchmark chats.
+   */
+  feedback?: MessageAnswerFeedback | null;
   createdAt: string;
+}
+
+// ─── Answer feedback (DA4.18, #351): mirrors apps/api/src/data-agent/feedback/answer-feedback.types.ts ───
+
+export type AnswerFeedbackRating = 'up' | 'down';
+export type AnswerFeedbackReason = 'wrong_number' | 'wrong_data' | 'misunderstood' | 'incomplete' | 'other';
+export type AnswerFeedbackReviewStatus = 'none' | 'open' | 'resolved' | 'dismissed';
+
+/** Body of PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback. */
+export interface AnswerFeedbackPayload {
+  rating: AnswerFeedbackRating;
+  /** Required for `down`; must be absent or null for `up`. */
+  reason?: AnswerFeedbackReason | null;
+  /** At most 1,000 characters; `down` only. */
+  comment?: string | null;
+  /** Ask a reviewer to look at it (review status `open`). */
+  reviewRequested?: boolean;
+}
+
+/** The user's own feedback on a message (`message.feedback`). */
+export interface MessageAnswerFeedback {
+  rating: AnswerFeedbackRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  updatedAt: string;
+}
+
+/** Response of PUT .../feedback. */
+export interface AnswerFeedback extends MessageAnswerFeedback {
+  id: string;
+  messageId: string;
+  chatId: string;
+  ontologyId: string;
+  createdAt: string;
+}
+
+/** Built in code from the message's evidence receipt; null when the answer has none. */
+export interface AnswerEvidenceSummary {
+  datasets: string[];
+  concepts: string[];
+  metrics: string[];
+  queryCount: number;
+  /** Rows of the last query, null when unknown. */
+  rowCount: number | null;
+  timeWindow: string | null;
+  grain: string | null;
+  /** Verification status of the answer (`passed`, `failed`, `inconclusive`, `skipped`), null when none ran. */
+  verification: string | null;
+  /** Evidence checks that were not ok, by name. */
+  findings: string[];
+}
+
+/** One item of GET /api/ontologies/:id/answer-feedback. */
+export interface AnswerFeedbackQueueItem {
+  id: string;
+  chatId: string;
+  messageId: string;
+  ontologyId: string;
+  rating: AnswerFeedbackRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  /** The user question the answer replied to; null when it cannot be found. */
+  question: string | null;
+  /** The final SQL that ran (the last query), null for an answer without SQL. */
+  sql: string | null;
+  evidenceSummary: AnswerEvidenceSummary | null;
+  /** The assistant message's outcome. */
+  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error';
+  user: { id: string; displayName: string | null } | null;
+  resolvedBy: { id: string; displayName: string | null } | null;
+  resolvedAt: string | null;
+  messageCreatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnswerFeedbackQueueResponse {
+  items: AnswerFeedbackQueueItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }
 
 export interface DataChatsResponse {
@@ -908,6 +1059,8 @@ export interface SharedChatMessage {
     caveats?: string[];
     /** Evidence receipt (DA4.4), without ids, timings or names. */
     evidence?: SharedEvidence;
+    /** Executed queries (DA4.20): sql, kind, origin and row count only. */
+    executedQueries?: SharedExecutedQuery[];
     durationMs?: number;
     revisionsUsed?: number;
   };
@@ -979,6 +1132,9 @@ export interface DataAgentStreamEvent {
   }>;
   preferences?: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
   status?: string;
+  // Executed query (DA4.20): tool_end of query_database carries the id and the record of the statement that ran
+  queryId?: string;
+  executedQuery?: ExecutedQuery;
   // Early result fields (step_result): first rows of a SQL step, max 50
   columns?: string[];
   rows?: Array<Array<string | number | boolean | null>>;
