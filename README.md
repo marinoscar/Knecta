@@ -106,7 +106,7 @@ A benchmark of 76 questions measures every change to the agent (`cd apps/api && 
 Knecta is a remote MCP server. Connect an AI app and ask your data questions from it. The app signs in with OAuth, you approve what it may do on a Knecta consent page, and you can disconnect it at any time under **Settings** → **Connected apps**.
 
 - **Address to give the app:** `<APP_URL>/api/data-agent/mcp` (HTTPS, and `APP_URL` must be that exact address).
-- **Tools:** `list_ontologies`, `get_ontology`, `get_dataset_schema` and `ask_question`.
+- **Tools:** `list_ontologies`, `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts) and `ask_question`.
 - **Clients:** ChatGPT, Claude (web, desktop, Claude Code), Microsoft Copilot Studio, Microsoft 365 Copilot agents and any other MCP client.
 
 Optional settings in `infra/compose/.env`: `OAUTH_REFRESH_TTL_DAYS` (default 30) and `OAUTH_PRECONFIGURED_CLIENTS` (public clients created at startup). Admins manage the rest under **Administration** → **AI clients (MCP)**.
