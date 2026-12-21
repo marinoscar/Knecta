@@ -1,8 +1,9 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
-import { buildClarificationSection } from './clarification.prompt';
+import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
 import { buildPlannerFollowUpSection } from './follow-up.prompt';
 import { buildVerifiedExamplesSection } from './verified-examples.prompt';
+import { AMBIGUOUS_DATE_RULE } from './ambiguous-date.prompt';
 import { buildPlannerRelationshipsSection, MAX_OTHER_DATASET_NAMES } from './planner.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import type { VerifiedExample } from '../../../ontologies/verified-queries/verified-query.types';
@@ -68,7 +69,7 @@ When unsure between simple and analytical, choose **simple** if one statement ca
 9. **Charts**: set \`chart\` when the result has multiple rows or groups (comparisons and rankings → bar, trends → line, part-of-whole with 6 or fewer categories → pie, two numeric variables → scatter); null for a single value or when the user asks for no chart. Name output columns only (\`x\`, \`y\`, optional \`series\`), all from \`expectedColumns\`; never write data values.
 
 ${buildClarificationSection(clarificationRound)}
-In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.`;
+In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.${AMBIGUOUS_DATE_RULE}`;
 }
 
 export function buildRouterPrompt(input: RouterPromptInput): string {
@@ -134,4 +135,9 @@ export function buildPlannerEscalationSection(
 
 A single-query answer was attempted first and did not pass its checks (${routing.escalationReason ?? 'no reason recorded'}).
 ${violations}Plan the question with steps that avoid these problems. Use only the listed datasets and declared relationships.`;
+}
+
+/** Required concepts section of the router prompt (DA3.1), when the concept coverage guard is on. */
+export function buildRouterRequiredConceptsSection(): string {
+  return buildRequiredConceptsSection('route "clarify"');
 }

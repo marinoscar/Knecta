@@ -1,14 +1,34 @@
 import { SystemMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
+import { Logger } from '@nestjs/common';
 import { DataAgentStateType } from '../state';
-import { ExplainerOutput, DataLineage } from '../types';
+import { ExplainerOutput, DataLineage, AnswerCheckMetadata } from '../types';
 import { EmitFn } from '../graph';
 import { buildExplainerPrompt, buildConversationalPrompt } from '../prompts/explainer.prompt';
 import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { buildResultCaveats } from '../utils/result-caveats';
+import { buildResultCaveats, buildAnswerCheckCaveats } from '../utils/result-caveats';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
+import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_MATCHING_DATA } from '../utils/concept-coverage';
+import {
+  buildInformationPrompt,
+  INFORMATION_CAVEAT,
+  INFORMATION_NARRATIVE,
+  informationLineage,
+  informationNoMatchingData,
+  informationPackIsEmpty,
+} from '../utils/information';
+import { buildRowFallbackAnswer, checkAnswerNumbers } from '../utils/answer-numbers';
+import { buildAnswerRewritePrompt } from '../prompts/answer-rewrite.prompt';
+
+const logger = new Logger('DataAgentExplainer');
+
+/** Explainer options from the answer-time guards (epic #166). */
+export interface ExplainerGuardOptions {
+  /** `dataAgent.guards.answerNumbers.enabled` (DA3.4): check the answer's numbers against the rows */
+  answerNumbers?: boolean;
+}
 
 export function createExplainerNode(
   llm: any,
@@ -16,6 +36,7 @@ export function createExplainerNode(
   emit: EmitFn,
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
+  guardOptions: ExplainerGuardOptions = {},
 ) {
   // Bind web search (server-side) once at node creation time.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
@@ -27,13 +48,14 @@ export function createExplainerNode(
   const writeNarrative = async (
     purpose: string,
     messages: BaseMessage[],
+    model: any = invoker,
   ): Promise<{ narrative: string; tokens: { prompt: number; completion: number; total: number } }> => {
-    if (typeof invoker.stream === 'function') {
+    if (typeof model.stream === 'function') {
       try {
         const { response, text } = await tracer.traceStream(
           { phase: 'explainer', purpose, structuredOutput: false },
           messages,
-          () => invoker.stream(messages),
+          () => model.stream(messages),
           (delta) => emit({ type: 'message_chunk', content: delta }),
         );
         return { narrative: text, tokens: extractTokenUsage(response) };
@@ -44,9 +66,87 @@ export function createExplainerNode(
     const { response } = await tracer.trace<any>(
       { phase: 'explainer', purpose, structuredOutput: false },
       messages,
-      () => invoker.invoke(messages),
+      () => model.invoke(messages),
     );
     return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response) };
+  };
+
+  // The data steps with their full structured rows (up to the 500-row cap, not the 100-row state text)
+  const dataStepsOf = (state: DataAgentStateType) => {
+    const resultData = state.resultData ?? {};
+    return (state.stepResults ?? [])
+      .filter((r) => resultData[r.stepId])
+      .map((r) => ({ stepId: r.stepId, description: r.description, data: resultData[r.stepId] }));
+  };
+
+  /**
+   * Answer numbers check (DA3.4, #171). On `fail`: one non-streamed rewrite
+   * (purpose `narrative_rewrite`) from the rows only, checked again; if it
+   * fails again or errors, the outcome is `fallback` and the caller replaces
+   * the text with the rows. One INFO log line with counts only.
+   */
+  const checkAndRepairAnswer = async (
+    state: DataAgentStateType,
+    narrative: string,
+    resultCaveats: string[],
+  ): Promise<{ narrative: string; answerCheck: AnswerCheckMetadata; tokens: { prompt: number; completion: number; total: number } }> => {
+    const tokens = { prompt: 0, completion: 0, total: 0 };
+    const steps = dataStepsOf(state);
+    const checkInput = {
+      steps: steps.map((s) => s.data),
+      question: state.userQuestion,
+      sql: [
+        ...(state.querySpecs ?? []).map((q) => q.fullSql ?? ''),
+        ...(state.stepResults ?? []).map((r) => r.repairedSql ?? ''),
+      ],
+      caveats: resultCaveats,
+      supportedText: (state.stepResults ?? []).map((r) => r.pythonResult?.stdout ?? ''),
+    };
+    const first = checkAnswerNumbers({ ...checkInput, answer: narrative });
+    let answerCheck: AnswerCheckMetadata;
+    let accepted = narrative;
+
+    if (first.outcome !== 'fail') {
+      answerCheck = { outcome: first.outcome, cited: first.cited, supported: first.supported };
+    } else {
+      let rewritten: string | null = null;
+      try {
+        const messages = [
+          new SystemMessage(buildAnswerRewritePrompt(state.userQuestion, state.plan!, steps, resultCaveats)),
+          new HumanMessage('Provide the answer.'),
+        ];
+        const { response } = await tracer.trace<any>(
+          { phase: 'explainer', purpose: 'narrative_rewrite', structuredOutput: false },
+          messages,
+          () => llm.invoke(messages),
+        );
+        const usage = extractTokenUsage(response);
+        tokens.prompt += usage.prompt;
+        tokens.completion += usage.completion;
+        tokens.total += usage.total;
+        rewritten = extractTextContent(response.content);
+      } catch {
+        // Recorded as an error trace by the tracer; the rows are the answer
+        rewritten = null;
+      }
+      const second = rewritten ? checkAnswerNumbers({ ...checkInput, answer: rewritten }) : null;
+      if (rewritten && second && second.outcome !== 'fail') {
+        accepted = rewritten;
+        answerCheck = { outcome: 'rewritten', cited: second.cited, supported: second.supported };
+      } else {
+        answerCheck = {
+          outcome: 'fallback',
+          cited: second?.cited ?? first.cited,
+          supported: second?.supported ?? first.supported,
+        };
+      }
+    }
+
+    // Counts only: never the answer, the question or a value
+    logger.log(
+      `answer_check outcome=${answerCheck.outcome} cited=${answerCheck.cited} supported=${answerCheck.supported} messageId=${state.messageId}`,
+    );
+    return { narrative: accepted, answerCheck, tokens };
   };
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
@@ -75,6 +175,34 @@ export function createExplainerNode(
         };
       }
 
+      // Information (DA3.6) with nothing in the pack to describe: the
+      // no_matching_data refusal below (normally decided by the router or Planner).
+      const informationRefusal =
+        !state.cannotAnswer && state.plan?.complexity === 'information' && informationPackIsEmpty(state.contextPack)
+          ? informationNoMatchingData(state.contextPack)
+          : null;
+
+      // Concept coverage (DA3.1): the ontology has no term for a measure or an
+      // entity of the question. Written in code, no LLM call.
+      if (state.cannotAnswer?.reason === NO_MATCHING_DATA || informationRefusal) {
+        const { narrative, caveats } = buildNoMatchingDataAnswer(state.cannotAnswer ?? informationRefusal!, state.contextPack);
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats,
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          ...(informationRefusal ? { cannotAnswer: informationRefusal } : {}),
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
       if (state.cannotAnswer) {
         const ca = state.cannotAnswer;
         const availableList = ca.availableDatasets?.length
@@ -94,6 +222,34 @@ export function createExplainerNode(
           explainerOutput: output,
           currentPhase: 'explainer',
           tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
+      // Information (DA3.6): one streamed call whose prompt is built in code
+      // from the context pack only. No SQL, no Executor, no Verifier, no web
+      // search: the answer comes from the ontology's definitions.
+      if (state.plan?.complexity === 'information') {
+        const prompt = buildInformationPrompt({
+          userQuestion: state.userQuestion,
+          pack: state.contextPack,
+          conversationContext: state.conversationContext,
+        });
+        const messages = [new SystemMessage(prompt), new HumanMessage('Provide the answer.')];
+        const { narrative, tokens: nodeTokens } = await writeNarrative(INFORMATION_NARRATIVE, messages, llm);
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: informationLineage(state.contextPack),
+          caveats: [...conceptCoverageCaveats(state.conceptCoverage), INFORMATION_CAVEAT],
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'token_update', phase: 'explainer', tokensUsed: nodeTokens });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: nodeTokens,
         };
       }
 
@@ -135,7 +291,10 @@ export function createExplainerNode(
       const joinPlan = state.joinPlan;
 
       // What was changed or not checked (repair, verification status, truncation)
-      const resultCaveats = buildResultCaveats(stepResults, verificationReport, state.routing);
+      const resultCaveats = [
+        ...buildResultCaveats(stepResults, verificationReport, state.routing, state.requirementsReport),
+        ...conceptCoverageCaveats(state.conceptCoverage),
+      ];
 
       const prompt = buildExplainerPrompt(
         state.userQuestion,
@@ -153,7 +312,22 @@ export function createExplainerNode(
         new SystemMessage(prompt),
         new HumanMessage('Provide the answer.'),
       ];
-      const { narrative, tokens: nodeTokens } = await writeNarrative('narrative', messages);
+      const streamed = await writeNarrative('narrative', messages);
+      let narrative = streamed.narrative;
+      let nodeTokens = streamed.tokens;
+
+      // Answer numbers check (DA3.4): after the stream, so time to first text is unchanged
+      let answerCheck: AnswerCheckMetadata | undefined;
+      if (guardOptions.answerNumbers) {
+        const checked = await checkAndRepairAnswer(state, narrative, resultCaveats);
+        narrative = checked.narrative;
+        answerCheck = checked.answerCheck;
+        nodeTokens = {
+          prompt: nodeTokens.prompt + checked.tokens.prompt,
+          completion: nodeTokens.completion + checked.tokens.completion,
+          total: nodeTokens.total + checked.tokens.total,
+        };
+      }
 
       // Collect charts from all step results
       const charts: string[] = [];
@@ -196,7 +370,7 @@ export function createExplainerNode(
       };
 
       // Build caveats
-      const caveats: string[] = [...resultCaveats];
+      const caveats: string[] = [...resultCaveats, ...buildAnswerCheckCaveats(answerCheck)];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
       }
@@ -209,11 +383,17 @@ export function createExplainerNode(
         }
       }
 
+      // Failed twice: the answer is the rows themselves, followed by the caveats
+      if (answerCheck?.outcome === 'fallback') {
+        narrative = buildRowFallbackAnswer(dataStepsOf(state), caveats);
+      }
+
       const explainerOutput: ExplainerOutput = {
         narrative,
         dataLineage,
         caveats,
         charts,
+        ...(answerCheck ? { answerCheck } : {}),
       };
 
       emit({ type: 'phase_artifact', phase: 'explainer', artifact: explainerOutput });

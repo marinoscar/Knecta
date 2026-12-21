@@ -146,6 +146,23 @@ const PROMOTIONS: Array<[string, number, string, string]> = [
   ['Holiday Special', 20, '2024-11-20', '2024-12-31'],
 ];
 
+/** Promotion codes, stored lower case (DA3.2: a unique key, so the value index does not hold them). */
+const PROMO_CODES = ['spring23', 'summer23', 'school24', 'holiday24'];
+
+/** One postal code per city, stored as zero-padded text (DA3.2: number-like, so not in the value index). */
+const CITY_POSTAL_CODES: Record<string, string> = {
+  'Los Angeles': '90012', 'San Diego': '92101', 'San Jose': '95113',
+  Seattle: '98101', Spokane: '99201',
+  Portland: '97204', Eugene: '97401',
+  'New York City': '10001', Buffalo: '14202',
+  Boston: '02108', Worcester: '01608',
+  Chicago: '60601', Springfield: '62701',
+  Columbus: '43215', Cleveland: '44113',
+  Houston: '77002', Austin: '78701', Dallas: '75201',
+  Miami: '33130', Orlando: '32801',
+  Atlanta: '30303', Savannah: '31401',
+};
+
 const STORE_NAMES: Array<[string, string]> = [
   ['Seattle Flagship', 'WA'],
   ['Portland Pearl', 'OR'],
@@ -217,8 +234,8 @@ export function buildFixtureData(seed: number = FIXTURE_SEED): Record<FixtureTab
 
   const promotions: TableData = {
     name: 'promotions',
-    columns: ['promotion_id', 'promotion_name', 'discount_pct', 'start_date', 'end_date'],
-    rows: PROMOTIONS.map(([name, pct, start, end], i) => [i + 1, name, pct, start, end]),
+    columns: ['promotion_id', 'promotion_name', 'promo_code', 'discount_pct', 'start_date', 'end_date'],
+    rows: PROMOTIONS.map(([name, pct, start, end], i) => [i + 1, name, PROMO_CODES[i], pct, start, end]),
   };
 
   // Each product is in 0, 1 or 2 promotions.
@@ -294,19 +311,22 @@ export function buildFixtureData(seed: number = FIXTURE_SEED): Record<FixtureTab
     const first = FIRST_NAMES[(id * 3) % FIRST_NAMES.length];
     const last = LAST_NAMES[(id * 5 + 1) % LAST_NAMES.length];
     const state = rng.pick(stateWeights);
+    // Same PRNG call order as before postal_code existed, so every other value is unchanged
+    const city = rng.pick(CITIES[state]);
     customerRows.push([
       id,
       `${first} ${last}`,
       `${first.toLowerCase()}.${last.toLowerCase()}${id}@example.test`,
       state,
-      rng.pick(CITIES[state]),
+      city,
+      CITY_POSTAL_CODES[city],
       rng.pick(SEGMENTS),
       addDays('2022-06-01', rng.int(0, 730)),
     ]);
   }
   const customers: TableData = {
     name: 'customers',
-    columns: ['customer_id', 'customer_name', 'email', 'state_code', 'city', 'segment', 'signup_date'],
+    columns: ['customer_id', 'customer_name', 'email', 'state_code', 'city', 'postal_code', 'segment', 'signup_date'],
     rows: customerRows,
   };
 

@@ -131,7 +131,8 @@ const getDatasetSchemaOutput = {
 const askQuestionOutput = {
   chatId: z.string(),
   answer: z.string(),
-  status: z.enum(['complete', 'partial', 'clarification_needed']),
+  status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
+  missingConcepts: z.array(z.string()).optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
   caveats: z.array(z.string()).optional(),
@@ -719,11 +720,18 @@ export class McpToolsService {
             .map((c: any) => String(c.message))
         : [];
 
+    // The agent answered that the ontology cannot answer the question (no
+    // query was run): a normal answer with status cannot_answer. DA3.1 adds
+    // the concepts the ontology does not hold, in the user's words.
+    const cannotAnswer = metadata.cannotAnswer;
     const structured: Record<string, unknown> = {
       chatId,
       answer: String(completeEvent.content || ''),
-      status: 'complete',
+      status: cannotAnswer ? 'cannot_answer' : 'complete',
     };
+    if (cannotAnswer && Array.isArray(cannotAnswer.missingConcepts) && cannotAnswer.missingConcepts.length > 0) {
+      structured.missingConcepts = cannotAnswer.missingConcepts.map((c) => String(c));
+    }
     if (charts.length) structured.charts = charts;
     if (metadata.dataLineage) {
       structured.lineage = metadata.dataLineage as unknown as Record<string, unknown>;

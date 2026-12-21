@@ -15,7 +15,7 @@ import { CliOptions, parseArgs, USAGE } from './lib/cli';
 import { checkEnvironment, benchmarkProvider } from './lib/env';
 import { loadQuestions, selectQuestions } from './lib/questions';
 import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } from './lib/report';
-import { computeRunMetrics } from './lib/metrics';
+import { computeRunMetrics, countQueryCalls } from './lib/metrics';
 import { gradeRun } from './lib/grade';
 import { extractReferenceTables, retrievalRecall } from './lib/retrieval';
 import { BenchmarkQuestion, BenchmarkReport, QuestionResult, ResultSet, RunResult, TimedEvent, TraceRow } from './lib/types';
@@ -218,7 +218,7 @@ async function main(): Promise<number> {
         const grade =
           typeof ref === 'string'
             ? { correct: false, failureReason: ref }
-            : gradeRun(q, metrics, { reference: ref, actual, actualError });
+            : gradeRun(q, metrics, { reference: ref, actual, actualError, queryCalls: countQueryCalls(events) });
 
         const result: RunResult = { run, correct: grade.correct, failureReason: grade.failureReason, metrics };
         runsByQuestion.get(q.id)!.push(result);

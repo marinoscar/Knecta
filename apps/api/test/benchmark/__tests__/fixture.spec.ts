@@ -3,6 +3,8 @@ import { FIXTURE_SCHEMA, TABLE_ORDER, buildFixtureData, insertStatements, sqlLit
 import { buildOsiModel, osiModelFingerprint } from '../fixture/osi-model';
 import { loadQuestions } from '../lib/questions';
 import { compareResultSets } from '../lib/compare';
+import { looksNonText, selectFieldCandidates } from '../../../src/ontologies/value-index/field-selection';
+import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../src/common/schemas/settings.schema';
 
 describe('fixture data', () => {
   it('is deterministic', () => {
@@ -67,6 +69,31 @@ describe('fixture warehouse and reference queries (DuckDB)', () => {
        WHERE ABS(line_total - ROUND(CAST(quantity AS DOUBLE) * CAST(unit_price AS DOUBLE) * (100 - CAST(discount_pct AS DOUBLE)) / 100, 2)) > 0.011`,
     );
     expect(Number(bad.rows[0][0])).toBe(0);
+  });
+
+  it('holds empty_result literals the value index does not cover (DA3.2)', async () => {
+    const { candidates, skipped } = selectFieldCandidates(buildOsiModel(), 'bench', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS });
+    // promo_code is a unique key: never indexed
+    expect(skipped).toContainEqual({ dataset: 'promotions', field: 'promo_code', reason: 'key' });
+    // postal_code has no recorded type and only number-like values: the build skips it
+    expect(candidates.some((c) => c.field === 'postal_code')).toBe(true);
+    const zips = await db.query(`SELECT DISTINCT postal_code FROM ${FIXTURE_SCHEMA}.customers`);
+    expect(looksNonText(zips.rows.map((r) => String(r[0])))).toBe(true);
+    // The literals people type match nothing; the stored forms do
+    const count = async (sql: string) => Number((await db.query(sql)).rows[0][0]);
+    expect(await count(`SELECT COUNT(*) FROM ${FIXTURE_SCHEMA}.promotions WHERE promo_code = 'HOLIDAY24'`)).toBe(0);
+    expect(await count(`SELECT COUNT(*) FROM ${FIXTURE_SCHEMA}.customers WHERE postal_code = '2108'`)).toBe(0);
+    expect(await count(`SELECT COUNT(*) FROM ${FIXTURE_SCHEMA}.product_promotions pp JOIN ${FIXTURE_SCHEMA}.promotions pr ON pr.promotion_id = pp.promotion_id WHERE pr.promo_code = 'holiday24'`)).toBeGreaterThan(0);
+    expect(await count(`SELECT COUNT(*) FROM ${FIXTURE_SCHEMA}.customers WHERE postal_code = '02108'`)).toBeGreaterThan(0);
+  });
+
+  it('has a genuinely empty slice whose filters each match rows on their own (DA3.2)', async () => {
+    const count = async (where: string) =>
+      Number((await db.query(`SELECT COUNT(*) FROM ${FIXTURE_SCHEMA}.orders o JOIN ${FIXTURE_SCHEMA}.customers c ON c.customer_id = o.customer_id WHERE ${where}`)).rows[0][0]);
+    expect(await count(`o.status = 'Cancelled' AND c.segment = 'Corporate' AND c.state_code = 'FL'`)).toBe(0);
+    for (const filter of [`o.status = 'Cancelled'`, `c.segment = 'Corporate'`, `c.state_code = 'FL'`]) {
+      expect(await count(filter)).toBeGreaterThan(0);
+    }
   });
 
   const questions = loadQuestions().filter((q) => q.referenceSql);

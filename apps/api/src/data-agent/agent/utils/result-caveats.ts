@@ -1,4 +1,7 @@
-import { RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { requirementCaveats } from './question-requirements';
+import { emptyResultProbeCaveat } from './empty-result-caveat';
+import { ambiguousDateCaveats } from './ambiguous-date';
 
 /** Maximum rows fetched by a step's full query */
 export const FULL_QUERY_ROW_CAP = 500;
@@ -30,6 +33,8 @@ export function buildResultCaveats(
   stepResults: StepResult[] | null | undefined,
   verificationReport: VerificationReport | null | undefined,
   routing?: RoutingInfo | null,
+  /** Requirements check of the final query (DA3.3): one caveat per unmet requirement. */
+  requirements?: RequirementsReport | null,
 ): string[] {
   const caveats: string[] = [];
 
@@ -39,6 +44,8 @@ export function buildResultCaveats(
       'The first query failed its checks and was repaired automatically before it ran; the repaired query may not match the original intent exactly.',
     );
   }
+  // Ambiguous date or join answered at the clarification round limit (#147)
+  caveats.push(...ambiguousDateCaveats(routing?.ambiguousDate));
   if (routing?.escalated) {
     caveats.push(
       `The fast path could not answer this question with one checked query, so it was answered with the multi-step pipeline (${truncate(routing.escalationReason ?? 'reason not recorded', 300)}).`,
@@ -64,6 +71,12 @@ export function buildResultCaveats(
     }
   }
 
+  // Empty-result probe (DA3.2): a repair, a genuine empty intersection, a filter that matched nothing,
+  // or filters that could not be checked. The matching check finding has the same text (deduplicated below).
+  for (const r of stepResults || []) {
+    if (r.emptyResultProbe) caveats.push(emptyResultProbeCaveat(r.stepId, r.emptyResultProbe));
+  }
+
   // Code check findings (DA2.8): zero rows, many null keys, an undeclared grain.
   // Truncation is already stated above from the step result.
   for (const c of verificationReport?.checks ?? []) {
@@ -83,5 +96,26 @@ export function buildResultCaveats(
     );
   }
 
+  // Requirements check (DA3.3): what the question states and the final query does not do
+  for (const c of requirementCaveats(requirements)) {
+    if (!caveats.includes(c)) caveats.push(c);
+  }
+
   return caveats;
+}
+
+/** Caveat when the answer numbers check (DA3.4) regenerated the answer text. */
+export const ANSWER_REWRITTEN_CAVEAT = 'The answer text was regenerated because its figures did not match the result.';
+/** Caveat when the answer numbers check (DA3.4) replaced the answer text with the result rows. */
+export const ANSWER_FALLBACK_CAVEAT =
+  'The answer text cited figures that did not match the result, so it was replaced with the result rows.';
+
+/**
+ * Caveats from the answer numbers check (DA3.4): a rewritten or a fallback
+ * answer is always stated; `ok` and `not_applicable` add nothing.
+ */
+export function buildAnswerCheckCaveats(answerCheck: Pick<AnswerCheckMetadata, 'outcome'> | null | undefined): string[] {
+  if (answerCheck?.outcome === 'rewritten') return [ANSWER_REWRITTEN_CAVEAT];
+  if (answerCheck?.outcome === 'fallback') return [ANSWER_FALLBACK_CAVEAT];
+  return [];
 }

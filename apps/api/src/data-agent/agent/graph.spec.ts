@@ -6,7 +6,7 @@ import {
   routeAfterVerification,
   resolveGraphGuards,
 } from './graph';
-import { DEFAULT_GUARD_SETTINGS } from '../../common/schemas/settings.schema';
+import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
 import {
   createPlannerNode,
   createGroundingNode,
@@ -82,6 +82,82 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        true, // dataAgent.guards.conceptCoverage.enabled (default on, DA3.1)
+        false, // dataAgent.guards.requirementsCheck.enabled (default off, DA3.3)
+        true, // dataAgent.guards.information.enabled (default on, DA3.6)
+      );
+    });
+
+    it('passes the concept coverage switch to the planner node (DA3.1)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled: false } },
+      });
+
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false, false, true);
+    });
+
+    it('passes the information switch to the planner node (DA3.6)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, information: { ...DEFAULT_GUARD_SETTINGS.information, enabled: false } },
+      });
+
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, false, false);
+    });
+
+    it('passes the requirements check switch to the planner and SQL Builder nodes (DA3.3)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, requirementsCheck: { enabled: true } },
+      });
+
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, true, true);
+      expect(createSqlBuilderNode).toHaveBeenLastCalledWith(
+        mockStructuredLlm,
+        mockNeoOntologyService,
+        'ontology-123',
+        'postgresql',
+        mockEmit,
+        mockTracer,
+        null,
+        true,
       );
     });
 
@@ -110,6 +186,7 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        false, // dataAgent.guards.requirementsCheck.enabled (default off, DA3.3)
       );
     });
 
@@ -166,6 +243,8 @@ describe('buildDataAgentGraph', () => {
         mockTracer,
         null,
         mockRegularLlm, // repair model (DA2.9): the regular llm without a phase map
+        // Empty-result probe (DA3.2): the guard's defaults and the value index deny patterns
+        { ...DEFAULT_GUARD_SETTINGS.emptyResultProbe, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS },
       );
     });
 
@@ -218,6 +297,36 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        // DA3.4: the answer numbers guard is off by default
+        { answerNumbers: false },
+      );
+    });
+
+    it('should pass the answer numbers guard switch to the explainer node (DA3.4)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, answerNumbers: { enabled: true } },
+      });
+
+      expect(createExplainerNode).toHaveBeenLastCalledWith(
+        mockRegularLlm,
+        mockSandboxService,
+        mockEmit,
+        mockTracer,
+        null,
+        { answerNumbers: true },
       );
     });
   });

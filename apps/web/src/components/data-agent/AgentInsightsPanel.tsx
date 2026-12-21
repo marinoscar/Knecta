@@ -44,6 +44,7 @@ import {
   formatRetrievalScore,
 } from './insightsUtils';
 import { GroundingSection } from './GroundingSection';
+import { RequirementsSection } from './RequirementsSection';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
 import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
@@ -489,7 +490,27 @@ export function AgentInsightsPanel({
                 First attempt: {routing.violations.join(' ')}
               </Typography>
             ) : null}
+            {routing.conceptCoverage?.missing?.length ? (
+              <Box sx={{ mt: 1 }} data-testid="concept-coverage">
+                <Typography variant="caption" color="text.secondary">
+                  Not found in the ontology:
+                </Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
+                  {routing.conceptCoverage.missing.map((concept) => (
+                    <Chip key={concept} size="small" label={concept} variant="outlined" color="warning" />
+                  ))}
+                </Box>
+              </Box>
+            ) : null}
           </Box>
+        </>
+      )}
+
+      {/* Requirements check (DA3.3); absent when the guard is off */}
+      {metadata?.requirements && (
+        <>
+          <Divider />
+          <RequirementsSection requirements={metadata.requirements} />
         </>
       )}
 
@@ -510,6 +531,12 @@ export function AgentInsightsPanel({
         {!plan ? (
           <Typography variant="body2" color="text.secondary">
             {isLiveMode ? 'Waiting for plan...' : 'No plan data'}
+          </Typography>
+        ) : !plan.steps?.length ? (
+          <Typography variant="body2" color="text.secondary" data-testid="plan-no-steps">
+            {plan.complexity === 'information'
+              ? "No query: answered from the ontology's definitions."
+              : 'No query steps.'}
           </Typography>
         ) : (
           <Box>
@@ -865,13 +892,15 @@ export function AgentInsightsPanel({
                   ))}
                 </Box>
               </Box>
-              <Box>
-                <Typography variant="caption" color="text.secondary">
-                  Grain:
-                </Typography>
-                <Typography variant="body2">{dataLineage.grain}</Typography>
-              </Box>
-              {dataLineage.rowCount !== null && (
+              {dataLineage.grain ? (
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Grain:
+                  </Typography>
+                  <Typography variant="body2">{dataLineage.grain}</Typography>
+                </Box>
+              ) : null}
+              {dataLineage.rowCount != null && (
                 <Box>
                   <Typography variant="caption" color="text.secondary">
                     Row Count:

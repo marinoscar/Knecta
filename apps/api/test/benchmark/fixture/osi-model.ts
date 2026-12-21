@@ -36,12 +36,14 @@ const dataset = (
   primaryKey: string[],
   fields: OSIField[],
   synonyms: string[] = [],
+  uniqueKeys?: string[][],
 ): OSIDataset => ({
   name,
   source: `${FIXTURE_SCHEMA}.${name}`,
   label: name.replace(/_/g, ' '),
   description,
   primary_key: primaryKey,
+  ...(uniqueKeys ? { unique_keys: uniqueKeys } : {}),
   fields,
   ai_context: { synonyms },
 });
@@ -94,10 +96,11 @@ const datasets: OSIDataset[] = [
   dataset('promotions', 'Marketing promotions with a discount and a date window.', ['promotion_id'], [
     field('promotion_id', 'Promotion identifier.'),
     field('promotion_name', 'Promotion name, for example Summer Sale.', ['campaign', 'sale']),
+    field('promo_code', 'Code customers enter at checkout to get the promotion.', ['promotion code', 'coupon code']),
     field('discount_pct', 'Advertised discount in percent.'),
     field('start_date', 'First day of the promotion.', [], { isTime: true }),
     field('end_date', 'Last day of the promotion.', [], { isTime: true }),
-  ], ['campaigns']),
+  ], ['campaigns'], [['promo_code']]),
   dataset('product_promotions', 'Bridge table: which products are part of which promotion (many to many).', ['product_id', 'promotion_id'], [
     field('product_id', 'Product in the promotion.'),
     field('promotion_id', 'Promotion the product is part of.'),
@@ -131,6 +134,7 @@ const datasets: OSIDataset[] = [
     field('email', 'Email address.'),
     field('state_code', 'Two-letter code of the customer\'s state (for example CA, NY). Join states for the full name.', ['state']),
     field('city', 'City of the customer.'),
+    field('postal_code', 'Postal (ZIP) code of the customer.', ['zip code', 'zip']),
     field('segment', 'Customer segment: Consumer, Corporate or Home Office.', ['customer type']),
     field('signup_date', 'Date the customer registered.', ['joined'], { isTime: true }),
   ], ['clients', 'buyers']),

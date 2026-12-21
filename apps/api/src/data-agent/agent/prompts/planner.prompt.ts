@@ -1,6 +1,6 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
-import { buildClarificationSection } from './clarification.prompt';
+import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 
 /** Maximum names listed for ontology datasets outside the context pack. */
@@ -130,4 +130,9 @@ ${datasetsSection}
 ${relationshipsSection}${semanticSection}${valuesSection}
 ## Previous Conversation
 ${conversationContext || 'This is the start of the conversation.'}`;
+}
+
+/** Required concepts section of the Planner prompt (DA3.1), when the concept coverage guard is on. */
+export function buildPlannerRequiredConceptsSection(): string {
+  return buildRequiredConceptsSection('shouldClarify true');
 }

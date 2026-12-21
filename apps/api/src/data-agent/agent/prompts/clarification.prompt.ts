@@ -46,3 +46,25 @@ When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty arra
 When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
 `;
 }
+
+/**
+ * Required concepts and missing data (DA3.1, issue #168), shared by the
+ * router and the Planner when `dataAgent.guards.conceptCoverage.enabled` is
+ * on. The model only labels the question's concepts against the context pack
+ * it was given; code (`utils/concept-coverage.ts`) decides coverage.
+ * `clarifyWording` says how the caller asks a clarifying question.
+ */
+export function buildRequiredConceptsSection(clarifyWording: string): string {
+  return `
+## Required Concepts and Missing Data
+
+Fill \`requiredConcepts\` with every business concept the question needs, one entry each:
+- \`phrase\`: the words of the question that name the concept, copied from the question (do not paraphrase).
+- \`kind\`: "measure" (a quantity to compute: revenue, salary, satisfaction score), "entity" (a thing counted or grouped by: customer, supplier, store), "attribute" (a property used to group or describe: region, category), or "filter_value" (a value to filter on: "Texas", "Electronics").
+- \`mappedTo\`: the dataset name, \`dataset.field\` or metric name from the datasets and metrics above that holds the concept, exactly as listed; \`null\` when nothing above holds it.
+
+Map a concept only when the object really holds it (by its name, label, synonyms or description). Never map a concept to a different column because it is the closest one: "salary" is not "unit_price", "website visitors" are not "customers".
+
+A concept with no object in the context pack is **missing data**, not an ambiguity. Do not ask a clarifying question about it (${clarifyWording}) and do not substitute a different column: set its \`mappedTo\` to null. The agent then tells the user the data does not exist. Clarification stays for questions where the data exists and the intent is ambiguous.
+`;
+}
