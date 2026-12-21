@@ -534,14 +534,14 @@ Before running queries, the Planner may decide the question is critically ambigu
 
 ### Preferences
 
-Preferences are key and value pairs the Planner and Explainer prompts receive, so stated conventions ("default time window: last 12 months") stop triggering questions. They are stored in `data_agent_preferences` (`userId`, `ontologyId` nullable, `key`, `value`, `source` `manual` or `auto_captured`; unique on `userId, ontologyId, key`). A global preference has `ontologyId` null; an ontology-scoped one overrides a global one with the same key (`getEffectivePreferences`).
+Preferences are key and value pairs the Planner and Explainer prompts receive, so stated conventions ("default time window: last 12 months") stop triggering questions. They are stored in `data_agent_preferences` (`userId`, `ontologyId` nullable, `key`, `value`, `source` `manual`, `auto_captured` or `auto_assumed`; unique on `userId, ontologyId, key`). A global preference has `ontologyId` null; an ontology-scoped one overrides a global one with the same key (`getEffectivePreferences`).
 
-When the user continues after a clarification, the agent can save the assumptions. The global preference `auto_capture_mode` decides:
+When the user replies to a clarification, the agent can save what they decided. Capture happens only on the turn that replies to the clarification, that is, when the assistant message immediately before the user's message has status `clarification_needed`; later turns never re-capture. The value is the user's answer, parsed from the reply: the text after the `Clarification:` marker, or the whole message when the user types a free reply. With several questions, numbered answers (`1. x`, `2) y`) or one line per question map to the questions in order; otherwise every question gets the whole answer. Such preferences have `source: 'auto_captured'`. If the user clicks "Proceed with these assumptions", each question's stated assumption is stored with `source: 'auto_assumed'`, so the UI can tell an answer from a default. The global preference `auto_capture_mode` decides:
 
 | Value | Behaviour |
 |---|---|
-| `auto` (default) | Each clarification question is saved as an ontology-scoped preference with `source: 'auto_captured'` (the **question text** is the key and the stated **assumption** is the value) and `preference_auto_saved` is emitted. |
-| `ask` | `preference_suggested` is emitted with the suggestions; the UI shows a banner with Save and Dismiss. |
+| `auto` (default) | Each clarification question is saved as an ontology-scoped preference (the **question text** is the key; the value is the **user's answer**, or the stated assumption with `source: 'auto_assumed'` when the user proceeded) and `preference_auto_saved` is emitted. Nothing is emitted when there is nothing to save. |
+| `ask` | `preference_suggested` is emitted with the same keys, values and sources; the UI shows a banner with Save and Dismiss. |
 | `off` | Nothing is saved. |
 
 Deleting an ontology deletes its preferences (cascade). The endpoints are listed in [API.md](../API.md#data-agent): `GET`, `POST` (create or update by key), `PATCH /:id`, `DELETE /:id` and `DELETE` (clear all), under `/api/data-agent/preferences`, with `data_agent:read` or `data_agent:write`.
@@ -577,8 +577,8 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `message_chunk` | `content`: a delta of the answer | new (declared before, never sent) |
 | `text` | `content`: the full answer; replaces the chunks | kept |
 | `clarification_requested` | `questions[]` | kept |
-| `preference_suggested` | `suggestions[]` (`key`, `value`, `question`) | kept |
-| `preference_auto_saved` | `preferences[]` (`key`, `value`) | kept |
+| `preference_suggested` | `suggestions[]` (`key`, `value`, `source`, `question`) | kept |
+| `preference_auto_saved` | `preferences[]` (`key`, `value`, `source`) | changed |
 | `message_complete` | `content`, `metadata`, optional `status` (`clarification_needed`) | kept |
 | `message_error` | `message`, optional `code` (`planning_failed`) | kept |
 
