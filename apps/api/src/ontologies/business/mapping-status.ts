@@ -221,13 +221,14 @@ function orderedProblems(problems: Set<RefProblem>): MappingStatusReason[] {
  * @param semanticModel the stored semantic model JSON (or an index of it);
  *   null skips the dataset and field checks (they cannot run)
  * @param concepts the ontology's concepts, to tell attributes from links
- *   (without it, a role played by an undeclared concept counts as an attribute)
+ *   (without it, a role played by an undeclared concept counts as an attribute);
+ *   a map from name to type is the fast form for a whole layer
  */
 export function deriveStatus(
   concept: ConceptDocument,
   mapping: ConceptMapping | null | undefined,
   semanticModel: unknown,
-  concepts: ReadonlyArray<Pick<ConceptDocument, 'name' | 'type'>> = [concept],
+  concepts: Parameters<typeof classifyRelationship>[1] = [concept],
 ): ConceptStatus {
   const index = toIndex(semanticModel);
   const walk = walkMapping(concept, mapping ?? null);
