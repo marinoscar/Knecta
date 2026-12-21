@@ -197,6 +197,7 @@ describe('DataAgentAgentService', () => {
     mockDataAgentService = {
       updateAssistantMessage: jest.fn().mockResolvedValue(undefined),
       getEffectivePreferences: jest.fn().mockResolvedValue([]),
+      createPreference: jest.fn().mockResolvedValue(undefined),
     } as any;
 
     const module: TestingModule = await Test.createTestingModule({
@@ -567,9 +568,9 @@ describe('DataAgentAgentService', () => {
         take: 10,
       });
 
-      // Second call: check for previous clarification
+      // Second call: the assistant message just before this turn (clarification check)
       expect(mockPrisma.dataChatMessage.findMany).toHaveBeenCalledWith({
-        where: { chatId: mockChatId, status: 'clarification_needed' },
+        where: { chatId: mockChatId, role: 'assistant', id: { not: mockMessageId } },
         orderBy: { createdAt: 'desc' },
         take: 1,
       });
@@ -1381,6 +1382,177 @@ describe('DataAgentAgentService', () => {
           clarificationRound: 0,
         }),
       );
+    });
+
+    describe('Step 7: preference capture from a clarification reply', () => {
+      const clarificationQuestions = [
+        { question: 'Which date field?', assumption: 'order date' },
+      ];
+      const clarificationMsg = {
+        id: 'clar-msg',
+        chatId: mockChatId,
+        role: 'assistant',
+        content: 'I need to clarify',
+        status: 'clarification_needed',
+        metadata: { clarificationQuestions },
+        createdAt: new Date('2024-01-03'),
+      };
+
+      /** Emulates the lookup: role/id filters, newest first, take 1; other calls get the history. */
+      function mockHistory(messages: any[]) {
+        mockPrisma.dataChatMessage.findMany.mockImplementation((async (args: any) => {
+          if (args?.where?.role === 'assistant') {
+            const notId = args.where.id?.not;
+            return messages
+              .filter((m) => m.role === 'assistant' && m.id !== notId)
+              .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+              .slice(0, args.take ?? messages.length);
+          }
+          return mockMessages;
+        }) as any);
+      }
+
+      function setMode(mode: string) {
+        mockDataAgentService.getEffectivePreferences.mockResolvedValue([
+          { key: 'auto_capture_mode', value: mode },
+        ] as any);
+      }
+
+      const notEmitted = (onEvent: jest.Mock) => {
+        expect(onEvent).not.toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'preference_auto_saved' }),
+        );
+        expect(onEvent).not.toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'preference_suggested' }),
+        );
+      };
+
+      it('stores the user answer with source auto_captured, not the assumption', async () => {
+        mockHistory([clarificationMsg]);
+        const onEvent = jest.fn();
+
+        await service.executeAgent(
+          mockChatId,
+          mockMessageId,
+          'Sales by month\n\nClarification: ship date',
+          mockUserId,
+          onEvent,
+        );
+
+        expect(mockDataAgentService.createPreference).toHaveBeenCalledTimes(1);
+        expect(mockDataAgentService.createPreference).toHaveBeenCalledWith(mockUserId, {
+          ontologyId: mockOntologyId,
+          key: 'Which date field?',
+          value: 'ship date',
+          source: 'auto_captured',
+        });
+        expect(onEvent).toHaveBeenCalledWith({
+          type: 'preference_auto_saved',
+          preferences: [
+            { key: 'Which date field?', value: 'ship date', source: 'auto_captured' },
+          ],
+        });
+      });
+
+      it('stores the assumption with source auto_assumed when the user proceeds', async () => {
+        mockHistory([clarificationMsg]);
+        const onEvent = jest.fn();
+
+        await service.executeAgent(
+          mockChatId,
+          mockMessageId,
+          'Sales by month\n\nProceed with these assumptions: order date',
+          mockUserId,
+          onEvent,
+        );
+
+        expect(mockDataAgentService.createPreference).toHaveBeenCalledWith(
+          mockUserId,
+          expect.objectContaining({
+            key: 'Which date field?',
+            value: 'order date',
+            source: 'auto_assumed',
+          }),
+        );
+        expect(onEvent).toHaveBeenCalledWith({
+          type: 'preference_auto_saved',
+          preferences: [
+            { key: 'Which date field?', value: 'order date', source: 'auto_assumed' },
+          ],
+        });
+      });
+
+      it('does nothing when the previous assistant message is not a clarification', async () => {
+        const olderClarification = {
+          ...clarificationMsg,
+          id: 'older-clar',
+          createdAt: new Date('2024-01-01'),
+        };
+        const completeMsg = {
+          ...clarificationMsg,
+          id: 'latest-complete',
+          status: 'complete',
+          metadata: {},
+          createdAt: new Date('2024-01-05'),
+        };
+        mockHistory([olderClarification, completeMsg]);
+        const onEvent = jest.fn();
+
+        await service.executeAgent(
+          mockChatId,
+          mockMessageId,
+          'A later question\n\nClarification: ship date',
+          mockUserId,
+          onEvent,
+        );
+
+        expect(mockDataAgentService.createPreference).not.toHaveBeenCalled();
+        notEmitted(onEvent);
+      });
+
+      it("in 'ask' mode emits preference_suggested with the user's value and source", async () => {
+        mockHistory([clarificationMsg]);
+        setMode('ask');
+        const onEvent = jest.fn();
+
+        await service.executeAgent(
+          mockChatId,
+          mockMessageId,
+          'Sales by month\n\nClarification: ship date',
+          mockUserId,
+          onEvent,
+        );
+
+        expect(mockDataAgentService.createPreference).not.toHaveBeenCalled();
+        expect(onEvent).toHaveBeenCalledWith({
+          type: 'preference_suggested',
+          suggestions: [
+            {
+              key: 'Which date field?',
+              value: 'ship date',
+              source: 'auto_captured',
+              question: 'Which date field?',
+            },
+          ],
+        });
+      });
+
+      it("in 'off' mode saves and emits nothing", async () => {
+        mockHistory([clarificationMsg]);
+        setMode('off');
+        const onEvent = jest.fn();
+
+        await service.executeAgent(
+          mockChatId,
+          mockMessageId,
+          'Sales by month\n\nClarification: ship date',
+          mockUserId,
+          onEvent,
+        );
+
+        expect(mockDataAgentService.createPreference).not.toHaveBeenCalled();
+        notEmitted(onEvent);
+      });
     });
   });
 });
