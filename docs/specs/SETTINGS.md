@@ -412,13 +412,15 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile and describe steps of generation. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `semanticModel.profiling.sampleRows` | Integer 10-100000 | `1000` | Rows read per table by `profile_tables` for column statistics |
 | `semanticModel.profiling.maxSampleValues` | Integer 0-20 | `5` | Most sample values (at most 25 characters each) passed to the model for a low-cardinality text column; 0 sends none. Columns matching `dataAgent.valueIndex.denyPatterns` never get any |
 | `semanticModel.describe.columnsPerCall` | Integer 5-200 | `40` | Columns per `describe_datasets` model call; wider tables are split into batches |
+| `semanticModel.metrics.maxPerModel` | Integer 0-50 | `15` | Most metrics `propose_metrics` may propose per model (SMQ.8); 0 proposes none; extra entries are counted as truncated in the run report |
+| `semanticModel.metrics.dryRun.enabled` | Boolean | `true` | `check_metrics` runs each metric once on the warehouse (read-only, one row). Off: every kept metric is `inconclusive` and needs review |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }

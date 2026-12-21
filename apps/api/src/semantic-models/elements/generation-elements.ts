@@ -18,6 +18,13 @@ export interface GenerationElementRow {
   key: string;
   origin: ElementOrigin;
   evidence: Record<string, unknown>;
+  /** Set by a check step (SMQ.8 metrics); `not_checked` when absent. */
+  checkStatus?: 'passed' | 'failed' | 'inconclusive' | 'not_checked';
+  reasonCode?: string | null;
+  /** false: a rejected proposal absent from the document (with its `proposal`). */
+  inModel?: boolean;
+  reviewStatus?: 'needs_review' | 'rejected';
+  proposal?: Record<string, unknown> | null;
 }
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
@@ -115,8 +122,11 @@ export async function writeGenerationRows(
       data: {
         origin: row.origin,
         evidence: row.evidence as Prisma.InputJsonValue,
-        checkStatus: 'not_checked',
-        reasonCode: null,
+        checkStatus: row.checkStatus ?? 'not_checked',
+        reasonCode: row.reasonCode ?? null,
+        ...(row.inModel === false
+          ? { inModel: false, reviewStatus: row.reviewStatus ?? 'rejected', proposal: (row.proposal ?? Prisma.DbNull) as Prisma.InputJsonValue }
+          : {}),
         runId,
       },
     });
@@ -129,10 +139,12 @@ export async function writeGenerationRows(
         kind: r.kind,
         key: r.key,
         origin: r.origin,
-        reviewStatus: 'needs_review' as const,
-        checkStatus: 'not_checked' as const,
+        reviewStatus: r.reviewStatus ?? ('needs_review' as const),
+        checkStatus: r.checkStatus ?? ('not_checked' as const),
+        reasonCode: r.reasonCode ?? null,
         evidence: r.evidence as Prisma.InputJsonValue,
-        inModel: true,
+        inModel: r.inModel ?? true,
+        ...(r.proposal ? { proposal: r.proposal as Prisma.InputJsonValue } : {}),
         runId,
       })),
       skipDuplicates: true,

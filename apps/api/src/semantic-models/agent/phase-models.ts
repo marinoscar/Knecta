@@ -4,7 +4,7 @@ import type { SemanticModelPhaseKey } from '../../llm/llm.service';
 /**
  * Models per semantic model generation phase (SMQ.3, #311), built by
  * `LlmService.getSemanticModelPhaseModels`. `default` is the provider-level
- * model. `metrics` and `repair` are resolved but no node uses them yet.
+ * model. `repair` is resolved but no node uses it yet.
  */
 export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, BaseChatModel>>;
 
@@ -15,11 +15,13 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
  * - `describe_datasets` describes a dataset and its fields → `describe` (SMQ.6)
  * - `generate_relationships` names relationships and model metrics → `relationships`
  * - `validate_model` runs the LLM quality review of the assembled model → `verifier`
+ * - `propose_metrics` proposes the model's business metrics → `metrics` (SMQ.8)
  */
 export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
   describe_datasets: 'describe',
   generate_relationships: 'relationships',
   validate_model: 'verifier',
+  propose_metrics: 'metrics',
 };
 
 /** The phase of a call made inside graph node `node`; `default` outside a known node. */
@@ -35,15 +37,17 @@ export function resolveGenerationModels(llm: BaseChatModel | SemanticModelPhaseM
   describe: BaseChatModel;
   relationships: BaseChatModel;
   verifier: BaseChatModel;
+  metrics: BaseChatModel;
 } {
   if (isSingleModel(llm)) {
-    return { describe: llm, relationships: llm, verifier: llm };
+    return { describe: llm, relationships: llm, verifier: llm, metrics: llm };
   }
   const fallback = llm.default as BaseChatModel;
   return {
     describe: llm.describe ?? fallback,
     relationships: llm.relationships ?? fallback,
     verifier: llm.verifier ?? fallback,
+    metrics: llm.metrics ?? fallback,
   };
 }
 

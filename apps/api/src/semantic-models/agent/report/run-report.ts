@@ -67,12 +67,51 @@ export interface RunDescribeReport {
   needsReview: { elementKey: string; reasonCode: string }[];
 }
 
+/** propose_metrics (SMQ.8): how the answer went. Counts and reason codes only. */
+export interface MetricsProposalReport {
+  /** `proposed`: at least one metric; `empty`: a valid empty answer; `failed`: no usable answer; `skipped`: nothing to ask about. */
+  answer: 'proposed' | 'empty' | 'failed' | 'skipped';
+  /** Why the answer failed or was skipped (`llm_error`, `invalid_response`, `no_datasets`). */
+  reason?: string;
+  /** Model calls (one per model, or one per connected group of a large model). */
+  calls: number;
+  groups: number;
+  proposed: number;
+  /** Entries without a usable name, expression or question. */
+  dropped: number;
+  /** Entries over `semanticModel.metrics.maxPerModel`. */
+  truncated: number;
+  /** Names made unique or snake_case. */
+  renamed: number;
+  /** `semanticModel.metrics.dryRun.enabled` when check_metrics ran (set by check_metrics). */
+  dryRunEnabled?: boolean;
+}
+
+/** Metric section of the report (SMQ.8). `kept` and `rejected` are the version 1 fields. */
+export interface RunMetricsReport {
+  kept: number;
+  rejected: number;
+  proposed?: number;
+  answer?: MetricsProposalReport['answer'];
+  answerReason?: string;
+  dropped?: number;
+  truncated?: number;
+  /** Kept metrics whose dry run could not run. */
+  inconclusive?: number;
+  dryRunEnabled?: boolean;
+  rejectedByReason?: Record<string, number>;
+  /** Fields that got a default aggregation from a plain-aggregate rejection. */
+  defaultAggregations?: string[];
+  /** One line per checked metric: name, kept or rejected, reason code. */
+  items?: { name: string; status: 'kept' | 'rejected'; checkStatus: string; reasonCode?: string }[];
+}
+
 export interface SemanticModelRunReport {
   version: 1;
   outcome: RunReportOutcome;
   datasets: { selected: number; generated: number; failed: FailedTable[] };
   relationships: { kept: number; rejected: number };
-  metrics: { kept: number; rejected: number };
+  metrics: RunMetricsReport;
   validation: RunValidationReport;
   review: RunReviewReport;
   phases: RunPhaseReport[];
@@ -129,9 +168,11 @@ export function deriveOutcome(input: {
   failedTables: number;
   reviewRan: boolean;
   hasModel: boolean;
+  /** SMQ.8: the metrics call failed (the model is valid, without metrics) */
+  metricsFailed?: boolean;
 }): RunReportOutcome {
   if (!input.hasModel || input.fatal > 0) return 'failed';
-  if (input.failedTables > 0 || !input.reviewRan) return 'completed_with_warnings';
+  if (input.failedTables > 0 || !input.reviewRan || input.metricsFailed) return 'completed_with_warnings';
   return 'completed';
 }
 
@@ -159,6 +200,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
         failedTables: failed.length,
         reviewRan: review.ran,
         hasModel: !!state.semanticModel,
+        metricsFailed: state.metricsProposal?.answer === 'failed',
       });
 
   return {
@@ -173,10 +215,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
       kept: countRelationships(state.semanticModel),
       rejected: state.rejectedRelationshipCandidates ?? 0,
     },
-    metrics: {
-      kept: countMetrics(state.semanticModel),
-      rejected: 0,
-    },
+    metrics: metricsSection(state),
     validation: {
       fatal: capList(fatal, MAX_REPORT_LIST, 'fatal issues'),
       warnings: capList(validation.warnings, MAX_REPORT_LIST, 'warnings'),
@@ -185,6 +224,40 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     review,
     phases: state.phases ?? [],
     ...profileAndDescribe(state),
+  };
+}
+
+/** The metric section (SMQ.8): counts, the answer, reason codes and names. Pure. */
+function metricsSection(state: AgentStateType): RunMetricsReport {
+  const outcomes = state.metricOutcomes ?? [];
+  const proposal = state.metricsProposal;
+  const section: RunMetricsReport = {
+    kept: countMetrics(state.semanticModel),
+    rejected: outcomes.filter((o) => !o.kept).length,
+  };
+  if (!proposal) return section;
+  const rejectedByReason: Record<string, number> = {};
+  for (const o of outcomes) if (!o.kept && o.reasonCode) rejectedByReason[o.reasonCode] = (rejectedByReason[o.reasonCode] ?? 0) + 1;
+  const defaults = outcomes
+    .filter((o) => o.reasonCode === 'plain_aggregate' && o.evidence.defaultAggregation?.aggregation)
+    .map((o) => o.evidence.defaultAggregation!.field);
+  return {
+    ...section,
+    proposed: proposal.proposed,
+    answer: proposal.answer,
+    ...(proposal.reason ? { answerReason: proposal.reason } : {}),
+    dropped: proposal.dropped,
+    truncated: proposal.truncated,
+    inconclusive: outcomes.filter((o) => o.kept && o.checkStatus === 'inconclusive').length,
+    ...(proposal.dryRunEnabled !== undefined ? { dryRunEnabled: proposal.dryRunEnabled } : {}),
+    rejectedByReason,
+    defaultAggregations: [...new Set(defaults)],
+    items: outcomes.slice(0, MAX_REPORT_LIST).map((o) => ({
+      name: o.name,
+      status: o.kept ? ('kept' as const) : ('rejected' as const),
+      checkStatus: o.checkStatus,
+      ...(o.reasonCode ? { reasonCode: o.reasonCode } : {}),
+    })),
   };
 }
 

@@ -1,0 +1,238 @@
+/**
+ * `propose_metrics` (SMQ.8, #316): one structured-output call per model after
+ * the relationships, asking for at most `semanticModel.metrics.maxPerModel`
+ * business metrics. A model larger than the prompt budget is asked once per
+ * connected group of datasets. An empty answer is valid; a failed or invalid
+ * answer gives no metrics and is recorded on the run report (never retried
+ * into a different answer). Logs hold counts and reason codes only.
+ */
+import { Logger } from '@nestjs/common';
+import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { HumanMessage } from '@langchain/core/messages';
+import { AgentStateType } from '../state';
+import { SemanticModelsService } from '../../semantic-models.service';
+import { OSIDataset, OSIRelationship } from '../osi/types';
+import { knectaValue } from '../osi/knecta-extensions';
+import { ProposeMetricsOutputSchema, sanitiseProposedMetrics } from '../metrics/propose-metrics-output';
+import type { ProposedMetric } from '../metrics/metric-checks';
+import {
+  buildProposeMetricsPrompt,
+  MetricPromptDataset,
+  MetricPromptRelationship,
+} from '../prompts/propose-metrics-prompt';
+import { extractTokenUsage } from '../utils';
+import { candidateFromRaw } from '../describe/describe-table';
+import type { MetricsProposalReport } from '../report/run-report';
+import type { TableProfile } from '../profile/table-profile';
+
+const logger = new Logger('ProposeMetrics');
+
+/** Prompt size (estimated tokens, 4 characters each) above which the model is split into connected groups. */
+export const METRICS_PROMPT_TOKEN_BUDGET = 30000;
+
+export interface ProposeMetricsSettings {
+  maxPerModel: number;
+}
+
+const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+
+function schemaTable(source: string): string {
+  return source
+    .split('.')
+    .map((p) => p.replace(/^"|"$/g, '').toLowerCase())
+    .slice(-2)
+    .join('.');
+}
+
+/** Dataset summaries for the prompt: labels, data types and flags; no values. */
+export function metricPromptDatasets(
+  datasets: OSIDataset[],
+  relationships: OSIRelationship[],
+  profiles: TableProfile[],
+): MetricPromptDataset[] {
+  const byTable = new Map(profiles.map((p) => [lc(p.table), p]));
+  return datasets.map((ds) => {
+    const profile = byTable.get(schemaTable(ds.source || ds.name));
+    const fks = new Set(
+      relationships.filter((r) => r.from === ds.name).flatMap((r) => r.from_columns.map(lc)),
+    );
+    for (const fk of profile?.foreignKeys ?? []) fk.fromColumns.forEach((c) => fks.add(lc(c)));
+    const pk = new Set((ds.primary_key ?? []).map(lc));
+    return {
+      name: ds.name,
+      label: typeof knectaValue(ds, 'label') === 'string' ? (knectaValue(ds, 'label') as string) : ds.label,
+      description: ds.description,
+      fields: (ds.fields ?? []).map((f) => {
+        const col = profile?.columns.find((c) => lc(c.name) === lc(f.name));
+        const t = knectaValue(f, 'data_type');
+        const flags: string[] = [];
+        if (pk.has(lc(f.name)) || col?.isPrimaryKey) flags.push('primary key');
+        if (fks.has(lc(f.name))) flags.push('foreign key');
+        if (col?.isUnique) flags.push('unique');
+        if (col?.allEmpty) flags.push('empty');
+        if (f.dimension?.is_time) flags.push('time');
+        return { name: f.name, label: f.label, dataType: typeof t === 'string' ? t : col?.dataType, flags };
+      }),
+    };
+  });
+}
+
+function promptRelationships(relationships: OSIRelationship[]): MetricPromptRelationship[] {
+  return relationships.map((r) => ({ from: r.from, to: r.to, fromColumns: r.from_columns, toColumns: r.to_columns }));
+}
+
+/** Datasets split into groups connected by relationships (singletons included). */
+export function connectedDatasetGroups(datasets: OSIDataset[], relationships: OSIRelationship[]): OSIDataset[][] {
+  const parent = new Map(datasets.map((d) => [d.name, d.name]));
+  const find = (x: string): string => {
+    const p = parent.get(x)!;
+    if (p === x) return x;
+    const root = find(p);
+    parent.set(x, root);
+    return root;
+  };
+  for (const r of relationships) {
+    if (parent.has(r.from) && parent.has(r.to)) parent.set(find(r.from), find(r.to));
+  }
+  const groups = new Map<string, OSIDataset[]>();
+  for (const d of datasets) {
+    const root = find(d.name);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root)!.push(d);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * One call: structured output when the model supports it (the raw message is
+ * read when the parsed answer is missing), plain text with a JSON object
+ * otherwise. Throws on a provider error.
+ */
+export async function invokeProposeMetrics(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: any }> {
+  let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
+  try {
+    structured = llm.withStructuredOutput(ProposeMetricsOutputSchema, { name: 'propose_metrics', includeRaw: true }) as any;
+  } catch {
+    structured = null; // the model has no tool calling
+  }
+  if (structured) {
+    const result = await structured.invoke([new HumanMessage(prompt)]);
+    return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
+  }
+  const raw = await llm.invoke([new HumanMessage(prompt)]);
+  return { candidate: candidateFromRaw(raw), raw };
+}
+
+export function createProposeMetricsNode(
+  llm: BaseChatModel,
+  semanticModelsService: SemanticModelsService,
+  runId: string,
+  emitProgress: (event: object) => void,
+  settings: ProposeMetricsSettings,
+) {
+  return async (state: AgentStateType) => {
+    const base = { calls: 0, groups: 0, proposed: 0, dropped: 0, truncated: 0, renamed: 0 };
+    if (state.datasets.length === 0) {
+      const report: MetricsProposalReport = { answer: 'skipped', reason: 'no_datasets', ...base };
+      return { proposedMetrics: [], metricsProposal: report };
+    }
+    if (settings.maxPerModel <= 0) {
+      const report: MetricsProposalReport = { answer: 'skipped', reason: 'max_per_model_zero', ...base };
+      return { proposedMetrics: [], metricsProposal: report };
+    }
+
+    const modelName = state.modelName || `Model for ${state.databaseName}`;
+    const relationships = state.relationships ?? [];
+    const build = (datasets: OSIDataset[]) => {
+      const names = new Set(datasets.map((d) => d.name));
+      const rels = relationships.filter((r) => names.has(r.from) && names.has(r.to));
+      return buildProposeMetricsPrompt({
+        modelName,
+        datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? []),
+        relationships: promptRelationships(rels),
+        maxMetrics: settings.maxPerModel,
+        instructions: state.instructions || undefined,
+      });
+    };
+
+    let prompts = [build(state.datasets)];
+    let groups = 1;
+    if (prompts[0].length / 4 > METRICS_PROMPT_TOKEN_BUDGET) {
+      const split = connectedDatasetGroups(state.datasets, relationships);
+      if (split.length > 1) {
+        prompts = split.map(build);
+        groups = split.length;
+      }
+    }
+
+    const tokensUsed = { ...state.tokensUsed };
+    const answers: unknown[] = [];
+    let calls = 0;
+    let failure: string | undefined;
+    for (const prompt of prompts) {
+      calls += 1;
+      try {
+        const { candidate, raw } = await invokeProposeMetrics(llm, prompt);
+        const usage = extractTokenUsage(raw ?? {});
+        tokensUsed.prompt += usage.prompt;
+        tokensUsed.completion += usage.completion;
+        tokensUsed.total += usage.total;
+        if (candidate == null) {
+          failure ??= 'invalid_response';
+          continue;
+        }
+        answers.push(candidate);
+      } catch (error) {
+        failure ??= 'llm_error';
+        logger.warn(`Run ${runId}: metrics call ${calls} of ${prompts.length} failed (${(error as Error)?.name ?? 'Error'})`);
+      }
+    }
+    emitProgress({ type: 'token_update', tokensUsed });
+
+    // Merge the answers; one cap and one name space for the whole model
+    const merged: ProposedMetric[] = [];
+    const counts = { dropped: 0, truncated: 0, renamed: 0 };
+    let invalid = 0;
+    for (const answer of answers) {
+      const v = sanitiseProposedMetrics(answer, settings.maxPerModel - merged.length, merged.map((m) => m.name));
+      if (!v.ok) {
+        invalid += 1;
+        continue;
+      }
+      merged.push(...v.metrics);
+      counts.dropped += v.dropped;
+      counts.truncated += v.truncated;
+      counts.renamed += v.renamed;
+    }
+    if (invalid > 0) failure ??= 'invalid_response';
+
+    const answer: MetricsProposalReport['answer'] =
+      merged.length > 0 ? 'proposed' : failure && answers.length - invalid === 0 ? 'failed' : 'empty';
+    const report: MetricsProposalReport = {
+      answer,
+      ...(failure ? { reason: failure } : {}),
+      calls,
+      groups,
+      proposed: merged.length,
+      ...counts,
+    };
+
+    await semanticModelsService
+      .updateRunProgress(runId, {
+        currentStep: 'propose_metrics',
+        currentStepLabel: 'Proposing Metrics',
+        completedTables: state.datasets.length,
+        totalTables: state.selectedTables.length,
+        failedTables: state.failedTables,
+        percentComplete: 89,
+        tokensUsed,
+        steps: [],
+      })
+      .catch(() => {});
+
+    logger.log(
+      `Run ${runId}: metrics answer ${answer}${failure ? ` (${failure})` : ''}: ${merged.length} proposed, ${counts.dropped} dropped, ${counts.truncated} over the limit, ${calls} call(s)`,
+    );
+    return { proposedMetrics: merged, metricsProposal: report, tokensUsed };
+  };
+}
