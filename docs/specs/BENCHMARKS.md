@@ -333,6 +333,15 @@ Per arm, and per arm × category:
 - Flipped questions: all-pass to not, and the reverse.
 - Both sides show commit, semantics state and settings differences.
 
+How the API applies these rules (BM.12, #249). The pure logic is in `apps/api/src/benchmarks/compare/`.
+
+- **Metrics.** Accuracy, all trials pass, reliability, cost per correct answer, median latency, median model calls and context-pack recall, per matched arm, overall and per category.
+- **Noise.** For a rate (accuracy, all trials pass), a delta is within noise when the two Wilson 95% intervals overlap. For any other metric, when the relative change is under 5%; a change from 0 is never noise. `direction` is `better`, `worse`, `same`, or `not_comparable` when a side has no value.
+- **Flipped questions.** Read from the scorecard matrix (`all` against any other state), only for questions judged on both sides. Each flip names one trial on each side: a passing one on the all-pass side, and a fail (else an error) on the other.
+- **Settings differences.** The dotted keys of `settings_snapshot` whose values differ. Keys only, never values.
+- **Default baseline.** Without `?baseline=`, the benchmark's stored `baseline_id` is used (400 `NO_BASELINE` when there is none). Comparing a benchmark with itself is 400 `INVALID_BASELINE`.
+- **Remembering a baseline.** `PATCH /api/benchmarks/:id { baselineId }` (`benchmarks:run`; `null` clears it) sets `baseline_id`. The baseline must exist (400 `INVALID_BASELINE`), be another benchmark, and have the same suite key and version (409 `BENCHMARK_SUITE_MISMATCH`). It is audited as `benchmark.baseline_set` with ids only.
+
 ## 11. Screens
 
 All pages compose the kit in `apps/web/src/ui`, read colours from the theme only, and use `@mui/x-charts`. Each chart has the same numbers as a table beside or under it. Verified at 360, 390, 768, 900, 1024 and 1440 px in light and dark.
@@ -407,6 +416,7 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `GET /api/benchmarks/:id/trials/:trialId/traces` | read and `data_agent:read` | The trial's full LLM trace, same shape as the Data Agent traces route (which stays owner-only); 404 when the trial has no chat or its chat's `benchmark_id` is not `:id`; audit event (#281) |
 | `GET /api/benchmarks/:id/scorecard` | read | Live or cached |
 | `GET /api/benchmarks/:id/compare?baseline=` | read | §10 |
+| `PATCH /api/benchmarks/:id` | run | `{ baselineId }` (or null): remember a baseline of the same suite and version (§10) |
 | `GET /api/benchmarks/:id/export?format=json\|csv` | read | Audit event |
 | `POST /api/benchmarks/:id/cancel` | run | |
 | `DELETE /api/benchmarks/:id` | run | 409 while live; `?deleteChats=true` also removes the trial chats |
@@ -418,7 +428,7 @@ System settings, block `benchmarks` (defaults in `apps/api/src/common/schemas/se
 
 Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`): the fixture's database, and the base of the other suites' databases (`knecta_benchmark_scale`, §4.2).
 
-Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.trace_viewed`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.suite_generated`, `benchmark.suite_generated_removed`, `benchmark.checks_run`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
+Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.trace_viewed`, `benchmark.baseline_set`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.suite_generated`, `benchmark.suite_generated_removed`, `benchmark.checks_run`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
 
 ## 14. The schema-only control arm
 

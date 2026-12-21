@@ -7,6 +7,7 @@ import {
   HttpException,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -22,6 +23,7 @@ import { BenchmarksApiService } from './api/benchmarks-api.service';
 import { BenchmarkTrialTraceService } from './api/benchmark-trial-trace.service';
 import {
   BenchmarkIdParamDto,
+  CompareQueryDto,
   CreateBenchmarkDto,
   DeleteBenchmarkQueryDto,
   EstimateBenchmarkDto,
@@ -29,6 +31,7 @@ import {
   ListBenchmarksQueryDto,
   ListTrialsQueryDto,
   TrialIdParamDto,
+  UpdateBenchmarkDto,
 } from './api/dto/benchmarks.dto';
 
 /** Exports per user per window (in memory, per process). */
@@ -122,6 +125,39 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   async get(@Param() params: BenchmarkIdParamDto) {
     return this.service.get(params.id);
+  }
+
+  @Patch(':id')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
+  @ApiOperation({
+    summary: 'Remember a baseline for a benchmark (benchmarks:run)',
+    description:
+      'Body: { baselineId } (a benchmark id, or null to clear). The baseline must exist, be another benchmark, and have the same suite key and version. Audited as benchmark.baseline_set (ids only).',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The benchmark (same shape as GET /api/benchmarks/:id)' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or INVALID_BASELINE (unknown, or the benchmark itself)' })
+  @ApiResponse({ status: 404, description: 'Benchmark not found' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: the baseline ran another suite or suite version' })
+  async update(@Param() params: BenchmarkIdParamDto, @Body() body: UpdateBenchmarkDto, @CurrentUser() user: RequestUser) {
+    return this.service.setBaseline(params.id, body.baselineId, user);
+  }
+
+  @Get(':id/compare')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
+  @ApiOperation({
+    summary: 'Compare a benchmark with a baseline (benchmarks:read)',
+    description:
+      'docs/specs/BENCHMARKS.md §10. baseline: the other benchmark id (default: the stored baselineId). Arms matched by ref, then label; unmatched arms listed. Per matched arm, overall and per category: deltas of accuracy, allTrialsPass, reliabilityScore, costPerCorrectUsd, latencyMedianMs, medianLlmCalls, contextPackRecall, each with direction (better, worse, same, not_comparable) and withinNoise (rates: the Wilson 95% intervals overlap; other metrics: relative change under 5%). Flipped questions (fixed, broken) with a trial id on each side. Both sides: commit and semantics state; settingsDifferences lists the settings-snapshot keys that differ (keys only).',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiQuery({ name: 'baseline', required: false, type: String, description: 'Baseline benchmark id (uuid)' })
+  @ApiResponse({ status: 200, description: 'The comparison (format benchmark-compare)' })
+  @ApiResponse({ status: 400, description: 'Malformed id, NO_BASELINE (none given or stored) or INVALID_BASELINE (itself)' })
+  @ApiResponse({ status: 404, description: 'Benchmark or baseline not found' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: different suite key or version' })
+  async compare(@Param() params: BenchmarkIdParamDto, @Query() query: CompareQueryDto) {
+    return this.service.compare(params.id, query.baseline);
   }
 
   @Get(':id/trials')
