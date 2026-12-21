@@ -235,7 +235,7 @@ describeIf('Benchmark suite install (PostgreSQL + Neo4j integration)', () => {
     expect(detail.install!.errorMessage).toBeNull();
     expect(detail.state).toBe('factory');
     const row = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
-    expect(row).toMatchObject({ status: 'ready', suiteVersion: '1', databaseName: BENCH_DB });
+    expect(row).toMatchObject({ status: 'ready', suiteVersion: String(app.get(SuiteRegistry).load(KEY).manifest.version), databaseName: BENCH_DB });
     expect(row.factoryModelHash).toMatch(/^sha256:/);
     expect(row.factoryExamplesHash).toMatch(/^sha256:/);
     expect(row.dataFingerprint).toMatch(/^sha256:/);

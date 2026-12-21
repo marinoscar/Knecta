@@ -114,6 +114,7 @@ describe('Benchmark component checks API (Integration)', () => {
       ['context_pack_recall', 'inconclusive'],
       ['join_paths', 'inconclusive'],
       ['value_index_matches', 'inconclusive'],
+      ['semantic_model_vs_gold', 'inconclusive'],
     ]);
     expect(data.results.checks[0].reason).toContain('suite_not_installed');
     expect(context.prismaMock.auditEvent.create).toHaveBeenCalledWith({
