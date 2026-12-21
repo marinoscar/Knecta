@@ -95,6 +95,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       404: 'NOT_FOUND',
       409: 'CONFLICT',
       422: 'UNPROCESSABLE_ENTITY',
+      428: 'PRECONDITION_REQUIRED',
       429: 'TOO_MANY_REQUESTS',
       500: 'INTERNAL_ERROR',
     };
