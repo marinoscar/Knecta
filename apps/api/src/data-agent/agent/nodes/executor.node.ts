@@ -431,6 +431,7 @@ export function createExecutorNode(
               }
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
+              stepResult.failedStage = outcome.stage;
               // A statement that reached the warehouse and failed is still listed (DA4.20)
               const failedQuery = answerQuery as ExecutedQuery | null;
               if (failedQuery) stepResult.queryId = failedQuery.id;
