@@ -2587,6 +2587,7 @@ Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; 
 - **Basis**: the median (low end) and 90th percentile (high end) per trial of prompt tokens, completion tokens, model calls and duration of the last `completed` benchmark on the suite (a schema-only arm uses that benchmark's schema-only trials when it had some). With none, the pack defaults (the fixture's reference run). `basis.source` is `last_benchmark` or `pack_defaults`, with `description` in words.
 - **Spend**: per arm, the tokens priced with the price table and `benchmarks.prices` for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
 - **Time**: trials × median (low) and × p90 (high) duration.
+- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced with `benchmarks.prices` (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`). `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
 
 **Response (200):**
 ```json
@@ -2600,13 +2601,19 @@ Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; 
     "durationSeconds": { "low": 26139, "high": 38112 },
     "budgetUsd": 50,
     "mayExceedBudget": true,
-    "perArm": [{ "ref": "arm-1", "label": "openai · gpt-5.5", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "trials": 249, "spendUsd": { "low": 20.6, "high": 31.9 }, "priced": true }],
-    "basis": { "source": "pack_defaults", "benchmarkId": null, "benchmarkName": null, "completedAt": null, "description": "...", "profile": { "median": { "promptTokens": 13610, "completionTokens": 4835, "llmCalls": 7, "durationMs": 52488 }, "p90": { "...": 0 }, "sampleTrials": 0 }, "schemaOnlyProfile": null }
+    "perArm": [{ "ref": "arm-1", "label": "openai · gpt-5.5", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "semantics": "gold", "trials": 249, "spendUsd": { "low": 20.6, "high": 31.9 }, "priced": true }],
+    "basis": { "source": "pack_defaults", "benchmarkId": null, "benchmarkName": null, "completedAt": null, "description": "...", "profile": { "median": { "promptTokens": 13610, "completionTokens": 4835, "llmCalls": 7, "durationMs": 52488 }, "p90": { "...": 0 }, "sampleTrials": 0 }, "schemaOnlyProfile": null },
+    "generation": null
   }
 }
 ```
 
-**Error Cases:** 400 invalid body, unknown question id or category (`INVALID_BENCHMARK`); 403; 404 unknown suite.
+With a generated arm, `generation` is for example:
+```json
+{ "cached": false, "needsGeneration": true, "usd": 0.84, "known": true, "basis": "last_generation", "lastCost": { "usd": 0.84, "known": true }, "arms": ["arm-2"] }
+```
+
+**Error Cases:** 400 invalid body (including a `schema_only` arm with `semantics: "generated"`), unknown question id or category (`INVALID_BENCHMARK`); 403; 404 unknown suite.
 
 ##### GET /benchmarks?page=&pageSize=
 Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ items, total, page, pageSize, totalPages }`. Each item:
@@ -2615,7 +2622,7 @@ Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ i
 {
   "id": "…", "name": "Nightly", "status": "completed",
   "suiteKey": "knecta-fixture", "suiteVersion": "2", "semanticsState": "factory",
-  "arms": [{ "ref": "arm-1", "label": "GPT", "provider": "openai", "model": "gpt-5.5", "mode": "ontology" }],
+  "arms": [{ "ref": "arm-1", "label": "GPT", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "semantics": "gold" }],
   "progress": { "total": 166, "done": 166, "byVerdict": { "pass": 140, "fail": 20, "error": 2, "skipped": 4 } },
   "budgetUsd": 20, "spentUsd": 12.4, "costKnown": true,
   "topArm": { "ref": "arm-1", "label": "GPT", "accuracy": 0.875, "interval": [0.81, 0.92], "provisional": false },
@@ -2624,7 +2631,7 @@ Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ i
   "startedAt": "…", "completedAt": "…", "createdAt": "…"
 }
 ```
-`arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
+`semanticsState` is `factory`, `modified` or `generated` (every ontology arm used the generated variant). `arms[].semantics` is `gold` or `generated` for an ontology arm and `null` for `schema_only`. `arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
 
 ##### POST /benchmarks
 Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
@@ -2643,9 +2650,9 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "trialTimeoutSeconds": 180
 }
 ```
-`suiteKey` is accepted for `suite`. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+`suiteKey` is accepted for `suite`. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
 
-**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run`, or `BENCHMARKS_DISABLED`; 404 unknown suite; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH` or `ONTOLOGY_OUT_OF_DATE`.
+**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run`, or `BENCHMARKS_DISABLED`; 404 unknown suite; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
 ##### GET /benchmarks/:id
 The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
@@ -2813,6 +2820,8 @@ Deployed version information. The git commit is the version; there is no product
 | `SUITE_NOT_READY` | 409 | The suite is not installed and ready (start) |
 | `SUITE_VERSION_MISMATCH` | 409 | The installed suite version differs from the pack: restore it (start) |
 | `ONTOLOGY_OUT_OF_DATE` | 409 | The suite's ontology was not built from its current semantic model: rebuild it (start) |
+| `GENERATED_SEMANTICS_NOT_READY` | 409 | An arm uses generated semantics and the suite has no ready generated variant (start) |
+| `GENERATED_SEMANTICS_STALE` | 409 | The generated variant was made with another suite version, data or settings: regenerate it (start) |
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
