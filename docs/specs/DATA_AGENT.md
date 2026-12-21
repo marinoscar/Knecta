@@ -805,7 +805,38 @@ Prompts in traces contain what the model saw, including schema text and value-in
 
 ### The Insights panel
 
-`AgentInsightsPanel` (web) shows, live while streaming and from stored metadata afterwards: the dataset discovery summary (retrieval mode, matched datasets, timings), the **Grounding** section (join status per step, tree edges with the relationships the SQL used, alternatives, warnings, retrieval hits), the execution plan, a collapsible card per phase, the SQL queries that ran, the LLM traces (`LlmTracesSection`, with a dialog for the full prompt and response), the join graph (`JoinGraphDialog`), the verification checks and the data lineage, plus token totals and duration. A live `step_result` shows in `StepResultPreview` before the answer arrives.
+`AgentInsightsPanel` (web) shows, live while streaming and from stored metadata afterwards, in this order (DA4.23, #357):
+
+1. Summary tiles: duration, queries run (the entries of the SQL queries section), input, output and total tokens, then the model when the traces name it.
+2. **SQL queries** (DA4.20, below).
+3. **Data used**: the datasets, the joins as sentences (the declared relationship's name from the join plan, else the lineage's join condition; never an invented relationship), grain, row count, and the join graph (`JoinGraphDialog`).
+4. **Checks and limitations**: the verification checks and `metadata.caveats`.
+5. **Requirements and grounding**: the requirements check, the route, the **Grounding** section (join status per step, tree edges with the relationships the SQL used, alternatives, warnings, retrieval hits) and the dataset discovery summary (retrieval mode, matched datasets, timings).
+6. **Execution plan**: the plan's steps and a collapsible card per phase. Hidden when there is neither a plan nor a phase; never a "No plan data" placeholder.
+7. **Model traces** (`LlmTracesSection`, with a dialog for the full prompt and response), collapsed by default, last.
+
+Groups 3 to 7 open and close; each group's state, and whether the panel itself is open, are remembered per user in local storage (`knecta.dataAgent.insights.<userId>`, `insightsPrefs.ts`). A missing or unreadable value, or no local storage, falls back to the defaults (all open except Model traces; the panel closed). The remembered panel state is restored on large screens only; below `lg` the panel is a sheet over the chat and starts closed. While a message streams on a large screen the panel opens unless the user last closed it. Nothing of the panel before #357 was removed. On a phone (below `sm`) the panel is a full-height sheet with a 44 px close button.
+
+A live `step_result` shows in `StepResultPreview` before the answer arrives.
+
+### The progress feed
+
+`AgentProgressFeed` (DA4.23, #357) replaces the five-step stepper. It is built in code (`progressFeed.ts`, `buildProgressFeed`) from the phase events the stream actually sends, so a step that did not run is not shown, and phases that read the same way are one step:
+
+| Phase | Step |
+|---|---|
+| `router`, `planner` | Understanding the question |
+| `grounding`, `navigator` (old runs) | Finding the data |
+| `sql_builder`, `validate` | Writing the query |
+| `executor` | Running the query |
+| `verifier` | Checking the result |
+| `explainer` | Writing the answer |
+| `research_scope` | Exploring the business concepts |
+| `research_reflect` | Reviewing the findings so far |
+| `research_corroborate` | Cross-checking the findings |
+| `research_report` | Writing the report |
+
+Phase events of a research sub-run (they carry `subQuestionId`) are not steps; each `sub_question_start` is a step named by its text ("Question 2 of 5"), finished by its `sub_question_complete` (its `durationMs`, provisional status and query count), and `research_stopped` adds its message under the list ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) §9). The stream carries no times: `useDataChat` stamps each event with its arrival time (`receivedAt`) and the answer it belongs to (`clientMessageId`), both client-only. Each finished step shows its duration, the running one its elapsed seconds. When the answer ends the feed folds to one line ("Answered in 6.9 s, 5 steps", from `metadata.durationMs`, else the events' span) that opens it again. The feed is one column at every width. The research progress view (#349) reuses it.
 
 The **SQL Queries** section (DA4.20) reads `metadata.executedQueries` (section 11), and live the `executedQuery` of each `query_database` `tool_end`; a message stored before DA4.20 falls back to the trace parser (`extractSqlQueriesFromTraces`), unchanged. One entry per query with its label (step or sub-question), a chip for `kind` and for `origin` ("Compiled", "Repaired"), row count and duration, and a **Copy** button (copies `standaloneSql` when present, else `sql`); **Copy all** copies the `answer` and `combine` queries in order, each after a comment line naming it. In a research message the queries are grouped by finding; `probe`, `corroboration` and `reconcile` queries are collapsed under "Supporting queries".
 
@@ -963,10 +994,10 @@ Components in `apps/web/src/components/data-agent/`:
 | Component | Role |
 |---|---|
 | `ChatView`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `WelcomeScreen`, `NewChatDialog`, `ModelSelector` | The chat |
-| `PhaseIndicator` | Phase progress (still knows `navigator` for old messages) |
+| `AgentProgressFeed`, `progressFeed.ts` | The progress feed: steps that ran, timed, folded once answered (section 13) |
 | `StepResultPreview` | Live table from `step_result` |
 | `DataTable`, `ChartRenderer` | Result table and chart from `chartSpec` |
-| `AgentInsightsPanel`, `GroundingSection`, `JoinGraphDialog`, `LlmTracesSection`, `LlmTraceDialog` | Insights (section 13) |
+| `AgentInsightsPanel`, `insightsPrefs.ts`, `GroundingSection`, `JoinGraphDialog`, `LlmTracesSection`, `LlmTraceDialog` | Insights (section 13) |
 | `ClarificationCard`, `PreferencesDialog`, `PreferenceSuggestionBanner` | Clarification and preferences |
 | `ShareDialog` | Sharing |
 | `verificationStatus.ts`, `verifiedQuery.ts` | Status mapping for old and new messages; SQL of an answer for "Mark as verified" |
@@ -974,6 +1005,8 @@ Components in `apps/web/src/components/data-agent/`:
 | `HowIReadQuestion`, `ChartPanel`, `ResultTable`, `AnswerStatusRow`, `answerCard.ts`, `chartPng.ts`, `insightsFocus.ts` | The answer card of a data answer (DA4.21, below) |
 
 **Limitations and the evidence receipt (DA4.5, #338).** Under the text of a completed assistant message, `AnswerLimitations` lists `metadata.caveats` (else `metadata.evidence.caveats`), one line each, as an amber note headed "Limitations"; it is rendered from metadata, never parsed from the answer text, and is left out when the list is empty. Below the chip row, `EvidenceReceipt` renders `metadata.evidence` (section 8) as a collapsible "How this was answered", closed by default, with these parts, each left out when empty: a "From the model's declaration" note when `source` is `declared`; Definitions (cited concepts with their definition and rules, and each metric with its expression and "used as defined" or "adapted" from `usage`); Data (datasets and the `dataset.field` columns read); Joins (the business sentences of `path`, then one `from → to on columns` line per declared join); Filters and time window ("matched from stored values" for `resolvedFrom: value_index`, "corrected after an empty result" for `empty_result_repair`); Verified query (question, who verified it and when); Checks (name, detail and outcome, coloured with the verification status colours of `verificationStatus.ts`: `ok` passed, `failed` failed, `inconclusive` and `finding` inconclusive, `not_applicable` skipped); and the SQL of each statement with its row count and a Copy action. The chip row (status, dataset count, rows, grain) reads the evidence when present (`answerFacts`: datasets, rows of the last statement, grain), else `dataLineage`. Messages without `evidence` or `caveats` render as before. The public share page renders the same two sections from the share's metadata (`caveats`, and `evidence` without ids, timings or the verifier's name). Screenshots: `web-agent-evidence-*` (`scripts/ux-screens/web.mjs`).
+
+**Phone layout (DA4.23, #357).** Below `sm` the chat title wraps to two lines before it truncates, the header buttons are 44 px touch targets, the Insights panel is a full-height sheet with a close button, the progress feed is one column, and a result table scrolls inside its own focusable box (`DataTable`; the page never scrolls sideways). Screenshots: `web-agent-streaming-*` (360, phone, tablet, 900, 1024 and desktop widths), `web-agent-answered-*` (the folded feed) and `web-agent-insights-*`.
 
 **The answer card (DA4.21, #355).** A completed data answer whose steps carry stored rows (`stepResults[].sqlResult.rows`, `isCardAnswer` in `answerCard.ts`) reads top to bottom as: the headline (the first plain paragraph of the answer, larger) and the rest of the narrative; "How I read your question"; per step, the chart and then the result table; the limitations; the status row and actions. A conversational or information answer, and any message stored before DA4.21 (no `rows`), keeps the chat-bubble layout of DA4.5 unchanged, Markdown table included.
 - **How I read your question** (`HowIReadQuestion`) is read from `metadata.evidence`, never parsed from the text: Measure (each metric with its expression; "adapted from its definition" for `usage: adapted`), Meaning (cited concepts with their definition), Grouped by (`grain`), Period (`timeWindow`), Filters (as sentences, with "matched from stored values" or "corrected after an empty result"), and Data (the concepts of `mappings`, then the other datasets as business names). Empty rows are left out. Open from `sm`, collapsed below it. The full receipt (`EvidenceReceipt`) sits inside it behind **Details**. No evidence: the section is absent.

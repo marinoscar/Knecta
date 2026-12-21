@@ -15,6 +15,7 @@
 //
 // Output: docs/ux/screenshots/web-*.png
 import { execSync, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -171,6 +172,19 @@ const insightsChatDetail = {
           xq({ id: 'step-1', origin: 'repaired', sql: insightsOverdueSql, rowCount: 6, durationMs: 412 }),
           xq({ id: 'step-1-reconcile', kind: 'reconcile', origin: 'code', sql: "SELECT COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE", rowCount: 1, durationMs: 96 }),
         ],
+        // DA4.23 (#357): the panel's Data used, Checks and limitations and Requirements and grounding groups
+        routing: { fastPath: true, route: 'simple', tier: 'simple', escalated: false, repairs: 1, violations: ['The first draft compared due_date with a text value.'] },
+        joinPlan: {
+          version: 2, notes: '',
+          relevantDatasets: [
+            { name: 'work_orders', description: 'Maintenance work orders', source: 'maintenance.work_orders' },
+            { name: 'assets', description: 'Field assets', source: 'maintenance.assets' },
+          ],
+          joinPaths: [{ datasets: ['work_orders', 'assets'], edges: [{ fromDataset: 'work_orders', toDataset: 'assets', fromColumns: ['asset_id'], toColumns: ['id'], relationshipName: 'work order belongs to asset' }] }],
+        },
+        dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'asset_id = id' }], grain: 'one row per region', rowCount: 6 },
+        verificationReport: { status: 'passed', passed: true, checks: [{ name: 'Row count', passed: true, message: '6 rows, as expected for 6 regions' }, { name: 'Total matches', passed: true, message: 'The regions add up to 381, the reconcile total' }] },
+        caveats: ['December is not complete. Figures cover 1 to 21 December.'],
       },
     },
   ],
@@ -388,35 +402,95 @@ const ABOUT = {
 
 // A Data Agent answer caught while it is being written (DA2.10): the early
 // result table is up and the first sentences of the narrative have streamed in.
-// The stream ends here (no message_complete), so the page stays in that state.
+// The events are sent with the pauses after them (`wait`, ms), from a small
+// streaming server (#357), so the progress feed times its steps as it would
+// live. The `live` stream stays open after its last event; the `done` stream
+// ends the answer, so the feed folds to one line.
 const STREAMING_QUESTION = 'Which regions had the most overdue work orders this month?';
-const STREAMING_EVENTS = [
-  { type: 'message_start', startedAt: now },
-  { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' },
-  { type: 'phase_complete', phase: 'planner' },
-  { type: 'phase_start', phase: 'navigator', description: 'Finding datasets and joins' },
-  { type: 'phase_complete', phase: 'navigator' },
-  { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' },
-  { type: 'phase_complete', phase: 'sql_builder' },
-  { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' },
+const STREAM_HEAD = [
+  // startedAt is set when the stream is sent, so the panel's live duration starts at zero
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 900, e: { type: 'phase_complete', phase: 'router' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' } },
+  { wait: 1400, e: { type: 'phase_complete', phase: 'planner' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'grounding', description: 'Finding datasets and joins' } },
+  { wait: 600, e: { type: 'phase_complete', phase: 'grounding' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' } },
+  { wait: 1800, e: { type: 'phase_complete', phase: 'sql_builder' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' } },
   // DA4.20: the tool_end of query_database carries queryId; the panel's SQL list fills from it.
-  { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: overdueSql } },
-  { type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', queryId: 'step-1', result: '6 rows returned', warehouse: { validateMs: 40, connectMs: 0, executeMs: 412, rows: 6, truncated: false, reused: true, validateSkipped: false, repaired: false } },
+  { wait: 0, e: { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: overdueSql } } },
+  { wait: 500, e: { type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', queryId: 'step-1', result: '6 rows returned', warehouse: { validateMs: 40, connectMs: 0, executeMs: 412, rows: 6, truncated: false, reused: true, validateSkipped: false, repaired: false } } },
   {
-    type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
-    rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+    wait: 0,
+    e: {
+      type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
+      rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+    },
   },
-  { type: 'phase_complete', phase: 'executor' },
-  { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' },
-  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ type: 'message_chunk', content })),
+  { wait: 0, e: { type: 'phase_complete', phase: 'executor' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'verifier', description: 'Checking the result' } },
+  { wait: 400, e: { type: 'phase_complete', phase: 'verifier' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' } },
+  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ wait: 150, e: { type: 'message_chunk', content } })),
 ];
+const ANSWERED_TEXT = [
+  'The **Permian** region has the most overdue work orders this month: 128, about a third of the total. Eagle Ford follows with 97, while Bakken has fewer orders but the longest delays (12.8 days on average).',
+  '',
+  '| Region | Overdue orders | Avg days overdue |',
+  '|---|---:|---:|',
+  '| Permian | 128 | 9.4 |',
+  '| Eagle Ford | 97 | 7.1 |',
+  '| Bakken | 64 | 12.8 |',
+  '| Marcellus | 41 | 5.2 |',
+  '| Haynesville | 33 | 6.0 |',
+  '| Gulf Coast | 18 | 3.7 |',
+].join('\n');
+const STREAMS = {
+  live: STREAM_HEAD,
+  done: [
+    ...STREAM_HEAD,
+    { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
+    { wait: 0, e: { type: 'phase_complete', phase: 'explainer' } },
+    { wait: 0, e: { type: 'message_complete', content: ANSWERED_TEXT, status: 'complete', metadata: { ...insightsChatDetail.messages[1].metadata, durationMs: 7350 } } },
+  ],
+};
+
+// Serves STREAMS with real pauses; the browser's stream request is sent here.
+const streamServer = createServer(async (req, res) => {
+  const name = (req.url ?? '').split('/').pop();
+  const stream = STREAMS[name] ?? STREAMS.live;
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*' });
+  for (const { wait, e } of stream) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (res.destroyed) return;
+    const event = e.type === 'message_start' ? { ...e, startedAt: Date.now() } : e;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+  if (name === 'done') res.end();
+  // `live` stays open: the page shows a running step until the shot is taken
+});
+const STREAM_PORT = PORT + 1;
 
 // Sends the question from the composer and waits for the early table.
 const askStreamingQuestion = async (p) => {
   const input = p.getByPlaceholder('Ask a question about your data...');
   await input.fill(STREAMING_QUESTION);
   await input.press('Enter');
-  await p.getByTestId('step-result-preview').waitFor();
+  await p.getByTestId('step-result-preview').waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(1600);
+  // The feed is the subject: bring it to the top of the thread (a phone would show only the table)
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+};
+
+// Asks the question and waits for the answer to end: the feed folds to one line.
+const askAndWaitForAnswer = async (p) => {
+  const input = p.getByPlaceholder('Ask a question about your data...');
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByRole('button', { name: /^Answered in/ }).waitFor({ timeout: 20_000 });
   await p.waitForTimeout(600);
 };
 
@@ -759,7 +833,11 @@ const SHOTS = [
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
-  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: askStreamingQuestion },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
+  // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
+  { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
+  // The Insights panel as a full-height sheet on a phone.
+  { name: 'agent-insights-sheet', path: '/agent/ch-6', settle: 1500, viewports: ['w360'], modes: ['light', 'dark'], action: openInsights },
   { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
@@ -815,6 +893,7 @@ try {
 }
 // Its own process group, so the stop below also ends vite (killing npx alone leaves vite serving).
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore', detached: true });
+await new Promise((ok, fail) => streamServer.once('error', fail).listen(STREAM_PORT, 'localhost', ok));
 try {
   await waitForServer(BASE);
   const browser = await chromium.launch({ headless: false });
@@ -831,7 +910,8 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
-            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+            // Streamed with real pauses by streamServer (#357)
+            return route.continue({ url: `http://localhost:${STREAM_PORT}/stream/${shot.stream ?? 'live'}` });
           }
           let body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
@@ -894,6 +974,8 @@ try {
     process.exitCode = 1;
   }
 } finally {
+  streamServer.closeAllConnections();
+  streamServer.close();
   try {
     process.kill(-server.pid);
   } catch {

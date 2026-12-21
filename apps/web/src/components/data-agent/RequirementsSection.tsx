@@ -33,7 +33,7 @@ export function RequirementsSection({ requirements }: RequirementsSectionProps) 
   const { checked, dropped, sentBack } = requirements;
   return (
     <Box sx={{ p: 2 }} data-testid="requirements-section">
-      <Typography variant="subtitle2" fontWeight={600} mb={1}>
+      <Typography variant="subtitle2" component="h4" fontWeight={600} mb={1}>
         Requirements
       </Typography>
       {checked.length === 0 ? (

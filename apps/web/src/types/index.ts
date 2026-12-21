@@ -1316,7 +1316,7 @@ export interface DataAgentStreamEvent {
     | 'preference_auto_saved'
     | 'discovery_start'
     | 'discovery_complete'
-    // Deep research (DA4.15)
+    // Deep research (DA4.15; docs/specs/DATA_AGENT_RESEARCH.md §9)
     | 'research_brief'
     | 'sub_question_start'
     | 'finding'
@@ -1352,8 +1352,9 @@ export interface DataAgentStreamEvent {
   completionTokens?: number;
   totalTokens?: number;
   durationMs?: number;
-  // Deep research fields (DA4.15). Events of a sub-question's own run carry `subQuestionId`.
-  subQuestionId?: string;
+  // Deep research fields (DA4.15). Events of a sub-question's own run carry `subQuestionId`;
+  // scope, reflect, corroborate and report do not.
+  subQuestionId?: string | null;
   brief?: ResearchBrief;
   text?: string;
   dependsOn?: string[];
@@ -1399,6 +1400,10 @@ export interface DataAgentStreamEvent {
   // Context pack fields (DA2.6)
   timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
   retrieval?: Array<{ node: string; type: 'dataset' | 'field' | 'metric'; score: number; source: string }>;
+  // Set by the web client when the event arrives (not sent by the API): the
+  // progress feed times each step from them
+  receivedAt?: number;
+  clientMessageId?: string;
 }
 
 // ==========================================
