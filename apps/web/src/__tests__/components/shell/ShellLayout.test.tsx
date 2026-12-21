@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, mockAdminUser, type MockUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
-import { ShellLayout, useShellMainVariant, RAIL_COLLAPSED_KEY } from '../../../components/shell';
+import { ShellLayout, ShellNavigationRail, NAVIGATION, useShellMainVariant, RAIL_COLLAPSED_KEY } from '../../../components/shell';
 
 const fullUser: MockUser = {
   ...mockUser,
@@ -68,17 +68,17 @@ describe('ShellLayout', () => {
       expect(within(rail).getByRole('link', { name: 'Home' })).toBeInTheDocument();
       expect(within(rail).getByRole('link', { name: 'Connections' })).toBeInTheDocument();
       expect(within(rail).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
-      for (const name of ['Data Agent', 'Semantic Models', 'Ontologies', 'Data Import', 'Administration']) {
+      for (const name of ['Chats', 'Semantic models', 'Ontologies', 'Data import', 'Administration']) {
         expect(within(rail).queryByRole('link', { name })).toBeNull();
       }
     });
 
-    it('shows the one pinned Administration destination to an admin', () => {
+    it('shows Settings and the one Administration destination at the foot to an admin', () => {
       renderShell(1440, { user: mockAdminUser });
       const rail = screen.getByRole('navigation', { name: 'Main navigation' });
-      const admin = within(rail).getByRole('list', { name: 'Administration' });
-      expect(within(admin).getAllByRole('link')).toHaveLength(1);
-      expect(within(admin).getByRole('link', { name: 'Administration' })).toHaveAttribute('href', '/admin/settings');
+      const foot = within(rail).getByRole('list', { name: 'Settings and administration' });
+      expect(within(foot).getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual(['Settings', 'Administration']);
+      expect(within(foot).getByRole('link', { name: 'Administration' })).toHaveAttribute('href', '/admin/settings');
       expect(within(rail).queryByRole('link', { name: 'Users' })).toBeNull();
       expect(within(rail).queryByRole('link', { name: 'System Settings' })).toBeNull();
     });
@@ -86,8 +86,68 @@ describe('ShellLayout', () => {
     it('marks the destination that owns a nested route as the current page', () => {
       renderShell(1440, { user: fullUser, route: '/semantic-models/abc' });
       const rail = screen.getByRole('navigation', { name: 'Main navigation' });
-      expect(within(rail).getByRole('link', { name: 'Semantic Models' })).toHaveAttribute('aria-current', 'page');
+      expect(within(rail).getByRole('link', { name: 'Semantic models' })).toHaveAttribute('aria-current', 'page');
       expect(within(rail).getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current');
+    });
+
+    it('puts Home and Chats first, then the Build group under its label', () => {
+      renderShell(1440, { user: fullUser });
+      const rail = screen.getByRole('navigation', { name: 'Main navigation' });
+      expect(within(rail).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/');
+      expect(within(rail).getByRole('link', { name: 'Chats' })).toHaveAttribute('href', '/agent');
+      // The label is a group label, not a link, and it names the list.
+      expect(within(rail).getByText('Build')).toBeInTheDocument();
+      expect(within(rail).queryByRole('link', { name: 'Build' })).toBeNull();
+      const build = within(rail).getByRole('list', { name: 'Build' });
+      expect(within(build).getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual([
+        'Connections',
+        'Semantic models',
+        'Ontologies',
+        'Data import',
+      ]);
+      expect(within(build).queryByRole('link', { name: 'Settings' })).toBeNull();
+      expect(within(rail).getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual([
+        'Home',
+        'Chats',
+        'Connections',
+        'Semantic models',
+        'Ontologies',
+        'Data import',
+        'Settings',
+      ]);
+    });
+
+    it('hides Chats from a user without data_agent:read', () => {
+      renderShell(1440, { user: { ...fullUser, permissions: fullUser.permissions.filter((p) => p !== 'data_agent:read') } });
+      const rail = screen.getByRole('navigation', { name: 'Main navigation' });
+      expect(within(rail).queryByRole('link', { name: 'Chats' })).toBeNull();
+      expect(within(rail).getByRole('link', { name: 'Ontologies' })).toBeInTheDocument();
+    });
+
+    it('draws no Build label when no build destination is visible', () => {
+      // Connections has no permission in the real table, so gate it here to leave the viewer no build destination.
+      const navigation = {
+        ...NAVIGATION,
+        destinations: NAVIGATION.destinations.map((d) => (d.key === 'connections' ? { ...d, permission: 'connections:read' } : d)),
+      };
+      restore = mockViewportWidth(1440);
+      render(<ShellNavigationRail navigation={navigation} />, {
+        wrapperOptions: { user: { ...mockUser, permissions: mockUser.permissions.filter((p) => p !== 'connections:read') }, route: '/' },
+      });
+      const rail = screen.getByRole('navigation', { name: 'Main navigation' });
+      expect(within(rail).getByRole('link', { name: 'Home' })).toBeInTheDocument();
+      expect(within(rail).queryByRole('link', { name: 'Connections' })).toBeNull();
+      expect(within(rail).queryByText('Build')).toBeNull();
+      expect(within(rail).queryByRole('list', { name: 'Build' })).toBeNull();
+    });
+
+    it('draws a divider, not the Build label, in the collapsed rail', () => {
+      renderShell(768, { user: fullUser });
+      const rail = screen.getByRole('navigation', { name: 'Main navigation' });
+      expect(within(rail).queryByText('Build')).toBeNull();
+      expect(within(rail).getByTestId('rail-group-divider-build')).toBeInTheDocument();
+      // The list is still announced as the Build group.
+      expect(within(within(rail).getByRole('list', { name: 'Build' })).getAllByRole('link')).toHaveLength(4);
     });
 
     it('collapses on the toggle and remembers it', async () => {
@@ -111,13 +171,16 @@ describe('ShellLayout', () => {
       renderShell(390, { user: fullUser });
       const bar = screen.getByRole('navigation', { name: 'Main navigation' });
       const actions = within(bar).getAllByRole('button');
-      expect(actions.map((a) => a.getAttribute('aria-label'))).toEqual(['Home', 'Data Agent', 'Semantic Models', 'More destinations']);
+      expect(actions.map((a) => a.getAttribute('aria-label'))).toEqual(['Home', 'Chats', 'Ontologies', 'More destinations']);
+      expect(within(bar).getByText('Chats')).toBeInTheDocument();
 
       await user.click(within(bar).getByRole('button', { name: 'More destinations' }));
       const sheet = await screen.findByRole('navigation', { name: 'More destinations' });
-      for (const name of ['Ontologies', 'Connections', 'Data Import', 'Settings']) {
-        expect(within(sheet).getByRole('link', { name })).toBeInTheDocument();
-      }
+      const build = within(sheet).getByRole('list', { name: 'Build' });
+      expect(within(build).getAllByRole('link').map((l) => l.textContent)).toEqual(['Connections', 'Semantic models', 'Data import']);
+      expect(within(build).queryByRole('link', { name: 'Settings' })).toBeNull();
+      expect(within(sheet).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+      expect(within(sheet).queryByRole('link', { name: 'Ontologies' })).toBeNull();
     });
 
     it('draws every destination without More when they fit', () => {

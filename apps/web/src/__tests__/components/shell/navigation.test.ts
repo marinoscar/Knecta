@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { NAVIGATION, isDestinationVisible, owns, resolveActiveDestination, resolveDrillDown } from '../../../components/shell/navigation';
+import {
+  NAVIGATION,
+  groupDestinations,
+  isDestinationVisible,
+  owns,
+  resolveActiveDestination,
+  resolveDrillDown,
+} from '../../../components/shell/navigation';
 
 describe('resolveActiveDestination', () => {
   it('matches home only exactly', () => {
@@ -53,11 +60,39 @@ describe('isDestinationVisible', () => {
     expect(isDestinationVisible(byKey('admin'), none, true)).toBe(true);
   });
 
-  it('declares one pinned Administration destination at the admin hub', () => {
+  it('pins Settings and the one Administration destination at the admin hub', () => {
     expect(NAVIGATION.destinations.filter((d) => d.pinned)).toEqual([
+      expect.objectContaining({ key: 'settings', label: 'Settings', path: '/settings' }),
       expect.objectContaining({ key: 'admin', label: 'Administration', compactLabel: 'Admin', path: '/admin/settings', adminOnly: true }),
     ]);
     expect(NAVIGATION.destinationRoutes.admin).toEqual(['/admin']);
+  });
+});
+
+describe('destination groups', () => {
+  it('puts Home and Chats first, then the Build group, then the foot', () => {
+    expect(NAVIGATION.destinations.map((d) => [d.key, d.label, d.compactLabel, d.group ?? null, d.pinned ?? false])).toEqual([
+      ['home', 'Home', 'Home', null, false],
+      ['agent', 'Chats', 'Chats', null, false],
+      ['connections', 'Connections', 'Connections', 'build', false],
+      ['semantic-models', 'Semantic models', 'Models', 'build', false],
+      ['ontologies', 'Ontologies', 'Ontologies', 'build', false],
+      ['data-imports', 'Data import', 'Import', 'build', false],
+      ['settings', 'Settings', 'Settings', null, true],
+      ['admin', 'Administration', 'Admin', null, true],
+    ]);
+    expect(NAVIGATION.bottomBarOrder).toEqual(['home', 'agent', 'ontologies']);
+  });
+
+  it('splits destinations into runs by group and yields no group with nothing in it', () => {
+    const everyday = NAVIGATION.destinations.filter((d) => !d.pinned);
+    expect(groupDestinations(everyday).map((s) => [s.group ?? null, s.destinations.map((d) => d.key)])).toEqual([
+      [null, ['home', 'agent']],
+      ['build', ['connections', 'semantic-models', 'ontologies', 'data-imports']],
+    ]);
+    const noBuild = everyday.filter((d) => d.group !== 'build');
+    expect(groupDestinations(noBuild).map((s) => s.group ?? null)).toEqual([null]);
+    expect(groupDestinations([])).toEqual([]);
   });
 });
 
