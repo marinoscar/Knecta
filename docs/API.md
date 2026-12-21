@@ -2388,7 +2388,8 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`; see `docs/specs/DATA_AGENT.md`, sections 8 and 11. |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. See `docs/specs/DATA_AGENT.md`, sections 8 and 11. |
+| `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
@@ -2466,7 +2467,7 @@ Revoke a share link. Sets `isActive` to false (soft revoke). Takes effect immedi
 #### GET /data-agent/share/:shareToken
 **Public endpoint** - View a publicly shared chat. No authentication required.
 
-Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the response.
+Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the response. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
 
 **Response (200):**
 ```json
@@ -2491,7 +2492,10 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
         "plan": { },
         "stepResults": [ ],
         "verificationReport": { },
-        "dataLineage": { }
+        "dataLineage": { },
+        "executedQueries": [
+          { "sql": "SELECT SUM(line_total) AS revenue FROM sales.order_items", "kind": "answer", "origin": "model", "rowCount": 1, "runnableOnSource": true }
+        ]
       }
     }
   ]
