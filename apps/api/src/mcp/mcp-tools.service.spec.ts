@@ -385,6 +385,36 @@ describe('McpToolsService', () => {
       );
     });
 
+    it('returns a no_matching_data refusal as a normal answer with status cannot_answer (DA3.1)', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'I cannot answer this question: the data available to me has nothing for "loyalty program".',
+          metadata: {
+            cannotAnswer: { reason: 'no_matching_data', missingConcepts: ['loyalty program'], availableDatasets: ['customers'] },
+            routing: { fastPath: true, route: 'analytical', tier: 'analytical', escalated: false, repairs: 0, conceptCoverage: { checked: true, missing: ['loyalty program'] } },
+            caveats: ['The ontology has no data for "loyalty program"; no query was run.'],
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'How many loyalty members?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ status: 'cannot_answer', missingConcepts: ['loyalty program'] }),
+      );
+      expect(result.content[0].text).toContain('loyalty program');
+    });
+
+    it('keeps status complete for an ordinary answer', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'Revenue is 10.', metadata: {} });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?' }, {});
+      expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'complete' }));
+      expect(result.structuredContent).not.toHaveProperty('missingConcepts');
+    });
+
     it('maps agent errors to a short code', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({ type: 'message_error', message: 'SQL error near password=hunter2' });

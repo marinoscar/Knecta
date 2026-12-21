@@ -1,6 +1,6 @@
 import { buildSemanticContextSection, SemanticContext } from './metrics.prompt';
 import { buildValuesSection } from './values.prompt';
-import { buildClarificationSection } from './clarification.prompt';
+import { buildClarificationSection, buildRequiredConceptsSection } from './clarification.prompt';
 import { buildPlannerFollowUpSection } from './follow-up.prompt';
 import { buildVerifiedExamplesSection } from './verified-examples.prompt';
 import { buildPlannerRelationshipsSection, MAX_OTHER_DATASET_NAMES } from './planner.prompt';
@@ -134,4 +134,9 @@ export function buildPlannerEscalationSection(
 
 A single-query answer was attempted first and did not pass its checks (${routing.escalationReason ?? 'no reason recorded'}).
 ${violations}Plan the question with steps that avoid these problems. Use only the listed datasets and declared relationships.`;
+}
+
+/** Required concepts section of the router prompt (DA3.1), when the concept coverage guard is on. */
+export function buildRouterRequiredConceptsSection(): string {
+  return buildRequiredConceptsSection('route "clarify"');
 }

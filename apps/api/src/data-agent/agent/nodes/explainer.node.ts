@@ -10,6 +10,7 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { buildResultCaveats, buildAnswerCheckCaveats } from '../utils/result-caveats';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
+import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import { buildRowFallbackAnswer, checkAnswerNumbers } from '../utils/answer-numbers';
 import { buildAnswerRewritePrompt } from '../prompts/answer-rewrite.prompt';
 
@@ -165,6 +166,26 @@ export function createExplainerNode(
         };
       }
 
+      // Concept coverage (DA3.1): the ontology has no term for a measure or an
+      // entity of the question. Written in code, no LLM call.
+      if (state.cannotAnswer?.reason === NO_MATCHING_DATA) {
+        const { narrative, caveats } = buildNoMatchingDataAnswer(state.cannotAnswer, state.contextPack);
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          caveats,
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
       if (state.cannotAnswer) {
         const ca = state.cannotAnswer;
         const availableList = ca.availableDatasets?.length
@@ -225,7 +246,10 @@ export function createExplainerNode(
       const joinPlan = state.joinPlan;
 
       // What was changed or not checked (repair, verification status, truncation)
-      const resultCaveats = buildResultCaveats(stepResults, verificationReport, state.routing);
+      const resultCaveats = [
+        ...buildResultCaveats(stepResults, verificationReport, state.routing),
+        ...conceptCoverageCaveats(state.conceptCoverage),
+      ];
 
       const prompt = buildExplainerPrompt(
         state.userQuestion,
