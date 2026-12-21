@@ -8,9 +8,9 @@ This is the research record behind the deep research mode of the Data Agent (epi
 |---|---|
 | Study date | 2026-12-21 |
 | Knecta code audited | commit `23c5e6a` on `main`. File paths below are for that commit. |
-| Epic | #333, with children #334 (DA4.1) to #353 (DA4.20) |
-| Databricks and Snowflake | public documentation and blogs, read 2026-12-21 |
-| NVIDIA Auto Ontology | `github.com/NVIDIA/auto-ontology`, version 1.5.0 in `pyproject.toml`, cloned and read, not run |
+| Epic | #333, with children #334 (DA4.1) to #357 (DA4.23) |
+| Comparable data agents and research assistants | public documentation, read 2026-12-21; no product was used hands-on |
+| One open-source ontology agent project | source read, not run |
 | Apache Ossie | `github.com/apache/ossie`, spec `0.3.0.dev0`, cloned and read, not run |
 | Benchmark figures | `docs/research/data-agent-v2.md`, "Benchmark results" (Data Agent v2 run) |
 
@@ -23,6 +23,8 @@ This is the research record behind the deep research mode of the Data Agent (epi
 - **Add a compiler from a semantic query to SQL**, so that metric formulas and joins are applied by code. Keep model-written SQL as a fallback.
 - **Keep DuckDB** for data lake sources and for combining complete results, under three rules (section 8). Do not make it the centre of the analytical tier.
 - **Standard mode does not change.** It stays at 2 model calls and 6.9 s at the median. Research is estimated at 10 to 30 model calls and 1 to 4 minutes. That figure is an estimate, not a measurement.
+- **Experience audit result.** The Insights panel and the charts stay. The answer itself, the progress feed, suggested questions and the phone layout are rebuilt in #355 to #357 (section 5.4).
+- **Design mocks exist.** Dark-theme mocks of the target screens are in `docs/ux/mocks/data-agent/` and are shown in section 7.
 - **Nothing here is built, and no benchmark was run for this study.** The last accepted Data Agent run is still Data Agent v2.
 
 ## 2. The goal and the owner's decisions
@@ -44,15 +46,16 @@ Decisions made on 2026-12-21:
 **What was done.**
 
 - A code audit of `apps/api/src/data-agent`, `apps/api/src/ontologies/grounding`, `apps/api/src/connections/drivers`, `apps/web/src/components/data-agent` and `docs/specs/DATA_AGENT.md`.
-- NVIDIA/auto-ontology and apache/ossie were cloned and read. Nothing was run.
-- Databricks and Snowflake: public documentation and blogs only. No product was used hands-on.
+- One open-source ontology agent project and apache/ossie were cloned and read. Nothing was run.
+- Comparable data agents and research assistants: public documentation only. No product was used hands-on.
+- The experience audit of the web chat (section 5.4) read `apps/web/src/components/data-agent/` and the screenshots in `docs/ux/screenshots/web-agent-*`.
 
 **Limits.**
 
 - Items marked "(snippet)" were seen only as a search summary, not on the page itself.
 - No benchmark was run for this study. The last accepted Data Agent run is Data Agent v2: 86.8% (66/76), 2 LLM calls and 6.9 s at the median, time to first text 5.5 s. The epic #166 guards and the business ontology switch have no run (issue #174 is open).
 - The research latency figure (1 to 4 minutes, 10 to 30 model calls) is an estimate. It is derived from Knecta's own older runs (54.4 s for 7 calls in the v2 baseline, 38.8 s for 4 calls with the fast path off). It is not measured.
-- Vendor claims were not verified.
+- Vendor claims were not verified. The experience patterns in section 6.5 come almost entirely from vendor documentation. No independent hands-on review was found.
 
 ## 4. How the Data Agent works today
 
@@ -119,57 +122,77 @@ The business ontology (epic #202) holds concepts, relationships with verbalizati
 | D2 | Storage credentials are interpolated into `SET` and `CREATE SECRET` statements unescaped. A quote in a value breaks the session set-up. | `duckdb.util.ts` (`configureCredentials`) |
 | D3 | An ontology belongs to one connection, so DuckDB joins datasets of one bucket or container only. | `apps/api/prisma/schema.prisma` (`SemanticModel.connectionId`) |
 
-### 5.4 Strengths to keep
+### 5.4 Experience (web chat)
+
+Audit of 2026-12-21 of `apps/web/src/components/data-agent/` and `docs/ux/screenshots/web-agent-*`. Users like the Insights panel and the charts. Both stay.
+
+| ID | Finding | Evidence | Issue |
+|---|---|---|---|
+| U1 | An answer is a chat bubble: a sentence, a monospace table, prose, then the chart. No fixed order a reader can learn. | `ChatMessage.tsx` | #355 |
+| U2 | Nothing states how the question was read: measure, period, filters. | `ChatMessage.tsx` | #355 |
+| U3 | Caveats are stored and never shown in the web chat. | finding T1 | #338 |
+| U4 | SQL sits in a collapsed accordion with no Copy button and is read from model traces. | `AgentInsightsPanel.tsx` | #353 |
+| U5 | Result tables show raw column names and cannot be sorted, copied or downloaded. | `DataTable.tsx` | #355 |
+| U6 | The chart type is fixed and a chart cannot be downloaded. | `ChartRenderer.tsx` | #355 |
+| U7 | No feedback on an answer and no way to ask for a review. | finding T6 | #351 |
+| U8 | No starter questions and no follow-up suggestions; the welcome screen shows node and link counts. | `WelcomeScreen.tsx` | #356 |
+| U9 | The progress stepper shows "Navigate", a stage that no longer exists, and no time per step. | `PhaseIndicator.tsx` | #357 |
+| U10 | The Insights panel leads with token tiles and model traces; a simple answer shows "Execution Plan: No plan data". | `AgentInsightsPanel.tsx` | #357 |
+| U11 | On a phone a three-column table is clipped and the chat title is cut. | `docs/ux/screenshots/web-agent-streaming-w360-light.png` | #357 |
+| U12 | No mode selector, research progress or report view. | goal | #349 |
+
+### 5.5 Strengths to keep
 
 - Deterministic grounding: datasets and joins come from code, not from a model.
 - Declared joins only: a join in generated SQL must be a relationship the resolver returned.
 - Read-only by construction: validator, driver engine layer and a read-only warehouse role.
 - Refusal instead of fabrication: the agent says "cannot answer" and gives the reason.
-- Deterministic grading. Both vendors below use LLM judges, so Knecta's grader is stricter.
+- Deterministic grading. Other data agents use LLM judges, so Knecta's grader is stricter.
 - Charts built in code from the result rows.
 - Per-phase models and LLM traces.
+- The Insights panel: evidence beside the chat.
+- The "Based on a verified query" badge.
+- The Stop button with streamed phases.
 
 ## 6. What others do
 
-### 6.1 Databricks Genie
+### 6.1 Governed definitions and trusted answers
 
-Sources: `docs.databricks.com`, pages updated December 2026.
+Source: public documentation of comparable data agents, read 2026-12-21. No product was used.
 
-- **Compound system.** A context selector filters example SQL, metadata and chat history per question. SQL is always read-only and retried. https://docs.databricks.com/aws/en/genie-agents/concepts
-- **Knowledge store.** Descriptions, synonyms, join relationships with cardinality, and SQL expressions typed as measures, filters or fields, "applied exactly as written". Limits: 100 instructions and 200 snippets. Entity matching stores distinct values (up to 120 string columns, 1,024 values each) so "Florida" maps to "FL". Tables with row filters or masked columns are excluded. Unity Catalog primary and foreign keys become joins automatically. Thumbs-up and downloads trigger suggested expressions and joins for author review. https://docs.databricks.com/aws/en/genie-agents/tune-quality
-- **Trusted label.** Shown only when the exact text of a parameterized example query or a Unity Catalog SQL function produced the answer. Otherwise an example only guides generation. Same page.
-- **Inspect (Public Preview).** Reviews its first SQL, runs smaller verification queries on filters, date ranges and joins, regenerates on issues and compares both versions. Concepts page.
-- **Agent mode (Beta).** Builds and refines a research plan with hypotheses, runs several queries, iterates on results and returns a report with citations, visualizations and supporting tables. Has "Answer now" and a fast tier. https://docs.databricks.com/aws/en/genie-agents/agent-mode
-- **Benchmarks.** Up to 500 questions per agent. An LLM judge grades the response against a reference SQL answer. A human can override. https://docs.databricks.com/aws/en/genie/benchmarks
-- **Monitoring.** Users rate a response or request review. A Monitoring tab lists questions and answers (snippet). https://docs.databricks.com/aws/en/genie-agents/monitor
-- **Governance.** Unity Catalog evaluates access as the end user. Row filters and column masks apply per user.
+- **Compound system.** A context selector filters example SQL, metadata and chat history per question. SQL is always read-only and retried.
+- **Governed definitions.** Descriptions, synonyms, join relationships with cardinality, and SQL expressions typed as measures, filters or fields are "applied exactly as written". The number of instructions and snippets is capped. Entity matching stores distinct values so "Florida" maps to "FL". Tables with row filters or masked columns are excluded. Declared primary and foreign keys become joins automatically. Positive feedback triggers suggested expressions and joins for author review.
+- **Trusted label.** Shown only when the exact text of an approved, parameterized example query or a saved SQL function produced the answer. Otherwise an example only guides generation.
+- **Self-verification.** The agent reviews its first SQL, runs smaller verification queries on filters, date ranges and joins, regenerates on issues and compares both versions.
+- **Research mode.** Builds and refines a research plan with hypotheses, runs several queries, iterates on results and returns a report with citations, visualizations and supporting tables. Offers an "Answer now" action and a fast tier.
+- **Verified-query repository.** Question and SQL pairs are used for similar questions. Each records who verified it and when.
+- **Evaluation.** Up to 500 questions per agent. An LLM judge grades the response against a reference SQL answer, and a human can override. Knecta's grader is deterministic.
+- **Monitoring.** Users rate a response or request review. A monitoring view lists questions and answers (seen only as a search summary).
+- **Governance.** Access is evaluated as the end user. Row filters and column masks apply per user.
 
-### 6.2 Snowflake Cortex Analyst and Cortex Agents
+### 6.2 Stated interpretation and agent loops
 
-Sources: `docs.snowflake.com`.
+- **Response types.** A response is one of: text that gives the interpretation of the question; SQL with a record of whether a verified query was used (name, question, SQL, who, when); or suggestions of alternative answerable questions, only when the question is ambiguous and never with SQL. Non-blocking warnings, the literals the system resolved and a feedback endpoint come with it.
+- **Multi-turn is stateless.** Follow-ups are rewritten from history. Prior results cannot be reused.
+- **Plan, tool-use, reflect loop.** Reflection can ask a clarifying question. Tools include a text-to-SQL tool, search, a Python sandbox, data-to-chart, MCP and sub-agents.
+- **Event stream.** Thinking deltas, tool use and tool results arrive as events. An analyst event carries the SQL, an explanation of it, a query id and the verified query used. A truncated result is flagged and clients are told to fetch full rows by query id, not from model text.
+- **Agent evaluation.** Answer correctness and logical consistency by LLM judge, tool selection accuracy deterministic.
+- **Generated semantic models.** One product generates semantic models from query history and BI assets (seen only as a search summary).
 
-- **Analyst response.** One of: `text` (the interpretation of the question); `sql` with `confidence.verified_query_used` (name, question, sql, verified_at, verified_by); or `suggestions` (alternative answerable questions, only when the question is ambiguous, never with SQL). Also non-blocking `warnings`, `response_metadata` with resolved literals and a feedback endpoint. https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst/rest-api
-- **Verified Query Repository.** Question and SQL pairs used for similar questions, with `verified_by` and `verified_at`. https://docs.snowflake.com/en/user-guide/views-semantic/verified-query-repository
-- **Multi-turn is stateless.** Follow-ups are rewritten from history. Prior results cannot be reused. https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst
-- **Cortex Agents.** A plan, tool-use, reflect loop. Reflection can ask a clarifying question. Tools include Analyst, Search, a Python sandbox, data-to-chart, MCP and sub-agents. https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents
-- **Agent event stream.** Thinking deltas, `tool_use`, `tool_result` and an analyst delta with `sql`, `sql_explanation`, `query_id` and `verified_query_used`. A truncated result is flagged (`result_set_truncated`) and clients are told to fetch full rows by `query_id`, not from model text. https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-run
-- **Agent evaluations.** Answer correctness by LLM judge, tool selection accuracy deterministic, logical consistency by LLM judge. https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-evaluations
-- **Semantic View Autopilot.** Generates semantic views from query history and BI assets (snippet). https://docs.snowflake.com/en/user-guide/views-semantic/autopilot
+**Not found in the documentation read:** a calibrated numeric confidence, and explicit lineage from an answer to metric definitions beyond the SQL and verified-query metadata. Absence in the documentation read is not proof that the feature does not exist.
 
-**Not found at either vendor:** a calibrated numeric confidence, and explicit lineage from an answer to metric definitions beyond the SQL and verified-query metadata. Absence in the documentation read is not proof that the feature does not exist.
+### 6.3 Bounded navigation and provenance
 
-### 6.3 NVIDIA Auto Ontology
+Source: one open-source ontology agent project (Apache-2.0), cloned and read, not run.
 
-Source: https://github.com/NVIDIA/auto-ontology (Apache-2.0, version 1.5.0). Paths are relative to the repository.
-
-- **Single ReAct loop.** The prompt says "You start with no schema. Find what you need with the tools" (`auto_ontology/retrieval/text_to_sql/react/prompts.py`). Limits: 24 tool calls and 10 SQL runs. `retrieve` (`catalog.py`) has no LLM inside. `run_sql` rejects tables no `retrieve` result showed.
-- **`submit`** takes `sql`, `response` and `assumptions`.
-- **Submit-time checks.** Each sends the query back once: fan-out backed by profiled distinct ratios (`fanout.py`), empty result (`empty_result.py`), requirements (`requirements.py`), evidence conflict for denominators and populations (`evidence_conflict.py`), replayable (`replayable.py`), precision (`precision.py`).
-- **Provenance** (`provenance.py`): `custom_analyses_used`, each with a stage `retrieved`, `reference` or `executed`, plus a SHA-256 fingerprint of the definition.
-- **Answer synthesis** (`answer_synthesis.py`, `answer_numbers.py`, off by default): prose written after execution from the rows only, and a deterministic number check.
-- **Reviewed SQL** is hashed and bound to catalog columns. A query that copies a certified definition whose columns drifted is refused (`dal/sql_attribute_reviews.py`).
+- **Single ReAct loop.** The prompt says "You start with no schema. Find what you need with the tools". Limits: 24 tool calls and 10 SQL runs. One bounded retrieval tool navigates the catalog and has no LLM inside. The SQL tool rejects tables no retrieval result showed.
+- **Submit.** The final tool takes `sql`, `response` and `assumptions`.
+- **Submit-time checks.** Each sends the query back once: fan-out backed by profiled distinct ratios, empty result, requirements, evidence conflict for denominators and populations, replayable, precision.
+- **Provenance record.** It lists the saved definitions used, each with a stage (`retrieved`, `reference` or `executed`, meaning retrieved, referenced or executed whole), plus a SHA-256 fingerprint of the definition.
+- **Answer synthesis** (off by default): prose written after execution from the rows only, and a deterministic number check.
+- **Reviewed SQL** is hashed and bound to catalog columns. A query that copies a certified definition whose columns drifted is refused.
 - Knecta already ported the empty-result probe, the requirements check, answer numbers, name suggestions and the information route in epic #166.
-- **Design difference.** Auto Ontology lets the model navigate the physical catalog. Knecta does not. This epic allows navigation of the business layer only.
+- **Design difference.** That project lets the model navigate the physical catalog. Knecta does not. This epic allows navigation of the business layer only.
 
 ### 6.4 Apache Ossie
 
@@ -180,6 +203,31 @@ Source: https://github.com/apache/ossie. The only release is 0.1.1. The current 
 - **Ontology** (`ontology/ontology.md`): concepts (`EntityType` or `ValueType`), `extends`, `derived_by`, `identify_by`, `requires`, and relationships with `roles`, `multiplicity` and a required `verbalizes` (example: "{Store} ships to {Store:destination} in {NrDays}"). Mapping documents have object and link mappings over `DATASET.field`.
 - **Gaps.** `ai_context` exists at the ontology root only, not on concepts or relationships. `derived_by` and `requires` expressions are not parsed by the validator. No provenance, certification, ownership or confidence constructs (roadmap only).
 - **Consequence for Knecta.** Keep review state, certification and provenance as Knecta annotations. Use verbalizations to render the path of an answer in business language. Follow the query layer's idea (per-metric branches, typed errors) without depending on its draft syntax.
+
+### 6.5 Experience patterns
+
+Patterns seen across comparable products, and where Knecta stands today.
+
+| Pattern | Why it helps | Knecta today |
+|---|---|---|
+| Mode selector in the question box (quick vs deep) | Sets the time expectation | Missing (#349) |
+| Starter questions and follow-up suggestions | Cold start; guides a line of enquiry | Missing (#356) |
+| Clarifying question or explicit refusal instead of a guess | Avoids answering the wrong question | Present |
+| Live step feed with time per step that collapses when done | Waiting is legible, no clutter | Partial: stepper with a stale label, no timing (#357) |
+| Stop and "Answer now" | Partial value instead of abandonment | Stop present; Answer now missing (#348, #349) |
+| Plain-language statement of how the question was read | Non-SQL users can check | Missing (#355) |
+| SQL one click away, copyable, in the warehouse dialect | Verifiable and portable | Shown, not copyable, read from traces (#353) |
+| Trusted badge when human-approved logic was used | Marks approved logic | Present |
+| Claim-level citation from a number to its query | Each number is traceable | Missing (#347) |
+| Summary first, then table and chart | Answer before evidence | Partial (#355) |
+| Chart type control, table sort, CSV/PNG/clipboard export | Fix or take away without re-asking | Missing (#355) |
+| Helpful / not right / request review | Feedback that reaches a data owner | Missing (#351) |
+| Evidence in a side panel beside the chat | Chat stays readable | Present (Insights panel) |
+| Research report with contents, citations and export | Shareable deliverable | Missing (#349) |
+
+No product reviewed shows a numeric confidence score. Trust is signalled through provenance.
+
+Limits: this came almost entirely from vendor documentation. No independent hands-on review was found.
 
 ## 7. Today against target
 
@@ -211,11 +259,31 @@ flowchart TD
     C --> R["5 Report<br/>LLM writes text around value slots; code places numbers and builds evidence"]
 ```
 
+### Design mocks
+
+These are dark-theme design mocks, not product screenshots. The content is invented. Each element is labelled Kept, Changed or New. The files are in `docs/ux/mocks/data-agent/`.
+
+**Standard answer (#355, #356, #357, #338, #351, #353)**
+
+![Standard answer, dark theme](../ux/mocks/data-agent/01-standard-answer-dark.png)
+
+**Deep research, running (#342, #344, #349)**
+
+![Deep research running, dark theme](../ux/mocks/data-agent/02-deep-research-running-dark.png)
+
+**Research report (#347, #349)**
+
+![Research report, dark theme](../ux/mocks/data-agent/03-research-report-dark.png)
+
+**Standard answer on a phone (#355, #357)**
+
+![Standard answer on a phone, dark theme](../ux/mocks/data-agent/04-standard-answer-phone-dark.png)
+
 ## 8. Design decisions and what was rejected
 
 | Decision | Alternative rejected | Why |
 |---|---|---|
-| Split the navigation rule by layer. The model may navigate the business layer in Deep research mode. Code keeps structure. | Drop the rule. Let the model navigate the physical graph as NVIDIA does. | The rule protects against invented joins and datasets. Meaning is where a model helps. Structure is where code is exact. |
+| Split the navigation rule by layer. The model may navigate the business layer in Deep research mode. Code keeps structure. | Drop the rule. Let the model navigate the physical graph as another open-source agent does. | The rule protects against invented joins and datasets. Meaning is where a model helps. Structure is where code is exact. |
 | The user chooses the mode. | Automatic escalation from Standard. | A router that misroutes makes the whole product feel slow. |
 | Keep model-written SQL as a fallback. | Drop it once the compiler exists. | Window functions and other shapes the semantic query cannot express. |
 | Toggle built last. | Toggle first. | It would switch nothing until the pipeline exists. |
@@ -307,7 +375,7 @@ With `research.enabled` and `semanticQuery.enabled` off, the context pack and ev
 
 ## 10. Risks
 
-- **The business layer decides the ceiling.** Concepts are seeded as drafts from the semantic model and largely mirror the tables. Exploring them adds little until people curate concepts, relationships and rules. Epics #308 (semantic model quality) and #167 (business knowledge layer) raise it. A community test of Databricks Unity Ontology, recorded in [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), points the same way: an auto-derived ontology barely beat none, and curated rules did much better.
+- **The business layer decides the ceiling.** Concepts are seeded as drafts from the semantic model and largely mirror the tables. Exploring them adds little until people curate concepts, relationships and rules. Epics #308 (semantic model quality) and #167 (business knowledge layer) raise it. A community test of a vendor's auto-derived ontology, recorded in [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), points the same way: an auto-derived ontology barely beat none, and curated rules did much better.
 - **Latency and cost.** Unmeasured. The 1 to 4 minute and 10 to 30 call figures are estimates. DA4.19 measures them. The caps in section 9 bound the worst case.
 - **Unmeasured accuracy.** Nothing since Data Agent v2 has a benchmark run (#174 is open). The same will hold here unless the owner provides for a run.
 - **Ossie 0.3.0.dev0 is unreleased and mutable.** The compiler follows its draft query layer in spirit. It does not depend on the draft syntax.
@@ -337,8 +405,11 @@ With `research.enabled` and `semanticQuery.enabled` off, the context pack and ev
 | DA4.18 | #351 | Record feedback on answers and audit each answer | A |
 | DA4.19 | #352 | Measure, decide the defaults and update the documentation | all |
 | DA4.20 | #353 | Keep every executed query visible and copyable in the Insights panel | A (built right after DA4.4, #337) |
+| DA4.21 | #355 | Rebuild the answer as a card: headline, how the question was read, chart, table, actions | A. Findings U1, U2, U5, U6. Prerequisites #337, #338 |
+| DA4.22 | #356 | Suggest starter questions and follow-up questions built in code | A. Finding U8. Prerequisite #337. No model call, no prompt change |
+| DA4.23 | #357 | Fix the progress feed, reorder the Insights panel and fix the phone layout | A. Findings U9, U10, U11. Prerequisite #353 |
 
-Order: DA4.1, then DA4.2, then three tracks that can run in parallel sessions. Track A is evidence in Standard mode (DA4.3, DA4.4, DA4.5). Track B is the semantic query compiler (DA4.6, DA4.7). Track C is deep research (DA4.8 to DA4.16). DA4.17 follows DA4.2. DA4.18 follows DA4.4. DA4.19 is last.
+Order: DA4.1, then DA4.2, then three tracks that can run in parallel sessions. Track A is evidence in Standard mode (DA4.3, DA4.4, DA4.5). Track B is the semantic query compiler (DA4.6, DA4.7). Track C is deep research (DA4.8 to DA4.16). DA4.17 follows DA4.2. DA4.18 follows DA4.4. DA4.20 (#353) is built right after DA4.4 (#337). DA4.21 to DA4.23 are track A experience work that can run alongside tracks B and C once their prerequisites merge. DA4.19 (#352, measure and decide defaults) is last.
 
 ## 12. Open questions for the owner
 
@@ -349,20 +420,7 @@ Order: DA4.1, then DA4.2, then three tracks that can run in parallel sessions. T
 
 ## 13. References
 
-1. Databricks, Genie concepts: https://docs.databricks.com/aws/en/genie-agents/concepts
-2. Databricks, Tune quality and knowledge store: https://docs.databricks.com/aws/en/genie-agents/tune-quality
-3. Databricks, Agent mode: https://docs.databricks.com/aws/en/genie-agents/agent-mode
-4. Databricks, Genie benchmarks: https://docs.databricks.com/aws/en/genie/benchmarks
-5. Databricks, Monitor (snippet): https://docs.databricks.com/aws/en/genie-agents/monitor
-6. Snowflake, Cortex Analyst REST API: https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst/rest-api
-7. Snowflake, Verified Query Repository: https://docs.snowflake.com/en/user-guide/views-semantic/verified-query-repository
-8. Snowflake, Cortex Analyst: https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst
-9. Snowflake, Cortex Agents: https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents
-10. Snowflake, Cortex Agents run (event stream): https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-run
-11. Snowflake, Cortex Agents evaluations: https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-evaluations
-12. Snowflake, Semantic View Autopilot (snippet): https://docs.snowflake.com/en/user-guide/views-semantic/autopilot
-13. NVIDIA Auto Ontology (Apache-2.0): https://github.com/NVIDIA/auto-ontology
-14. Apache Ossie: https://github.com/apache/ossie (`core-spec/spec_layers.md`, `core-spec/wide_table_semantics.md`, `ontology/ontology.md`)
-15. Knecta, `docs/research/data-agent-v2.md`, `docs/research/ontology-landscape-2026-12.md`
-16. Knecta, `docs/specs/DATA_AGENT.md`, `docs/specs/ONTOLOGY.md`, `AGENTS.md`
-17. Epics #108 (Data Agent v2), #166 (answer-time guards), #167 (knowledge layer), #202 (business ontology), #308 (semantic model quality), #333 (this study)
+1. Apache Ossie: https://github.com/apache/ossie (`core-spec/spec_layers.md`, `core-spec/wide_table_semantics.md`, `ontology/ontology.md`)
+2. Knecta, `docs/research/data-agent-v2.md`, `docs/research/ontology-landscape-2026-12.md`
+3. Knecta, `docs/specs/DATA_AGENT.md`, `docs/specs/ONTOLOGY.md`, `AGENTS.md`
+4. Epics #108 (Data Agent v2), #166 (answer-time guards), #167 (knowledge layer), #202 (business ontology), #308 (semantic model quality), #333 (this study)
