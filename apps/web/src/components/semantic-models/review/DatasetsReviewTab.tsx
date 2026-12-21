@@ -43,6 +43,7 @@ import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import {
   ArrowBack as BackIcon,
+  DoneAll as AcceptAllIcon,
   CheckCircleOutline as ReviewedIcon,
   ErrorOutline as FailedIcon,
   HourglassEmpty as WaitingIcon,
@@ -56,6 +57,7 @@ import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, u
 import { CodeText, ReviewStatusChip } from './ReviewParts';
 import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditDialog } from './DatasetEditDialog';
+import { AcceptAllDialog } from './AcceptAllDialog';
 import { FieldPanel } from './FieldPanel';
 import { findDataset, isKeyField } from './datasetDocument';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
@@ -84,6 +86,8 @@ export interface DatasetsReviewTabProps {
   onChanged: () => void;
   /** Load the latest model (after a stale-version answer). */
   onReload: () => void;
+  /** #466: datasets and fields still waiting for review (the summary), for "Accept all (N)"; null while unknown. */
+  waitingCount?: number | null;
 }
 
 /** The dataset name of a failed `schema.table`. */
@@ -125,6 +129,7 @@ export function DatasetsReviewTab({
   onRegenerate,
   onChanged,
   onReload,
+  waitingCount = null,
 }: DatasetsReviewTabProps) {
   const theme = useTheme();
   const { isPhone, isDesktop } = useBreakpoint();
@@ -150,6 +155,8 @@ export function DatasetsReviewTab({
   const [reloadKey, setReloadKey] = useState(0);
   const [editingDataset, setEditingDataset] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  /** #466: the "Accept all" confirmation, for every dataset (`all`) or the open one. */
+  const [acceptAll, setAcceptAll] = useState<'all' | 'dataset' | null>(null);
   const dirty = useRef(false);
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
@@ -407,8 +414,34 @@ export function DatasetsReviewTab({
 
   // ---------------------------------------------------------------- columns
 
+  const openAcceptAll = async (scope: 'all' | 'dataset') => {
+    if (!(await guard())) return;
+    setAcceptAll(scope);
+  };
+
+  const acceptAllButton = canWrite && (
+    <Box sx={{ mb: 1.5 }}>
+      <Button
+        fullWidth
+        variant="outlined"
+        startIcon={<AcceptAllIcon aria-hidden />}
+        onClick={() => void openAcceptAll('all')}
+        disabled={waitingCount === 0}
+        sx={{ minHeight: 44 }}
+      >
+        {waitingCount === null ? 'Accept all' : `Accept all (${waitingCount.toLocaleString('en-US')})`}
+      </Button>
+      {waitingCount !== null && (
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ textAlign: 'center', mt: 0.5 }}>
+          {waitingCount === 0 ? 'Nothing waiting for review' : `${waitingCount.toLocaleString('en-US')} waiting for review`}
+        </Typography>
+      )}
+    </Box>
+  );
+
   const listColumn = (
     <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
+      {acceptAllButton}
       <TextField
         type="search"
         size="small"
@@ -532,6 +565,8 @@ export function DatasetsReviewTab({
         canGenerate={canGenerate && !!onRegenerate}
         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
         onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
+        onAcceptAll={datasetInModel ? () => void openAcceptAll('dataset') : undefined}
+        acceptAllCount={selectedRow?.reviewCounts?.needs_review ?? null}
         proposalSlot={
           selectedRow?.regeneratedProposal ? (
             <ProposalNotice
@@ -615,6 +650,29 @@ export function DatasetsReviewTab({
           }}
           onReload={() => {
             setEditingDataset(false);
+            onReload();
+          }}
+        />
+      )}
+
+      {acceptAll && (
+        <AcceptAllDialog
+          open
+          modelId={modelId}
+          modelVersion={modelVersion}
+          dataset={acceptAll === 'dataset' && datasetKey ? datasetKey : undefined}
+          datasetFieldCount={acceptAll === 'dataset' ? (fields?.total ?? (selectedRow?.reviewCounts ? selectedRow.reviewCounts.total - 1 : undefined)) : undefined}
+          onClose={() => setAcceptAll(null)}
+          onAccepted={(result) => {
+            const scope = acceptAll;
+            setAcceptAll(null);
+            afterWrite(
+              `${result.counts.total.toLocaleString('en-US')} ${result.counts.total === 1 ? 'element' : 'elements'} accepted${scope === 'dataset' && datasetKey ? ` in ${datasetKey}` : ''}`,
+            );
+          }}
+          onReload={() => {
+            setAcceptAll(null);
+            setReloadKey((k) => k + 1);
             onReload();
           }}
         />
