@@ -140,6 +140,21 @@ const HOME_SUMMARY = {
   setup: null,
   sectionErrors: [],
 };
+// HOME.5 (epic #397, mock 3): GET /api/home/summary on first run, a semantic model run under way.
+const HOME_SUMMARY_FIRST_RUN = {
+  state: 'setup',
+  defaultOntologyId: null,
+  ontologies: [],
+  recentChats: [],
+  attention: [],
+  counts: { connections: 1, semanticModels: 0, ontologies: 0 },
+  setup: {
+    step: 'model',
+    connection: { id: 'c-1', name: 'Sales warehouse' },
+    run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: { done: 14, total: 23 } },
+  },
+  sectionErrors: [],
+};
 const chatDetail = {
   ...chats[0],
   messages: [
@@ -522,6 +537,7 @@ const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
@@ -625,7 +641,9 @@ try {
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }
-          let body = respond(req.method(), path);
+          // A shot can answer some requests itself (e.g. a different home summary).
+          let body = shot.respond?.(req.method(), path);
+          if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).
           if (/\/user-settings/.test(path) && body && typeof body === 'object') body = { ...body, theme: mode };
