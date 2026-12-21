@@ -285,13 +285,16 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     const suite = app.get(SuiteRegistry).load(KEY);
     const install = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
     const check = await app.get(ComponentChecksService).semanticModelCheck({ suite, install });
-    expect(check).toMatchObject({ name: 'semantic_model_vs_gold', outcome: 'failed', total: 3, passed: 0 });
+    expect(check).toMatchObject({ name: 'semantic_model_vs_gold', outcome: 'failed' });
     expect(check.metrics).toMatchObject({ relationshipsF1: 0.9714, primaryKeysF1: expect.any(Number), metricsRecall: 0.2857 });
-    expect(check.perQuestion.map((q) => [q.questionId, q.outcome])).toEqual([
+    // SMQ.10 (#318) appends unique keys, time dimensions, datatypes (graded) and rejected proposals (skipped)
+    expect(check.perQuestion.slice(0, 3).map((q) => [q.questionId, q.outcome])).toEqual([
       ['relationships', 'failed'],
       ['metrics', 'failed'],
       ['primary_keys', 'failed'],
     ]);
+    expect(check.perQuestion.slice(3).map((q) => q.questionId)).toEqual(['unique_keys', 'time_dimensions', 'datatypes', 'rejected_proposals']);
+    expect(check.total).toBe(6);
   });
 
   it('restore factory settings keeps the generated variant', async () => {

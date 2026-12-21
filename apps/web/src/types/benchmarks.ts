@@ -358,6 +358,9 @@ export const BENCHMARK_CHECK_NAMES = {
  * - `semantic_model_vs_gold` (BM.19): `relationshipsPrecision`,
  *   `relationshipsRecall`, `relationshipsF1`, and the same three for
  *   `metrics…` and `primaryKeys…` (apps/api/src/benchmarks/checks/component-checks.service.ts).
+ *   SMQ.10 adds `uniqueKeysPrecision|Recall|F1`, `timeDimensionsPrecision|Recall|F1`,
+ *   `datatypeAccuracy`, `metricsMatchedViaDefaultAggregation`, `rejectedProposals`,
+ *   `rejectedRelationships` and `rejectedMetrics`.
  */
 export type BenchmarkCheckMetrics = Record<string, number | null>;
 
