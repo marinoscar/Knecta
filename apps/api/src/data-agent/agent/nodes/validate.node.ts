@@ -8,6 +8,7 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../utils/simple-query-check';
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
+import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
 
@@ -40,6 +41,8 @@ interface AttemptOutcome {
   violations: string[];
   /** True when the dry run ran and passed (or was skipped by the driver for this statement). */
   dryRunPassed: boolean;
+  /** The warehouse's dry run error, when the dry run failed (DA3.5). */
+  warehouseError?: string;
 }
 
 function messageOf(err: unknown): string {
@@ -135,7 +138,12 @@ export function createValidateNode(
         try {
           const { data } = await discoveryService.validateQuery(connectionId, q.sql, databaseName);
           if (data.ok) return { check, violations: [], dryRunPassed: true };
-          return { check, violations: [`The warehouse dry run failed: ${data.error}`], dryRunPassed: false };
+          return {
+            check,
+            violations: [`The warehouse dry run failed: ${data.error}`],
+            dryRunPassed: false,
+            warehouseError: data.error,
+          };
         } catch (err) {
           if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') {
             return { check, violations: [`The query is not read-only: ${messageOf(err)}`], dryRunPassed: false };
@@ -149,6 +157,7 @@ export function createValidateNode(
       let repairs = 0;
       let firstViolations: string[] | undefined;
       const requirementViolations = unmetRequirementViolations(checkQueryRequirements(query, false));
+      let repairSuggestions: string[] | undefined;
 
       if (outcome.violations.length > 0 || requirementViolations.length > 0) {
         // Unmet requirements go with the other violations into the single repair (DA3.3)
@@ -169,6 +178,16 @@ export function createValidateNode(
           previousTurn: state.previousTurn,
           conversationContext: state.conversationContext,
         });
+        // DA3.5: closest real names for an unknown table or column in the dry run error (context pack only)
+        const named = outcome.warehouseError
+          ? suggestRepairNames({
+              error: outcome.warehouseError,
+              databaseType: state.databaseType,
+              datasets: packDetails,
+              datasetsUsed: outcome.check.datasets,
+            })
+          : null;
+        if (named) repairSuggestions = named.suggestions;
         const messages = [
           new SystemMessage(routerPrompt),
           new HumanMessage(state.userQuestion),
@@ -176,6 +195,7 @@ export function createValidateNode(
           new HumanMessage(
             'The query was rejected by these checks:\n' +
               sentViolations.map((v) => `- ${v}`).join('\n') +
+              (named ? `\n\n${formatNameSuggestions(named)}` : '') +
               '\n\nReturn the corrected query for the same question. Fix every violation; join only through declared relationships, ' +
               'use only columns from the schemas, and report datasetsUsed, relationshipsUsed and measureDatasets exactly.',
           ),
@@ -198,7 +218,7 @@ export function createValidateNode(
         if (!repaired) {
           return escalate(
             `the query failed its checks and the repair ${repairError ? `call failed (${repairError})` : 'returned no query'}: ${sentViolations.join(' ')}`,
-            { repairs, violations: firstViolations },
+            { repairs, violations: firstViolations, ...(repairSuggestions ? { repairSuggestions } : {}) },
           );
         }
         query = repaired;
@@ -210,6 +230,7 @@ export function createValidateNode(
           return escalate(`the query failed its checks twice: ${outcome.violations.join(' ')}`, {
             repairs,
             violations: firstViolations,
+            ...(repairSuggestions ? { repairSuggestions } : {}),
           });
         }
       }
@@ -278,6 +299,7 @@ export function createValidateNode(
         repairs,
         ...(firstViolations ? { violations: firstViolations } : {}),
         ...(check.fanOut ? { fanOut: check.fanOut.classification } : {}),
+        ...(repairSuggestions ? { repairSuggestions } : {}),
       };
 
       emit({ type: 'phase_artifact', phase: 'validate', artifact: { ...joinPlan, querySpecs: [querySpec], routing } });

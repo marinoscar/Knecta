@@ -1,4 +1,4 @@
-import { RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
 import { requirementCaveats } from './question-requirements';
 
 /** Maximum rows fetched by a step's full query */
@@ -92,4 +92,20 @@ export function buildResultCaveats(
   }
 
   return caveats;
+}
+
+/** Caveat when the answer numbers check (DA3.4) regenerated the answer text. */
+export const ANSWER_REWRITTEN_CAVEAT = 'The answer text was regenerated because its figures did not match the result.';
+/** Caveat when the answer numbers check (DA3.4) replaced the answer text with the result rows. */
+export const ANSWER_FALLBACK_CAVEAT =
+  'The answer text cited figures that did not match the result, so it was replaced with the result rows.';
+
+/**
+ * Caveats from the answer numbers check (DA3.4): a rewritten or a fallback
+ * answer is always stated; `ok` and `not_applicable` add nothing.
+ */
+export function buildAnswerCheckCaveats(answerCheck: Pick<AnswerCheckMetadata, 'outcome'> | null | undefined): string[] {
+  if (answerCheck?.outcome === 'rewritten') return [ANSWER_REWRITTEN_CAVEAT];
+  if (answerCheck?.outcome === 'fallback') return [ANSWER_FALLBACK_CAVEAT];
+  return [];
 }

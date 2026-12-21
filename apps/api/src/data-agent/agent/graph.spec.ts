@@ -273,6 +273,36 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        // DA3.4: the answer numbers guard is off by default
+        { answerNumbers: false },
+      );
+    });
+
+    it('should pass the answer numbers guard switch to the explainer node (DA3.4)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, answerNumbers: { enabled: true } },
+      });
+
+      expect(createExplainerNode).toHaveBeenLastCalledWith(
+        mockRegularLlm,
+        mockSandboxService,
+        mockEmit,
+        mockTracer,
+        null,
+        { answerNumbers: true },
       );
     });
   });

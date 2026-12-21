@@ -403,6 +403,7 @@ export class DataAgentAgentService {
         ...(requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements)
           ? { requirements: requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements) }
           : {}),
+        ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
