@@ -290,7 +290,7 @@ export function createDiscoverRelationshipsNode(
             return { candidate, overlap: overlapResult.data };
           } catch (error: any) {
             logger.warn(
-              `Overlap validation failed for ${candidate.fromTable}.${candidate.fromColumns[0]} → ${candidate.toTable}.${candidate.toColumns[0]}: ${error.message}`,
+              `Overlap validation failed for ${candidate.fromTable}.${candidate.fromColumns[0]} → ${candidate.toTable}.${candidate.toColumns[0]} (${error?.name ?? "error"})`,
             );
             return { candidate, overlap: null };
           }
@@ -410,6 +410,7 @@ export function createDiscoverRelationshipsNode(
 
     return {
       relationshipCandidates: allRelationshipCandidates,
+      rejectedRelationshipCandidates: allCandidates.length - validatedCandidates.length,
     };
   };
 }

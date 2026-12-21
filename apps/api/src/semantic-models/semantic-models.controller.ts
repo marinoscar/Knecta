@@ -78,6 +78,25 @@ export class SemanticModelsController {
     return this.service.getRun(runId);
   }
 
+  @Get('runs/:runId/traces')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Get the LLM traces of a semantic model run',
+    description:
+      'One entry per LLM call of the generation run, in call order: phase, purpose, provider, model, ' +
+      'reasoning effort, prompts, response, tokens and timing. Prompts can hold sample values from the warehouse.',
+  })
+  @ApiParam({ name: 'runId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'LLM traces returned' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:read' })
+  @ApiResponse({ status: 404, description: 'Run not found' })
+  async getRunTraces(
+    @Param('runId', ParseUUIDPipe) runId: string,
+  ) {
+    const traces = await this.service.getRunTraces(runId);
+    return { data: traces };
+  }
+
   @Post('runs/:runId/cancel')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
   @ApiOperation({ summary: 'Cancel a semantic model run' })

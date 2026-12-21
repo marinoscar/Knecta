@@ -615,6 +615,9 @@ model SemanticModelRun {
   llmCalls         Int?      @map("llm_calls")
   llmProvider      String?   @map("llm_provider") @db.VarChar(50)
   llmModel         String?   @map("llm_model") @db.VarChar(200)
+  // SMQ.2: run report (version 1): outcome, kept and rejected counts, failed tables,
+  // validation, review and per-phase cost. Null on runs recorded before the column existed.
+  report          Json?
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
@@ -626,6 +629,7 @@ model SemanticModelRun {
   semanticModel SemanticModel? @relation(fields: [semanticModelId], references: [id], onDelete: SetNull)
   connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Cascade)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
+  llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -922,7 +926,10 @@ model DataChatMessage {
 
 model LlmTrace {
   id               String   @id @default(uuid()) @db.Uuid
-  messageId        String   @map("message_id") @db.Uuid
+  // SMQ.3: a trace belongs to a Data Agent message OR a semantic model run
+  // (a CHECK constraint enforces exactly one of the two).
+  messageId        String?  @map("message_id") @db.Uuid
+  semanticModelRunId String? @map("semantic_model_run_id") @db.Uuid
   phase            String   @db.VarChar(30)
   callIndex        Int      @map("call_index")
   stepId           Int?     @map("step_id")
@@ -946,10 +953,13 @@ model LlmTrace {
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   // Relations
-  message DataChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  message          DataChatMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  semanticModelRun SemanticModelRun?  @relation("SemanticModelRunTraces", fields: [semanticModelRunId], references: [id], onDelete: Cascade)
 
   @@index([messageId])
   @@index([messageId, phase])
+  @@index([semanticModelRunId])
+  @@index([semanticModelRunId, phase])
   @@map("llm_traces")
 }
 

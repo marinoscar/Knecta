@@ -127,7 +127,11 @@ function stubDiscovery() {
 function stubPrisma() {
   return {
     semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
-    semanticModelRun: { update: jest.fn(async () => ({})) },
+    semanticModelRun: {
+      update: jest.fn(async (_args: any) => ({})),
+      // SMQ.2: the persist and fail-run nodes read the stored report before writing it
+      findUnique: jest.fn(async () => ({ report: null })),
+    },
   };
 }
 
@@ -160,10 +164,16 @@ export async function replayGeneration(relationshipAiContext: Record<string, unk
   return { prisma, final };
 }
 
-
 /** The model document the replayed generation would store. */
 export async function replayGeneratedModel(): Promise<Record<string, unknown>> {
   const { prisma } = await replayGeneration({ source: 'database_constraint', confidence: 'high', overlap_ratio: 1 });
-  if (prisma.semanticModel.create.mock.calls.length !== 1) throw new Error('The replayed generation did not store a model');
+  if (prisma.semanticModel.create.mock.calls.length !== 1) {
+    // SMQ.2: a fatal issue (structural or Ossie schema) ends the run as failed with no model stored
+    const runUpdate = (prisma.semanticModelRun.update.mock.calls[0] as any[] | undefined)?.[0]?.data;
+    throw new Error(
+      `The replayed generation did not store a model (run status ${String(runUpdate?.status)}, ` +
+        `fatal: ${JSON.stringify(runUpdate?.report?.validation?.fatal ?? [])})`,
+    );
+  }
   return (prisma.semanticModel.create.mock.calls[0] as any[])[0].data.model;
 }

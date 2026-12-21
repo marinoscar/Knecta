@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
@@ -6,6 +7,10 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { SemanticModelsService } from '../semantic-models.service';
 import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
+import { SemanticModelTracer } from './utils/semantic-model-tracer';
+
+/** Provider aliases that share one settings entry ('azure' is the env name). */
+const PROVIDER_ALIASES: Record<string, string> = { azure: 'azure_openai', azure_openai: 'azure' };
 
 @Injectable()
 export class AgentService {
@@ -23,11 +28,24 @@ export class AgentService {
    * tokens (BM.19). Reads settings only; makes no model call.
    */
   async describeLlm(llmProvider?: string): Promise<{ provider: string; model: string }> {
+    const { provider, agentConfig } = await this.resolveAgentConfig(llmProvider);
+    const model = await this.llmService.resolveModelName(provider, agentConfig);
+    return { provider, model };
+  }
+
+  /**
+   * The provider a run answers on and its `agentConfigs.semanticModel` entry
+   * (SMQ.3, #311). The provider is resolved first (the default provider when
+   * none is given), so the entry of the default provider applies; before, the
+   * lookup used the empty key and the settings were never read.
+   */
+  async resolveAgentConfig(llmProvider?: string) {
     const provider = llmProvider || (await this.llmService.getDefaultProvider());
     const systemSettings = await this.systemSettingsService.getSettings();
-    const agentConfig = systemSettings.agentConfigs?.semanticModel?.[llmProvider ?? ''] || undefined;
-    const model = await this.llmService.resolveModelName(llmProvider, agentConfig);
-    return { provider, model };
+    const configs = systemSettings.agentConfigs?.semanticModel ?? {};
+    const alias = PROVIDER_ALIASES[provider];
+    const agentConfig = configs[provider] || (alias ? configs[alias] : undefined) || undefined;
+    return { provider, agentConfig };
   }
 
   async createAgentGraph(
@@ -43,18 +61,21 @@ export class AgentService {
     modelName?: string,
     instructions?: string,
   ) {
-    // Get agent-specific config from system settings
-    const systemSettings = await this.systemSettingsService.getSettings();
-    const agentConfig =
-      systemSettings.agentConfigs?.semanticModel?.[llmProvider ?? ''] ||
-      undefined;
-    const llm = await this.llmService.getChatModel(llmProvider, agentConfig);
+    // agentConfigs.semanticModel of the resolved provider; one model per
+    // phase (SMQ.3): the phase entry wins over the provider-level values.
+    const { provider, agentConfig } = await this.resolveAgentConfig(llmProvider);
+    const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig);
+
+    // One llm_traces row per LLM call of the run, written as each call ends.
+    const tracer = new SemanticModelTracer(runId, provider, info, (row) =>
+      this.prisma.llmTrace.create({ data: row, select: { id: true } }),
+    );
 
     // Fetch OSI spec text before building graph
     const osiSpecText = await this.osiSpecService.getSpecText();
 
     const graph = buildAgentGraph(
-      llm,
+      models,
       this.discoveryService,
       this.prisma,
       semanticModelsService,
@@ -90,6 +111,35 @@ export class AgentService {
       error: null,
     };
 
-    return { graph, initialState };
+    // The tracer rides along on every stream/invoke of the graph, so each
+    // caller's run is traced without passing it itself.
+    return { graph: withCallbacks(graph, [tracer]), initialState, tracer };
   }
+}
+
+/**
+ * The graph with `handlers` added to the callbacks of every `stream` and
+ * `invoke` call. (`withConfig({ callbacks })` is not enough: LangGraph drops
+ * the bound callbacks when the caller passes its own.)
+ */
+export function withCallbacks<G extends object>(graph: G, handlers: BaseCallbackHandler[]): G {
+  const add = (options?: any) => {
+    const own = options?.callbacks;
+    if (own && !Array.isArray(own)) {
+      // A CallbackManager: add the handlers to a copy
+      const manager = own.copy();
+      for (const h of handlers) manager.addHandler(h, true);
+      return { ...options, callbacks: manager };
+    }
+    return { ...(options ?? {}), callbacks: [...(own ?? []), ...handlers] };
+  };
+  return new Proxy(graph, {
+    get(target, prop, receiver) {
+      if (prop === 'stream' || prop === 'invoke') {
+        const fn = (target as any)[prop];
+        return (input: unknown, options?: unknown) => fn.call(target, input, add(options));
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 }

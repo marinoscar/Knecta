@@ -237,6 +237,7 @@ describe('Semantic Models (Integration)', () => {
       expect(response.body.data).toHaveProperty('id', '123e4567-e89b-12d3-a456-426614174011');
       expect(response.body.data).toHaveProperty('name', 'Sales Model');
       expect(response.body.data).toHaveProperty('status');
+      expect(response.body.data).toHaveProperty('lastRun', null);
       expect(response.body.data.connection).toEqual({ name: 'Test DB', dbType: 'postgresql' });
     });
 
@@ -363,6 +364,15 @@ describe('Semantic Models (Integration)', () => {
                     expression: {
                       dialects: [
                         { dialect: 'ANSI_SQL', expression: 'orders.total' },
+                      ],
+                    },
+                  },
+                  {
+                    // SMQ.2: relationship columns must name fields
+                    name: 'customer_id',
+                    expression: {
+                      dialects: [
+                        { dialect: 'ANSI_SQL', expression: 'orders.customer_id' },
                       ],
                     },
                   },
@@ -1016,6 +1026,52 @@ describe('Semantic Models (Integration)', () => {
     });
   });
 
+  describe('GET /api/semantic-models/:id lastRun (SMQ.2)', () => {
+    it('should return outcome and failed tables of the newest run', async () => {
+      const contributor = await createMockContributorUser(context);
+      const mockConnection = createMockConnection({ id: '123e4567-e89b-12d3-a456-426614174001', createdByUserId: contributor.id });
+      const mockModel = createMockSemanticModel({
+        id: '123e4567-e89b-12d3-a456-426614174011',
+        connectionId: mockConnection.id,
+        createdByUserId: contributor.id,
+      });
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue({ ...mockModel, connection: mockConnection });
+      const failed = [{ table: 'public.orders', reasonCode: 'llm_error', message: 'timeout' }];
+      context.prismaMock.semanticModelRun.findFirst.mockResolvedValue({
+        id: '123e4567-e89b-12d3-a456-426614174021',
+        report: { version: 1, outcome: 'completed_with_warnings', datasets: { selected: 2, generated: 1, failed } },
+      } as any);
+
+      const response = await request(context.app.getHttpServer())
+        .get('/api/semantic-models/123e4567-e89b-12d3-a456-426614174011')
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(context.prismaMock.semanticModelRun.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { semanticModelId: '123e4567-e89b-12d3-a456-426614174011' }, orderBy: { createdAt: 'desc' } }),
+      );
+      expect(response.body.data.lastRun).toEqual({
+        id: '123e4567-e89b-12d3-a456-426614174021',
+        outcome: 'completed_with_warnings',
+        failedTables: failed,
+      });
+    });
+
+    it('should return a null outcome for a run without a report', async () => {
+      const contributor = await createMockContributorUser(context);
+      const mockModel = createMockSemanticModel({ id: '123e4567-e89b-12d3-a456-426614174011', createdByUserId: contributor.id });
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue({ ...mockModel, connection: null });
+      context.prismaMock.semanticModelRun.findFirst.mockResolvedValue({ id: 'run-old', report: null } as any);
+
+      const response = await request(context.app.getHttpServer())
+        .get('/api/semantic-models/123e4567-e89b-12d3-a456-426614174011')
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.body.data.lastRun).toEqual({ id: 'run-old', outcome: null, failedTables: [] });
+    });
+  });
+
   // ==========================================================================
   // GET /api/semantic-models/runs/:runId
   // ==========================================================================
@@ -1041,6 +1097,44 @@ describe('Semantic Models (Integration)', () => {
 
       expect(response.body.data).toHaveProperty('id', '123e4567-e89b-12d3-a456-426614174021');
       expect(response.body.data).toHaveProperty('status', 'pending');
+    });
+
+    it('should return the run report (SMQ.2)', async () => {
+      const contributor = await createMockContributorUser(context);
+      const report = {
+        version: 1,
+        outcome: 'completed_with_warnings',
+        datasets: { selected: 2, generated: 1, failed: [{ table: 'public.orders', reasonCode: 'invalid_response', message: 'x' }] },
+        relationships: { kept: 0, rejected: 0 },
+        metrics: { kept: 0, rejected: 0 },
+        validation: { fatal: [], warnings: [], autoFixes: [] },
+        review: { ran: true, findings: [] },
+        phases: [],
+      };
+      context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(
+        { ...createMockSemanticModelRun({ connectionId: '123e4567-e89b-12d3-a456-426614174001', id: '123e4567-e89b-12d3-a456-426614174021', status: 'completed' }), report },
+      );
+
+      const response = await request(context.app.getHttpServer())
+        .get('/api/semantic-models/runs/123e4567-e89b-12d3-a456-426614174021')
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.body.data.report).toEqual(report);
+    });
+
+    it('should return report null for a run recorded before reports existed', async () => {
+      const contributor = await createMockContributorUser(context);
+      const run: any = createMockSemanticModelRun({ id: '123e4567-e89b-12d3-a456-426614174021', status: 'completed' });
+      delete run.report;
+      context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(run);
+
+      const response = await request(context.app.getHttpServer())
+        .get('/api/semantic-models/runs/123e4567-e89b-12d3-a456-426614174021')
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.body.data).toHaveProperty('report', null);
     });
 
     it('should return 404 for non-existent run', async () => {

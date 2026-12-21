@@ -53,6 +53,7 @@ function setup(stored: Record<string, unknown> = {}) {
       findUnique: jest.fn(async () => row),
       update: jest.fn(async (args: any) => ({ ...row, ...args.data })),
     },
+    semanticModelRun: { findFirst: jest.fn(async () => null) },
     auditEvent: { create: jest.fn(async () => ({})) },
   };
   return { service: new SemanticModelsService(prisma as any), prisma, row };

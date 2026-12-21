@@ -42,8 +42,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ### Current Limitations
 
-- **PostgreSQL Only**: Discovery driver currently only implemented for PostgreSQL
-- Other database types (MySQL, SQL Server, Databricks, Snowflake) are deferred for future releases
+- **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
 
 ---
 
@@ -76,7 +75,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │         ↓                                                    │
 │  Discovery Service (schema introspection)                   │
 │         ↓                                                    │
-│  Database Drivers (PostgreSQL only)                         │
+│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)                        │
 └────────────────────────────┬────────────────────────────────┘
                              │ Prisma ORM
                              ▼
@@ -132,15 +131,21 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 #### Agent Graph Flow
 
 ```
-START → discoverAndGenerate → discoverRelationships → generateRelationships → assembleModel → validateModel → persistModel → END
+START → discoverAndGenerate → discoverRelationships → generateRelationships → assembleModel → validateModel ─┬→ persistModel → END
+                                                                                                          └→ failRun (fatal issue or no model) → END
 ```
 
 1. **discoverAndGenerate**: Table-by-table processing - programmatic discovery + focused LLM call per table
 2. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
 3. **generateRelationships**: LLM review of pre-validated candidates + model-level metadata
 4. **assembleModel**: Pure programmatic JSON assembly
-5. **validateModel**: Programmatic structural checks + optional LLM quality review
+5. **validateModel**: Programmatic structural checks, then the Ossie schema check (SMQ.4: normalize, validate; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then the LLM quality review (skipped when anything is fatal)
 6. **persistModel**: Save model to database with statistics
+7. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+
+#### Fatal structural checks (SMQ.2)
+
+`validateAndFixModel` (`agent/validation/structural-validator.ts`) returns fatal issues, which fail the run (generation) or refuse the save (PATCH, 422). Besides the existing checks it now treats these as fatal: a relationship whose `from` or `to` names a dataset that does not exist; relationship `from_columns`/`to_columns` and dataset `primary_key` entries that name no field of the dataset; duplicate dataset, field, relationship or metric names; a `primary_key` that is not an array. A column that differs from a field only in letter case is auto-fixed (renamed to the field, recorded in `autoFixes`), not fatal. Messages hold names only.
 
 ---
 
@@ -171,6 +176,10 @@ model SemanticModel {
   fieldCount          Int                  @default(0) @map("field_count")
   relationshipCount   Int                  @default(0) @map("relationship_count")
   metricCount         Int                  @default(0) @map("metric_count")
+  specVersion         String?              @map("spec_version")
+  specValid           Boolean?             @map("spec_valid")
+  specProblems        Json?                @map("spec_problems")
+  specValidatedAt     DateTime?            @map("spec_validated_at") @db.Timestamptz
   createdByUserId     String?              @map("created_by_user_id") @db.Uuid
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
@@ -203,6 +212,10 @@ model SemanticModel {
 | `fieldCount` | Integer | Yes | Number of fields across all datasets (default: 0) |
 | `relationshipCount` | Integer | Yes | Number of relationships discovered (default: 0) |
 | `metricCount` | Integer | Yes | Number of metrics defined (default: 0) |
+| `specVersion` | String | No | Ossie specification version the document was validated against (`0.1.1`); null before the first validation (SMQ.4) |
+| `specValid` | Boolean | No | Whether the stored document passed the vendored Ossie JSON Schema at its last validation; null before the first |
+| `specProblems` | JSONB | No | `[{ pointer, message }]` (JSON Pointer into the document), capped; messages never carry field values |
+| `specValidatedAt` | Timestamp | No | When the last validation ran |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
 | `createdAt` | Timestamp | Yes | Record creation time |
 | `updatedAt` | Timestamp | Yes | Last update time |
@@ -232,6 +245,7 @@ model SemanticModelRun {
   plan            Json?                     // Agent's discovery plan
   progress        Json?                     // Real-time progress updates
   errorMessage    String?                   @map("error_message")
+  report          Json?                     // SMQ.2 run report, null on older runs
   promptTokens     Int?                     @map("prompt_tokens")      // BM.19
   completionTokens Int?                     @map("completion_tokens")
   totalTokens      Int?                     @map("total_tokens")
@@ -270,6 +284,7 @@ model SemanticModelRun {
 | `plan` | JSONB | No | Reserved for future use (unused in current implementation) |
 | `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
 | `errorMessage` | String | No | Error details if status is failed |
+| `report` | JSONB | No | Run report (SMQ.2), see "Run report". Written when the run ends, whatever the outcome; null on runs recorded before SMQ.2 |
 | `promptTokens` | Int | No | Prompt tokens of every LLM call of the run (BM.19). Null on runs recorded before the column existed |
 | `completionTokens` | Int | No | Completion tokens of every LLM call of the run |
 | `totalTokens` | Int | No | `promptTokens + completionTokens` |
@@ -357,7 +372,7 @@ GET /api/semantic-models/:id
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** Single semantic model object including full OSI model JSON
+**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run.
 
 **Response (404):** Model not found
 
@@ -383,7 +398,9 @@ PATCH /api/semantic-models/:id
 
 **Response (404):** Model not found
 
-**Note:** Only name and description can be updated. Model JSON is immutable after generation.
+**Response (422):** When the body carries a `model` that fails the structural checks (see "Fatal structural checks"): `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Nothing is saved.
+
+**Ossie conformance (SMQ.4):** when `model` is sent and passes the structural checks, the document is normalized (see [Ossie schema validation](#ossie-schema-validation-smq4)) and checked against the official Ossie 0.1.1 JSON Schema. A document that does not conform is refused with **422** `OSSIE_SCHEMA_INVALID` and `details.problems = [{ pointer, message }]` (plus `specVersion`, `truncated`, `warnings`); nothing is saved. On success the normalized document is stored and `spec_*` columns are refreshed.
 
 ---
 
@@ -413,7 +430,7 @@ GET /api/semantic-models/:id/yaml
 
 **Permission:** `semantic_models:read`
 
-**Response (200):**
+**Response (200):** `{ yaml, name, specVersion, specValid, problems }`. The YAML is the normalized document (root `version: "0.1.1"`, Knecta values in `custom_extensions`). An export is not refused when the stored model does not conform: the web editor loads a model through it to fix it, so `specValid: false` and `problems` say so instead.
 ```yaml
 version: "1.0"
 datasets:
@@ -576,6 +593,8 @@ GET /api/semantic-models/runs/:runId
   }
 }
 ```
+
+Once the run has ended it also carries `report` (the run report, `null` on runs recorded before SMQ.2). The same field is returned by the run list of a model (`GET /semantic-models/:id/runs`).
 
 The run also carries its token usage once it has ended (completed or failed): `promptTokens`, `completionTokens`, `totalTokens`, `llmCalls`, `llmProvider` and `llmModel` (all null while it runs, and on runs recorded before BM.19).
 
@@ -832,8 +851,8 @@ POST /api/semantic-models/runs/:runId/stream
 | `table_error` | `{ tableName, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
-| `run_complete` | `{ semanticModelId, tokensUsed, failedTables, duration }` | Agent execution completed successfully |
-| `run_error` | `{ message }` | Agent execution failed |
+| `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
+| `run_error` | `{ message, report? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved |
 
 **Error Responses:**
 - **409 Conflict** - Run already executing (claimRun failed)
@@ -844,6 +863,29 @@ POST /api/semantic-models/runs/:runId/stream
 
 ---
 
+### Run report (SMQ.2)
+
+Every ended run stores a report in `semantic_model_runs.report` (version 1; `apps/api/src/semantic-models/agent/report/run-report.ts`; design in `docs/research/semantic-model-quality.md` §5.4). A run that failed before the graph wrote one gets a minimal `failed` report. The report holds counts, names, reason codes and short messages, never a prompt, SQL or warehouse value.
+
+```json
+{
+  "version": 1,
+  "outcome": "completed | completed_with_warnings | failed",
+  "datasets": { "selected": 12, "generated": 11, "failed": [{ "table": "public.orders", "reasonCode": "llm_error", "message": "..." }] },
+  "relationships": { "kept": 14, "rejected": 1 },
+  "metrics": { "kept": 5, "rejected": 0 },
+  "validation": { "fatal": [], "warnings": [], "autoFixes": [] },
+  "review": { "ran": true, "skippedReason": null, "findings": [] },
+  "phases": [{ "name": "discover_and_generate", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
+}
+```
+
+- **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`.
+- **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout), `invalid_response` (the model did not return a JSON object holding a dataset), `unknown_error`.
+- **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`.
+- Validation lists are capped at 200 entries with a closing count line; messages at 500 characters.
+- Later issues add fields; a rewrite keeps the fields it does not know.
+
 ### Token usage of a run (BM.19)
 
 Every run records the tokens it spent on its `semantic_model_runs` row, so its cost is real rather than estimated.
@@ -852,6 +894,12 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 - `SemanticModelsService.recordRunUsage(runId, usage)` writes the totals, the call count, and the provider type and model of the run (`AgentService.describeLlm()`, which resolves them as `createAgentGraph` does: the default provider and its configured model unless one is given). It is called when the run ends, whether it completed or failed.
 - The SSE endpoint (`POST /api/semantic-models/runs/:runId/stream`) records the usage this way; so does the benchmark's generated-semantics mode (`apps/api/src/benchmarks/generated/`, `docs/specs/BENCHMARKS.md` §4.3), which runs the same agent in process and prices the run call by call with `costOfAnswer`.
 - The agent itself (graph, nodes, prompts) is unchanged. The `tokensUsed` the nodes keep in graph state and send as `token_update` events is unchanged too; the run row's columns are the figures to price.
+
+### Per-phase models and LLM traces (SMQ.3, #311)
+
+- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `discover_and_generate` to `describe`, `generate_relationships` to `relationships`, `validate_model` to `verifier`. A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
+- **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners.
+- **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
 ### Use by the benchmark (generated semantics)
 
@@ -1156,7 +1204,7 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 `injectFieldDataTypes()` utility (`apps/api/src/semantic-models/agent/utils/inject-field-data-types.ts`):
 - Runs after each table's LLM generation in `discover-and-generate` node
 - Matches each field to discovered `ColumnInfo` (case-insensitive)
-- Injects into field's `ai_context` object:
+- Injects into field's `ai_context` object (until SMQ.4 stores them in `custom_extensions`; see [Ossie schema validation](#ossie-schema-validation-smq4)):
   - `data_type` — Generic type (e.g., "integer", "varchar", "timestamp")
   - `is_primary_key` — Boolean from schema
   - `sample_data` — Array of distinct representative values (eligible columns only, see rules below)
@@ -1222,6 +1270,34 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 - **Preserves LLM-generated** semantic context
 - **Downstream SQL correctness** (Data Agent sees accurate types)
 - **Improved column understanding** (Data Agent sees real sample values for short text columns, improving filter and WHERE clause generation)
+
+### Ossie schema validation (SMQ.4)
+
+Issue #312, epic #308. Every write of a semantic model is checked against the official Ossie JSON Schema.
+
+**Schema source.** The pinned schema `osi-0.1.1-rc1` (no final `0.1.1` tag exists; the repository lists only this one) is vendored at `apps/api/src/semantic-models/agent/osi/schema/osi-schema-0.1.1.json` with its tag, commit and SHA-256 recorded in the `README.md` beside it and in `OSSIE_SCHEMA_SOURCE` (`ossie-schema-validator.ts`); a test fails if the file changes without them. Nothing fetches it at validation time (`OsiSpecService` still fetches the spec text for prompts only). Ossie `main` (0.3.0.dev0) has a different shape; the 0.3 export is SMQ.17 (#325).
+
+**Validator.** `OssieSchemaValidator` (ajv, draft 2020-12) returns `{ valid, specVersion, problems: [{ pointer, message }], truncated }`. Problems are capped; messages never include a value from the document.
+
+**Normalization** (`agent/osi/knecta-extensions.ts`, `ossie-document.ts`) runs before every write and before validation:
+- adds the root `version: "0.1.1"`;
+- moves Knecta-only values out of `ai_context` into `custom_extensions`: field `data_type`, `is_primary_key`, `sample_data`; relationship `column_types`, `source`, `confidence`, `overlap_ratio`; and the dataset `label` (0.1.1 has no key for it). The entry is `{ vendor_name: "COMMON", data: '{"knecta":{...}}' }`. The vendor name is `COMMON` because 0.1.1 accepts only its list (COMMON, SNOWFLAKE, SALESFORCE, DBT, DATABRICKS, GOODDATA); the `knecta` key inside `data` marks the entry as Knecta's.
+
+**Where it runs:**
+
+| Place | On a non-conforming document |
+|-------|------------------------------|
+| End of generation (`validateModel` node) | No throw: each problem becomes a `validation.fatal` entry `Ossie schema: <pointer> <message>` (capped like the other report lists), the run goes to `failRun` and ends `failed` with its report; no `ready` model is saved. On success the normalized document and the spec columns are saved with the run report |
+| `PATCH /api/semantic-models/:id` with `model` | 422 `OSSIE_SCHEMA_INVALID`, `details.problems` |
+| `POST /api/semantic-models/validate` | 200 with `specVersion`, `specValid`, `problems`, `truncated`, `normalization`; saves nothing |
+| `GET /api/semantic-models/:id/yaml` | Exports the normalized document and reports `specValid`; does not refuse |
+| Benchmark suite install and restore | The suite's gold model is normalized and validated before it is stored |
+
+The result is stored in `spec_version`, `spec_valid`, `spec_problems` and `spec_validated_at` and returned by `GET /api/semantic-models` and `GET /api/semantic-models/:id`.
+
+**Readers accept both places.** Models stored before SMQ.4 keep the Knecta values inside `ai_context`. Readers use `knectaValue` / `withKnectaInline` (extension first, inline second): the business seed, the value index field selection, the structural validator, the MCP tools (which also strip `sample_data` from what they return) and the ontology graph builder. The graph builder writes the pre-SMQ.4 inline shape to Neo4j, so grounding and the Data Agent prompts are unchanged. The model hash (`semantic-model-hash.ts`) and the benchmark diff compare the pre-SMQ.4 shape, so stored factory hashes stay valid.
+
+**Backfill.** `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]` normalizes and validates stored models once, moving the Knecta values into the extension and filling the `spec_*` columns. It is idempotent; `--dry-run` reports without writing.
 
 ### LangGraph State Graph
 
@@ -1801,7 +1877,7 @@ File: `apps/web/src/pages/NewSemanticModelPage.tsx`
 #### Step 1: Select Connection
 - Dropdown list of user's database connections
 - Shows connection name, database type, host
-- Filters to only show connections with discovery support (PostgreSQL only currently)
+- Filters to only show connections with discovery support (PostgreSQL, Snowflake, S3 and Azure Blob today)
 
 #### Step 2: Select Database
 - Dropdown list of databases from selected connection
