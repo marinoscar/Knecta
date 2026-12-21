@@ -23,7 +23,14 @@
  * Queueing, order, budget and cancel are the runner's
  * (`runner/benchmarks.service.ts`): it claims the trial (`pending` →
  * `running`) before calling `run`, and the executor's writes are conditional
- * on that status. The schema-only arm is out of scope here.
+ * on that status.
+ *
+ * Dispatch on the arm's `mode` (BM.18, §14): an `ontology` arm runs the Data
+ * Agent (`executeAgent`); a `schema_only` arm runs the control arm
+ * (`ControlArmService.run`: one model call on the frozen schema dump, SQL
+ * through `runValidatedQuery`). Both write their traces to the trial's
+ * assistant message and emit the same events, so grading and metrics are
+ * shared; `declared_joins` is not applied to `schema_only`.
  */
 import { Injectable, Logger } from '@nestjs/common';
 import type { BenchmarkTrial } from '@prisma/client';
@@ -37,7 +44,8 @@ import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../ll
 import type { BenchmarkArm } from '../benchmarks.schemas';
 import { computeRunMetrics, countQueryCalls } from '../grading/metrics';
 import { extractReferenceTables, retrievalRecall } from '../grading/retrieval';
-import { gradeTrial, type TrialGrade, type TrialInfraError } from '../grading/trial-grade';
+import { gradeTrial, isWarehouseUnreachable, type TrialGrade, type TrialInfraError } from '../grading/trial-grade';
+import { ControlArmService } from '../control/control-arm.service';
 import type { BenchmarkQuestion, ResultSet, RunMetrics, TimedEvent } from '../grading/types';
 import { buildArmProviderConfig, providerConfigFromSettings, snapshotHasAgentConfigs } from './arm-config';
 import { ensureBenchmarkSystemUser } from './benchmark-system-user';
@@ -140,6 +148,7 @@ export class TrialExecutor {
     private readonly agentService: DataAgentAgentService,
     private readonly discoveryService: DiscoveryService,
     private readonly systemSettingsService: SystemSettingsService,
+    private readonly controlArm: ControlArmService,
   ) {}
 
   async run(trial: Pick<BenchmarkTrial, 'id' | 'questionId' | 'armRef' | 'trialIndex'>, ctx: TrialRunContext): Promise<TrialExecutionResult> {
@@ -183,24 +192,28 @@ export class TrialExecutor {
       return this.save(trial.id, { chatId, messageId, grade, startedAt: startedAtDate });
     }
 
-    // ── Run the agent, bounded by the trial timeout ──
+    // ── Run the agent (or the control arm), bounded by the trial timeout ──
     const events: TimedEvent[] = [];
     let collecting = true;
     let timedOut = false;
     const startedAt = Date.now();
-    const agentRun = this.agentService
-      .executeAgent(
-        chatId,
-        messageId,
-        question.question,
-        userId,
-        (event) => {
-          if (collecting) events.push({ at: Date.now(), event });
-        },
-        arm.provider,
-        providerConfig,
-        false,
-      )
+    const onEvent = (event: { type: string; [key: string]: any }) => {
+      if (collecting) events.push({ at: Date.now(), event });
+    };
+    const control = arm.mode === 'schema_only';
+    const run: Promise<unknown> = control
+      ? this.controlArm.run({
+          suiteKey: benchmark.suiteKey,
+          messageId,
+          question: question.question,
+          connectionId: suite.connectionId,
+          databaseName: suite.databaseName,
+          provider: arm.provider,
+          providerConfig,
+          onEvent,
+        })
+      : this.agentService.executeAgent(chatId, messageId, question.question, userId, onEvent, arm.provider, providerConfig, false);
+    const agentRun = run
       .catch((err) => {
         if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: messageOf(err) } });
       });
@@ -244,6 +257,10 @@ export class TrialExecutor {
         infraError = { reason: 'timeout', message: `no answer within ${Math.round(ctx.timeoutMs / 1000)} s` };
       } else if (metrics.outcome === 'error') {
         infraError = classifyAgentFailure(metrics.errorMessage, traces);
+        // The control arm's query could not reach the suite database: infrastructure.
+        if (!infraError && control && isWarehouseUnreachable(metrics.errorMessage)) {
+          infraError = { reason: 'warehouse_unreachable', message: metrics.errorMessage ?? 'warehouse unreachable' };
+        }
       }
 
       let reference: ResultSet | null = null;
@@ -272,7 +289,8 @@ export class TrialExecutor {
         referenceError,
         actual,
         actualError,
-        joinViolations: metrics.finalSql ? joinViolationsOf(events, metadata) : [],
+        // Not applied to a schema_only arm (no ontology, §14).
+        joinViolations: metrics.finalSql && !control ? joinViolationsOf(events, metadata) : [],
         infraError,
       });
     } catch (err) {
