@@ -23,6 +23,7 @@ import type { FanOutClass } from './utils/fan-out';
 import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from './evidence/types';
 import type { FollowUp } from './suggestions/follow-ups';
 import type { ExecutedQuery } from './executed-queries/types';
+import type { ActivityEvent } from './utils/activity';
 
 // ─── Planner Artifacts ───
 
@@ -518,7 +519,12 @@ export type DataAgentEventType =
   /** Deep research (DA4.13): a finding with its status decided by corroboration, `{ subQuestionId, finding }` */
   | 'finding'
   /** Deep research (DA4.14): the report with numbers placed by code, `{ report: ResearchReport }` */
-  | 'report';
+  | 'report'
+  /**
+   * DA5.1 (#471): what the agent is doing, `{ phase, kind, detail, atMs, subQuestionId? }`
+   * with `kind` from the closed list `ACTIVITY_KINDS` (`utils/activity.ts`)
+   */
+  | 'activity';
 
 // ─── Routing (fast path, DA2.13) ───
 
@@ -683,6 +689,12 @@ export interface DataAgentMessageMetadata {
   mode?: AgentMode;
   /** Deep research only (DATA_AGENT_RESEARCH.md section 3): brief, located sub-questions, report, reflections, limits. */
   research?: MessageResearchMetadata;
+  /**
+   * The answer's activity events (DA5.1, #471): the streamed `activity`
+   * objects, at most 200, `llm_thinking` reduced to the last text per call.
+   * Owner only: not in shared chats, MCP answers or benchmark trials.
+   */
+  activity?: ActivityEvent[];
 }
 
 // ─── LLM Tracing ───
@@ -717,6 +729,18 @@ export interface CollectedTrace {
   /** Streaming calls only: ms from the request to the first text delta. */
   timeToFirstTokenMs?: number;
   error?: string;
+  /** DA5.1: requests made for this call when more than one (retries and the streaming fallback). */
+  attempts?: number;
+  /** DA5.1 (`traceStructuredStream`): true when the structured reply was streamed. */
+  streamed?: boolean;
+  /**
+   * DA5.1: why a structured call meant to stream did not: `not_streamed` (the
+   * model has no streaming), `stream_error` (streaming failed before its first
+   * fragment and one plain invoke answered). Never silent.
+   */
+  streamFallback?: 'not_streamed' | 'stream_error';
+  /** DA5.1: the provider's reasoning summary (only with `dataAgent.activity.reasoningSummary.enabled`). Never logged. */
+  reasoningSummary?: string;
 }
 
 // ─── Empty-result probe (DA3.2, #169) ───
