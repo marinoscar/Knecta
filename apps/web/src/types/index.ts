@@ -558,6 +558,39 @@ export interface ChartSpec {
   slices?: ChartSlice[] | null;
   points?: ChartPoint[] | null;
   layout?: 'vertical' | 'horizontal' | null;
+  /** Chart types the same spec can be drawn as in the browser (DA4.21); absent on older messages. */
+  alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
+}
+
+/** A step's result column with its business label (DA4.21, #355). */
+export interface ResultColumn {
+  name: string;
+  /** Field label from the semantic model; the name when none matched. */
+  label: string;
+  type: 'number' | 'date' | 'boolean' | 'string';
+}
+
+export type ResultCell = string | number | boolean | null;
+
+/** One step of `metadata.stepResults`. */
+export interface StepResultMetadata {
+  stepId: number;
+  description: string;
+  strategy: string;
+  sqlResult?: {
+    rowCount: number;
+    columns: string[];
+    data: string;
+    truncated?: boolean;
+    rowCap?: number;
+    /** The first 100 rows (DA4.21); absent on older messages. */
+    rows?: ResultCell[][];
+  };
+  /** Result columns with labels and types (DA4.21); absent on older messages. */
+  columns?: ResultColumn[];
+  pythonResult?: { stdout: string; charts: string[] };
+  chartSpec?: ChartSpec;
+  error?: string;
 }
 
 // ==========================================
@@ -770,7 +803,7 @@ export interface DataChatMessage {
     revisionsUsed?: number;
     durationMs?: number;
     startedAt?: number;
-    stepResults?: Array<{ stepId: number; description: string; strategy: string; sqlResult?: { rowCount: number; columns: string[]; data: string }; pythonResult?: { stdout: string; charts: string[] }; chartSpec?: ChartSpec; error?: string }>;
+    stepResults?: StepResultMetadata[];
     joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
     clarificationQuestions?: Array<{ question: string; assumption: string }>;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */

@@ -203,7 +203,7 @@ export function SqlQueriesSection({ view, entries }: SqlQueriesSectionProps) {
   const [copiedAll, copyAll] = useCopy();
   const copyAllText = useMemo(() => buildCopyAllText(entries), [entries]);
   return (
-    <Box sx={{ p: 2 }} data-testid="sql-queries-section">
+    <Box sx={{ p: 2 }} data-testid="sql-queries-section" data-insights-section="sql">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
         <Code sx={{ fontSize: 18, color: 'text.secondary' }} />
         <Typography variant="subtitle2" fontWeight={600} component="h3">

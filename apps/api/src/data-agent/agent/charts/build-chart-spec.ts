@@ -180,7 +180,8 @@ function numericColumn(rows: unknown[][], idx: number, name: string): { values: 
  */
 export function buildChartSpec(intent: ChartIntent, columns: string[], rows: unknown[][]): BuildChartResult {
   try {
-    return build(intent, columns, rows);
+    const result = build(intent, columns, rows);
+    return result.ok ? { ...result, spec: { ...result.spec, alternatives: chartAlternatives(result.spec) } } : result;
   } catch (e) {
     return { ok: false, error: `Chart could not be built: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -236,6 +237,35 @@ function build(intent: ChartIntent, columns: string[], rows: unknown[][]): Build
         ? buildPivot(intent, rows, xIdx, measures[0], seriesIdx, base, columns[yIdxs[0]])
         : buildCategorical(intent, rows, xIdx, measures, yIdxs.map((i) => columns[i]), base);
   }
+}
+
+/**
+ * Chart types the built spec can be drawn as in the browser, without a new
+ * query (DA4.21, #355); the spec's own type included, in a fixed order.
+ * - Bar and line share categories and series: each can be the other.
+ * - One all-positive series of at most `MAX_PIE_SLICES` categories can be a pie.
+ * - A pie's slices can be a bar (one series).
+ * - A scatter needs its numeric x: it stays a scatter.
+ */
+export function chartAlternatives(spec: ChartSpec): ChartType[] {
+  const types = new Set<ChartType>([spec.type]);
+  if (spec.type === 'bar' || spec.type === 'line') {
+    types.add('bar');
+    types.add('line');
+    const series = spec.series ?? [];
+    const categories = spec.categories ?? [];
+    if (
+      series.length === 1 &&
+      categories.length > 0 &&
+      categories.length <= MAX_PIE_SLICES &&
+      series[0].data.every((v) => typeof v === 'number' && v > 0)
+    ) {
+      types.add('pie');
+    }
+  } else if (spec.type === 'pie' && (spec.slices ?? []).length > 0) {
+    types.add('bar');
+  }
+  return (['bar', 'line', 'pie', 'scatter'] as ChartType[]).filter((t) => types.has(t));
 }
 
 function plural(n: number, word: string): string {
