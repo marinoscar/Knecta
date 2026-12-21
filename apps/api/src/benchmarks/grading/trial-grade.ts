@@ -11,10 +11,14 @@
  * a mismatch is described by its kind and by row and column counts only.
  */
 import { compareWithRule, type GradingRuleName } from './pack-rules';
+import { expectedOutcomeOf } from '../suites/questions';
 import type { BenchmarkQuestion, OutcomeType, ResultSet } from './types';
 
-/** `reference` (BM.20): an ontology suite's reference SQL ran on the owner's warehouse. */
-export const TRIAL_CHECK_NAMES = ['outcome', 'rows', 'no_sql', 'declared_joins', 'reference'] as const;
+/**
+ * `reference` (BM.20): an ontology suite's reference SQL ran on the owner's warehouse.
+ * `findings` and `unanswered` (DA4.17, #350): the shape of a research report.
+ */
+export const TRIAL_CHECK_NAMES = ['outcome', 'rows', 'no_sql', 'declared_joins', 'reference', 'findings', 'unanswered'] as const;
 export type TrialCheckName = (typeof TRIAL_CHECK_NAMES)[number];
 
 /** One named check of a trial. */
@@ -48,12 +52,30 @@ export type MismatchKind =
   | 'row_order'
   | 'row_values'
   | 'no_sql'
-  | 'sql_failed';
+  | 'sql_failed'
+  /** DA4.17: a research report with no finding marked primary (every finding not_answerable). */
+  | 'no_primary_finding';
 
 export interface TrialResultSummary {
   expectedRowCount: number | null;
   actualRowCount: number | null;
   mismatchKind: MismatchKind | null;
+}
+
+/**
+ * What grading reads from a Deep research report (DA4.17, #350;
+ * docs/specs/DATA_AGENT_RESEARCH.md §3, `ResearchReport` and "The primary
+ * finding"). The executor passes the primary finding's SQL as `finalSql`.
+ */
+export interface ResearchGradeInput {
+  findings: Array<{ status: string; primary: boolean }>;
+  unanswered: Array<{ what: string }>;
+  /**
+   * False when the primary finding's result came from a DuckDB step: its
+   * rows cannot be re-run on the suite database, so `rows` cannot be graded
+   * (an `error` verdict, `grader_error`; never a pass).
+   */
+  primaryRerunnable?: boolean;
 }
 
 export interface TrialGrade {
@@ -75,7 +97,8 @@ export interface TrialInfraError {
 }
 
 export interface TrialGradeInput {
-  question: Pick<BenchmarkQuestion, 'id' | 'expect' | 'orderMatters' | 'tolerance' | 'referenceSql'>;
+  question: Pick<BenchmarkQuestion, 'id' | 'expect' | 'orderMatters' | 'tolerance' | 'referenceSql'> &
+    Partial<Pick<BenchmarkQuestion, 'expectFindings' | 'unansweredConcepts'>>;
   /** `schema_only` arms have no ontology: `declared_joins` does not apply. */
   armMode: 'ontology' | 'schema_only';
   outcome: OutcomeType;
@@ -99,6 +122,28 @@ export interface TrialGradeInput {
   infraError?: TrialInfraError | null;
   /** BM.21: the rule of the `rows` check (a public pack's own); absent is Knecta's. */
   rule?: GradingRuleName;
+  /**
+   * DA4.17: the research report of a Deep research answer
+   * (`metadata.research.report`); absent or null for a Standard answer.
+   */
+  research?: ResearchGradeInput | null;
+}
+
+/** Lower case letters and digits only: `CustomerSatisfaction` matches "customer satisfaction". */
+const normalized = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** The expected concepts the report's unanswered list does not name (DA4.17). */
+export function missingUnansweredConcepts(expected: readonly string[], unanswered: ReadonlyArray<{ what: string }>): string[] {
+  const listed = unanswered.map((u) => normalized(typeof u?.what === 'string' ? u.what : ''));
+  return expected.filter((concept) => {
+    const key = normalized(concept);
+    return key.length === 0 || !listed.some((what) => what.includes(key));
+  });
+}
+
+/** Findings of a report that are not `not_answerable` (the `findings` check). */
+export function answeredFindingCount(findings: ReadonlyArray<{ status: string }>): number {
+  return findings.filter((f) => f.status !== 'not_answerable').length;
 }
 
 const MAX_DETAIL = 500;
@@ -174,7 +219,9 @@ export function gradeTrial(input: TrialGradeInput): TrialGrade {
     return error(infra.reason, infra.message, infra.check ? [check(infra.check, false, infra.message)] : []);
   }
 
-  const expected: OutcomeType = question.expect ?? 'answer';
+  // `partial` (DA4.17) expects an answer that also lists what it could not answer
+  const expected: OutcomeType = expectedOutcomeOf(question);
+  const research = input.research ?? null;
   const checks: TrialCheck[] = [];
 
   // An agent error is a fail (the agent's fault); the executor has already
@@ -209,15 +256,23 @@ export function gradeTrial(input: TrialGradeInput): TrialGrade {
     );
   }
 
-  // rows: answer questions whose outcome is an answer
+  // rows: answer questions whose outcome is an answer. For a research report
+  // the rows are the primary finding's (its SQL is `finalSql`).
+  const primaryMissing = !!research && !research.findings.some((f) => f.primary);
   if (expected === 'answer' && outcomeOk) {
-    if (input.referenceError) {
+    if (research && !primaryMissing && research.primaryRerunnable === false) {
+      return error('grader_error', 'the primary finding was computed in DuckDB: its rows cannot be re-run on the suite database', checks);
+    }
+    if (!primaryMissing && input.referenceError) {
       if (isWarehouseUnreachable(input.referenceError)) {
         return error('warehouse_unreachable', `reference SQL: ${input.referenceError}`, checks);
       }
       return error('grader_error', `reference SQL failed: ${input.referenceError}`, checks);
     }
-    if (!input.finalSql) {
+    if (primaryMissing) {
+      summary.mismatchKind = 'no_primary_finding';
+      checks.push(check('rows', false, 'the research report has no primary finding (no finding with a result)'));
+    } else if (!input.finalSql) {
       summary.mismatchKind = 'no_sql';
       checks.push(check('rows', false, 'no SQL query ran'));
     } else if (input.actualError) {
@@ -241,6 +296,32 @@ export function gradeTrial(input: TrialGradeInput): TrialGrade {
     }
   }
 
+  // findings (DA4.17): a research report has at least expectFindings answered findings
+  if (research && expected === 'answer' && question.expectFindings !== undefined) {
+    const answered = answeredFindingCount(research.findings);
+    const ok = answered >= question.expectFindings;
+    checks.push(
+      check(
+        'findings',
+        ok,
+        ok ? null : `expected at least ${question.expectFindings} finding(s) that are not not_answerable, got ${answered}`,
+      ),
+    );
+  }
+
+  // unanswered (DA4.17): a partial answer names each expected concept as not answered
+  if (question.expect === 'partial') {
+    const expectedConcepts = question.unansweredConcepts ?? [];
+    if (!research) {
+      checks.push(check('unanswered', false, 'no research report: the answer does not list what it could not answer'));
+    } else {
+      const missing = missingUnansweredConcepts(expectedConcepts, research.unanswered);
+      checks.push(
+        check('unanswered', missing.length === 0, missing.length === 0 ? null : `not listed as unanswered: ${missing.join(', ')}`),
+      );
+    }
+  }
+
   // declared_joins: every join of the final SQL is a declared relationship
   if (input.armMode === 'ontology' && input.finalSql) {
     if (input.joinViolations === null) {
@@ -256,7 +337,8 @@ export function gradeTrial(input: TrialGradeInput): TrialGrade {
   }
   // The outcome (and taking the SQL path when none was expected) decides
   // wrong_outcome; rows and undeclared joins are a wrong result.
-  const wrongOutcome = failed.some((c) => c.name === 'outcome' || c.name === 'no_sql');
+  // A partial question answered as if whole (`unanswered`) is a wrong outcome too.
+  const wrongOutcome = failed.some((c) => c.name === 'outcome' || c.name === 'no_sql' || c.name === 'unanswered');
   return {
     verdict: 'fail',
     failureReason: wrongOutcome ? 'wrong_outcome' : 'wrong_result',

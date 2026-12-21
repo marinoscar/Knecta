@@ -16,6 +16,8 @@ const CHECK_LABEL: Record<string, string> = {
   rows: 'Rows match the reference',
   no_sql: 'No query was sent',
   declared_joins: 'Every join is a declared relationship',
+  findings: 'The research report has the findings expected',
+  unanswered: 'The research report lists what it could not answer',
 };
 
 /** "wrong_result" → "wrong result". */
@@ -41,6 +43,7 @@ const MISMATCH: Record<string, string> = {
   row_values: 'An expected row was not found in the result',
   no_sql: 'No SQL was produced',
   sql_failed: 'The SQL failed when re-run',
+  no_primary_finding: 'The research report has no primary finding',
 };
 
 export function mismatchText(kind: string | null | undefined): string | null {

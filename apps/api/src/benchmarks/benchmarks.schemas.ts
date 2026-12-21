@@ -122,6 +122,17 @@ export const benchmarkResultSummarySchema = z.object({
   expectedRowCount: z.number().int().min(0).nullable().optional(),
   actualRowCount: z.number().int().min(0).nullable().optional(),
   mismatchKind: z.string().max(100).nullable().optional(),
+  /** DA4.17: figures of a Deep research answer (absent for a Standard answer). */
+  research: z
+    .object({
+      subQuestions: z.number().int().min(0).nullable(),
+      queries: z.number().int().min(0).nullable(),
+      stoppedBy: z.string().max(100).nullable(),
+      findings: z.number().int().min(0),
+      answeredFindings: z.number().int().min(0),
+      unanswered: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type BenchmarkResultSummary = z.infer<typeof benchmarkResultSummarySchema>;
 

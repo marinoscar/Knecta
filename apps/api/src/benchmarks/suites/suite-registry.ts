@@ -15,6 +15,7 @@ import { BUILT_IN_PACKS } from '../packs';
 import { countByCategory, parseQuestionsYaml } from './questions';
 import { parseVerifiedQueriesYaml } from './verified-queries';
 import { parseValuePhrasesYaml } from './value-phrases';
+import { parseBusinessLayer } from './business-layer';
 import type { BenchmarkPackManifest, LoadedSuite, SuiteSummary } from './suite.types';
 
 /** Absolute path of one of a pack's files. */
@@ -61,7 +62,22 @@ export function loadPack(manifest: BenchmarkPackManifest): LoadedSuite {
     valuePhrases: parseValuePhrasesYaml(vp.text, vp.full),
     schemaSql: read('schema').text,
     schemaDump: read('schemaDump').text,
+    ...(manifest.businessLayer ? { businessLayer: readBusinessLayer(manifest) } : {}),
   };
+}
+
+/** The pack's curated business layer (DA4.17), read from the pack directory and parsed. */
+function readBusinessLayer(manifest: BenchmarkPackManifest) {
+  const files = manifest.businessLayer!;
+  const read = (name: string) => {
+    const full = path.join(manifest.dir, name);
+    try {
+      return fs.readFileSync(full, 'utf8');
+    } catch (err) {
+      throw new Error(`Suite ${manifest.key}: cannot read ${full}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  return parseBusinessLayer(read(files.ontology), read(files.mapping), `Suite ${manifest.key}`);
 }
 
 /** Optional provider token to replace the built-in packs (tests). */

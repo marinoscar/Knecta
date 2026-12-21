@@ -49,6 +49,18 @@ export interface ScorecardTrialInput {
   costKnown: boolean | null;
   retrievalRecall: number | null;
   guards: Record<string, ScorecardGuardOutcome> | null;
+  /**
+   * DA4.17: figures of a Deep research answer (`result_summary.research`);
+   * absent or null for a Standard or schema-only trial.
+   */
+  research?: ScorecardTrialResearch | null;
+}
+
+/** The research figures of one trial the scorecard reads. */
+export interface ScorecardTrialResearch {
+  subQuestions: number | null;
+  queries: number | null;
+  stoppedBy: string | null;
 }
 
 export interface ScorecardArmInput {
@@ -179,6 +191,20 @@ export function computeGroupMetrics(
     }
   }
 
+  // Research figures (DA4.17): judged trials with a research report only.
+  const researched = judged.filter((t) => t.research != null);
+  const research =
+    researched.length > 0
+      ? {
+          research: {
+            trials: researched.length,
+            medianSubQuestions: median(researched.map((t) => t.research?.subQuestions).filter(num)),
+            medianQueries: median(researched.map((t) => t.research?.queries).filter(num)),
+            stoppedBy: countReasons(researched.map((t) => t.research?.stoppedBy ?? null)),
+          },
+        }
+      : {};
+
   const durations = judged.map((t) => t.durationMs).filter(num);
   const recall = judged.map((t) => t.retrievalRecall).filter(num);
 
@@ -218,6 +244,7 @@ export function computeGroupMetrics(
       .sort((a, b) => a.name.localeCompare(b.name)),
     failureReasons: countReasons(judged.filter((t) => t.verdict === 'fail').map((t) => t.failureReason)),
     errorReasons: countReasons(trials.filter((t) => t.verdict === 'error').map((t) => t.failureReason)),
+    ...research,
   };
 }
 

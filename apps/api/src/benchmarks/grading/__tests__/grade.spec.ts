@@ -92,3 +92,21 @@ describe('gradeRun', () => {
     });
   });
 });
+
+describe('gradeRun: partial research questions (DA4.17)', () => {
+  it('never passes a partial question in the developer runner (no research report there)', () => {
+    const q: BenchmarkQuestion = {
+      id: 'p',
+      question: 'x?',
+      category: 'research',
+      referenceSql: 'SELECT 1',
+      expect: 'partial',
+      expectFindings: 1,
+      unansweredConcepts: ['CustomerSatisfaction'],
+      concepts: ['Store'],
+    };
+    const g = gradeRun(q, metrics(), { reference: rs([[1]]), actual: rs([[1]]) });
+    expect(g.correct).toBe(false);
+    expect(g.failureReason).toMatch(/^expected a partial/);
+  });
+});
