@@ -1,4 +1,16 @@
-import { aggregate, buildQuestionResult, buildReport, compareReports, median, percentile, renderComparison, renderMarkdown } from '../lib/report';
+import {
+  aggregate,
+  buildQuestionResult,
+  buildReport,
+  compareReports,
+  median,
+  percentile,
+  renderComparison,
+  renderMarkdown,
+  runVerdict,
+  RUNNER_ARM_REF,
+} from '../lib/report';
+import { scorecardSchema } from '../../../src/benchmarks/scorecard';
 import { Category, ReportSettings, RunMetrics, RunResult } from '../lib/types';
 
 const settings: ReportSettings = {
@@ -199,5 +211,67 @@ describe('retrieval recall (DA2.6)', () => {
     const cmp = compareReports(older, report);
     expect(cmp.categories.find((c) => c.category === 'join_2')!.retrievalRecall).toEqual({ before: null, after: 0.75, delta: null });
     expect(renderComparison(older, report)).toContain('75.0% (new)');
+  });
+});
+
+describe('scorecard (BM.23)', () => {
+  const now = new Date('2026-12-21T00:00:00Z');
+
+  it('adds the product scorecard object to the report, valid against its schema', () => {
+    const questions = [
+      question('b', 'join_2', [run(1, true), run(2, false)]),
+      question('a', 'single_table', [run(1, true), run(2, true)]),
+    ];
+    const report = buildReport(settings, questions, now);
+    const card = scorecardSchema.parse(report.scorecard);
+    expect(card.format).toBe('benchmark-scorecard');
+    expect(card.trialsPerQuestion).toBe(2);
+    expect(card.arms).toHaveLength(1);
+    const arm = card.arms[0];
+    expect(arm.ref).toBe(RUNNER_ARM_REF);
+    expect(arm.label).toBe('openai · test-model');
+    expect(arm.accuracy).toMatchObject({ passes: 3, fails: 1, judged: 4, rate: 0.75 });
+    expect(arm.accuracy.interval).not.toBeNull();
+    expect(arm.allTrialsPass).toEqual({ questions: 1, of: 2, share: 0.5 });
+    expect(arm.failureReasons).toEqual([{ reason: 'wrong_result', count: 1 }]);
+    // In the suite's category order (CATEGORIES), not in order of appearance.
+    expect(card.categories).toEqual(['single_table', 'join_2']);
+    expect(card.health.headlineWithheld).toBe(false);
+    // Older runs carry no cost: every figure is a lower bound.
+    expect(arm.cost.atLeast).toBe(true);
+    expect(JSON.parse(JSON.stringify(report)).scorecard).toEqual(report.scorecard);
+  });
+
+  it('sums the run costs and knows them when every model had a price', () => {
+    const priced = (n: number, correct: boolean): RunResult => ({ ...run(n, correct), costUsd: 0.01, costKnown: true });
+    const report = buildReport({ ...settings, runsPerQuestion: 1 }, [question('a', 'single_table', [priced(1, true)]), question('b', 'single_table', [priced(1, false)])], now);
+    const arm = report.scorecard!.arms[0];
+    expect(arm.cost.totalUsd).toBeCloseTo(0.02);
+    expect(arm.cost.perCorrectUsd).toBeCloseTo(0.02);
+    expect(arm.cost.atLeast).toBe(false);
+  });
+
+  it('withholds the headline when too many runs ended in a grader error', () => {
+    const refFailed: RunResult = { ...run(1, false), failureReason: 'reference SQL failed: boom' };
+    const report = buildReport({ ...settings, runsPerQuestion: 1 }, [question('a', 'single_table', [refFailed]), question('b', 'single_table', [run(1, true)])], now);
+    expect(report.scorecard!.health.headlineWithheld).toBe(true);
+    expect(report.scorecard!.arms[0].errorReasons).toEqual([{ reason: 'grader_error', count: 1 }]);
+    const md = renderMarkdown(report);
+    expect(md).toContain('## Scorecard');
+    expect(md).toContain('Headline withheld');
+  });
+
+  it('shows the accuracy with its interval in the Markdown when healthy', () => {
+    const report = buildReport(settings, [question('a', 'single_table', [run(1, true), run(2, true)])], now);
+    expect(renderMarkdown(report)).toMatch(/- Accuracy: 100\.0% \(95% interval \d+\.\d% to 100\.0%; 2\/2 judged runs\), provisional/);
+  });
+
+  it('maps runner grades to product verdicts and reasons', () => {
+    expect(runVerdict({}, run(1, true))).toEqual({ verdict: 'pass', failureReason: null });
+    expect(runVerdict({}, { ...run(1, false), failureReason: 'agent error: x' , metrics: metrics({ outcome: 'error' }) })).toEqual({ verdict: 'fail', failureReason: 'agent_error' });
+    expect(runVerdict({}, { ...run(1, false), failureReason: 'expected an answer, got clarification', metrics: metrics({ outcome: 'clarification' }) })).toEqual({ verdict: 'fail', failureReason: 'wrong_outcome' });
+    expect(runVerdict({ expect: 'information' }, { ...run(1, false), failureReason: 'expected no SQL for an information answer, but a query ran', metrics: metrics({ outcome: 'information' }) })).toEqual({ verdict: 'fail', failureReason: 'wrong_outcome' });
+    expect(runVerdict({}, run(1, false))).toEqual({ verdict: 'fail', failureReason: 'wrong_result' });
+    expect(runVerdict({}, { ...run(1, false), failureReason: 'reference result not available' })).toEqual({ verdict: 'error', failureReason: 'grader_error' });
   });
 });

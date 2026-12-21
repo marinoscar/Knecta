@@ -12,7 +12,7 @@ import { loadFixture, warehouseConfigFromEnv } from '../lib/warehouse';
 
 async function main(): Promise<void> {
   if (!process.env.POSTGRES_HOST) {
-    console.error('POSTGRES_HOST is not set. The fixture needs a PostgreSQL server (see docs/TESTING.md, "Data Agent benchmark").');
+    console.error('POSTGRES_HOST is not set. The fixture needs a PostgreSQL server (see docs/TESTING.md, "Benchmarks").');
     process.exit(2);
   }
   const cfg = warehouseConfigFromEnv();
