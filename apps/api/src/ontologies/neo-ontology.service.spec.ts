@@ -1040,6 +1040,9 @@ describe('NeoOntologyService', () => {
       const graph = await service.getGraph('ont-1');
 
       expect(run.mock.calls[0][0]).toContain('WHERE NOT n:OntologyMeta');
+      // The business projection (BO.6) is not part of the physical graph.
+      expect(run.mock.calls[0][0]).toContain('NOT n:Concept AND NOT n:ConceptRelationship');
+      expect(run.mock.calls[1][0]).toContain('WHERE NOT a:Concept AND NOT a:ConceptRelationship');
       expect(graph.nodes.map((n) => n.label)).toEqual(['Dataset', 'Field', 'Metric']);
       expect(graph.edges[0]).toMatchObject({ source: 'n3', target: 'n1', type: 'USES' });
     });

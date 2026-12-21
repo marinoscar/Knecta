@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { dump } from 'js-yaml';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -19,6 +19,9 @@ import {
 import { businessModelRowToOntology, buildMappingDocument, rowToConcept, rowToConceptMapping } from './business-rows';
 import { classifyRelationship } from './business-validator';
 import { conceptReferences } from './business-edit';
+import { deriveStatus, type ConceptStatus, type MappedSource, type MappingStatus, type MappingStatusReason } from './mapping-status';
+// Circular file import (the projection builds its own reader): resolved lazily through forwardRef.
+import { BusinessProjectionService } from './business-projection.service';
 
 /** A Prisma client or an interactive transaction client. */
 export type BusinessDbClient = PrismaService | Prisma.TransactionClient;
@@ -58,6 +61,8 @@ export interface BusinessLayer {
     requires: string[];
     annotations: Annotations | null;
     specVersion: string;
+    /** True after a failed projection refresh (BO.6). */
+    projectionStale: boolean;
   } | null;
   /** The ontology document: root fields and every concept, in position order. */
   document: OntologyDocument;
@@ -86,6 +91,8 @@ export interface BusinessModelSummary {
     relationships: number;
     mappings: number;
   };
+  /** True while the Neo4j projection is behind Postgres (a refresh failed; reads retry it). */
+  projectionStale: boolean;
   updatedAt: Date | null;
 }
 
@@ -99,6 +106,9 @@ export interface ConceptRelationshipView {
   verbalizes: string[];
   multiplicity: RelationshipDocument['multiplicity'] | null;
   calculated: boolean;
+  /** Derived mapping status (BO.6); null for calculated relationships and those of value types. */
+  status: MappingStatus | null;
+  statusReason: MappingStatusReason | null;
 }
 
 export interface ConceptDetail {
@@ -128,6 +138,13 @@ export interface ConceptDetail {
   /** Other concepts whose document or mapping names this one. */
   referencedBy: string[];
   hasMapping: boolean;
+  /** Derived mapping status (epic 4.5, BO.6); null for value types and calculated concepts. */
+  status: MappingStatus | null;
+  /** The first of `statusReasons`; null when mapped or without status. */
+  statusReason: MappingStatusReason | null;
+  statusReasons: MappingStatusReason[];
+  /** Datasets the mapping reads (`known: false` when the semantic model lacks one). */
+  sources: MappedSource[];
   updatedAt: Date;
 }
 
@@ -143,7 +160,11 @@ const CONCEPT_INCLUDE = { relationships: true, mapping: true } as const;
  */
 @Injectable()
 export class BusinessOntologyReadService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    /** Set by Nest; absent when constructed by hand (the projection's own reader, tests). */
+    @Optional() @Inject(forwardRef(() => BusinessProjectionService)) private readonly projection?: BusinessProjectionService,
+  ) {}
 
   /** Load the whole layer. Throws 404 when the ontology does not exist. */
   async loadLayer(
@@ -211,6 +232,7 @@ export class BusinessOntologyReadService {
           requires: modelRow.requires ?? [],
           annotations: (modelRow.annotations ?? null) as Annotations | null,
           specVersion: modelRow.specVersion,
+          projectionStale: modelRow.projectionStale === true,
         }
       : null;
 
@@ -254,6 +276,7 @@ export class BusinessOntologyReadService {
       this.prisma.ontologyConceptMapping.count({ where: { ontologyId } }),
     ]);
     const counts = { concepts: entityTypes + valueTypes, entityTypes, valueTypes, relationships, mappings };
+    const projectionStale = row?.projectionStale === true && !(await this.retryProjection(ontologyId, true));
     if (!row) {
       return {
         ontologyId,
@@ -267,6 +290,7 @@ export class BusinessOntologyReadService {
         specVersion: OSSIE_SPEC_VERSION,
         version: 0,
         counts,
+        projectionStale: false,
         updatedAt: null,
       };
     }
@@ -282,15 +306,22 @@ export class BusinessOntologyReadService {
       specVersion: row.specVersion,
       version: row.version,
       counts,
+      projectionStale,
       updatedAt: row.updatedAt,
     };
   }
 
   /** `GET /concepts/:name`: one concept with its relationships, rules and hierarchy. */
   async getConcept(ontologyId: string, name: string): Promise<ConceptDetail> {
-    const layer = await this.loadLayer(ontologyId);
+    const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });
     const stored = findConcept(layer, name);
+    if (layer.model?.projectionStale) await this.retryProjection(ontologyId, true);
     return describeConcept(layer, stored);
+  }
+
+  /** Re-project a stale layer (BO.6). Never throws; true when the retry succeeded. */
+  private async retryProjection(ontologyId: string, stale: boolean): Promise<boolean> {
+    return this.projection ? this.projection.retryIfStale(ontologyId, stale) : false;
   }
 
   /** `GET /concepts/:name/mapping`: the concept mapping in the Ossie shape (null when none). */
@@ -358,7 +389,13 @@ export function serializeDocument(doc: unknown, format: ExportFormat): { body: s
   };
 }
 
-function relationshipView(owner: string, rel: RelationshipDocument, concepts: ReadonlyArray<Pick<ConceptDocument, 'name' | 'type'>>): ConceptRelationshipView {
+function relationshipView(
+  owner: string,
+  rel: RelationshipDocument,
+  concepts: ReadonlyArray<Pick<ConceptDocument, 'name' | 'type'>>,
+  status?: ConceptStatus,
+): ConceptRelationshipView {
+  const rs = status?.relationships.find((r) => r.name === rel.name);
   return {
     key: `${owner}.${rel.name}`,
     name: rel.name,
@@ -367,6 +404,8 @@ function relationshipView(owner: string, rel: RelationshipDocument, concepts: Re
     verbalizes: rel.verbalizes ?? [],
     multiplicity: rel.multiplicity ?? null,
     calculated: (rel.derived_by ?? []).length > 0,
+    status: rs?.status ?? null,
+    statusReason: rs?.reason ?? null,
   };
 }
 
@@ -389,11 +428,17 @@ export function supertypesOf(documents: ConceptDocument[], name: string): string
 export function describeConcept(layer: BusinessLayer, stored: StoredConcept): ConceptDetail {
   const docs = layer.document.concepts;
   const doc = stored.document;
-  const views = (doc.relationships ?? []).map((r) => relationshipView(doc.name, r, docs));
+  // Without the semantic model (not loaded) the dataset and field checks cannot run.
+  const semanticModel = layer.ontology.semanticModel ?? null;
+  const mappingOf = (n: string) => layer.mappings.find((m) => m.concept === n) ?? null;
+  const status = deriveStatus(doc, stored.mapping, semanticModel, docs);
+  const views = (doc.relationships ?? []).map((r) => relationshipView(doc.name, r, docs, status));
   const kindOf = supertypesOf(docs, doc.name);
   const inherited = kindOf.flatMap((owner) => {
     const ownerDoc = docs.find((d) => d.name === owner);
-    return (ownerDoc?.relationships ?? []).map((r) => ({ ...relationshipView(owner, r, docs), owner }));
+    if (!ownerDoc) return [];
+    const ownerStatus = deriveStatus(ownerDoc, mappingOf(owner), semanticModel, docs);
+    return (ownerDoc.relationships ?? []).map((r) => ({ ...relationshipView(owner, r, docs, ownerStatus), owner }));
   });
   const annotations = doc.annotations ?? {};
   const referencedBy = [
@@ -426,6 +471,10 @@ export function describeConcept(layer: BusinessLayer, stored: StoredConcept): Co
     inherited,
     referencedBy,
     hasMapping: stored.mapping !== null,
+    status: status.status,
+    statusReason: status.reason,
+    statusReasons: status.reasons,
+    sources: status.sources,
     updatedAt: stored.updatedAt,
   };
 }

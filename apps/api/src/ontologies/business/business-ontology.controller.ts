@@ -69,7 +69,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'The business model record (ontologies:read)',
     description:
-      'Name, description, ai_context, prefixes, rules, annotations, the layer version and counts (concepts, entity and value types, relationships, mappings). Before the first write, exists is false, version 0 and every count 0.',
+      'Name, description, ai_context, prefixes, rules, annotations, the layer version, counts (concepts, entity and value types, relationships, mappings) and projectionStale (a failed Neo4j projection refresh, retried by this read). Before the first write, exists is false, version 0 and every count 0.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'The business model record' })
@@ -107,7 +107,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'One concept (ontologies:read)',
     description:
-      'The Ossie document, attributes, links and flags (kind derived from the roles), rules, supertypes, subtypes, inherited relationships, the concepts that reference it and its version (also the ETag).',
+      'The Ossie document, attributes, links and flags (kind derived from the roles), rules, supertypes, subtypes, inherited relationships, the concepts that reference it and its version (also the ETag). Also the derived mapping status (none, partial, conflicting, mapped; null for value types and calculated ones) with reason codes, on the concept and on each relationship, and the datasets the mapping reads.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })

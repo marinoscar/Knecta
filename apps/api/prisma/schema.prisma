@@ -738,6 +738,8 @@ model OntologyBusinessModel {
   specVersion     String   @default("0.3.0.dev0") @map("spec_version") @db.VarChar(20)
   /// Incremented on every change to the business layer
   version         Int      @default(1)
+  /// True after a failed Neo4j projection refresh; the next read or write re-projects the whole layer
+  projectionStale Boolean  @default(false) @map("projection_stale")
   createdByUserId String?  @map("created_by_user_id") @db.Uuid
   updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
