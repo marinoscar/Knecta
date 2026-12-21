@@ -2,6 +2,7 @@ import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
 import { AskComposer } from '../ask';
 import { ModelSelector } from './ModelSelector';
 import type { LLMProviderInfo } from '../../types';
+import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 
 /** Stands in for the chat's ontology id when the caller does not pass one: the scope is fixed anyway. */
 const CURRENT_CHAT_SCOPE = 'current-chat';
@@ -86,13 +87,14 @@ export function ChatInput({
   return (
     <Stack
       sx={{
-        px: 2,
+        px: CHAT_COLUMN_PX,
         pt: 1.5,
         pb: 2,
         bgcolor: (theme) => (theme.palette.mode === 'dark' ? 'background.default' : 'grey.50'),
       }}
     >
-      <Stack sx={{ width: '100%', maxWidth: 900, mx: 'auto' }}>
+      {/* The same column as the thread's messages. */}
+      <Stack sx={{ width: '100%', maxWidth: CHAT_COLUMN_MAX_WIDTH, mx: 'auto' }}>
         <AskComposer
           variant="docked"
           scopeLocked
