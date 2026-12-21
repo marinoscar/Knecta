@@ -388,6 +388,8 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.requirementsCheck.enabled` | `false` | DA3.3, #170 | Check the answer meets the question's stated requirements |
 | `guards.answerNumbers.enabled` | `false` | DA3.4, #171 | Check the numbers in the answer come from the result rows |
 | `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
+| `guards.metricConformance.enabled` | `true` | DA4.4, #337 | Detect a pack metric the query names but does not apply as defined (no model call, no change to the SQL) |
+| `guards.metricConformance.repair` | `false` | DA4.4, #337 | Send such a query back once with the definition, through the single repair of `runValidatedQuery` |
 
 What each key does:
 
@@ -400,8 +402,10 @@ What each key does:
 | `requirementsCheck.enabled` | Explicit requirements (year, top N, order, ratio, ...) are extracted and checked in SQL; unmet ones feed the existing repair or regeneration and become caveats. No extra call. | Agent unchanged. |
 | `answerNumbers.enabled` | Figures in the answer text are checked against the result rows; a failure costs one rewrite call, then a fallback table. | No check. |
 | `information.enabled` | A question about what the data holds or means is answered from the context pack, with no query. | The route does not exist; today's routes, schema and prompts. |
+| `metricConformance.enabled` | On a data answer, each pack metric the SQL names but computes differently from its definition adds the caveat "<metric> was not applied as defined" and the outcome `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass. Detection only: no model call, the SQL is unchanged, the prompt is unchanged. | Nothing recorded, no caveat. `metadata.evidence.metrics` still lists the metrics and their usage. |
+| `metricConformance.repair` | Needs `enabled` too. A statement whose dry run passed but that names a metric without applying it is sent back once with the definitions, using the query's one repair; the original runs when the repair is unusable. Adds at most one LLM call per query and a caveat. | No repair. |
 
-`requirementsCheck` and `answerNumbers` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers). No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`requirementsCheck`, `answerNumbers` and `metricConformance.repair` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Business ontology in the Data Agent (`dataAgent.businessOntology`, BO.13)
 
@@ -410,6 +414,14 @@ What each key does:
 | `businessOntology.enabled` | `false` | BO.13, #215 | Grounding also matches business concepts (name, display name, synonyms, sentences; lexical and vector) and brings the datasets they map to into the pack with the reason `concept:<name>`; the pack carries `concepts` and `conceptRelationships` inside `grounding.schemaTokenBudget`; the Router, Planner and SQL Builder prompts get a "Business terms" block; a question about a concept with no data mapped yet is refused with `no_data_yet`; the information route quotes concept definitions, sentences and rules labelled by source. | No change: the pack and every prompt are byte-identical to before, and no business query runs. |
 
 It stays **off** until the Data Agent benchmark has run with it on (not run yet: no LLM key; see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)). PATCH merges the block: `{ "dataAgent": { "businessOntology": { "enabled": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#business-concepts-bo13-215).
+
+### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `evidence.inPrompt` | `false` | DA4.4, #337 | The Explainer's data-answer prompt gains a "Definitions used" block: the name and expression of each pack metric the query used (from `evidence.metrics`), and the instruction to state a definition only from that block. With no metric used the prompt is unchanged. | The prompt is byte-identical to before (snapshot test `apps/api/src/data-agent/agent/__tests__/evidence-in-prompt-off.spec.ts`). |
+
+The evidence receipt itself (`metadata.evidence`) is always built for a data answer; this switch only decides whether its metric definitions reach the prompt. It stays **off** until the benchmark has run with it (not run: no LLM key). PATCH merges the block: `{ "dataAgent": { "evidence": { "inPrompt": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#evidence-receipt-da44-337).
 
 ### Deep research (`dataAgent.research`, epic #333)
 

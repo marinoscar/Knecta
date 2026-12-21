@@ -8,8 +8,11 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, metricConformanceCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
 import { buildDataLineage } from '../sql/sql-lineage';
+import { buildEvidence, executedStatements, metricConformanceOutcome, metricUsage } from '../evidence/build-evidence';
+import type { MetricConformanceOutcome } from '../evidence/types';
+import { detectVerifiedQueryUsed } from '../utils/verified-query-label';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
 import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import {
@@ -29,6 +32,10 @@ const logger = new Logger('DataAgentExplainer');
 export interface ExplainerGuardOptions {
   /** `dataAgent.guards.answerNumbers.enabled` (DA3.4): check the answer's numbers against the rows */
   answerNumbers?: boolean;
+  /** `dataAgent.guards.metricConformance.enabled` (DA4.4): detection only; caveat and `metadata.guards.metricConformance` */
+  metricConformance?: boolean;
+  /** `dataAgent.evidence.inPrompt` (DA4.4): the "Definitions used" block in the data-answer prompt */
+  evidenceInPrompt?: boolean;
 }
 
 export function createExplainerNode(
@@ -306,16 +313,36 @@ export function createExplainerNode(
         ...businessTermsCaveats(state.contextPack?.warnings),
       ];
 
-      const prompt = buildExplainerPrompt(
-        state.userQuestion,
-        plan,
-        stepResults,
-        verificationReport,
-        state.conversationContext,
-        state.userPreferences,
-        webSearchTool !== null,
-        resultCaveats,
-      );
+      // "Definitions used" (DA4.4): only with dataAgent.evidence.inPrompt; off, the prompt is unchanged
+      const definitionsUsed = guardOptions.evidenceInPrompt
+        ? metricUsage(
+            executedStatements(stepResults, state.querySpecs).map((s) => s.sql),
+            (state.contextPack?.metrics ?? []).map((m) => ({ name: m.name, expression: m.expression })),
+          )
+        : [];
+
+      const prompt = definitionsUsed.length > 0
+        ? buildExplainerPrompt(
+            state.userQuestion,
+            plan,
+            stepResults,
+            verificationReport,
+            state.conversationContext,
+            state.userPreferences,
+            webSearchTool !== null,
+            resultCaveats,
+            definitionsUsed,
+          )
+        : buildExplainerPrompt(
+            state.userQuestion,
+            plan,
+            stepResults,
+            verificationReport,
+            state.conversationContext,
+            state.userPreferences,
+            webSearchTool !== null,
+            resultCaveats,
+          );
 
       // Get narrative from LLM
       const messages = [
@@ -365,7 +392,7 @@ export function createExplainerNode(
       // Nothing fails silently: lineage that fell back to the plan is stated
       if (unanalysed.length > 0) {
         caveats.push(
-          `The data lineage comes from the plan, not from the SQL that ran: ${unanalysed
+          `The data lineage and the evidence come from the plan, not from the SQL that ran: ${unanalysed
             .map((u) => `step ${u.stepId} could not be analysed (${sqlAnalysisReasonText(u.reason)})`)
             .join('; ')}.`,
         );
@@ -379,6 +406,47 @@ export function createExplainerNode(
         }
       }
 
+      // Evidence receipt (DA4.4): built in code from the SQL that ran, the pack and the verification report.
+      // The verified query's verifier and date come with the pack's example (read by grounding).
+      const usedVerified = detectVerifiedQueryUsed(state.contextPack?.verifiedExamples, [
+        ...(state.querySpecs ?? []).map((q) => q.fullSql),
+        ...stepResults.map((r) => r.repairedSql),
+      ]);
+      const usedExample = usedVerified ? state.contextPack?.verifiedExamples?.find((e) => e.id === usedVerified.id) : undefined;
+      const evidence = buildEvidence({
+        contextPack: state.contextPack,
+        plan,
+        querySpecs: state.querySpecs,
+        stepResults,
+        verificationReport,
+        joinPlan,
+        verifiedQueryUsed: usedVerified
+          ? { ...usedVerified, verifiedBy: usedExample?.verifiedBy ?? null, verifiedAt: usedExample?.verifiedAt ?? null }
+          : null,
+        caveats: [],
+        databaseType: state.databaseType,
+        now: new Date().toISOString(),
+      });
+
+      // Metric conformance guard (DA4.4): detection only, after the narrative, so the prompt is unchanged
+      let metricConformance: MetricConformanceOutcome | undefined;
+      if (guardOptions.metricConformance) {
+        const repairRequested = stepResults.flatMap((r) => r.metricRepair?.metrics ?? []);
+        metricConformance = metricConformanceOutcome(evidence, [...new Set(repairRequested)]);
+        caveats.push(...metricConformanceCaveats(metricConformance, stepResults));
+        evidence.checks.push({
+          name: 'metric_conformance',
+          outcome: !metricConformance.checked ? 'inconclusive' : metricConformance.adapted.length > 0 ? 'finding' : 'ok',
+          ...(metricConformance.reason ? { detail: sqlAnalysisReasonText(metricConformance.reason) } : {}),
+        });
+        // Metric names and counts only: never an expression, the SQL or a literal
+        logger.log(
+          `metric_conformance checked=${metricConformance.checked} verbatim=${metricConformance.verbatim} ` +
+            `adapted=${metricConformance.adapted.length}${metricConformance.adapted.length ? ` (${metricConformance.adapted.join(',')})` : ''} messageId=${state.messageId}`,
+        );
+      }
+      evidence.caveats = [...caveats];
+
       // Failed twice: the answer is the rows themselves, followed by the caveats
       if (answerCheck?.outcome === 'fallback') {
         narrative = buildRowFallbackAnswer(dataStepsOf(state), caveats);
@@ -390,6 +458,8 @@ export function createExplainerNode(
         caveats,
         charts,
         ...(answerCheck ? { answerCheck } : {}),
+        evidence,
+        ...(metricConformance ? { metricConformance } : {}),
       };
 
       emit({ type: 'phase_artifact', phase: 'explainer', artifact: explainerOutput });

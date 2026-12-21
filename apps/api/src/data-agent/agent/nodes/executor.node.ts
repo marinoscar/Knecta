@@ -9,6 +9,8 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
+import { adaptedMetrics } from '../evidence/build-evidence';
+import { Logger } from '@nestjs/common';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
@@ -58,6 +60,20 @@ export const ChartSpecSchema = z.object({
     .describe('Chart orientation (bar charts only, default: vertical)'),
 });
 
+const logger = new Logger('DataAgentExecutor');
+
+/**
+ * The repair message of the metric conformance guard (DA4.4): the metrics the
+ * query names but computes differently, with their definitions.
+ */
+export function metricConformanceRepairMessage(metrics: Array<{ name: string; expression: string }>): string {
+  return (
+    'The query runs, but it does not apply these governed metrics as the ontology defines them. ' +
+    'Rewrite the query so that each metric is computed exactly as its definition below, and change nothing else:\n' +
+    metrics.map((m) => `- ${m.name} = ${m.expression}`).join('\n')
+  );
+}
+
 /** Removes markdown code fences the model may wrap around SQL */
 export function stripSqlFences(text: string): string {
   return text
@@ -101,6 +117,7 @@ export function createExecutorNode(
   webSearchTool: Record<string, unknown> | null = null,
   repairLlm: any = llm, // DA2.9: the `repair` phase's model
   emptyResultProbe: ExecutorEmptyResultProbeConfig | null = null, // DA3.2
+  metricConformanceRepair: boolean = false, // DA4.4: dataAgent.guards.metricConformance.enabled && .repair
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -178,6 +195,18 @@ export function createExecutorNode(
           } else {
             // Validate then full (DA2.11): dry run, one repair on failure (DA2.2 rules), then execute once.
             emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.fullSql } });
+            // Metric conformance repair (DA4.4): a pack metric named but not applied as defined is sent back once
+            let conformanceMetrics: string[] = [];
+            const packMetrics = state.contextPack?.metrics ?? [];
+            const conformance =
+              metricConformanceRepair && packMetrics.length > 0
+                ? (sql: string): string | null => {
+                    const adapted = adaptedMetrics(sql, packMetrics);
+                    if (adapted.length === 0) return null;
+                    conformanceMetrics = adapted.map((m) => m.name);
+                    return metricConformanceRepairMessage(adapted);
+                  }
+                : undefined;
             const outcome = await runValidatedQuery({
               discoveryService,
               connectionId,
@@ -186,6 +215,7 @@ export function createExecutorNode(
               maxRows: FULL_QUERY_ROW_CAP,
               // Simple tier (DA2.13): the validate phase already dry-ran this SQL
               skipDryRun: querySpec.dryRunPassed === true,
+              ...(conformance ? { conformance } : {}),
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
               repair: async (failedSql, errMsg) => {
@@ -226,8 +256,15 @@ export function createExecutorNode(
               },
             });
 
+            const conformanceRepair = outcome.ok ? outcome.conformanceRepair : undefined;
+            if (conformanceRepair) {
+              // Names and counts only: never the SQL or the definition
+              stepResult.metricRepair = { metrics: conformanceMetrics, outcome: conformanceRepair };
+              logger.log(`metric_conformance_repair step=${step.id} metrics=${conformanceMetrics.join(',')} outcome=${conformanceRepair}`);
+            }
             if (outcome.repaired) {
-              stepResult.repaired = true;
+              // A conformance repair is not a failed query: it has its own caveat (metricRepair)
+              if (conformanceRepair !== 'repaired') stepResult.repaired = true;
               stepResult.originalSql = querySpec.fullSql;
               stepResult.repairedSql = outcome.sql;
             }
@@ -310,6 +347,7 @@ export function createExecutorNode(
                 .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
                 .join('\n');
 
+              stepResult.executedAt = new Date().toISOString();
               stepResult.sqlResult = {
                 rowCount: data.rowCount,
                 columns: data.columns,

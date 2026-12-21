@@ -1,0 +1,84 @@
+/**
+ * The evidence receipt of a data answer (DA4.4, #337): built in code from the
+ * SQL that ran, the context pack and the verification report, never by a
+ * model. The same type serves a Standard answer and each research finding.
+ *
+ * Spec: docs/specs/DATA_AGENT_RESEARCH.md (section 3, `Evidence`; section 8,
+ * evidence rules) and docs/specs/DATA_AGENT.md (section 8).
+ *
+ * The object can hold filter literals and SQL: it is message metadata and is
+ * never logged.
+ */
+
+/** How the query applied a pack metric: its normalized definition is in the SQL, or the query names it but computes it differently. */
+export type EvidenceMetricUsage = 'verbatim' | 'adapted';
+
+export interface EvidenceMetric {
+  name: string;
+  /** The metric's expression for the connection's dialect, as the ontology defines it. */
+  expression: string;
+  /** SHA-256 (hex) of the expression after `normalizeSql`. */
+  fingerprint: string;
+  usage: EvidenceMetricUsage;
+}
+
+/** Where a filter literal came from, when not from the model alone. */
+export type EvidenceFilterOrigin = 'value_index' | 'empty_result_repair';
+
+export type EvidenceCheckOutcome = 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable';
+
+export interface EvidenceQuery {
+  /** Id of the statement (`step-<stepId>` for a Standard answer); links to `metadata.executedQueries` once that exists. */
+  queryId: string;
+  sql: string;
+  engine: 'warehouse' | 'duckdb';
+  rowCount: number;
+  truncated: boolean;
+  executedAt: string;
+}
+
+export interface Evidence {
+  /** Business concepts whose mapped datasets the query read (only with the business layer on, or in a research run). */
+  concepts: Array<{ name: string; definition: string | null; rulesApplied: string[] }>;
+  /** Business sentences of the relationships between the cited concepts (Ossie verbalizations). Meaning only, never a join. */
+  path: string[];
+  /** Concept, dataset and the fields of that dataset the query used. */
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
+  metrics: EvidenceMetric[];
+  datasets: string[];
+  /** `dataset.field`, from the parsed SQL. */
+  columns: string[];
+  /** Declared relationships of the semantic model the query joined through. */
+  joins: Array<{ relationship: string; from: string; to: string; on: string }>;
+  filters: Array<{ column: string; operator: string; value: string; resolvedFrom?: EvidenceFilterOrigin }>;
+  timeWindow: string | null;
+  grain: string | null;
+  queries: EvidenceQuery[];
+  verifiedQuery?: { id: string; question: string; verifiedBy: string | null; verifiedAt: string | null };
+  checks: Array<{ name: string; outcome: EvidenceCheckOutcome; detail?: string }>;
+  caveats: string[];
+  /** `declared` when a statement could not be parsed: the fields then come from the plan and the declaration. */
+  source: 'parsed_sql' | 'declared';
+}
+
+/**
+ * Outcome of the metric conformance guard (DA4.4), at
+ * `metadata.guards.metricConformance`. `checked: false` when a statement
+ * could not be parsed: never a pass.
+ */
+export interface MetricConformanceOutcome {
+  checked: boolean;
+  /** Pack metrics the query applied as defined. */
+  verbatim: number;
+  /** Names of pack metrics the query named but computed differently. */
+  adapted: string[];
+  /** Why the check did not run (reason code and text); set with `checked: false`. */
+  reason?: string;
+  /** Metrics whose definition was sent back to the model once (`guards.metricConformance.repair`). */
+  repairRequested?: string[];
+}
+
+/** Guard outcomes recorded at `metadata.guards` (DA4.4). */
+export interface MessageGuardOutcomes {
+  metricConformance?: MetricConformanceOutcome;
+}

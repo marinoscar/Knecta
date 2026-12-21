@@ -66,6 +66,7 @@ const guards = {
   requirementsCheck: { enabled: false },
   answerNumbers: { enabled: false },
   information: { enabled: true },
+  metricConformance: { enabled: true, repair: false },
 };
 
 const research = {
@@ -129,6 +130,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     conversation: { contextBudgetTokens: 6000 },
     valueIndex,
     verifiedQueries: { threshold: 0.75, maxExamples: 3 },
+    evidence: { inPrompt: false },
     fastPath: { enabled: true },
     guards,
     businessOntology: { enabled: false },
@@ -142,6 +144,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       conversation: { contextBudgetTokens: 6000 },
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
+      evidence: { inPrompt: false },
       fastPath: { enabled: true },
       guards,
       businessOntology: { enabled: false },
@@ -166,6 +169,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       conversation: { contextBudgetTokens: 6000 },
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
+      evidence: { inPrompt: false },
       fastPath: { enabled: true },
       guards,
       businessOntology: { enabled: false },
@@ -247,6 +251,27 @@ describe('dataAgent guards settings (epic #166)', () => {
       emptyResultProbe: { enabled: false, maxFilters: 3 },
     });
     expect(mergeGuardSettings(current, undefined)).toEqual(current);
+  });
+});
+
+describe('metric conformance and evidence settings (DA4.4)', () => {
+  it('defaults the guard on, its repair off and the prompt block off', () => {
+    const resolved = resolveDataAgentSettings(undefined);
+    expect(resolved.guards.metricConformance).toEqual({ enabled: true, repair: false });
+    expect(resolved.evidence).toEqual({ inPrompt: false });
+  });
+
+  it('accepts partial patches and refuses wrong types', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ guards: { metricConformance: { repair: true } } }).guards).toEqual({
+      metricConformance: { repair: true },
+    });
+    expect(dataAgentSettingsPatchSchema.parse({ evidence: { inPrompt: true } }).evidence).toEqual({ inPrompt: true });
+    expect(dataAgentSettingsPatchSchema.safeParse({ guards: { metricConformance: { enabled: 'yes' } } }).success).toBe(false);
+    expect(dataAgentSettingsPatchSchema.safeParse({ evidence: { inPrompt: 1 } }).success).toBe(false);
+    expect(mergeGuardSettings(guards, { metricConformance: { repair: true } }).metricConformance).toEqual({
+      enabled: true,
+      repair: true,
+    });
   });
 });
 

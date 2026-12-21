@@ -53,6 +53,11 @@ export interface DataAgentGraphDeps {
    * no stored values of a field that matches one. Absent means the defaults.
    */
   valueIndexDenyPatterns?: string[];
+  /**
+   * `dataAgent.evidence.inPrompt` (DA4.4): the Explainer's data-answer prompt
+   * gains the "Definitions used" block. Absent or false: the prompt is unchanged.
+   */
+  evidenceInPrompt?: boolean;
 }
 
 /** The guards a graph runs with: the deps' guards, or the defaults when absent. */
@@ -169,9 +174,16 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
       // Empty-result probe (DA3.2, #169)
       ...guards.emptyResultProbe,
       denyPatterns: deps.valueIndexDenyPatterns ?? DEFAULT_VALUE_INDEX_DENY_PATTERNS,
-    }))
+    },
+    // Metric conformance repair (DA4.4): only with the guard on and its repair switch on
+    guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true))
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, { answerNumbers: guards.answerNumbers.enabled }));
+    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {
+      answerNumbers: guards.answerNumbers.enabled,
+      // Metric conformance guard and the "Definitions used" block (DA4.4)
+      metricConformance: guards.metricConformance?.enabled ?? true,
+      evidenceInPrompt: deps.evidenceInPrompt === true,
+    }));
 
   // The fast path nodes are added on a loosely typed view of the same graph
   // (addNode mutates it): chaining them onto `base` makes the builder's type

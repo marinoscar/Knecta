@@ -19,6 +19,7 @@ import type {
 import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
 import type { FanOutClass } from './utils/fan-out';
+import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from './evidence/types';
 
 // ─── Planner Artifacts ───
 
@@ -250,6 +251,14 @@ export interface StepResult {
    * Names only. Absent when the error named no unknown table or column.
    */
   repairSuggestions?: string[];
+  /** When the step's query ran (ISO 8601; DA4.4 evidence). Absent on older messages. */
+  executedAt?: string;
+  /**
+   * Metric conformance repair (DA4.4, `dataAgent.guards.metricConformance.repair`):
+   * the metrics whose definition was sent back once, and whether the repaired
+   * query was kept (`repaired`) or the original ran (`kept_original`).
+   */
+  metricRepair?: { metrics: string[]; outcome: 'repaired' | 'kept_original' };
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */
@@ -346,6 +355,10 @@ export interface ExplainerOutput {
   charts: string[];
   /** Answer numbers check (DA3.4); set only when `dataAgent.guards.answerNumbers.enabled` and the answer is a data answer */
   answerCheck?: AnswerCheckMetadata;
+  /** Evidence receipt (DA4.4); data answers only. */
+  evidence?: Evidence;
+  /** Metric conformance guard (DA4.4); absent when the guard is off or the answer is not a data answer. */
+  metricConformance?: MetricConformanceOutcome;
 }
 
 /**
@@ -584,6 +597,14 @@ export interface DataAgentMessageMetadata {
   requirements?: RequirementsReport;
   /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
   answerCheck?: AnswerCheckMetadata;
+  /**
+   * Evidence receipt (DA4.4): built in code from the SQL that ran, the context
+   * pack and the verification report. Data answers only: absent on
+   * conversational, information, clarification and cannot-answer messages.
+   */
+  evidence?: Evidence;
+  /** Guard outcomes (DA4.4: `metricConformance`); absent when no such guard ran. */
+  guards?: MessageGuardOutcomes;
 }
 
 // ─── LLM Tracing ───

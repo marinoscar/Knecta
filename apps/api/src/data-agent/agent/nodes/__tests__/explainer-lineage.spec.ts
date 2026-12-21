@@ -189,14 +189,14 @@ describe('Explainer — data lineage (DA4.3)', () => {
     expect(lineage.source).toBe('parsed_sql');
     expect(lineage.datasets).toEqual(['orders', 'customers', 'regions']);
     expect(lineage.filters).toContain("orders.status = 'open'");
-    expect(out.explainerOutput!.caveats.join(' ')).not.toContain('data lineage comes from the plan');
+    expect(out.explainerOutput!.caveats.join(' ')).not.toContain('come from the plan');
   });
 
   it('states a caveat when the lineage falls back to the plan', async () => {
     const out = await explainer()(state({ stepResults: [sqlStep(1, 2)], querySpecs: [spec(1, 'SELEC region FRM orders')] }));
     expect(out.explainerOutput!.dataLineage.source).toBe('plan');
     expect(out.explainerOutput!.caveats).toContain(
-      'The data lineage comes from the plan, not from the SQL that ran: step 1 could not be analysed (the SQL parser could not read the statement).',
+      'The data lineage and the evidence come from the plan, not from the SQL that ran: step 1 could not be analysed (the SQL parser could not read the statement).',
     );
   });
 
