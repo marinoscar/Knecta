@@ -8,6 +8,7 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AgentService } from './agent/agent.service';
 import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
+import { CANCEL_POLL_MS } from './agent/run-cancellation';
 
 /**
  * Step labels for UI display
@@ -238,6 +239,18 @@ export class AgentStreamController {
       };
 
       let keepAlive: ReturnType<typeof setInterval> | null = null;
+      // SMQ.14: Cancel sets the run to `cancelled`; watch for it and abort the graph
+      const abort = new AbortController();
+      const cancelWatch = setInterval(() => {
+        this.semanticModelsService
+          .getRunStatus(runId)
+          .then((status) => {
+            if (status === 'cancelled' && !abort.signal.aborted) abort.abort();
+          })
+          .catch(() => undefined);
+      }, CANCEL_POLL_MS);
+      cancelWatch.unref?.();
+      const emitCancelled = () => emit({ type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' });
       // BM.19: every LLM call of the run, recorded on the run row when it ends
       const usage = new RunUsageCounter();
       const recordUsage = async () => {
@@ -290,6 +303,7 @@ export class AgentStreamController {
         const stream = await graph.stream(initialState, {
           streamMode: 'updates',
           callbacks: [sseHandler, usage],
+          signal: abort.signal,
         });
 
         // Track the last node output for failedTables
@@ -297,6 +311,7 @@ export class AgentStreamController {
 
         // 9. Process updates for step tracking
         for await (const data of stream) {
+          if (abort.signal.aborted) break;
           const update = data as Record<string, any>;
           const nodeName = Object.keys(update)[0];
           const output = update[nodeName];
@@ -324,6 +339,8 @@ export class AgentStreamController {
         // Close final step
         sseHandler.closeCurrentStep();
 
+        clearInterval(cancelWatch);
+
         // 10. Fetch updated run
         const updatedRun = await this.semanticModelsService.getRun(runId);
         const duration = Date.now() - startTime;
@@ -347,7 +364,9 @@ export class AgentStreamController {
         // 12. SMQ.2: a model with a fatal issue ends in fail_run — the run is
         // failed, no model is saved. Tell the client with run_error.
         const report = (updatedRun as { report?: any }).report ?? null;
-        if (updatedRun.status === 'failed') {
+        if (updatedRun.status === 'cancelled') {
+          emitCancelled();
+        } else if (updatedRun.status === 'failed') {
           emit({
             type: 'run_error',
             message: updatedRun.errorMessage || 'The generated model failed validation and was not saved',
@@ -374,6 +393,16 @@ export class AgentStreamController {
         raw.end();
       } catch (error: any) {
         if (keepAlive) clearInterval(keepAlive);
+        clearInterval(cancelWatch);
+
+        if (abort.signal.aborted) {
+          // Cancelled: the run stays `cancelled`, nothing is saved
+          this.logger.log(`Run ${runId} cancelled; graph stopped`);
+          await recordUsage();
+          emitCancelled();
+          raw.end();
+          return;
+        }
 
         this.logger.error(`Agent execution failed for run ${runId}`, error.stack);
         await recordUsage();

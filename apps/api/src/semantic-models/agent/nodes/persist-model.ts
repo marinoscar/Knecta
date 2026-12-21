@@ -5,6 +5,7 @@ import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
 import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
 import { withMetricOutcomes } from '../../elements/metric-elements';
+import { RunCancelledError } from '../run-cancellation';
 
 const logger = new Logger('PersistModel');
 
@@ -41,45 +42,60 @@ export function createPersistNode(prisma: PrismaService) {
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
-    const { semanticModel, elements } = await prisma.$transaction(async (tx) => {
-      const created = await tx.semanticModel.create({
-        data: {
-          name,
-          description,
-          connectionId: state.connectionId,
-          databaseName: state.databaseName,
-          status: 'ready',
-          model: state.semanticModel as any,
-          tableCount: stats.tableCount,
-          fieldCount: stats.fieldCount,
-          relationshipCount: stats.relationshipCount,
-          metricCount: stats.metricCount,
-          createdByUserId: state.userId,
-          ...(state.specValidation
-            ? {
-                specVersion: state.specValidation.specVersion,
-                specValid: state.specValidation.valid,
-                specProblems: state.specValidation.problems as unknown as object,
-                specValidatedAt: new Date(state.specValidation.validatedAt),
-              }
-            : {}),
-        },
-      });
-      const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
-
-      if (state.runId && report) {
-        await tx.semanticModelRun.update({
-          where: { id: state.runId },
+    let persisted: { semanticModel: { id: string }; elements: { created: number } };
+    try {
+      persisted = await prisma.$transaction(async (tx) => {
+        // SMQ.14: a run cancelled meanwhile stores nothing and stays cancelled
+        if (state.runId) {
+          const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true } });
+          if (current?.status === 'cancelled') throw new RunCancelledError(state.runId);
+        }
+        const created = await tx.semanticModel.create({
           data: {
-            status: 'completed',
-            semanticModelId: created.id,
-            completedAt: new Date(),
-            report: mergeRunReport(stored, report) as any,
+            name,
+            description,
+            connectionId: state.connectionId,
+            databaseName: state.databaseName,
+            status: 'ready',
+            model: state.semanticModel as any,
+            tableCount: stats.tableCount,
+            fieldCount: stats.fieldCount,
+            relationshipCount: stats.relationshipCount,
+            metricCount: stats.metricCount,
+            createdByUserId: state.userId,
+            ...(state.specValidation
+              ? {
+                  specVersion: state.specValidation.specVersion,
+                  specValid: state.specValidation.valid,
+                  specProblems: state.specValidation.problems as unknown as object,
+                  specValidatedAt: new Date(state.specValidation.validatedAt),
+                }
+              : {}),
           },
         });
+        const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+
+        if (state.runId && report) {
+          await tx.semanticModelRun.update({
+            where: { id: state.runId },
+            data: {
+              status: 'completed',
+              semanticModelId: created.id,
+              completedAt: new Date(),
+              report: mergeRunReport(stored, report) as any,
+            },
+          });
+        }
+        return { semanticModel: created, elements: written };
+      });
+    } catch (err) {
+      if (err instanceof RunCancelledError) {
+        logger.warn(`Run ${state.runId} was cancelled: no model saved`);
+        return { semanticModelId: null };
       }
-      return { semanticModel: created, elements: written };
-    });
+      throw err;
+    }
+    const { semanticModel, elements } = persisted;
     logger.log(`Model ${semanticModel.id}: ${elements.created} element rows written`);
     if (state.runId && report) {
       logger.log(
