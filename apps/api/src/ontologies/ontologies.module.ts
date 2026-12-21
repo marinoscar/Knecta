@@ -6,24 +6,49 @@ import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
+import { BusinessTermsReader } from './grounding/business-terms.reader';
 import { ValueIndexService } from './value-index/value-index.service';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { VerifiedQueriesController } from './verified-queries/verified-queries.controller';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
+import { BusinessOntologyController } from './business/business-ontology.controller';
+import { BusinessOntologyService } from './business/business-ontology.service';
+import { BusinessOntologyReadService } from './business/business-ontology-read.service';
+import { BusinessProjectionService } from './business/business-projection.service';
+import { BusinessSeedService } from './business/business-seed.service';
+import { BusinessSlicesService } from './business/business-slices.service';
+import { BusinessSearchService } from './business/business-search.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
-// controller writes verified queries.
+// controller writes verified queries. Likewise BusinessOntologyService (BO.4):
+// only its controller and BusinessSeedService (BO.5) write the business layer;
+// BusinessOntologyReadService is the exported read surface.
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule],
-  controllers: [OntologiesController, VerifiedQueriesController],
+  controllers: [OntologiesController, VerifiedQueriesController, BusinessOntologyController],
   providers: [
     OntologiesService,
     NeoOntologyService,
     JoinPathResolverService,
     GroundingService,
+    BusinessTermsReader,
     ValueIndexService,
     VerifiedQueriesService,
+    BusinessOntologyService,
+    BusinessOntologyReadService,
+    BusinessProjectionService,
+    BusinessSeedService,
+    BusinessSlicesService,
+    BusinessSearchService,
   ],
-  exports: [OntologiesService, NeoOntologyService, JoinPathResolverService, GroundingService, ValueIndexService],
+  exports: [
+    OntologiesService,
+    NeoOntologyService,
+    JoinPathResolverService,
+    GroundingService,
+    ValueIndexService,
+    BusinessOntologyReadService,
+    BusinessProjectionService,
+  ],
 })
 export class OntologiesModule {}

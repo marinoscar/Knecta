@@ -1,10 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
-import { BrowserRouter } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter } from 'react-router-dom';
 import OntologyDetailPage from '../OntologyDetailPage';
 import { ConfirmProvider } from '../../ui';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology } from '../../services/api';
 import type { Ontology, OntologyGraph } from '../../types';
+import { getBusinessModel, getMostConnectedConcept, getNeighbourhood, listConcepts } from '../../services/businessOntology';
 
 const mockNavigate = vi.fn();
 
@@ -33,10 +34,28 @@ vi.mock('../../hooks/usePermissions', () => ({
   }),
 }));
 
-// Mock OntologyGraph component (uses canvas/force-graph)
+// Mock OntologyGraph component (draws on a canvas)
 vi.mock('../../components/ontologies/OntologyGraph', () => ({
   OntologyGraph: () => <div data-testid="mock-graph">Mock Graph</div>,
 }));
+
+// Business graph data and drawing (the panel's default view)
+vi.mock('../../services/businessOntology', () => ({
+  getBusinessModel: vi.fn(),
+  getMostConnectedConcept: vi.fn(),
+  getNeighbourhood: vi.fn(),
+  listConcepts: vi.fn(),
+  seedBusinessModel: vi.fn(),
+  // The concept drawer (BO.10): left loading, its own tests cover it.
+  getConcept: vi.fn(() => new Promise(() => {})),
+  getConceptMapping: vi.fn(() => new Promise(() => {})),
+}));
+vi.mock('../../components/ontologies/business/BusinessGraph', () => {
+  const Mock = ({ neighbourhood }: { neighbourhood: { center: string } }) => (
+    <div data-testid="mock-business-graph">Centred on {neighbourhood.center}</div>
+  );
+  return { default: Mock, BusinessGraph: Mock };
+});
 
 // Mock NodeInspector component
 vi.mock('../../components/ontologies/NodeInspector', () => ({
@@ -91,6 +110,26 @@ const mockGraph: OntologyGraph = {
   ],
 };
 
+const mockBusinessModel = {
+  ontologyId: 'test-ontology-id',
+  exists: true,
+  name: 'Sales',
+  description: null,
+  specVersion: '0.3.0.dev0',
+  version: 3,
+  counts: { concepts: 4, entityTypes: 2, valueTypes: 2, relationships: 3, mappings: 2 },
+  updatedAt: '2026-02-19T00:00:00Z',
+};
+
+function mockBusinessLayer(exists = true) {
+  vi.mocked(getBusinessModel).mockResolvedValue(
+    exists ? mockBusinessModel : { ...mockBusinessModel, exists: false, version: 0, counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0 } },
+  );
+  vi.mocked(getMostConnectedConcept).mockResolvedValue('Customer');
+  vi.mocked(getNeighbourhood).mockResolvedValue({ center: 'Customer', concepts: [], relationships: [], groups: [], truncated: false });
+  vi.mocked(listConcepts).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5 });
+}
+
 const mockRdfResponse = {
   rdf: '@prefix ex: <http://example.org/> .\nex:Test ex:prop "value" .',
   name: 'Test Ontology',
@@ -99,6 +138,7 @@ const mockRdfResponse = {
 describe('OntologyDetailPage - RDF Export', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockBusinessLayer();
   });
 
   afterEach(() => {
@@ -390,8 +430,72 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(screen.queryByRole('status', { name: 'Loading' })).not.toBeInTheDocument();
     });
 
-    // Verify graph component is rendered
-    expect(screen.getByTestId('mock-graph')).toBeInTheDocument();
+    // The Business view is the default: the neighbourhood of the most connected concept
+    expect(await screen.findByTestId('mock-business-graph')).toHaveTextContent('Centred on Customer');
+    expect(getNeighbourhood).toHaveBeenCalledWith('test-ontology-id', 'Customer', expect.objectContaining({ depth: 1, limit: 60 }));
+  });
+
+  it('centres on the concept named in the URL', async () => {
+    vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    render(
+      <MemoryRouter initialEntries={['/?concept=Order']}>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>
+    );
+    await screen.findByTestId('mock-business-graph');
+    expect(getMostConnectedConcept).not.toHaveBeenCalled();
+    expect(getNeighbourhood).toHaveBeenCalledWith('test-ontology-id', 'Order', expect.anything());
+  });
+
+  it('opens the Glossary tab from the URL (?section=glossary) and goes back to the graph', async () => {
+    vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    render(
+      <MemoryRouter initialEntries={['/?section=glossary']}>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('tab', { name: 'Glossary' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('No concepts yet')).toBeInTheDocument();
+    expect(listConcepts).toHaveBeenCalledWith('test-ontology-id', expect.objectContaining({ sort: 'name', pageSize: 100 }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Graph' }));
+    expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+  });
+
+  it('draws the dataset graph in the Physical view (?view=physical)', async () => {
+    vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    render(
+      <MemoryRouter initialEntries={['/?view=physical']}>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>
+    );
+    expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
+    expect(screen.queryByTestId('mock-business-graph')).not.toBeInTheDocument();
+  });
+
+  it('shows an empty state without a business model, and no create action without ontologies:write', async () => {
+    mockBusinessLayer(false);
+    vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('No business model yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create from the semantic model/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /show the physical view/i }));
+    expect(await screen.findByTestId('mock-graph')).toBeInTheDocument();
   });
 
   it('handles non-Error exceptions in export', async () => {
@@ -422,16 +526,16 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
   });
 
-  it('shows "Show Fields" toggle when ontology is ready', async () => {
+  it('shows "Show Fields" toggle in the Physical view', async () => {
     vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
     vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
 
     render(
-      <BrowserRouter>
+      <MemoryRouter initialEntries={['/?view=physical']}>
         <ConfirmProvider>
           <OntologyDetailPage />
         </ConfirmProvider>
-      </BrowserRouter>
+      </MemoryRouter>
     );
 
     // Wait for loading to complete
@@ -440,7 +544,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     });
 
     // Verify Show Fields toggle is present
-    const showFieldsToggle = screen.getByLabelText(/show fields/i);
+    const showFieldsToggle = await screen.findByLabelText(/show fields/i);
     expect(showFieldsToggle).toBeInTheDocument();
   });
 

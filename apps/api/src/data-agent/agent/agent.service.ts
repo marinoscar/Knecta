@@ -592,8 +592,14 @@ export class DataAgentAgentService {
       pack.valueMatches.length > 0 || (pack.fieldValues?.length ?? 0) > 0
         ? { matches: pack.valueMatches, fieldValues: pack.fieldValues ?? [] }
         : undefined;
-    if (!pack.model) return values ? { metrics: [], modelContext: null, values } : null;
-    return { metrics: pack.metrics, modelContext: pack.model, ...(values ? { values } : {}) };
+    // Business terms (BO.13): only in the pack while dataAgent.businessOntology.enabled is on
+    const businessTerms =
+      (pack.concepts?.length ?? 0) > 0 || (pack.conceptRelationships?.length ?? 0) > 0
+        ? { concepts: pack.concepts ?? [], relationships: pack.conceptRelationships ?? [] }
+        : undefined;
+    const extra = { ...(values ? { values } : {}), ...(businessTerms ? { businessTerms } : {}) };
+    if (!pack.model) return values || businessTerms ? { metrics: [], modelContext: null, ...extra } : null;
+    return { metrics: pack.metrics, modelContext: pack.model, ...extra };
   }
 
   /**

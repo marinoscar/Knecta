@@ -8,6 +8,7 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { FastifyRequest } from 'fastify';
+import { redactUrl } from '../logger/redact-url';
 
 @Injectable()
 export class LoggingInterceptor implements NestInterceptor {
@@ -21,7 +22,7 @@ export class LoggingInterceptor implements NestInterceptor {
     return (next.handle() as any).pipe(
       tap(() => {
         const responseTime = Date.now() - now;
-        this.logger.log(`${method} ${url} - ${responseTime}ms`);
+        this.logger.log(`${method} ${redactUrl(url)} - ${responseTime}ms`);
       }),
     );
   }

@@ -14,6 +14,7 @@ import {
 import { DataAgentMessageMetadata } from '../data-agent/agent/types';
 import { UserSettingsService } from '../settings/user-settings/user-settings.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { BusinessOntologyReadService } from '../ontologies/business/business-ontology-read.service';
 import { McpAuthContext } from './mcp-auth.types';
 import { McpMetricsService, McpToolOutcome } from './mcp-metrics.service';
 import { McpSettingsService } from './mcp-settings.service';
@@ -26,6 +27,18 @@ import {
   McpToolResult,
   okResult,
 } from './mcp-tool-results';
+import {
+  conceptListItem,
+  conceptOutput,
+  conceptOverview,
+  decodeCursor,
+  encodeCursor,
+  filterConcepts,
+  getConceptOutput,
+  LIST_CONCEPTS_DEFAULT_LIMIT,
+  LIST_CONCEPTS_MAX_LIMIT,
+  listConceptsOutput,
+} from './mcp-concept-tools';
 
 /** The parts of the SDK's RequestHandlerExtra the tools use */
 export interface McpToolExtra {
@@ -50,7 +63,7 @@ export const MCP_TOOL_DEFINITIONS = {
     readOnly: true,
     description:
       'List the Knecta ontologies (business data models) the user can ask questions about. ' +
-      'Use this first to find the ontology id for get_ontology, get_dataset_schema or ask_question. ' +
+      'Use this first to find the ontology id for get_ontology, list_concepts, get_dataset_schema or ask_question. ' +
       'Returns ready ontologies unless includeAll is true. Ontologies switched off for the Data Agent are never listed.',
   },
   get_ontology: {
@@ -58,8 +71,27 @@ export const MCP_TOOL_DEFINITIONS = {
     title: 'Get ontology',
     readOnly: true,
     description:
-      'Describe one ontology: its datasets (tables) with descriptions and column counts, and the relationships between them. ' +
+      'Describe one ontology: its datasets (tables) with descriptions and column counts, the relationships between them, ' +
+      'and the number of business concepts and their domains. ' +
       'Use it to see what an ontology covers before asking a question. Returns metadata only, never data rows.',
+  },
+  list_concepts: {
+    scope: 'ontologies:read' as McpScope,
+    title: 'List business concepts',
+    readOnly: true,
+    description:
+      'List the business concepts of an ontology (Customer, Order, Product, ...): name, display name, domain, ' +
+      'a one-sentence summary, data status and counts of attributes and links. Filter by domain or by a name fragment; ' +
+      'page with limit and the returned nextCursor. Read-only: concepts are edited only in Knecta.',
+  },
+  get_concept: {
+    scope: 'ontologies:read' as McpScope,
+    title: 'Get business concept',
+    readOnly: true,
+    description:
+      'Describe one business concept: its description, kinds (supertypes), identifiers, synonyms, attributes and ' +
+      'relationships as plain sentences, rules, and whether it is mapped to data (status). Use list_concepts to find names. ' +
+      'Read-only: concepts are edited only in Knecta.',
   },
   get_dataset_schema: {
     scope: 'ontologies:read' as McpScope,
@@ -134,6 +166,8 @@ const askQuestionOutput = {
   answer: z.string(),
   status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
   missingConcepts: z.array(z.string()).optional(),
+  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data` or `no_data_yet` (BO.13). */
+  reason: z.string().optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
   caveats: z.array(z.string()).optional(),
@@ -165,7 +199,10 @@ interface ParsedField {
 
 /**
  * The MCP tools (MCP.7): list_ontologies, get_ontology, get_dataset_schema
- * and ask_question. Each checks its scope against the effective permissions,
+ * and ask_question, plus the read-only concept tools list_concepts and
+ * get_concept (BO.14). No tool writes the business layer.
+ *
+ * Each checks its scope against the effective permissions,
  * returns structuredContent plus a text summary, audits `mcp.tool_called`
  * and counts `mcp.tool.calls`.
  */
@@ -186,9 +223,10 @@ export class McpToolsService {
     private readonly mcpSettings: McpSettingsService,
     private readonly metrics: McpMetricsService,
     private readonly configService: ConfigService,
+    private readonly businessRead: BusinessOntologyReadService,
   ) {}
 
-  /** Registers the four tools on a server bound to one caller */
+  /** Registers the tools on a server bound to one caller */
   register(server: McpServer, auth: McpAuthContext): void {
     const reg = server.registerTool.bind(server) as (
       name: string,
@@ -272,6 +310,66 @@ export class McpToolsService {
       ),
       (args) =>
         this.run('get_dataset_schema', auth, () => this.getDatasetSchema(args)),
+    );
+
+    reg(
+      'list_concepts',
+      config(
+        'list_concepts',
+        {
+          ontologyId: z
+            .string()
+            .uuid()
+            .describe('Ontology id, from list_ontologies.'),
+          domain: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe('Only concepts of this domain (exact, case-insensitive), from get_ontology.'),
+          query: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe('Only concepts whose name or display name contains this text (case-insensitive).'),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(LIST_CONCEPTS_MAX_LIMIT)
+            .optional()
+            .describe(`Page size, 1 to ${LIST_CONCEPTS_MAX_LIMIT}. Default ${LIST_CONCEPTS_DEFAULT_LIMIT}.`),
+          cursor: z
+            .string()
+            .min(1)
+            .max(200)
+            .optional()
+            .describe('nextCursor of the previous page, to read the next one.'),
+        },
+        listConceptsOutput,
+      ),
+      (args) => this.run('list_concepts', auth, () => this.listConcepts(args)),
+    );
+
+    reg(
+      'get_concept',
+      config(
+        'get_concept',
+        {
+          ontologyId: z
+            .string()
+            .uuid()
+            .describe('Ontology id, from list_ontologies.'),
+          name: z
+            .string()
+            .min(1)
+            .max(200)
+            .describe('Concept name, from list_concepts (case-sensitive).'),
+        },
+        getConceptOutput,
+      ),
+      (args) => this.run('get_concept', auth, () => this.getConcept(args)),
     );
 
     reg(
@@ -450,6 +548,9 @@ export class McpToolsService {
     const relationships = await this.neoOntologyService.getAllRelationships(
       ontology.id,
     );
+    const { conceptCount, domains } = conceptOverview(
+      await this.businessRead.loadLayer(ontology.id),
+    );
 
     let structured: Record<string, unknown> = {
       id: ontology.id,
@@ -466,11 +567,82 @@ export class McpToolsService {
         to: r.toDataset,
         name: r.name || '',
       })),
+      conceptCount,
+      domains,
     };
     structured = fitArray(structured, 'relationships');
     structured = fitArray(structured, 'datasets');
 
-    const summary = `Ontology ${ontology.name}: ${datasets.length} dataset(s), ${relationships.length} relationship(s).`;
+    const summary = `Ontology ${ontology.name}: ${datasets.length} dataset(s), ${relationships.length} relationship(s), ${conceptCount} concept(s).`;
+    return { result: okResult(summary, structured) };
+  }
+
+  // ─── list_concepts / get_concept (BO.14, read-only) ───
+
+  private async listConcepts(args: {
+    ontologyId: string;
+    domain?: string;
+    query?: string;
+    limit?: number;
+    cursor?: string;
+  }) {
+    const ontology = await this.loadReadyOntology(args.ontologyId);
+    const offset = args.cursor === undefined ? 0 : decodeCursor(args.cursor);
+    if (offset === null) {
+      throw new McpToolFailure(
+        'invalid_cursor',
+        'The cursor is not valid. Use the nextCursor of the previous page, or leave it out.',
+      );
+    }
+    const limit = Math.min(
+      args.limit ?? LIST_CONCEPTS_DEFAULT_LIMIT,
+      LIST_CONCEPTS_MAX_LIMIT,
+    );
+    // The semantic model lets describeConcept derive each concept's mapping status.
+    const layer = await this.businessRead.loadLayer(ontology.id, { withSemanticModel: true });
+    const matching = filterConcepts(layer, { domain: args.domain, query: args.query });
+    const page = matching.slice(offset, offset + limit).map(conceptListItem);
+    const next = offset + limit < matching.length ? encodeCursor(offset + limit) : null;
+
+    const structured = fitArray(
+      { ontologyId: ontology.id, concepts: page, total: matching.length, nextCursor: next },
+      'concepts',
+    );
+    const shown = (structured.concepts as unknown[]).length;
+    const summary =
+      matching.length === 0
+        ? 'No concepts match.'
+        : `${shown} of ${matching.length} concept(s): ` +
+          page
+            .slice(0, 30)
+            .map((c) => c.name)
+            .join(', ') +
+          (page.length > 30 ? ', …' : '') +
+          (next ? ' (more: pass nextCursor)' : '');
+    return { result: okResult(summary, structured) };
+  }
+
+  private async getConcept(args: { ontologyId: string; name: string }) {
+    const ontology = await this.loadReadyOntology(args.ontologyId);
+    let detail;
+    try {
+      detail = await this.businessRead.getConcept(ontology.id, args.name);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw new McpToolFailure(
+          'not_found',
+          'No concept has this name in the ontology. Use list_concepts.',
+          'not_found',
+        );
+      }
+      throw error;
+    }
+    const structured = conceptOutput(ontology.id, detail);
+    const label = detail.displayName ? `${detail.displayName} (${detail.name})` : detail.name;
+    const summary =
+      `Concept ${label}: ${(structured.attributes as unknown[]).length} attribute(s), ` +
+      `${(structured.relationships as unknown[]).length} relationship(s)` +
+      (structured.status ? `, status ${String(structured.status)}.` : '.');
     return { result: okResult(summary, structured) };
   }
 
@@ -734,6 +906,10 @@ export class McpToolsService {
       answer: String(completeEvent.content || ''),
       status: cannotAnswer ? 'cannot_answer' : 'complete',
     };
+    // BO.13: the reason code, e.g. no_data_yet (the business model defines the concept, but no data is mapped yet)
+    if (cannotAnswer && typeof cannotAnswer.reason === 'string' && cannotAnswer.reason) {
+      structured.reason = cannotAnswer.reason;
+    }
     if (cannotAnswer && Array.isArray(cannotAnswer.missingConcepts) && cannotAnswer.missingConcepts.length > 0) {
       structured.missingConcepts = cannotAnswer.missingConcepts.map((c) => String(c));
     }

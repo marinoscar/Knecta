@@ -209,6 +209,8 @@ export class SystemSettingsService {
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
+        // Business ontology in the Data Agent (BO.13)
+        businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, lazy, Suspense } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -9,16 +9,21 @@ import {
   Chip,
   Divider,
   Paper,
+  CircularProgress,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import CodeMirror from '@uiw/react-codemirror';
 import { yaml } from '@codemirror/lang-yaml';
-import { OntologyGraph as OntologyGraphComponent } from '../ontologies/OntologyGraph';
 import { joinPlanToGraph } from './insightsUtils';
 import type { JoinPlanData, JoinEdgeData } from './insightsUtils';
 import type { GraphNode } from '../../types';
+
+// The graph library is a separate chunk, loaded when the dialog first draws a graph.
+const OntologyGraphComponent = lazy(() =>
+  import('../ontologies/OntologyGraph').then((m) => ({ default: m.OntologyGraph })),
+);
 
 interface JoinGraphDialogProps {
   joinPlan: JoinPlanData;
@@ -106,11 +111,19 @@ export function JoinGraphDialog({ joinPlan, open, onClose }: JoinGraphDialogProp
           >
             {/* Graph pane */}
             <Box sx={{ flex: 1, minWidth: 0, position: 'relative' }}>
-              <OntologyGraphComponent
-                graph={graphData}
-                showFields={false}
-                onNodeClick={setSelectedNode}
-              />
+              <Suspense
+                fallback={
+                  <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                    <CircularProgress />
+                  </Box>
+                }
+              >
+                <OntologyGraphComponent
+                  graph={graphData}
+                  showFields={false}
+                  onNodeClick={setSelectedNode}
+                />
+              </Suspense>
             </Box>
 
             {/* Detail pane - only show when node selected */}

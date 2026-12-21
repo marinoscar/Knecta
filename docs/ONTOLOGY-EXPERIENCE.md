@@ -4,13 +4,21 @@ How Knecta shows an ontology to the people who own the business meaning, and how
 
 | | |
 |---|---|
-| **Status** | Design approved for build. Nothing in this document is in the product yet. |
+| **Status** | Built. Epic #202 is delivered (BO.1 to BO.18, #203 to #217, #196, #198, #235). This document records, section by section, what was **built** as designed, what was **changed** and what was **dropped**. |
 | **Tracking** | Epic [#202](https://github.com/marinoscar/knecta/issues/202), child issues #203 to #217, #196 and #198 |
 | **Audience** | Business owners and data stewards (sections 1 to 6), engineers and coding agents (sections 7 to 11) |
 | **Foundation** | [Apache Ossie](https://github.com/apache/ossie): the semantic model, ontology and mapping specifications |
 | **Related** | [`specs/ONTOLOGY.md`](specs/ONTOLOGY.md), [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md), [`UX-DESIGN-SYSTEM.md`](UX-DESIGN-SYSTEM.md), [`research/ontology-landscape-2026-12.md`](research/ontology-landscape-2026-12.md) |
 
-The images are design mocks with invented content (an "Upstream operations" ontology of 2,800 elements). They show the intended cards, labels, statuses and controls; exact positions come from the layout engine in the real product.
+The pictures in section 4 are **screenshots of the real app**, taken by `scripts/ux-screens/web.mjs` (headful Chromium, light and dark, desktop and phone) from a generated fixture business model. The original **design mocks**, hand-placed with invented content (an "Upstream operations" ontology of 2,800 elements), are kept in [`ux/mocks/ontology/`](ux/mocks/ontology/) and linked from each section as *design intent*: they show the intended cards, labels, statuses and controls; real positions come from the layout engine.
+
+How to read the marks in section 4 and 10:
+
+| Mark | Meaning |
+|---|---|
+| **Built** | In the product as the design describes it |
+| **Changed** | In the product, differently from the design; the paragraph says how |
+| **Dropped** | Not built; the paragraph says why |
 
 ## Contents
 
@@ -22,7 +30,7 @@ The images are design mocks with invented content (an "Upstream operations" onto
 6. [How it copes with bad data](#6-how-it-copes-with-bad-data)
 7. [Foundation: Apache Ossie](#7-foundation-apache-ossie)
 8. [How it is built](#8-how-it-is-built)
-9. [What exists today and what is missing](#9-what-exists-today-and-what-is-missing)
+9. [What exists today](#9-what-exists-today)
 10. [Delivery plan](#10-delivery-plan)
 11. [Decisions and open questions](#11-decisions-and-open-questions)
 
@@ -77,7 +85,12 @@ And three ways in, because a large ontology cannot be shown at once:
 
 ### 4.1 Business view
 
-![Business view: concept cards with definitions, relationships as verbs, KPIs and a data status on each card](ux/mocks/ontology/01-business-view-dark.png)
+**Built.** The Graph tab opens on Business. The screenshot is the generated "Upstream operations"-style fixture: cards with definitions and a status, relationships as verbs, KPIs attached to concepts. Design intent: [01-business-view-dark.png](ux/mocks/ontology/01-business-view-dark.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Business view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Business view, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-business-phone-light.png" width="200" alt="Business view, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-business-phone-dark.png" width="200" alt="Business view, phone, dark"></td></tr>
+</table>
 
 - Each **card** is a business concept with its name, a plain-language definition and a data status.
 - Each **line** is a relationship, labelled with its verb ("places", "contains", "covers"). Hovering a line shows the full sentences in both directions.
@@ -85,41 +98,73 @@ And three ways in, because a large ontology cannot be shown at once:
 - A concept with **no data** is still drawn, with a dashed border.
 - There is no table name anywhere. A bridge table such as `order_items` is not a box; it is simply how "Order contains Product" is stored.
 
-The same view in the light theme: [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png).
+Light and dark are both shown above; the design mock in light is [02-business-view-light.png](ux/mocks/ontology/02-business-view-light.png). A phone opens on Browse (the list) with a **Show graph** action; the phone picture is the graph itself.
 
 ### 4.2 Open a concept
 
-![Open a concept: definition, other names, relationships as sentences, rules, and the data behind it last](ux/mocks/ontology/03-open-a-concept.png)
+**Built.** Selecting a concept lights its neighbours and opens the details drawer (640 px on a desktop, full screen on a phone). Design intent: [03-open-a-concept.png](ux/mocks/ontology/03-open-a-concept.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-desktop-light.png" width="420" alt="Concept details, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-desktop-dark.png" width="420" alt="Concept details, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-phone-light.png" width="200" alt="Concept details, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-phone-dark.png" width="200" alt="Concept details, phone, dark"></td></tr>
+</table>
 
 Selecting a concept lights its neighbours and opens its details: meaning first, data last.
 
 ### 4.3 Mapping view
 
-![Mapping view: the business graph tinted by data status, with the source tables named](ux/mocks/ontology/04-mapping-view.png)
+**Built.** Same layout, cards tinted by status, the mapped sources in monospace on each card. Design intent: [04-mapping-view.png](ux/mocks/ontology/04-mapping-view.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-light.png" width="420" alt="Mapping view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-dark.png" width="420" alt="Mapping view, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-mapping-phone-light.png" width="200" alt="Mapping view, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-mapping-phone-dark.png" width="200" alt="Mapping view, phone, dark"></td></tr>
+</table>
 
 The graph does not move. Each card is tinted by its status and names the tables behind it. This is where a steward sees that Supplier has no data and that two sources disagree about Customer.
 
 ### 4.4 Physical view
 
-![Physical view: datasets with keys and fields, and joins with their columns](ux/mocks/ontology/05-physical-view.png)
+**Built.** Datasets and joins as before; Show Fields opens the cards (below). The Data Agent still uses this graph. Design intent: [05-physical-view.png](ux/mocks/ontology/05-physical-view.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-physical-desktop-dark.png" width="420" alt="Physical view, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-physical-phone-light.png" width="200" alt="Physical view, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-physical-phone-dark.png" width="200" alt="Physical view, phone, dark"></td></tr>
+</table>
+
+<img src="ux/screenshots/web-ontology-physical-fields-desktop-light.png" width="420" alt="Physical view with fields shown, desktop, light">
 
 The tables and joins, for engineers. This is also what the Data Agent uses to write SQL, and it does not change.
 
 ### 4.5 Scale: start at the domains
 
-![Twelve domains as bubbles sized by concept count, with links between them and flags for domains needing attention](ux/mocks/ontology/06-scale-domains.png)
+**Changed.** Built as bubbles sized by concept count, links with counts and an attention line per domain. Below `sm` the bubbles are replaced by a list of domains with their counts. An ontology of more than 60 concepts opens here. Design intent: [06-scale-domains.png](ux/mocks/ontology/06-scale-domains.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-domains-desktop-light.png" width="420" alt="Domains, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-domains-desktop-dark.png" width="420" alt="Domains, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-domains-phone-light.png" width="200" alt="Domains, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-domains-phone-dark.png" width="200" alt="Domains, phone, dark"></td></tr>
+</table>
 
 An ontology with more than a few dozen concepts opens here. Each bubble is a domain, sized by its number of concepts. The number on a line is how many relationships cross between two domains. A flag shows where concepts lack data.
 
 ### 4.6 Scale: the whole ontology, zoomed out
 
-![Every concept as a dot coloured by domain, with names on the most connected](ux/mocks/ontology/07-scale-overview.png)
+**Built.** Every concept is a dot clustered by domain, the domain name over each cluster, names on the most connected only. Design intent: [07-scale-overview.png](ux/mocks/ontology/07-scale-overview.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-overview-desktop-light.png" width="420" alt="Overview, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-overview-desktop-dark.png" width="420" alt="Overview, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-overview-phone-light.png" width="200" alt="Overview, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-overview-phone-dark.png" width="200" alt="Overview, phone, dark"></td></tr>
+</table>
 
 Zooming out turns cards into dots. Names appear only on the most connected concepts. Because twelve colours cannot be told apart reliably, each cluster also carries its domain name.
 
 ### 4.7 Scale: search by meaning, then explore
 
-![A search by meaning with ranked matches across concepts, relationships, KPIs and rules, and the neighbourhood of the top hit](ux/mocks/ontology/08-scale-search-explore.png)
+**Built.** Search by meaning, results grouped, the neighbourhood of the chosen result; never more than 150 cards. Design intent: [08-scale-search-explore.png](ux/mocks/ontology/08-scale-search-explore.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-explore-search-desktop-light.png" width="420" alt="Explore with search results, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-explore-search-desktop-dark.png" width="420" alt="Explore with search results, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-explore-search-phone-light.png" width="200" alt="Explore with search results, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-explore-search-phone-dark.png" width="200" alt="Explore with search results, phone, dark"></td></tr>
+</table>
 
 - The user types what they mean: "what do we produce from a well".
 - Results are grouped: concepts, relationships ("Well produces Production Volume"), KPIs and rules.
@@ -128,13 +173,36 @@ Zooming out turns cards into dots. Names appear only on the most connected conce
 
 ### 4.8 Scale: browse by kind, or as a list
 
-![A kind-of hierarchy where a concept with two parents is listed under each, beside a filterable table of concepts](ux/mocks/ontology/09-scale-browse.png)
+**Built.** The "kind of" tree beside a filterable list of concepts. On a phone the tree sits behind a "Kinds of things" button. Design intent: [09-scale-browse.png](ux/mocks/ontology/09-scale-browse.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-browse-desktop-light.png" width="420" alt="Browse, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-browse-desktop-dark.png" width="420" alt="Browse, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-browse-phone-light.png" width="200" alt="Browse, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-browse-phone-dark.png" width="200" alt="Browse, phone, dark"></td></tr>
+</table>
 
 The hierarchy on the left follows "is a kind of". A concept with two parents appears under both. The table on the right filters by domain, by "Calculated" and by "Not connected".
 
+In the app (BO.12, #214), each way in keeps its state in the address, so a view can be shared and the Back button works: `?entry=domains|explore|browse|overview`; Explore adds `centre`, `depth` (1 to 3 hops), `limit`, `domain`, `q` (the search) and `rel` (a relationship hit, highlighted around its concept); Browse adds `bdomain`, `filter` (`calculated`, `unconnected`, `attention`), `bq`, `kind` and `page`. An ontology with more than 60 concepts opens at Domains. Explore never draws more than 150 concept cards; "Show more" widens the neighbourhood in steps of 60. When meaning search is unavailable the results say so and show name matches only. Real screenshots: `docs/ux/screenshots/web-ontology-{domains,overview,explore-search,browse,glossary}-*.png`.
+
+### 4.8a Glossary
+
+**Built (not in the original mocks).** Added in BO.12.
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-glossary-desktop-light.png" width="420" alt="Glossary, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-glossary-desktop-dark.png" width="420" alt="Glossary, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-glossary-phone-light.png" width="200" alt="Glossary, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-glossary-phone-dark.png" width="200" alt="Glossary, phone, dark"></td></tr>
+</table>
+
+The ontology page has a **Glossary** tab beside Graph and Verified queries (`?section=glossary`, search in `gq`). It lists every concept from A to Z with its domain and meaning, a letter index, "Read more" for the full description and other names, and a print layout.
+
 ### 4.9 Long descriptions and concepts with no relationships
 
-![Cards clamp long descriptions at two lines, a hover preview shows more, and a shelf holds the concepts that are not connected](ux/mocks/ontology/10-long-descriptions-unconnected.png)
+**Built.** Cards clamp at two lines; hovering a card shows a hover card; concepts with no relationship sit in a "Not connected to anything" shelf whose "Show all" opens Browse filtered to them. The details are opened by a tap on the card (not from the hover). Design intent: [10-long-descriptions-unconnected.png](ux/mocks/ontology/10-long-descriptions-unconnected.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-desktop-light.png" width="420" alt="A concept with no relationships, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-desktop-dark.png" width="420" alt="A concept with no relationships, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-phone-light.png" width="200" alt="A concept with no relationships, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-unconnected-phone-dark.png" width="200" alt="A concept with no relationships, phone, dark"></td></tr>
+</table>
 
 - A card never grows with its text: two lines, then an ellipsis.
 - Hovering shows a longer preview and a link to the details.
@@ -142,7 +210,12 @@ The hierarchy on the left follows "is a kind of". A concept with two parents app
 
 ### 4.10 Concept details
 
-![Concept details: description, name, kind, identifier, domain, synonyms, attributes as sentences, rules and KPIs](ux/mocks/ontology/11-concept-details.png)
+**Built.** Six tabs as listed; each tab count is shown where it means something. Design intent: [11-concept-details.png](ux/mocks/ontology/11-concept-details.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-data-desktop-light.png" width="420" alt="Concept details, Data tab, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-data-desktop-dark.png" width="420" alt="Concept details, Data tab, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-data-phone-light.png" width="200" alt="Concept details, Data tab, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-data-phone-dark.png" width="200" alt="Concept details, Data tab, phone, dark"></td></tr>
+</table>
 
 | Tab | Shows |
 |---|---|
@@ -153,27 +226,42 @@ The hierarchy on the left follows "is a kind of". A concept with two parents app
 | Data | Where each attribute and relationship comes from, and its status |
 | YAML | The concept as a document |
 
-A full description, on a concept that is not connected: [12-full-description-unconnected.png](ux/mocks/ontology/12-full-description-unconnected.png). The panel says plainly what "not connected" means: people can still find and read the concept, but the Data Agent cannot combine it with others until a relationship is declared.
+A concept that is not connected is shown above (the Relationships tab opens with the notice); the design mock is [12-full-description-unconnected.png](ux/mocks/ontology/12-full-description-unconnected.png). The panel says plainly what "not connected" means: people can still find and read the concept, but the Data Agent cannot combine it with others until a relationship is declared.
 
 ### 4.11 YAML: view and download
 
-![The concept as ontology YAML, with a download menu for YAML and JSON](ux/mocks/ontology/13-ontology-yaml-download.png)
+**Built.** The YAML tab (read-only; scopes This concept, Whole ontology, Its mapping) and a Download menu. On a phone it is read-only with Download. Design intent: [13-ontology-yaml-download.png](ux/mocks/ontology/13-ontology-yaml-download.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-yaml-desktop-light.png" width="420" alt="YAML tab, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-desktop-dark.png" width="420" alt="YAML tab, desktop, dark"></td></tr>
+<tr><td align="center"><b>Phone, light</b><br><img src="ux/screenshots/web-ontology-concept-yaml-phone-light.png" width="200" alt="YAML tab, phone, light"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-phone-dark.png" width="200" alt="YAML tab, phone, dark"></td></tr>
+</table>
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-download-desktop-light.png" width="420" alt="Download menu, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-download-desktop-dark.png" width="420" alt="Download menu, desktop, dark"></td></tr>
+
+</table>
 
 Download offers the concept as YAML or JSON, and the whole ontology, mapping or semantic model.
 
 ### 4.12 YAML: edit
 
-![Editing the YAML: an unknown concept is flagged on its line and Save is disabled](ux/mocks/ontology/14-edit-ontology-yaml.png)
+**Built.** Checked 400 ms after the last keystroke with `POST /business/validate`; the problem is marked on its line and Save stays disabled. Changed for phones: editing is not offered below `sm`; the screen says "Edit on a larger screen". Design intent: [14-edit-ontology-yaml.png](ux/mocks/ontology/14-edit-ontology-yaml.png).
+
+<table>
+<tr><td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-ontology-concept-yaml-edit-desktop-light.png" width="420" alt="Editing the YAML with a problem, desktop, light"></td><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-concept-yaml-edit-desktop-dark.png" width="420" alt="Editing the YAML with a problem, desktop, dark"></td></tr>
+
+</table>
 
 The document is checked as it is typed. A mistake is marked on its line with a plain message and a suggestion. Save stays disabled until it is fixed. Saving changes the business model only; the data mapping is not touched.
 
 ### 4.13 Data: the mapping behind a concept
 
-![Each attribute and relationship of a concept, where its data comes from, and its status, with the mapping YAML](ux/mocks/ontology/15-data-tab-mapping.png)
+**Built.** Every attribute and relationship with its source expression and status in words, and the mapping as YAML (editable on a larger screen). Design intent: [15-data-tab-mapping.png](ux/mocks/ontology/15-data-tab-mapping.png).
 
 ### 4.14 Relationship shapes
 
-![Six cases: three-way relationships, flags, loops, lines that read both ways, calculated concepts and inherited relationships](ux/mocks/ontology/16-relationship-shapes.png)
+**Built.** All six shapes are drawn by the Business view (three-way pill, flag chip, loop, one line with both sentences on hover, dashed calculated border, inherited lines). The fixture screenshots above show them; the design mock is the reference. Design intent: [16-relationship-shapes.png](ux/mocks/ontology/16-relationship-shapes.png).
 
 | Case | Example | Drawn as |
 |---|---|---|
@@ -339,7 +427,7 @@ All under `/api/ontologies/:id/business`. Reads need `ontologies:read`, writes `
 | Group | Endpoints |
 |---|---|
 | Read and edit | `GET /`, `POST /concepts`, `GET` / `PUT` / `DELETE /concepts/:name`, `GET` / `PUT /concepts/:name/mapping` |
-| Check, import, export | `POST /validate`, `POST /import` (with a dry run), `GET /export`, `GET /concepts/:name/export` (YAML or JSON) |
+| Check, import, export, seed | `POST /validate`, `POST /import` (with a dry run), `GET /export`, `GET /concepts/:name/export` (YAML or JSON), `POST /seed` (a draft from the semantic model) |
 | Slices for scale | `GET /summary`, `GET /overview`, `GET /concepts` (paged, filtered), `GET /concepts/:name/neighbourhood`, `GET /hierarchy` |
 | Search | `GET /search` |
 
@@ -349,7 +437,7 @@ All under `/api/ontologies/:id/business`. Reads need `ontologies:read`, writes `
 - Every graph request is a slice with a cap (60 concepts by default, 150 at most). Large fan-outs come back as a group.
 - The zoomed-out view uses a compact payload: a name, a domain, a size and a status per concept.
 - Search is one embedding call plus keyword matching. No chat-model call.
-- Targets, measured on a generated ontology of 3,000 concepts: slice and search responses under 500 ms and under 300 KB.
+- Targets, measured on a generated ontology of 3,000 concepts: slice and search responses under 500 ms and under 300 KB. Measured by `scripts/ontology-scale-check.mjs` (see [`TESTING.md`](TESTING.md#the-scale-script)).
 
 ### 8.6 Data Agent
 
@@ -360,45 +448,51 @@ Behind a switch that is off by default until measured:
 - Questions about meaning quote the business definition.
 - Joins still come only from declared relationships of the semantic model.
 
-## 9. What exists today and what is missing
+## 9. What exists today
 
-| Area | Today | Needed |
+What the product had before this work, and what it has now.
+
+| Area | Before | Now |
 |---|---|---|
-| Business concepts, domains, hierarchy, rules, sentences | None | New storage, API and projection (#205 to #208) |
-| Editing an ontology | Not possible; the graph is generated | Concept and mapping edit with validation (#206, #213) |
-| Graph API | Returns everything in one response, including embedding vectors | Slices (#209); vectors removed (#204) |
-| Search | Internal to the Data Agent | A search endpoint and screen (#210, #214) |
-| Graph drawing | A force-directed dot graph | A card renderer (#196), then the business graph and three views on it (#211), then highlight and recentring (#198) |
-| Node details | A read-only drawer per dataset, field or metric | Concept drawer with six tabs (#212) |
-| YAML | The CodeMirror editor and the YAML export exist for the semantic model only; an ontology exports as RDF Turtle only | Concept YAML view, edit and downloads as YAML and JSON (#213) |
-| Semantic model format | Ossie 0.1.1, pinned to the `osi-0.1.1-rc1` tag | Unchanged in this work |
-| Data Agent | Keys on dataset, field and relationship names | Unchanged structure; reads concepts for meaning (#215) |
-| MCP | Lists datasets and relationships | Read-only concept tools (#216) |
-| Phone layout | Required by the design system | Built and captured in #217 |
+| Business concepts, domains, hierarchy, rules, sentences | None | Four tables, validator, write API, seed, projection (#205 to #208, #270). **Built** |
+| Editing an ontology | Not possible; the graph was generated | Concept and mapping edit with validation, YAML editor, import (#206, #213). **Built** |
+| Graph API | One response with everything, embeddings included | Slices (#209); vectors removed (#204). **Built** |
+| Search | Internal to the Data Agent | `GET /business/search` and the Explore screen (#210, #214). **Built** |
+| Graph drawing | A force-directed dot graph | Card renderer (#196), Business, Mapping and Physical views (#211), highlight and recentring (#198). **Built** |
+| Node details | A read-only drawer per dataset, field or metric | Concept drawer with six tabs (#212). **Built** |
+| YAML | The semantic model only; an ontology exported as RDF Turtle only | Concept, ontology, mapping and semantic model as YAML or JSON; editor with live checks (#213). **Built** |
+| Semantic model format | Ossie 0.1.1 | Unchanged |
+| Data Agent | Keyed on dataset, field and relationship names | Reads concepts for meaning, answers "no data yet" (#215). **Built, behind `dataAgent.businessOntology.enabled`, off by default**: the benchmark was not run with it (no LLM key) |
+| MCP | Listed datasets and relationships | Read-only `list_concepts` and `get_concept` (#216). **Built** |
+| Phone layout | Required by the design system | Every screen captured on a phone with no sideways scroll (#217). **Built** |
+| Scale | Not measured | Measured on a generated 3,000-concept ontology by `scripts/ontology-scale-check.mjs` (#217; results in the pull request). **Built** |
+
+**Dropped.** Nothing in the design was dropped. Two former-epic issues (#197, #199) were closed earlier and delivered inside the Physical view (#211).
 
 Reused as it is: the CodeMirror YAML editor, the embedding service, the lexical matcher and rank fusion used by grounding, the join path resolver's "not connected" result, the right-hand drawer pattern, and the design system kit.
 
 ## 10. Delivery plan
 
-| Step | Issue | Delivers | Needs |
-|---|---|---|---|
-| BO.1 | #203 | This document | none |
-| BO.2 | #204 | Graph responses without embedding vectors | none |
-| BO.3 | #205 | Tables, document types and the validator | none |
-| BO.4 | #206 | Concept and mapping API, validation, import and export | BO.3 |
-| BO.5 | #207 | A draft business model for every ontology; edits survive rebuilds | BO.4 |
-| BO.6 | #208 | Graph projection and data status | BO.4 |
-| BO.7 | #209 | Slice endpoints for scale | BO.6 |
-| BO.8 | #210 | Search by meaning | BO.6 |
-| BO.16 | #196 | Card graph renderer shared by all three views | none |
-| BO.9 | #211 | Business, Mapping and Physical views | BO.7, BO.16 |
-| BO.17 | #198 | Neighbour highlight in every view; recentring in the business view | BO.16, BO.9 |
-| BO.10 | #212 | Concept details drawer | BO.9 |
-| BO.11 | #213 | YAML view, editor and downloads | BO.10 |
-| BO.12 | #214 | Domains, overview, Explore with search, Browse, Glossary | BO.8, BO.9 |
-| BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 |
-| BO.14 | #216 | Read-only MCP tools for concepts | BO.4 |
-| BO.15 | #217 | Phone layouts, real screenshots, scale measurement, documentation | BO.9 to BO.12 |
+| Step | Issue | Delivers | Needs | Status |
+|---|---|---|---|---|
+| BO.1 | #203 | This document | none | Built |
+| BO.2 | #204 | Graph responses without embedding vectors | none | Built |
+| BO.3 | #205 | Tables, document types and the validator | none | Built |
+| BO.4 | #206 | Concept and mapping API, validation, import and export | BO.3 | Built |
+| BO.5 | #207 | A draft business model for every ontology; edits survive rebuilds | BO.4 | Built |
+| BO.6 | #208 | Graph projection and data status | BO.4 | Built |
+| BO.7 | #209 | Slice endpoints for scale | BO.6 | Built |
+| BO.8 | #210 | Search by meaning | BO.6 | Built |
+| BO.16 | #196 | Card graph renderer shared by all three views | none | Built |
+| BO.9 | #211 | Business, Mapping and Physical views | BO.7, BO.16 | Built |
+| BO.17 | #198 | Neighbour highlight in every view; recentring in the business view | BO.16, BO.9 | Built |
+| BO.10 | #212 | Concept details drawer | BO.9 | Built |
+| BO.11 | #213 | YAML view, editor and downloads | BO.10 | Built |
+| BO.12 | #214 | Domains, overview, Explore with search, Browse, Glossary | BO.8, BO.9 | Built |
+| BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 | Built, switch off by default |
+| BO.14 | #216 | Read-only MCP tools for concepts | BO.4 | Built |
+| BO.15 | #217 | Phone layouts, real screenshots, scale measurement, documentation | BO.9 to BO.12 | Built |
+| BO.18 | #235 | A fast full projection refresh at 3,000 concepts (added during the build) | BO.6 | Built |
 
 BO.16 and BO.17 keep their original issue numbers because they were moved here from the former graph epic; the order to build in is the order of the table.
 
