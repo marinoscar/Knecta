@@ -59,6 +59,7 @@ describe('planReconcile (SMQ.5)', () => {
       rename: [],
       reinstate: [],
       edited: [],
+      joinEdited: [],
     });
   });
 

@@ -1,3 +1,4 @@
+import { knectaValue } from '../agent/osi/knecta-extensions';
 import { DocElement, ElementKind, elementId, extractElements } from './element-document';
 
 /**
@@ -19,6 +20,9 @@ import { DocElement, ElementKind, elementId, extractElements } from './element-d
  *   element back by editing the document) is back in the model (`reinstate`).
  * - With `markEdits`, a row whose element changed content (or name) is
  *   `edited`: a person changed it.
+ * - With `markEdits`, a relationship whose join changed (datasets, columns or
+ *   cardinality) is also `joinEdited` (SMQ.13): its proof no longer applies,
+ *   so it reads `not_checked` until the proof is run again.
  */
 
 export interface ReconcileRow {
@@ -34,6 +38,13 @@ export interface ReconcilePlan {
   rename: { id: string; from: string; to: string }[];
   reinstate: string[];
   edited: string[];
+  /** Relationship rows whose join changed: their proof no longer applies. */
+  joinEdited: string[];
+}
+
+/** What a relationship joins: datasets, columns and cardinality. */
+function joinOf(e: DocElement): string {
+  return `${e.signature}|${String(knectaValue(e.fragment, 'cardinality') ?? '')}`;
 }
 
 export interface ReconcileInput {
@@ -44,7 +55,7 @@ export interface ReconcileInput {
 }
 
 export function planReconcile({ previous, next, rows, markEdits = false }: ReconcileInput): ReconcilePlan {
-  const plan: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [] };
+  const plan: ReconcilePlan = { create: [], remove: [], rename: [], reinstate: [], edited: [], joinEdited: [] };
   const nextEls = extractElements(next);
   const prevEls = previous ? extractElements(previous) : [];
   const nextById = new Map(nextEls.map((e) => [elementId(e.kind, e.key), e]));
@@ -100,11 +111,12 @@ export function planReconcile({ previous, next, rows, markEdits = false }: Recon
     if (markEdits && previous) {
       const before = prevById.get(id);
       if (before && before.content !== now.content) plan.edited.push(r.id);
+      if (before && r.kind === 'relationship' && joinOf(before) !== joinOf(now)) plan.joinEdited.push(r.id);
     }
   }
   return plan;
 }
 
 export function isEmptyPlan(p: ReconcilePlan): boolean {
-  return !p.create.length && !p.remove.length && !p.rename.length && !p.reinstate.length && !p.edited.length;
+  return !p.create.length && !p.remove.length && !p.rename.length && !p.reinstate.length && !p.edited.length && !p.joinEdited.length;
 }

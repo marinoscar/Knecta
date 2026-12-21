@@ -5,8 +5,8 @@
  * progress card, and tabs that are route segments, so a link opens one:
  * `/semantic-models/:id/<overview|datasets|relationships|metrics|run-report|yaml>`.
  *
- * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12.
- * Relationships keep their table until SMQ.13; the Run report shows the last run's
+ * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12 and
+ * the Relationships tab is SMQ.13; the Run report shows the last run's
  * outcome until SMQ.14. Write controls need `semantic_models:write`.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -21,12 +21,6 @@ import {
   Divider,
   Snackbar,
   Tab,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   Tabs,
   Typography,
 } from '@mui/material';
@@ -51,6 +45,7 @@ import { YamlEditor } from '../components/semantic-models/YamlEditor';
 import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
 import { MetricsReviewTab } from '../components/semantic-models/review/MetricsReviewTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
+import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
 import { RunReportSummary } from '../components/semantic-models/review/RunReportSummary';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 
@@ -142,49 +137,6 @@ function OverviewTab({ model }: { model: SemanticModel }) {
         <Typography variant="body2">Version: {model.modelVersion}</Typography>
       </CardContent>
     </Card>
-  );
-}
-
-/** The relationships table until SMQ.13 replaces it. */
-function RelationshipsTable({ relationships }: { relationships: any[] }) {
-  if (relationships.length === 0) {
-    return (
-      <Typography variant="body2" color="text.secondary">
-        No relationships defined in this model.
-      </Typography>
-    );
-  }
-  return (
-    <TableContainer>
-      <Table>
-        <TableHead>
-          <TableRow>
-            <TableCell>Name</TableCell>
-            <TableCell>Type</TableCell>
-            <TableCell>From Dataset</TableCell>
-            <TableCell>From Columns</TableCell>
-            <TableCell>To Dataset</TableCell>
-            <TableCell>To Columns</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {relationships.map((rel: any, index: number) => {
-            const fromCols = rel.from_columns || rel.fromColumns || rel.join?.map((j: any) => j.from_field || j.fromField) || [];
-            const toCols = rel.to_columns || rel.toColumns || rel.join?.map((j: any) => j.to_field || j.toField) || [];
-            return (
-              <TableRow key={index}>
-                <TableCell>{rel.name || rel.constraintName || '-'}</TableCell>
-                <TableCell>{rel.type ? <Chip label={rel.type} size="small" /> : '-'}</TableCell>
-                <TableCell>{rel.from || rel.from_dataset || rel.fromTable || '-'}</TableCell>
-                <TableCell>{fromCols.join(', ') || '-'}</TableCell>
-                <TableCell>{rel.to || rel.to_dataset || rel.toTable || '-'}</TableCell>
-                <TableCell>{toCols.join(', ') || '-'}</TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </TableContainer>
   );
 }
 
@@ -352,8 +304,6 @@ export default function SemanticModelDetailPage() {
     );
   }
 
-  const osiDef = (model.model as any)?.semantic_model?.[0];
-  const relationships = osiDef?.relationships || [];
   const tabCount = (t: ModelTab): number | null => {
     if (!summary) return null;
     if (t === 'datasets') return summary.byKind.dataset.total;
@@ -438,7 +388,17 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         )}
-        {tab === 'relationships' && <RelationshipsTable relationships={relationships} />}
+        {tab === 'relationships' && (
+          <RelationshipsReviewTab
+            modelId={model.id}
+            document={model.model}
+            modelVersion={model.modelVersion}
+            counts={summary?.byKind.relationship ?? null}
+            canWrite={canWrite}
+            onChanged={() => void refresh()}
+            onReload={() => void refresh()}
+          />
+        )}
         {tab === 'metrics' && (
           <MetricsReviewTab
             modelId={model.id}

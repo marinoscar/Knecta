@@ -1,0 +1,470 @@
+/**
+ * The Relationships tab of a semantic model (SMQ.13, mock 3): how each join
+ * was found and the proof behind it. Filters with counts (All, Declared in
+ * the database, Inferred, Not proven) and a search by dataset or column; one
+ * page of 50 at a time from `GET /elements?kind=relationship`. Rejected
+ * proposals are listed too, as "Rejected by checks", and can be accepted.
+ * Selecting a relationship opens its panel beside the list (from `md` up) or
+ * in a drawer (full screen on a phone).
+ *
+ * Writes (`semantic_models:write` only) send `If-Match` with the model
+ * version: Accept and Reject one relationship, "Accept all proven" (behind
+ * `useConfirm` with the count), Edit (columns and cardinality) and "Run the
+ * proof again" (`POST /elements/:id/recheck`), which updates the evidence and
+ * the status in place.
+ */
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardActionArea,
+  CardContent,
+  Drawer,
+  InputAdornment,
+  Pagination,
+  Paper,
+  Snackbar,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material';
+import { Search as SearchIcon, Hub as RelationshipIcon } from '@mui/icons-material';
+import {
+  bulkElements,
+  isStaleVersion,
+  listElements,
+  reviewElement,
+  writeErrorMessage,
+  STALE_VERSION_MESSAGE,
+  type ElementCounts,
+  type ElementPage,
+  type ElementQuery,
+  type ModelElement,
+  type ReviewStatus,
+} from '../../../services/semanticModelElements';
+import { recheckRelationship } from '../../../services/semanticModelRelationships';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
+import { CodeText } from './ReviewParts';
+import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
+import { RelationshipEditDialog } from './RelationshipEditDialog';
+import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
+
+export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'not_proven';
+
+interface OriginCounts {
+  declared: number;
+  inferred: number;
+}
+
+const FILTERS: { value: RelationshipFilter; label: string; query: Partial<ElementQuery> }[] = [
+  { value: 'all', label: 'All', query: {} },
+  { value: 'declared', label: 'Declared in the database', query: { origin: ['declared'] } },
+  { value: 'inferred', label: 'Inferred', query: { origin: ['inferred', 'model_suggested'] } },
+  { value: 'not_proven', label: 'Not proven', query: { check: ['inconclusive', 'failed', 'not_checked'] } },
+];
+
+function filterCount(f: RelationshipFilter, counts: ElementCounts | null, origins: OriginCounts | null): number | null {
+  if (f === 'all') return counts?.total ?? null;
+  if (f === 'not_proven') return counts ? counts.total - counts.checks.passed : null;
+  return origins ? origins[f] : null;
+}
+
+const SEARCH_DELAY_MS = 300;
+const PANEL_WIDTH = 420;
+
+export interface RelationshipsReviewTabProps {
+  modelId: string;
+  /** The stored Ossie document (Edit reads the relationship and the dataset fields from it). */
+  document: Record<string, unknown> | null;
+  /** The version every write sends as `If-Match`. */
+  modelVersion: number;
+  /** Relationship counts of `GET /elements/summary`; null while loading. */
+  counts: ElementCounts | null;
+  canWrite: boolean;
+  /** After a write: reload the model and the summary. */
+  onChanged: () => void;
+  /** Load the latest model (after a stale-version answer). */
+  onReload: () => void;
+}
+
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+export function RelationshipsReviewTab({ modelId, document, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
+  const { isPhone, isDesktop } = useBreakpoint();
+  const confirm = useConfirm();
+  const panelHeadingId = useId();
+  const [filter, setFilter] = useState<RelationshipFilter>('all');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<ElementPage | null>(null);
+  const [origins, setOrigins] = useState<OriginCounts | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [selected, setSelected] = useState<ModelElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [writeError, setWriteError] = useState<{ message: string; stale: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const request = useRef(0);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(search.trim());
+      setPage(1);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const query = useMemo<ElementQuery>(
+    () => ({ kind: 'relationship', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), page }),
+    [filter, q, page],
+  );
+
+  useEffect(() => {
+    const id = ++request.current;
+    setLoading(true);
+    setLoadError(null);
+    listElements(modelId, query)
+      .then((result) => {
+        if (id !== request.current) return;
+        setData(result);
+        setSelected((s) => (s ? result.items.find((i) => i.id === s.id) ?? s : s));
+      })
+      .catch((err) => {
+        if (id === request.current) setLoadError(err instanceof Error ? err.message : 'The relationships could not be loaded');
+      })
+      .finally(() => {
+        if (id === request.current) setLoading(false);
+      });
+  }, [modelId, query, reloadKey, modelVersion]);
+
+  // Counts by origin: two one-row requests (the summary counts by status only)
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      listElements(modelId, { kind: 'relationship', origin: ['declared'], pageSize: 1 }),
+      listElements(modelId, { kind: 'relationship', origin: ['inferred', 'model_suggested'], pageSize: 1 }),
+    ])
+      .then(([d, i]) => live && setOrigins({ declared: d.total, inferred: i.total }))
+      .catch(() => live && setOrigins(null));
+    return () => {
+      live = false;
+    };
+  }, [modelId, modelVersion, reloadKey]);
+
+  const afterWrite = useCallback(
+    (message: string) => {
+      setToast({ text: message, severity: 'success' });
+      setWriteError(null);
+      setReloadKey((k) => k + 1);
+      onChanged();
+    },
+    [onChanged],
+  );
+
+  const failWrite = (err: unknown) => setWriteError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
+
+  const decide = async (r: ModelElement, status: ReviewStatus) => {
+    setBusy(true);
+    try {
+      await reviewElement(modelId, r.id, status, modelVersion);
+      setSelected((s) => (s && s.id === r.id ? { ...s, reviewStatus: status, inModel: status !== 'rejected' } : s));
+      afterWrite(status === 'accepted' ? `${r.name} accepted` : `${r.name} rejected and kept as a proposal`);
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const recheck = async (r: ModelElement) => {
+    setRechecking(true);
+    try {
+      const { element } = await recheckRelationship(modelId, r.id, modelVersion);
+      // Evidence and status in place; the list and counts follow the new model version
+      setSelected((s) => (s && s.id === element.id ? element : s));
+      setData((d) => (d ? { ...d, items: d.items.map((i) => (i.id === element.id ? element : i)) } : d));
+      setToast({ text: `Proof of ${r.name} ran again: ${proofSentence(element)}`, severity: 'success' });
+      setWriteError(null);
+      onChanged();
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setRechecking(false);
+    }
+  };
+
+  const acceptAllProven = async () => {
+    setBusy(true);
+    try {
+      const waiting = await listElements(modelId, { kind: 'relationship', status: 'needs_review', check: 'passed', pageSize: 1 });
+      if (waiting.total === 0) {
+        setToast({ text: 'No proven relationship is waiting for review', severity: 'info' });
+        return;
+      }
+      const ok = await confirm({
+        title: 'Accept all proven',
+        body: `Accept ${plural(waiting.total, 'relationship', 'relationships')} whose proof passed and that wait for review? Relationships that are not proven are not touched.`,
+        confirmLabel: `Accept ${waiting.total.toLocaleString('en-US')}`,
+      });
+      if (!ok) return;
+      const result = await bulkElements(modelId, { action: 'accept', kind: 'relationship', filter: { status: 'needs_review' } }, modelVersion);
+      afterWrite(`${plural(result.changed ?? 0, 'relationship', 'relationships')} accepted`);
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const proofColor = (r: ModelElement) => (r.checkStatus === 'failed' ? 'error.main' : 'text.secondary');
+
+  const columns: Column<ModelElement>[] = [
+    {
+      key: 'join',
+      header: 'From and to',
+      render: (r) => (
+        <Typography variant="body2" sx={{ minWidth: 160, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
+          {joinText(r)}
+        </Typography>
+      ),
+    },
+    { key: 'cardinality', header: 'Cardinality', render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 64 }}>{cardinalityLabel(r)}</Typography> },
+    {
+      key: 'origin',
+      // The header wraps like its cells, so the panel and five columns fit beside each other
+      header: (
+        <Box component="span" sx={{ display: 'block', whiteSpace: 'normal', minWidth: 84 }}>
+          How it was found
+        </Box>
+      ),
+      render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 84 }}>{originLabel(r.origin)}</Typography>,
+    },
+    {
+      key: 'proof',
+      header: 'Proof',
+      render: (r) => (
+        <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 110, color: proofColor(r) }}>
+          {proofSentence(r)}
+        </Typography>
+      ),
+    },
+    { key: 'status', header: 'Status', render: (r) => <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} /> },
+  ];
+
+  const renderCard = (r: ModelElement) => (
+    <Card variant="outlined" sx={{ borderColor: selected?.id === r.id ? 'primary.main' : undefined }}>
+      <CardActionArea onClick={() => setSelected(r)} aria-label={`Open ${relationshipTitle(r)}`} sx={{ minHeight: 44 }}>
+        <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
+            <Box sx={{ minWidth: 0 }}>
+              <CodeText>{joinText(r)}</CodeText>
+            </Box>
+            <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
+          </Box>
+          <Typography variant="body2" color="text.secondary">
+            {`${cardinalityLabel(r)} · ${originLabel(r.origin)}`}
+          </Typography>
+          <Typography variant="body2" sx={{ color: proofColor(r) }}>
+            {proofSentence(r)}
+          </Typography>
+        </CardContent>
+      </CardActionArea>
+    </Card>
+  );
+
+  const panel = selected ? (
+    <RelationshipPanel
+      relationship={selected}
+      canWrite={canWrite}
+      busy={busy}
+      rechecking={rechecking}
+      headingId={panelHeadingId}
+      onAccept={() => void decide(selected, 'accepted')}
+      onReject={() => void decide(selected, 'rejected')}
+      onEdit={() => setEditing(true)}
+      onRecheck={() => void recheck(selected)}
+      onClose={() => setSelected(null)}
+    />
+  ) : null;
+
+  const items = data?.items ?? [];
+  const searching = q.length > 0 || filter !== 'all';
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          color="primary"
+          value={filter}
+          aria-label="Filter relationships"
+          onChange={(_e, v: RelationshipFilter | null) => {
+            if (v) {
+              setFilter(v);
+              setPage(1);
+            }
+          }}
+          sx={{
+            flexWrap: 'wrap',
+            gap: 1,
+            '& .MuiToggleButtonGroup-grouped, & .MuiToggleButtonGroup-grouped:not(:first-of-type), & .MuiToggleButtonGroup-grouped:not(:last-of-type)': {
+              minHeight: 44,
+              px: 2,
+              textTransform: 'none',
+              border: 1,
+              borderColor: 'divider',
+              borderRadius: 1,
+              ml: 0,
+            },
+            '& .MuiToggleButtonGroup-grouped.Mui-selected': { borderColor: 'primary.main' },
+          }}
+        >
+          {FILTERS.map((f) => {
+            const n = filterCount(f.value, counts, origins);
+            return (
+              <ToggleButton key={f.value} value={f.value}>
+                {n === null ? f.label : `${f.label} · ${n.toLocaleString('en-US')}`}
+              </ToggleButton>
+            );
+          })}
+        </ToggleButtonGroup>
+        {canWrite && (
+          <Button variant="contained" onClick={() => void acceptAllProven()} disabled={busy || rechecking} sx={{ minHeight: 44 }}>
+            Accept all proven
+          </Button>
+        )}
+      </Box>
+
+      <TextField
+        type="search"
+        size="small"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search by dataset or column"
+        inputProps={{ 'aria-label': 'Search relationships by dataset or column' }}
+        InputProps={{
+          startAdornment: (
+            <InputAdornment position="start">
+              <SearchIcon fontSize="small" aria-hidden />
+            </InputAdornment>
+          ),
+        }}
+        sx={{ mb: 2, width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
+      />
+
+      {writeError && (
+        <Alert
+          severity={writeError.stale ? 'warning' : 'error'}
+          role="alert"
+          sx={{ mb: 2 }}
+          onClose={() => setWriteError(null)}
+          action={
+            writeError.stale ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  setWriteError(null);
+                  onReload();
+                  setReloadKey((k) => k + 1);
+                }}
+              >
+                Reload
+              </Button>
+            ) : undefined
+          }
+        >
+          {writeError.stale ? STALE_VERSION_MESSAGE : writeError.message}
+        </Alert>
+      )}
+
+      <Box sx={{ display: 'flex', gap: 2.5, alignItems: 'flex-start' }}>
+        <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
+          {loadError ? (
+            <ErrorBanner error={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
+          ) : loading && !data ? (
+            <ListSkeleton rows={5} />
+          ) : items.length === 0 ? (
+            <EmptyState
+              Icon={RelationshipIcon}
+              title={searching ? 'No relationships match' : 'This model has no relationships'}
+              body={searching ? 'Try another filter or search.' : 'Relationships appear here when the model is generated or a person adds them.'}
+            />
+          ) : (
+            <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+              <ResponsiveList
+                aria-label="Relationships"
+                items={items}
+                columns={columns}
+                renderCard={renderCard}
+                getKey={(r) => r.id}
+                onRowClick={(r) => setSelected(r)}
+                footer={
+                  data && data.totalPages > 1 ? (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 1, py: 1.5 }}>
+                      <Typography variant="body2" color="text.secondary">
+                        {`${((data.page - 1) * data.pageSize + 1).toLocaleString('en-US')}–${Math.min(data.page * data.pageSize, data.total).toLocaleString('en-US')} of ${data.total.toLocaleString('en-US')}`}
+                      </Typography>
+                      <Pagination count={data.totalPages} page={data.page} onChange={(_e, p) => setPage(p)} size={isPhone ? 'large' : 'medium'} aria-label="Pages of relationships" />
+                    </Box>
+                  ) : undefined
+                }
+              />
+            </Paper>
+          )}
+        </Box>
+        {isDesktop && panel && (
+          <Paper variant="outlined" component="aside" aria-labelledby={panelHeadingId} sx={{ flex: `0 0 ${PANEL_WIDTH}px`, maxWidth: PANEL_WIDTH, position: 'sticky', top: 16 }}>
+            {panel}
+          </Paper>
+        )}
+      </Box>
+
+      {!isDesktop && (
+        <Drawer
+          anchor="right"
+          open={panel !== null}
+          onClose={() => setSelected(null)}
+          PaperProps={{ sx: { width: { xs: '100%', sm: PANEL_WIDTH } }, 'aria-labelledby': panelHeadingId } as object}
+        >
+          {panel}
+        </Drawer>
+      )}
+
+      {editing && selected && (
+        <RelationshipEditDialog
+          open={editing}
+          modelId={modelId}
+          document={document}
+          modelVersion={modelVersion}
+          relationshipKey={selected.key}
+          from={selected.summary.from ?? ''}
+          to={selected.summary.to ?? ''}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            afterWrite(`${selected.name} saved. Run the proof again to check the new join.`);
+          }}
+          onReload={() => {
+            setEditing(false);
+            onReload();
+          }}
+        />
+      )}
+
+      <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Alert severity={toast?.severity ?? 'success'} onClose={() => setToast(null)} sx={{ width: '100%' }}>
+          {toast?.text}
+        </Alert>
+      </Snackbar>
+    </Box>
+  );
+}
