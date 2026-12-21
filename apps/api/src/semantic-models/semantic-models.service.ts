@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   UnprocessableEntityException,
+  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -13,6 +14,7 @@ import { validateAndFixModel } from './agent/validation/structural-validator';
 import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
+import { syncElements } from './elements/element-sync';
 
 @Injectable()
 export class SemanticModelsService {
@@ -109,7 +111,7 @@ export class SemanticModelsService {
   /**
    * Update a semantic model
    */
-  async update(id: string, dto: UpdateModelDto, userId: string) {
+  async update(id: string, dto: UpdateModelDto, userId: string, expectedVersion?: number) {
     // Verify model exists
     const existing = await this.prisma.semanticModel.findUnique({
       where: { id },
@@ -117,6 +119,13 @@ export class SemanticModelsService {
 
     if (!existing) {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    }
+    if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) {
+      throw new ConflictException({
+        code: 'MODEL_VERSION_STALE',
+        message: 'The semantic model changed since you loaded it; reload and try again',
+        details: { modelVersion: existing.modelVersion },
+      });
     }
 
     // Build update data
@@ -153,19 +162,34 @@ export class SemanticModelsService {
       data.metricCount = stats.metricCount;
     }
 
-    // Update model
-    const model = await this.prisma.semanticModel.update({
-      where: { id },
-      data,
-      include: {
-        connection: {
-          select: {
-            name: true,
-            dbType: true,
-          },
-        },
-      },
-    });
+    // Update model; a new document reconciles the element rows (SMQ.5):
+    // new elements get rows (origin user), removed ones lose theirs, renames
+    // keep their row, and changed elements are marked edited by a person
+    const include = { connection: { select: { name: true, dbType: true } } };
+    const model =
+      data.model === undefined
+        ? await this.prisma.semanticModel.update({ where: { id }, data, include })
+        : await this.prisma.$transaction(async (tx) => {
+            if (expectedVersion !== undefined) {
+              const bumped = await tx.semanticModel.updateMany({
+                where: { id, modelVersion: existing.modelVersion },
+                data: { modelVersion: { increment: 1 } },
+              });
+              if (bumped.count === 0) {
+                throw new ConflictException({
+                  code: 'MODEL_VERSION_STALE',
+                  message: 'The semantic model changed since you loaded it; reload and try again',
+                });
+              }
+            }
+            const updated = await tx.semanticModel.update({ where: { id }, data, include });
+            // A model with no rows yet first gets rows for what it held before this edit
+            if (existing.model && (await tx.semanticModelElement.count({ where: { semanticModelId: id } })) === 0) {
+              await syncElements(tx, id, null, existing.model, { origin: 'imported' });
+            }
+            await syncElements(tx, id, existing.model, data.model, { origin: 'user', markEdits: true });
+            return updated;
+          });
 
     // Create audit event
     await this.createAuditEvent(

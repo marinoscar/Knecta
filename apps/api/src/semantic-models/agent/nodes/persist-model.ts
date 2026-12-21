@@ -3,6 +3,7 @@ import { AgentStateType } from '../state';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
+import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
 
 const logger = new Logger('PersistModel');
 
@@ -28,22 +29,29 @@ export function createPersistNode(prisma: PrismaService) {
     const description = modelDef?.description || '';
     const stats = computeModelStats(state.semanticModel as Record<string, unknown>);
 
-    // Create or update the semantic model
-    const semanticModel = await prisma.semanticModel.create({
-      data: {
-        name,
-        description,
-        connectionId: state.connectionId,
-        databaseName: state.databaseName,
-        status: 'ready',
-        model: state.semanticModel as any,
-        tableCount: stats.tableCount,
-        fieldCount: stats.fieldCount,
-        relationshipCount: stats.relationshipCount,
-        metricCount: stats.metricCount,
-        createdByUserId: state.userId,
-      },
+    // Create the semantic model and one element row per dataset, field,
+    // relationship and metric (SMQ.5), together
+    const elementRows = buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? []);
+    const { semanticModel, elements } = await prisma.$transaction(async (tx) => {
+      const created = await tx.semanticModel.create({
+        data: {
+          name,
+          description,
+          connectionId: state.connectionId,
+          databaseName: state.databaseName,
+          status: 'ready',
+          model: state.semanticModel as any,
+          tableCount: stats.tableCount,
+          fieldCount: stats.fieldCount,
+          relationshipCount: stats.relationshipCount,
+          metricCount: stats.metricCount,
+          createdByUserId: state.userId,
+        },
+      });
+      const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+      return { semanticModel: created, elements: written };
     });
+    logger.log(`Model ${semanticModel.id}: ${elements.created} element rows written`);
 
     // Update the run, with its report (SMQ.2)
     if (state.runId) {
