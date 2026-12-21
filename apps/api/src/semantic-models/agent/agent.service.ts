@@ -80,6 +80,7 @@ export class AgentService {
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
       columnsPerCall: semanticModelSettings.describe.columnsPerCall,
       denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
+      proveRelationships: semanticModelSettings.proveRelationships.enabled,
       // SMQ.8: propose_metrics limit and check_metrics dry run
       metricsMaxPerModel: semanticModelSettings.metrics.maxPerModel,
       metricsDryRunEnabled: semanticModelSettings.metrics.dryRun.enabled,

@@ -7,6 +7,7 @@
  * (`osi/__tests__/helpers/replay-generation.ts`, SMQ.17).
  */
 import { buildAgentGraph } from '../../graph';
+import { inMemoryProofRunner } from './in-memory-proof-runner';
 import { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 
 const col = (name: string, dataType: string, isPrimaryKey = false): ColumnInfo => ({
@@ -124,6 +125,8 @@ export function stubDiscovery() {
         },
       ],
     })),
+    // SMQ.7: the relationship proof over the same rows
+    runRelationshipProof: jest.fn(inMemoryProofRunner(ROWS as any).runRelationshipProof),
     // SMQ.8: the metric dry run (read-only validated path); answers one value
     validateQuery: jest.fn(async () => ({ data: { ok: true }, timings: { elapsedMs: 1, connectMs: 0, reused: true } })),
     executeQuery: jest.fn(async () => ({

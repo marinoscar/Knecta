@@ -1,0 +1,158 @@
+/**
+ * SQL built in code for the relationship proof (SMQ.7, #315). Pure; no I/O.
+ *
+ * `prove_relationships` checks every relationship against the data before it
+ * enters a semantic model (docs/research/semantic-model-quality.md §5.7).
+ * Each statement here returns counts only: never a warehouse value leaves the
+ * database (the dense-range check returns a span and a distinct count, not a
+ * minimum or a maximum). All columns of a composite key take part in every
+ * statement. Identifiers are double-quoted (`quoteIdent`), which PostgreSQL,
+ * Snowflake and DuckDB accept; table references come from `profileTableRef`.
+ * The statements still go through the shared read-only validator.
+ *
+ * Unlike profiling, the proof reads whole tables, not a sample: a sample of
+ * the first rows cannot show containment. A statement that takes too long is
+ * stopped by the caller's timeout and the relationship is `inconclusive`.
+ */
+import { quoteIdent } from './table-profile-sql';
+
+export interface ProofSide {
+  /** Table reference, already quoted (`profileTableRef`). */
+  tableRef: string;
+  columns: string[];
+}
+
+/** Statements the proof can ask for. */
+export type RelationshipProofRequest =
+  | { kind: 'uniqueness'; schema: string; table: string; columns: string[] }
+  | { kind: 'containment'; from: ProofTable; to: ProofTable; castToText: boolean }
+  | { kind: 'probe'; from: ProofTable; to: ProofTable; castToText: boolean }
+  | { kind: 'integer_range'; schema: string; table: string; column: string };
+
+export interface ProofTable {
+  schema: string;
+  table: string;
+  columns: string[];
+}
+
+export interface UniquenessCounts {
+  /** Rows whose key columns are all non-null. */
+  rows: number;
+  /** Distinct key tuples among them. */
+  distinct: number;
+}
+
+export interface ContainmentCounts {
+  /** `from` rows whose columns are all non-null. */
+  fromRows: number;
+  /** Distinct `from` tuples among them. */
+  fromDistinct: number;
+  /** Distinct `from` tuples present in `to`. */
+  matchedDistinct: number;
+  /** `from` rows (non-null) with no match in `to`. */
+  orphanRows: number;
+}
+
+export interface ProbeResult {
+  /** The join returned at least one row. */
+  hit: boolean;
+}
+
+export interface IntegerRangeCounts {
+  distinct: number;
+  /** max - min + 1, or 0 for no rows. */
+  span: number;
+}
+
+export type RelationshipProofResult = UniquenessCounts | ContainmentCounts | ProbeResult | IntegerRangeCounts;
+
+const col = (alias: string, name: string, castToText: boolean) => {
+  const ref = `${alias}.${quoteIdent(name)}`;
+  return castToText ? `CAST(${ref} AS VARCHAR)` : ref;
+};
+
+const notNull = (alias: string, columns: string[]) => columns.map((c) => `${alias}.${quoteIdent(c)} IS NOT NULL`).join(' AND ');
+
+function match(from: ProofSide, to: ProofSide, castToText: boolean): string {
+  return from.columns.map((c, i) => `${col('t', to.columns[i], castToText)} = ${col('f', c, castToText)}`).join(' AND ');
+}
+
+function assertSameWidth(from: ProofSide, to: ProofSide): void {
+  if (from.columns.length === 0 || from.columns.length !== to.columns.length) {
+    throw new Error('A relationship proof needs the same number of columns (at least one) on both sides');
+  }
+}
+
+/**
+ * Target uniqueness: non-null rows and distinct key tuples of `side`. The key
+ * is unique when both counts are equal.
+ */
+export function buildUniquenessSql(side: ProofSide): string {
+  if (side.columns.length === 0) throw new Error('A uniqueness check needs at least one column');
+  const cols = side.columns.map((c) => `t.${quoteIdent(c)}`).join(', ');
+  const nn = notNull('t', side.columns);
+  return [
+    'SELECT',
+    `  (SELECT COUNT(*) FROM ${side.tableRef} t WHERE ${nn}) AS key_rows,`,
+    `  (SELECT COUNT(*) FROM (SELECT DISTINCT ${cols} FROM ${side.tableRef} t WHERE ${nn}) d) AS key_distinct`,
+  ].join('\n');
+}
+
+/**
+ * Containment and orphans of `from` in `to`: non-null `from` rows, their
+ * distinct tuples, the distinct tuples found in `to`, and the rows with no
+ * match. With `castToText` both sides are compared as text.
+ */
+export function buildContainmentSql(from: ProofSide, to: ProofSide, castToText: boolean): string {
+  assertSameWidth(from, to);
+  const fcols = from.columns.map((c) => `f.${quoteIdent(c)}`).join(', ');
+  const nn = notNull('f', from.columns);
+  const exists = `EXISTS (SELECT 1 FROM ${to.tableRef} t WHERE ${match(from, to, castToText)})`;
+  return [
+    'SELECT',
+    `  (SELECT COUNT(*) FROM ${from.tableRef} f WHERE ${nn}) AS from_rows,`,
+    `  (SELECT COUNT(*) FROM (SELECT DISTINCT ${fcols} FROM ${from.tableRef} f WHERE ${nn}) d) AS from_distinct,`,
+    `  (SELECT COUNT(*) FROM (SELECT DISTINCT ${fcols} FROM ${from.tableRef} f WHERE ${nn} AND ${exists}) m) AS matched_distinct,`,
+    `  (SELECT COUNT(*) FROM ${from.tableRef} f WHERE ${nn} AND NOT ${exists}) AS orphan_rows`,
+  ].join('\n');
+}
+
+/** Join probe: one row when the join of `from` and `to` returns anything. */
+export function buildJoinProbeSql(from: ProofSide, to: ProofSide, castToText: boolean): string {
+  assertSameWidth(from, to);
+  return `SELECT 1 AS hit FROM ${from.tableRef} f JOIN ${to.tableRef} t ON ${match(from, to, castToText)} LIMIT 1`;
+}
+
+/**
+ * Distinct count and span (max - min + 1) of an integer column. The minimum
+ * and maximum stay in the database: only their difference is returned.
+ */
+export function buildIntegerRangeSql(side: ProofSide): string {
+  if (side.columns.length !== 1) throw new Error('An integer range check takes one column');
+  const c = `t.${quoteIdent(side.columns[0])}`;
+  return [
+    'SELECT',
+    `  COUNT(DISTINCT ${c}) AS value_distinct,`,
+    `  CAST(MAX(${c}) AS DOUBLE PRECISION) - CAST(MIN(${c}) AS DOUBLE PRECISION) + 1 AS value_span`,
+    `FROM ${side.tableRef} t WHERE ${c} IS NOT NULL`,
+  ].join('\n');
+}
+
+function num(v: unknown): number {
+  if (v === null || v === undefined) return 0;
+  const n = typeof v === 'number' ? v : typeof v === 'bigint' ? Number(v) : Number(String(v));
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function parseUniquenessRow(row: unknown[] | undefined): UniquenessCounts {
+  return { rows: num(row?.[0]), distinct: num(row?.[1]) };
+}
+
+export function parseContainmentRow(row: unknown[] | undefined): ContainmentCounts {
+  return { fromRows: num(row?.[0]), fromDistinct: num(row?.[1]), matchedDistinct: num(row?.[2]), orphanRows: num(row?.[3]) };
+}
+
+export function parseIntegerRangeRow(row: unknown[] | undefined): IntegerRangeCounts {
+  const distinct = num(row?.[0]);
+  return { distinct, span: distinct === 0 ? 0 : num(row?.[1]) };
+}

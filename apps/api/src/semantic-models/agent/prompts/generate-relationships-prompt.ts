@@ -1,4 +1,4 @@
-import { RelationshipCandidate } from '../types/relationship-candidate';
+import type { NumberedCandidate } from '../relationships/relationship-proposals';
 
 export interface GenerateRelationshipsPromptParams {
   modelName: string;
@@ -9,77 +9,47 @@ export interface GenerateRelationshipsPromptParams {
     primaryKey: string[];
     columns: string[];
   }>;
-  relationshipCandidates: RelationshipCandidate[];
+  /** Candidates built in code, with their ids (SMQ.7). */
+  candidates: NumberedCandidate[];
+  /** Datasets detected as junction (bridge) tables. */
+  junctionDatasets?: string[];
   instructions?: string;
   osiSpecText?: string;
 }
 
-/**
- * Format a single candidate for the prompt
- */
-function formatCandidate(c: RelationshipCandidate, index: number): string {
-  const overlapInfo = c.overlap
-    ? `Overlap: ${(c.overlap.overlapRatio * 100).toFixed(1)}% (${c.overlap.childDistinctCount} of ${c.overlap.childSampleSize} child values found in parent), Cardinality: ${c.overlap.cardinality}${c.overlap.nullRatio > 0.1 ? `, Null ratio: ${(c.overlap.nullRatio * 100).toFixed(1)}%` : ''}`
-    : 'No overlap data';
-
-  let source = '';
-  if (c.source === 'database_constraint') {
-    source = `Source: explicit FK constraint (${c.constraintName || 'unnamed'})`;
-  } else if (c.source === 'naming_pattern') {
-    source = `Source: naming pattern match (score: ${c.namingScore?.toFixed(2) || 'N/A'})`;
-  } else {
-    source = `Source: value overlap analysis`;
+function describeSource(n: NumberedCandidate): string {
+  const c = n.candidate;
+  if (c.source === 'database_constraint') return 'declared foreign key (always kept; no need to pick it)';
+  if (c.source === 'naming_pattern') {
+    return (c.namingScore ?? 0) >= 0.5
+      ? `column name matches the table (score ${c.namingScore?.toFixed(2) ?? 'n/a'})`
+      : 'key-like column name and a compatible type only (weak)';
   }
+  return 'value overlap';
+}
 
-  return `${index + 1}. ${c.fromTable}.${c.fromColumns.join(',')} → ${c.toTable}.${c.toColumns.join(',')}
-   ${source}
-   ${overlapInfo}`;
+function formatCandidate(n: NumberedCandidate): string {
+  const c = n.candidate;
+  return `- ${n.id}: ${n.from}.${c.fromColumns.join(',')} → ${n.to}.${c.toColumns.join(',')} — ${describeSource(n)}`;
 }
 
 /**
- * Format M:N candidate for the prompt
+ * The relationship selection prompt (SMQ.7, #315). The model may only pick
+ * candidate ids, or propose a new pair by exact dataset and field names.
+ * Every relationship it keeps is then proven against the data in code, so
+ * the prompt asks for no confidence, cardinality or many-to-many type.
  */
-function formatM2NCandidate(c: RelationshipCandidate, index: number): string {
-  return `${index + 1}. ${c.fromTable} ↔ ${c.toTable} (via junction table: ${c.junctionTable})
-   Confidence: ${c.confidence}`;
-}
-
 export function buildGenerateRelationshipsPrompt(params: GenerateRelationshipsPromptParams): string {
-  const highCandidates = params.relationshipCandidates.filter(
-    c => c.confidence === 'high' && !c.isJunctionRelationship,
-  );
-  const mediumCandidates = params.relationshipCandidates.filter(
-    c => c.confidence === 'medium' && !c.isJunctionRelationship,
-  );
-  const lowCandidates = params.relationshipCandidates.filter(
-    c => c.confidence === 'low' && !c.isJunctionRelationship,
-  );
-  const m2mCandidates = params.relationshipCandidates.filter(
-    c => c.isJunctionRelationship,
-  );
+  const candidates = params.candidates.length > 0 ? params.candidates.map(formatCandidate).join('\n') : 'No candidates were found.';
+  const junctions = (params.junctionDatasets ?? []).length > 0
+    ? `\nJunction (bridge) datasets: ${params.junctionDatasets!.join(', ')}. A junction is modelled as its two many-to-one relationships to the datasets it links; never as a many-to-many relationship.\n`
+    : '';
 
-  const candidatesSection = [
-    highCandidates.length > 0
-      ? `### High Confidence (overlap > 80%):\n${highCandidates.map((c, i) => formatCandidate(c, i)).join('\n\n')}`
-      : null,
-    mediumCandidates.length > 0
-      ? `### Medium Confidence (overlap 50-80%):\n${mediumCandidates.map((c, i) => formatCandidate(c, i)).join('\n\n')}`
-      : null,
-    lowCandidates.length > 0
-      ? `### Low Confidence (overlap 20-50%):\n${lowCandidates.map((c, i) => formatCandidate(c, i)).join('\n\n')}`
-      : null,
-    m2mCandidates.length > 0
-      ? `### Many-to-Many (junction table detected):\n${m2mCandidates.map((c, i) => formatM2NCandidate(c, i)).join('\n\n')}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-
-  return `You are finalizing an OSI semantic model by reviewing validated relationship candidates and generating model-level metadata. Do not propose metrics: a later step does that.
+  return `You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.
 ${params.osiSpecText ? `
 ## OSI Specification Reference
 
-Follow this specification EXACTLY for structure and field naming:
+Follow this specification for structure and field naming:
 
 ${params.osiSpecText}
 ` : ''}
@@ -89,44 +59,35 @@ Database: ${params.databaseName}
 ## Datasets in the model
 ${JSON.stringify(params.datasetSummaries, null, 2)}
 
-## Validated Relationship Candidates
+## Relationship candidates
 
-The following relationship candidates were discovered programmatically through database constraint analysis, column naming pattern matching, and value overlap validation. Each candidate has been validated by querying actual data for overlap between the candidate FK column and the referenced PK column.
+Each candidate was found in code (database foreign keys, column names and types). Every relationship you keep is checked against the data afterwards; one that fails the check is left out of the model.
 
-${candidatesSection || 'No relationship candidates found.'}
-
+${candidates}
+${junctions}
 ${params.instructions ? `## Business Context\n${params.instructions}\n` : ''}
 ## Your Task
 
-### 1. relationships (Array)
-Review each candidate above and decide whether to ACCEPT or REJECT it:
-- **High confidence candidates**: ACCEPT unless you see a clear semantic reason to reject (e.g., coincidental type overlap, polymorphic FK referencing multiple tables)
-- **Medium confidence candidates**: Use your semantic understanding to decide — the data overlap suggests a relationship exists but naming is less clear
-- **Low confidence candidates**: Be skeptical — only accept if the relationship makes clear business sense
-- **Many-to-many candidates**: Confirm or reject the junction table interpretation
+### 1. selected_candidate_ids (Array of strings)
+The ids (for example "c3") of the candidates that are real relationships: the \`from\` column refers to the row of \`to\` that it identifies. Declared foreign keys are always kept; you do not need to list them.
+Do not guess. When you are unsure about a candidate, leave it out. An empty list is a valid answer.
 
-For each ACCEPTED relationship, provide:
-  - **name**: Descriptive name (e.g., "order_customer" or "fk_orders_customer_id")
-  - **from**: The dataset name containing the foreign key column (many side)
-  - **to**: The dataset name being referenced (one side)
-  - **from_columns**: Array of FK column names
-  - **to_columns**: Array of referenced column names
-  - **ai_context**: Include:
-    - "source": the discovery source ("database_constraint", "naming_pattern", or "value_overlap")
-    - "confidence": the confidence level
-    - "overlap_ratio": the overlap percentage (if available)
-    - For inferred relationships: "notes" explaining why this relationship exists
-    - For M:N relationships: "junction_table" with the junction table name, and "relationship_type": "many_to_many"
+### 2. proposed_relationships (Array)
+Only for a relationship that is clearly missing from the candidates. Use the exact dataset names and field names listed above:
+  - **from**: the dataset that holds the referring column(s) (the many side)
+  - **from_columns**: its column names
+  - **to**: the dataset being referred to (the one side)
+  - **to_columns**: the referenced column names, in the same order
+Do not invent names; a pair with a name that does not exist is dropped. Return an empty list when unsure.
 
-You may also suggest additional relationships if you see patterns the programmatic analysis may have missed, but prioritize the validated candidates.
-
-### 2. model_ai_context (Object)
+### 3. model_ai_context (Object)
 - **instructions**: Brief description of what this semantic model represents and how to use it
 - **synonyms**: At least 5 domain-related terms for this database/model
 
 Output ONLY a valid JSON object:
 {
-  "relationships": [...],
+  "selected_candidate_ids": ["c1", ...],
+  "proposed_relationships": [],
   "model_ai_context": { "instructions": "...", "synonyms": [...] }
 }
 
