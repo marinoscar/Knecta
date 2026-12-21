@@ -48,6 +48,44 @@ const ACCEPT_ORDER: Record<ElementKind, number> = { dataset: 0, field: 1, relati
 /** At most this many keys go into one audit entry. */
 const AUDIT_KEYS = 50;
 
+/** #466: elements a bulk action would change, per kind. */
+export interface BulkCounts {
+  dataset: number;
+  field: number;
+  relationship: number;
+  metric: number;
+  total: number;
+}
+
+/** #466: elements in scope that a filtered accept leaves as they are. */
+export interface BulkExcluded {
+  /** Checks failed or inconclusive (relationships and metrics: also not checked). */
+  failedChecks: number;
+  /** Rejected, or a field or metric that left the model with a rejected dataset. */
+  rejected: number;
+}
+
+/** Rows whose state a decision changes (an accepted row in the model stays as it is). */
+function changingRows<T extends { reviewStatus: string; inModel: boolean }>(rows: T[], status: ReviewStatus): T[] {
+  return rows.filter((r) => r.reviewStatus !== status || (status !== 'rejected' && !r.inModel));
+}
+
+function countByKind(rows: { kind: string }[]): BulkCounts {
+  const counts: BulkCounts = { dataset: 0, field: 0, relationship: 0, metric: 0, total: rows.length };
+  for (const r of rows) counts[r.kind as ElementKind] += 1;
+  return counts;
+}
+
+/**
+ * The default rule of a filtered accept: relationships and metrics need a
+ * passed check; datasets and fields have no check, so not checked is fine,
+ * but a failed or inconclusive one is not.
+ */
+function checksAllowAccept(row: { kind: string; checkStatus: string }): boolean {
+  if (row.checkStatus === 'passed') return true;
+  return row.checkStatus === 'not_checked' && (row.kind === 'dataset' || row.kind === 'field');
+}
+
 /** `If-Match` value: `3`, `"3"` or `W/"3"`. Undefined when absent; 400 when unreadable. */
 export function parseModelVersion(header: string | undefined): number | undefined {
   if (header === undefined || header === '') return undefined;
@@ -333,30 +371,86 @@ export class SemanticModelElementsService {
     return { action, modelVersion: newVersion, element };
   }
 
-  /** `POST /elements/bulk`. */
+  /**
+   * `POST /elements/bulk`. #466: `filter.kind` and `filter.reviewStatus` take
+   * several values, `includeFailedChecks` widens a filtered accept, and
+   * `dryRun` returns the counts that would be applied without writing.
+   */
   async bulk(semanticModelId: string, body: BulkElementsBody, expectedVersion: number | undefined, userId: string) {
     const model = await this.ensureRows(semanticModelId);
     if (body.action === 'delete_rejected') {
       return this.deleteRejected(semanticModelId, body, expectedVersion, userId);
     }
-    const filter = { ...(body.filter ?? {}) };
-    let where: Prisma.SemanticModelElementWhereInput;
-    if (body.ids) {
-      where = { semanticModelId, id: { in: body.ids }, ...(body.kind ? { kind: body.kind } : {}) };
-    } else {
-      // "Accept all" without ids accepts only elements whose checks passed
-      if (body.action === 'accept') (filter as any).check = ['passed'];
-      where = this.whereFor(semanticModelId, model.model, body.kind, filter);
+    const status: ReviewStatus = body.action === 'accept' ? 'accepted' : 'rejected';
+    const { rows, excluded } = await this.bulkTargets(semanticModelId, model.model, body);
+    const counts = countByKind(changingRows(rows, status));
+    if (body.dryRun) {
+      // No write, so no If-Match needed; a stale one still answers 409
+      if (expectedVersion !== undefined) this.checkVersion(model.modelVersion, expectedVersion);
+      return { dryRun: true as const, modelVersion: model.modelVersion, counts, excluded };
     }
-    const rows = await this.prisma.semanticModelElement.findMany({ where });
-    return this.decide(
-      semanticModelId,
-      rows,
-      body.action === 'accept' ? 'accepted' : 'rejected',
-      expectedVersion,
-      userId,
-      'bulk',
-    );
+    const result = await this.decide(semanticModelId, rows, status, expectedVersion, userId, 'bulk', {
+      counts,
+      excluded,
+      includeFailedChecks: body.includeFailedChecks === true,
+    });
+    return { dryRun: false as const, ...result, counts, excluded };
+  }
+
+  /**
+   * The rows a bulk accept or reject applies to. With ids: those rows (of the
+   * kinds given). With a filter, an accept takes rows still to review
+   * (`reviewStatus`, default `needs_review`) and never a rejected one, nor a
+   * field or metric that left the model with a rejected dataset; without
+   * `includeFailedChecks` it takes only rows with no failed or inconclusive
+   * check (relationships and metrics: passed; datasets and fields, which
+   * have no check: passed or not checked).
+   */
+  private async bulkTargets(
+    semanticModelId: string,
+    doc: unknown,
+    body: BulkElementsBody,
+  ): Promise<{ rows: SemanticModelElement[]; excluded: BulkExcluded }> {
+    const excluded: BulkExcluded = { failedChecks: 0, rejected: 0 };
+    const { kind: filterKind, reviewStatus, status, ...rest } = body.filter ?? {};
+    const kinds = (body.kind ?? filterKind) as ElementKind[] | undefined;
+    if (body.ids) {
+      const where: Prisma.SemanticModelElementWhereInput = {
+        semanticModelId,
+        id: { in: body.ids },
+        ...(kinds ? { kind: { in: kinds } } : {}),
+      };
+      return { rows: await this.prisma.semanticModelElement.findMany({ where }), excluded };
+    }
+    const statuses = (reviewStatus ?? (status ? [status] : undefined)) as ReviewStatus[] | undefined;
+    if (body.action === 'reject') {
+      const where = this.whereFor(semanticModelId, doc, kinds, { ...rest, statuses });
+      return { rows: await this.prisma.semanticModelElement.findMany({ where }), excluded };
+    }
+    const wanted = new Set<ReviewStatus>((statuses ?? ['needs_review']).filter((s) => s !== 'rejected'));
+    const scope = await this.prisma.semanticModelElement.findMany({
+      where: this.whereFor(semanticModelId, doc, kinds, rest),
+    });
+    const rows: SemanticModelElement[] = [];
+    for (const r of scope) {
+      if (r.reviewStatus === 'rejected') {
+        excluded.rejected += 1;
+        continue;
+      }
+      if (!wanted.has(r.reviewStatus as ReviewStatus)) continue;
+      const proposal = r.proposal as unknown as ElementProposal | null;
+      if (!r.inModel && !proposal?.fragment) {
+        // Left the model with its rejected dataset: it stays out with it
+        excluded.rejected += 1;
+        continue;
+      }
+      if (!body.includeFailedChecks && !checksAllowAccept(r)) {
+        excluded.failedChecks += 1;
+        continue;
+      }
+      rows.push(r);
+    }
+    return { rows, excluded };
   }
 
   /**
@@ -372,6 +466,7 @@ export class SemanticModelElementsService {
     expectedVersion: number | undefined,
     userId: string,
     mode: 'single' | 'bulk',
+    auditExtra: Record<string, unknown> = {},
   ) {
     const version = this.requireVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
@@ -382,7 +477,7 @@ export class SemanticModelElementsService {
     this.checkVersion(model.modelVersion, version);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
 
-    const changing = targets.filter((r) => r.reviewStatus !== status || (status !== 'rejected' && !r.inModel));
+    const changing = changingRows(targets, status);
     if (changing.length === 0) {
       return { changed: 0, modelVersion: model.modelVersion, keys: [] as string[] };
     }
@@ -517,6 +612,7 @@ export class SemanticModelElementsService {
       keys: keys.slice(0, AUDIT_KEYS),
       documentChanged: docChanged,
       modelVersion: newVersion,
+      ...auditExtra,
     });
     this.logger.log(`Model ${semanticModelId}: ${changing.length} element(s) set to ${status} (version ${newVersion})`);
     return { changed: changing.length, modelVersion: newVersion, keys };
@@ -541,12 +637,13 @@ export class SemanticModelElementsService {
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     this.checkVersion(model.modelVersion, version);
 
+    const kinds = body.kind ?? body.filter?.kind;
     const rejected = await this.prisma.semanticModelElement.findMany({
       where: {
         semanticModelId,
         reviewStatus: 'rejected',
         inModel: false,
-        ...(body.kind ? { kind: body.kind } : {}),
+        ...(kinds ? { kind: { in: kinds } } : {}),
         ...(body.ids ? { id: { in: body.ids } } : {}),
       },
       select: { id: true, kind: true, key: true },
@@ -679,12 +776,22 @@ export class SemanticModelElementsService {
   private whereFor(
     semanticModelId: string,
     doc: unknown,
-    kind: ElementKind | undefined,
-    filter: { status?: ReviewStatus; check?: string | string[]; origin?: string[]; q?: string; dataset?: string },
+    kind: ElementKind | ElementKind[] | undefined,
+    filter: {
+      status?: ReviewStatus;
+      statuses?: ReviewStatus[];
+      check?: string | string[];
+      origin?: string[];
+      q?: string;
+      dataset?: string;
+    },
   ): Prisma.SemanticModelElementWhereInput {
     const and: Prisma.SemanticModelElementWhereInput[] = [{ semanticModelId }];
-    if (kind) and.push({ kind });
+    const kinds = kind === undefined ? undefined : Array.isArray(kind) ? kind : [kind];
+    const hasKind = (k: ElementKind) => !kinds || kinds.includes(k);
+    if (kinds) and.push(kinds.length === 1 ? { kind: kinds[0] } : { kind: { in: kinds } });
     if (filter.status) and.push({ reviewStatus: filter.status });
+    if (filter.statuses) and.push({ reviewStatus: { in: filter.statuses } });
     if (filter.check) {
       const checks = Array.isArray(filter.check) ? filter.check : [filter.check];
       and.push(checks.length === 1 ? { checkStatus: checks[0] as any } : { checkStatus: { in: checks as any } });
@@ -694,12 +801,12 @@ export class SemanticModelElementsService {
       // The key, or (SMQ.11) the question a metric in the document answers
       const q = filter.q.toLowerCase();
       const byQuestion = extractElements(doc)
-        .filter((e) => e.kind === 'metric' && (!kind || kind === 'metric'))
+        .filter((e) => e.kind === 'metric' && hasKind('metric'))
         .filter((e) => metricContext(e.fragment).question?.toLowerCase().includes(q))
         .map((e) => e.key);
       // SMQ.13: a relationship by the datasets and columns it joins
       const byJoin = extractElements(doc)
-        .filter((e) => e.kind === 'relationship' && (!kind || kind === 'relationship'))
+        .filter((e) => e.kind === 'relationship' && hasKind('relationship'))
         .filter((e) =>
           [e.fragment.from, e.fragment.to, ...(Array.isArray(e.fragment.from_columns) ? e.fragment.from_columns : []), ...(Array.isArray(e.fragment.to_columns) ? e.fragment.to_columns : [])]
             .some((v) => typeof v === 'string' && v.toLowerCase().includes(q)),
