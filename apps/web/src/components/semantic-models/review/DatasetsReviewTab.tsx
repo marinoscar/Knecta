@@ -1,0 +1,630 @@
+/**
+ * The Datasets tab of a semantic model (SMQ.12, mock 2). Three columns from
+ * `lg` up: the dataset list, the dataset detail with its fields, and the
+ * field panel. Below `lg` the panel is a drawer (full screen on a phone); on
+ * a phone the list and the detail are one screen at a time.
+ *
+ * - Dataset list: server-side search over dataset and field names, display
+ *   names, synonyms and descriptions (`GET /elements?kind=dataset&q=`), a
+ *   chip per dataset ("N to review", "Reviewed", "Failed" for a table the
+ *   last run could not build), one page of 50 at a time.
+ * - Fields table: `GET /elements?kind=field&dataset=`, one page of 50.
+ * - The selected dataset and field are in the address (`?dataset=&field=`).
+ *
+ * Unsaved changes in the field panel ask before another field or dataset
+ * opens, the panel closes or the window unloads.
+ *
+ * SMQ.16: "Regenerate this dataset", "Retry this table" and "Retry failed
+ * tables" start a regeneration through `onRegenerate` (the page's flow);
+ * rows with a regenerated version waiting carry "New version available".
+ */
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardActionArea,
+  CardContent,
+  Chip,
+  Drawer,
+  InputAdornment,
+  List,
+  ListItemButton,
+  ListItemText,
+  Pagination,
+  Paper,
+  Snackbar,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { useTheme } from '@mui/material/styles';
+import useMediaQuery from '@mui/material/useMediaQuery';
+import {
+  ArrowBack as BackIcon,
+  CheckCircleOutline as ReviewedIcon,
+  ErrorOutline as FailedIcon,
+  HourglassEmpty as WaitingIcon,
+  Replay as RetryIcon,
+  Search as SearchIcon,
+  TableChartOutlined as DatasetIcon,
+} from '@mui/icons-material';
+import { listElements, type ElementPage, type ModelElement } from '../../../services/semanticModelElements';
+import type { SemanticModelLastRun } from '../../../types';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
+import { CodeText, ReviewStatusChip } from './ReviewParts';
+import { DatasetDetail, type FailedTable } from './DatasetDetail';
+import { DatasetEditDialog } from './DatasetEditDialog';
+import { FieldPanel } from './FieldPanel';
+import { findDataset, isKeyField } from './datasetDocument';
+import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
+import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
+
+/** Search waits this long after the last keystroke. */
+const SEARCH_DELAY_MS = 300;
+/** Width of the dataset list column and of the field panel. */
+const LIST_WIDTH = 230;
+const PANEL_WIDTH = 360;
+
+export interface DatasetsReviewTabProps {
+  modelId: string;
+  document: Record<string, unknown> | null;
+  modelVersion: number;
+  /** The newest generation run: its failed tables get a "Failed" chip. */
+  lastRun?: SemanticModelLastRun | null;
+  /** SMQ.16: tables no run could generate yet; replaces the last run's list when given. */
+  failedTables?: FailedTable[];
+  canWrite: boolean;
+  /** SMQ.16: `semantic_models:generate`. */
+  canGenerate?: boolean;
+  /** SMQ.16: start a regeneration (confirm dialog, then the run view). */
+  onRegenerate?: (target: RegenerationTarget) => void;
+  /** After a write: reload the model and the summary. */
+  onChanged: () => void;
+  /** Load the latest model (after a stale-version answer). */
+  onReload: () => void;
+}
+
+/** The dataset name of a failed `schema.table`. */
+const tableName = (table: string) => table.split('.').pop() ?? table;
+
+const range = (page: ElementPage) =>
+  `${((page.page - 1) * page.pageSize + 1).toLocaleString('en-US')}–${Math.min(page.page * page.pageSize, page.total).toLocaleString('en-US')} of ${page.total.toLocaleString('en-US')}`;
+
+/** "2 to review", "Reviewed" or "Failed" for a dataset of the list. */
+export function DatasetChip({ element, failed }: { element: ModelElement | null; failed: boolean }) {
+  if (failed) return <Chip size="small" color="error" icon={<FailedIcon aria-hidden />} label="Failed" />;
+  if (!element) return null;
+  if (element.regeneratedProposal) return <ProposalChip />;
+  if (!element.inModel) return <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />;
+  const waiting = element.reviewCounts?.needs_review ?? (element.reviewStatus === 'needs_review' ? 1 : 0);
+  if (waiting > 0) return <Chip size="small" color="warning" icon={<WaitingIcon aria-hidden />} label={`${waiting.toLocaleString('en-US')} to review`} />;
+  return <Chip size="small" color="success" icon={<ReviewedIcon aria-hidden />} label="Reviewed" />;
+}
+
+function Pager({ page, label, onChange, large }: { page: ElementPage; label: string; onChange: (p: number) => void; large: boolean }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 1, py: 1.5 }}>
+      <Typography variant="body2" color="text.secondary">
+        {range(page)}
+      </Typography>
+      {page.totalPages > 1 && <Pagination count={page.totalPages} page={page.page} onChange={(_e, p) => onChange(p)} size={large ? 'large' : 'medium'} aria-label={label} />}
+    </Box>
+  );
+}
+
+export function DatasetsReviewTab({
+  modelId,
+  document,
+  modelVersion,
+  lastRun,
+  failedTables: outstanding,
+  canWrite,
+  canGenerate = false,
+  onRegenerate,
+  onChanged,
+  onReload,
+}: DatasetsReviewTabProps) {
+  const theme = useTheme();
+  const { isPhone, isDesktop } = useBreakpoint();
+  const isWide = useMediaQuery(theme.breakpoints.up('lg'));
+  const confirm = useConfirm();
+  const panelHeadingId = useId();
+  const [params, setParams] = useSearchParams();
+  const datasetParam = params.get('dataset');
+  const fieldParam = params.get('field');
+
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [dsPage, setDsPage] = useState(1);
+  const [datasets, setDatasets] = useState<ElementPage | null>(null);
+  const [dsLoading, setDsLoading] = useState(true);
+  const [dsError, setDsError] = useState<string | null>(null);
+  const [selectedRow, setSelectedRow] = useState<ModelElement | null>(null);
+  const [fieldPage, setFieldPage] = useState(1);
+  const [fields, setFields] = useState<ElementPage | null>(null);
+  const [fieldsLoading, setFieldsLoading] = useState(false);
+  const [fieldsError, setFieldsError] = useState<string | null>(null);
+  const [selectedField, setSelectedField] = useState<ModelElement | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [editingDataset, setEditingDataset] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const dirty = useRef(false);
+  const dsRequest = useRef(0);
+  const fieldRequest = useRef(0);
+
+  const failedTables: FailedTable[] = useMemo(() => outstanding ?? lastRun?.failedTables ?? [], [outstanding, lastRun]);
+  const failedByName = useMemo(() => new Map(failedTables.map((t) => [tableName(t.table), t])), [failedTables]);
+
+  const setDirty = useCallback((d: boolean) => {
+    dirty.current = d;
+  }, []);
+
+  /** True when nothing is unsaved, or the person agrees to discard it. */
+  const guard = useCallback(async () => {
+    if (!dirty.current) return true;
+    const ok = await confirm({
+      title: 'Discard your changes?',
+      body: 'The open field has unsaved changes. They are lost if you leave it.',
+      confirmLabel: 'Discard',
+      destructive: true,
+    });
+    if (ok) dirty.current = false;
+    return ok;
+  }, [confirm]);
+
+  // Leaving the page with unsaved changes asks too
+  useEffect(() => {
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!dirty.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, []);
+
+  const select = useCallback(
+    (next: { dataset?: string | null; field?: string | null }) => {
+      setParams(
+        (cur) => {
+          const p = new URLSearchParams(cur);
+          for (const [k, v] of Object.entries(next)) {
+            if (v) p.set(k, v);
+            else p.delete(k);
+          }
+          return p;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
+
+  // Search after a pause; a new search starts at page 1
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(search.trim());
+      setDsPage(1);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // One page of datasets
+  useEffect(() => {
+    const id = ++dsRequest.current;
+    setDsLoading(true);
+    setDsError(null);
+    listElements(modelId, { kind: 'dataset', ...(q ? { q } : {}), page: dsPage })
+      .then((page) => {
+        if (id === dsRequest.current) setDatasets(page);
+      })
+      .catch((err) => {
+        if (id === dsRequest.current) setDsError(err instanceof Error ? err.message : 'The datasets could not be loaded');
+      })
+      .finally(() => {
+        if (id === dsRequest.current) setDsLoading(false);
+      });
+  }, [modelId, q, dsPage, reloadKey, modelVersion]);
+
+  // Failed tables the model has no dataset for, listed under the datasets (first page, no search)
+  const failedOnly = useMemo(
+    () => (q || dsPage !== 1 ? [] : failedTables.filter((t) => !findDataset(document, tableName(t.table)))),
+    [q, dsPage, failedTables, document],
+  );
+
+  // The open dataset: the address, else the first of the list (not on a phone, where the list is a screen of its own)
+  const datasetKey = datasetParam ?? (isPhone ? null : datasets?.items[0]?.key ?? failedOnly[0]?.table ?? null);
+  const failedSelected = datasetKey ? failedByName.get(datasetKey) ?? failedTables.find((t) => t.table === datasetKey) ?? null : null;
+
+  // Its review row: from the page, else asked for on its own
+  useEffect(() => {
+    if (!datasetKey) {
+      setSelectedRow(null);
+      return;
+    }
+    const onPage = datasets?.items.find((d) => d.key === datasetKey);
+    if (onPage) {
+      setSelectedRow(onPage);
+      return;
+    }
+    let live = true;
+    listElements(modelId, { kind: 'dataset', dataset: datasetKey, pageSize: 1 })
+      .then((page) => live && setSelectedRow(page.items.find((d) => d.key === datasetKey) ?? null))
+      .catch(() => live && setSelectedRow(null));
+    return () => {
+      live = false;
+    };
+  }, [modelId, datasetKey, datasets]);
+
+  useEffect(() => setFieldPage(1), [datasetKey]);
+
+  // One page of its fields
+  const datasetInModel = datasetKey !== null && findDataset(document, datasetKey) !== null;
+  useEffect(() => {
+    if (!datasetKey || !datasetInModel) {
+      setFields(null);
+      return;
+    }
+    const id = ++fieldRequest.current;
+    setFieldsLoading(true);
+    setFieldsError(null);
+    listElements(modelId, { kind: 'field', dataset: datasetKey, page: fieldPage })
+      .then((page) => {
+        if (id === fieldRequest.current) setFields(page);
+      })
+      .catch((err) => {
+        if (id === fieldRequest.current) setFieldsError(err instanceof Error ? err.message : 'The fields could not be loaded');
+      })
+      .finally(() => {
+        if (id === fieldRequest.current) setFieldsLoading(false);
+      });
+  }, [modelId, datasetKey, datasetInModel, fieldPage, reloadKey, modelVersion]);
+
+  // The open field: from the fields page, else asked for by name
+  useEffect(() => {
+    if (!fieldParam || !datasetKey || !fieldParam.startsWith(`${datasetKey}.`)) {
+      setSelectedField(null);
+      return;
+    }
+    const onPage = fields?.items.find((f) => f.key === fieldParam);
+    if (onPage) {
+      setSelectedField(onPage);
+      return;
+    }
+    let live = true;
+    listElements(modelId, { kind: 'field', dataset: datasetKey, q: fieldParam.slice(datasetKey.length + 1), pageSize: 100 })
+      .then((page) => live && setSelectedField(page.items.find((f) => f.key === fieldParam) ?? null))
+      .catch(() => live && setSelectedField(null));
+    return () => {
+      live = false;
+    };
+  }, [modelId, fieldParam, datasetKey, fields]);
+
+  const openDataset = async (key: string) => {
+    if (key === datasetKey && !isPhone) return;
+    if (!(await guard())) return;
+    select({ dataset: key, field: null });
+  };
+  const openField = async (f: ModelElement) => {
+    if (f.key === selectedField?.key) return;
+    if (!(await guard())) return;
+    select({ field: f.key });
+  };
+  const closePanel = async () => {
+    if (!(await guard())) return;
+    select({ field: null });
+  };
+  const backToList = async () => {
+    if (!(await guard())) return;
+    select({ dataset: null, field: null });
+  };
+
+  const afterWrite = useCallback(
+    (message: string, newKey?: string) => {
+      dirty.current = false;
+      setToast(message);
+      setReloadKey((k) => k + 1);
+      if (newKey) select({ field: newKey });
+      onChanged();
+    },
+    [onChanged, select],
+  );
+
+  const datasetFragment = datasetKey ? findDataset(document, datasetKey) : null;
+  const fieldColumns: Column<ModelElement>[] = [
+    {
+      key: 'field',
+      header: 'Field',
+      width: '30%',
+      render: (f) => (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center', minWidth: 0 }}>
+          <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 600, overflowWrap: 'break-word', wordBreak: 'normal', whiteSpace: 'normal', minWidth: 0 }}>
+            {f.name}
+          </Typography>
+          {isKeyField(datasetFragment, f.name) && <Chip size="small" color="info" variant="outlined" label="Key" />}
+          {f.summary.isTime && <Chip size="small" color="info" variant="outlined" label="Time" />}
+        </Box>
+      ),
+    },
+    {
+      key: 'datatype',
+      header: 'Datatype',
+      width: 90,
+      render: (f) => <Typography variant="body2" color={f.summary.dataType ? 'text.primary' : 'text.secondary'}>{f.summary.dataType ?? 'Not recorded'}</Typography>,
+    },
+    {
+      key: 'description',
+      header: 'Description',
+      grow: true,
+      render: (f) => (
+        <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'} sx={{ whiteSpace: 'normal' }}>
+          {f.summary.description ?? 'No description'}
+        </Typography>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      width: 150,
+      render: (f) => (
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
+          <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} />
+          {f.regeneratedProposal && <ProposalChip />}
+        </Box>
+      ),
+    },
+  ];
+
+  const renderFieldCard = (f: ModelElement) => (
+    <Card variant="outlined" sx={{ borderColor: selectedField?.key === f.key ? 'primary.main' : undefined }}>
+      <CardActionArea onClick={() => void openField(f)} aria-label={`Open ${f.key}`} sx={{ minHeight: 44 }}>
+        <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, alignItems: 'center', minWidth: 0 }}>
+              <CodeText>{f.name}</CodeText>
+              {isKeyField(datasetFragment, f.name) && <Chip size="small" color="info" variant="outlined" label="Key" />}
+              {f.summary.isTime && <Chip size="small" color="info" variant="outlined" label="Time" />}
+            </Box>
+            <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} />
+          </Box>
+          {f.regeneratedProposal && (
+            <Box>
+              <ProposalChip />
+            </Box>
+          )}
+          <Typography variant="caption" color="text.secondary">
+            {f.summary.dataType ?? 'Datatype not recorded'}
+          </Typography>
+          <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'}>
+            {f.summary.description ?? 'No description'}
+          </Typography>
+        </CardContent>
+      </CardActionArea>
+    </Card>
+  );
+
+  // ---------------------------------------------------------------- columns
+
+  const listColumn = (
+    <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
+      <TextField
+        type="search"
+        size="small"
+        fullWidth
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Name, synonym, description"
+        label="Search datasets and fields"
+        InputProps={{
+          startAdornment: (
+            <InputAdornment position="start">
+              <SearchIcon fontSize="small" aria-hidden />
+            </InputAdornment>
+          ),
+        }}
+        sx={{ mb: 1, '& .MuiInputBase-root': { minHeight: 44 } }}
+      />
+      {dsError ? (
+        <ErrorBanner error={dsError} onRetry={() => setReloadKey((k) => k + 1)} />
+      ) : dsLoading && !datasets ? (
+        <ListSkeleton rows={5} />
+      ) : (datasets?.items.length ?? 0) === 0 && failedOnly.length === 0 ? (
+        <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>
+          {q ? 'No dataset or field matches.' : 'This model has no datasets.'}
+        </Typography>
+      ) : (
+        <>
+          <List dense disablePadding aria-label="Datasets of the model">
+            {datasets!.items.map((d) => (
+              <ListItemButton
+                key={d.id}
+                selected={d.key === datasetKey}
+                onClick={() => void openDataset(d.key)}
+                aria-current={d.key === datasetKey ? 'true' : undefined}
+                sx={{ minHeight: 44, borderRadius: 1, gap: 1 }}
+              >
+                <ListItemText
+                  primary={d.name}
+                  title={d.name}
+                  sx={{ minWidth: 0 }}
+                  primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
+                />
+                <Box sx={{ flexShrink: 0 }}>
+                  <DatasetChip element={d} failed={failedByName.has(d.key)} />
+                </Box>
+              </ListItemButton>
+            ))}
+            {failedOnly.map((t) => (
+              <ListItemButton
+                key={`failed:${t.table}`}
+                selected={t.table === datasetKey || tableName(t.table) === datasetKey}
+                onClick={() => void openDataset(tableName(t.table))}
+                sx={{ minHeight: 44, borderRadius: 1, gap: 1 }}
+              >
+                <ListItemText primary={tableName(t.table)} title={t.table} sx={{ minWidth: 0 }} primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' } }} />
+                <Box sx={{ flexShrink: 0 }}>
+                  <DatasetChip element={null} failed />
+                </Box>
+              </ListItemButton>
+            ))}
+          </List>
+          {datasets && datasets.total > 0 && <Pager page={datasets} label="Pages of datasets" onChange={setDsPage} large={isPhone} />}
+        </>
+      )}
+      {canGenerate && onRegenerate && failedTables.length > 0 && (
+        <Button
+          fullWidth
+          variant="outlined"
+          startIcon={<RetryIcon aria-hidden />}
+          onClick={() => onRegenerate({ scope: 'failed_tables' })}
+          sx={{ mt: 1, minHeight: 44 }}
+        >
+          {failedTables.length === 1 ? 'Retry the failed table' : `Retry ${failedTables.length.toLocaleString('en-US')} failed tables`}
+        </Button>
+      )}
+    </Paper>
+  );
+
+  const fieldsSection = datasetInModel && (
+    <Paper variant="outlined" component="section" aria-label="Fields" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+      {fieldsError ? (
+        <Box sx={{ p: 2 }}>
+          <ErrorBanner error={fieldsError} onRetry={() => setReloadKey((k) => k + 1)} />
+        </Box>
+      ) : fieldsLoading && !fields ? (
+        <ListSkeleton rows={6} />
+      ) : (fields?.items.length ?? 0) === 0 ? (
+        <Box sx={{ p: 2 }}>
+          <Typography variant="body2" color="text.secondary">
+            This dataset has no fields.
+          </Typography>
+        </Box>
+      ) : (
+        <ResponsiveList
+          aria-label={`Fields of ${datasetKey}`}
+          items={fields!.items}
+          columns={fieldColumns}
+          renderCard={renderFieldCard}
+          getKey={(f) => f.id}
+          onRowClick={(f) => void openField(f)}
+          footer={fields && <Pager page={fields} label="Pages of fields" onChange={setFieldPage} large={isPhone} />}
+        />
+      )}
+    </Paper>
+  );
+
+  const detailColumn = datasetKey ? (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+      {isPhone && (
+        <Button startIcon={<BackIcon aria-hidden />} onClick={() => void backToList()} sx={{ alignSelf: 'flex-start', minHeight: 44 }}>
+          All datasets
+        </Button>
+      )}
+      <DatasetDetail
+        datasetKey={datasetKey}
+        document={document}
+        element={selectedRow}
+        failed={failedSelected}
+        canWrite={canWrite}
+        onEdit={() => setEditingDataset(true)}
+        canGenerate={canGenerate && !!onRegenerate}
+        onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
+        onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
+        proposalSlot={
+          selectedRow?.regeneratedProposal ? (
+            <ProposalNotice
+              modelId={modelId}
+              element={selectedRow}
+              modelVersion={modelVersion}
+              canWrite={canWrite}
+              onResolved={(message) => afterWrite(message)}
+              onReload={onReload}
+            />
+          ) : null
+        }
+      />
+      {fieldsSection}
+    </Box>
+  ) : (
+    <EmptyState Icon={DatasetIcon} title="Choose a dataset" body="Its description, keys and fields appear here." />
+  );
+
+  const panel = selectedField ? (
+    <FieldPanel
+      modelId={modelId}
+      document={document}
+      modelVersion={modelVersion}
+      field={selectedField}
+      canWrite={canWrite}
+      onSaved={afterWrite}
+      onReload={() => {
+        setReloadKey((k) => k + 1);
+        onReload();
+      }}
+      onClose={() => void closePanel()}
+      onDirtyChange={setDirty}
+      headingId={panelHeadingId}
+    />
+  ) : null;
+
+  return (
+    <Box>
+      {!canWrite && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          You can read this model. Editing needs the semantic model write permission.
+        </Alert>
+      )}
+      {isPhone ? (
+        datasetParam ? detailColumn : listColumn
+      ) : (
+        <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start' }}>
+          <Box sx={{ flex: `0 0 ${LIST_WIDTH}px`, maxWidth: LIST_WIDTH, minWidth: 0 }}>{listColumn}</Box>
+          <Box sx={{ flex: '1 1 0', minWidth: 0 }}>{detailColumn}</Box>
+          {isWide && panel && (
+            <Paper variant="outlined" component="aside" aria-labelledby={panelHeadingId} sx={{ flex: `0 0 ${PANEL_WIDTH}px`, maxWidth: PANEL_WIDTH, position: 'sticky', top: 16 }}>
+              {panel}
+            </Paper>
+          )}
+        </Box>
+      )}
+
+      {!isWide && (
+        <Drawer
+          anchor="right"
+          open={panel !== null}
+          onClose={() => void closePanel()}
+          PaperProps={{ sx: { width: { xs: '100%', sm: PANEL_WIDTH } }, 'aria-labelledby': panelHeadingId } as object}
+        >
+          {panel}
+        </Drawer>
+      )}
+
+      {editingDataset && datasetKey && (
+        <DatasetEditDialog
+          open={editingDataset}
+          modelId={modelId}
+          document={document}
+          modelVersion={modelVersion}
+          datasetKey={datasetKey}
+          onClose={() => setEditingDataset(false)}
+          onSaved={() => {
+            setEditingDataset(false);
+            afterWrite(`${datasetKey} saved`);
+          }}
+          onReload={() => {
+            setEditingDataset(false);
+            onReload();
+          }}
+        />
+      )}
+
+      <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Alert severity="success" onClose={() => setToast(null)} sx={{ width: '100%' }}>
+          {toast}
+        </Alert>
+      </Snackbar>
+    </Box>
+  );
+}

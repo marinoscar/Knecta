@@ -257,6 +257,16 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
   // Concrete: getColumnValueOverlap
   // ----------------------------------------
 
+  /** Unique constraints are not read for this engine yet (SMQ.6): none. */
+  async listUniqueConstraints(_params: ConnectionParams, _database: string, _schema: string, _table: string): Promise<string[][]> {
+    return [];
+  }
+
+  /** Table comments are not read for this engine yet (SMQ.6): always null. */
+  async getTableComment(_params: ConnectionParams, _database: string, _schema: string, _table: string): Promise<string | null> {
+    return null;
+  }
+
   async getColumnValueOverlap(
     params: ConnectionParams,
     database: string,

@@ -1,0 +1,286 @@
+import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { AIMessage, BaseMessage } from '@langchain/core/messages';
+import { ChatResult } from '@langchain/core/outputs';
+import type { ColumnProfile, TableProfile } from '../../profile/table-profile';
+import { columnKind } from '../../../../discovery/table-profile-sql';
+import {
+  ALL_EMPTY_DESCRIPTION,
+  buildDataset,
+  humanizeName,
+  sanitizeSynonyms,
+  validateDescribeAnswer,
+} from '../describe-output';
+import { describeTable } from '../describe-table';
+import { batchColumns, buildDescribeDatasetPrompt } from '../../prompts/describe-dataset-prompt';
+
+function column(name: string, dataType = 'character varying', extra: Partial<ColumnProfile> = {}): ColumnProfile {
+  return {
+    name,
+    dataType,
+    kind: columnKind(dataType),
+    isPrimaryKey: false,
+    isNullable: true,
+    comment: null,
+    status: 'profiled',
+    distinctCount: 10,
+    emptyCount: 0,
+    emptyShare: 0,
+    isUnique: false,
+    allEmpty: false,
+    min: null,
+    max: null,
+    dateFormat: null,
+    sampleValues: [],
+    ...extra,
+  };
+}
+
+function profile(columns: ColumnProfile[], extra: Partial<TableProfile> = {}): TableProfile {
+  return {
+    table: 'sales.orders',
+    schema: 'sales',
+    name: 'orders',
+    status: 'profiled',
+    comment: null,
+    rowCountEstimate: 100,
+    sampledRows: 100,
+    sampleRowsLimit: 1000,
+    columns,
+    foreignKeys: [],
+    declaredUniqueKeys: [],
+    uniqueKeyCandidates: [],
+    warehouseQueries: 3,
+    ...extra,
+  };
+}
+
+/** The column evidence section of a describe prompt (the examples below it are not columns). */
+function evidenceOf(prompt: string): string {
+  const start = prompt.indexOf('## Column evidence');
+  const end = prompt.indexOf('## Rules');
+  return start >= 0 && end > start ? prompt.slice(start, end) : prompt;
+}
+
+/** A valid answer for the columns named in a prompt's evidence lines. */
+function answerFor(prompt: string, opts: { omit?: string[]; extra?: string[] } = {}) {
+  const names = [...evidenceOf(prompt).matchAll(/^\{"name":"([^"]+)"/gm)].map((m) => m[1]);
+  return {
+    dataset: { name: 'orders', label: 'Orders', description: 'Customer orders.', synonyms: ['sales orders'], instructions: null },
+    fields: [...names.filter((n) => !opts.omit?.includes(n)), ...(opts.extra ?? [])].map((n) => ({
+      name: n,
+      label: humanizeName(n),
+      description: `The ${n} of the order.`,
+      is_time: n.endsWith('_date'),
+      synonyms: [],
+    })),
+  };
+}
+
+type Responder = (prompt: string, call: number) => string | Error;
+
+/** A chat model without tool calling: the describe step falls back to JSON text. No network. */
+class StubChatModel extends BaseChatModel {
+  prompts: string[] = [];
+  constructor(private readonly responder: Responder) {
+    super({});
+  }
+  _llmType(): string {
+    return 'stub';
+  }
+  async _generate(messages: BaseMessage[]): Promise<ChatResult> {
+    const prompt = messages.map((m) => String(m.content)).join('\n');
+    this.prompts.push(prompt);
+    const out = this.responder(prompt, this.prompts.length);
+    if (out instanceof Error) throw out;
+    const message = new AIMessage({ content: out, usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } });
+    return { generations: [{ text: out, message }], llmOutput: {} };
+  }
+}
+
+/** A model with structured output that answers through a tool call. */
+function structuredModel(responder: (prompt: string) => unknown) {
+  const prompts: string[] = [];
+  const model = {
+    prompts,
+    withStructuredOutput: jest.fn(() => ({
+      invoke: async (messages: BaseMessage[]) => {
+        const prompt = String(messages[0].content);
+        prompts.push(prompt);
+        const args = responder(prompt);
+        return { raw: { content: '', tool_calls: [{ name: 'describe_dataset', args }], usage_metadata: { input_tokens: 7, output_tokens: 3, total_tokens: 10 } }, parsed: null };
+      },
+    })),
+    invoke: jest.fn(),
+  };
+  return model;
+}
+
+const opts = { databaseName: 'shop', modelName: 'Shop', columnsPerCall: 40 };
+
+describe('validateDescribeAnswer', () => {
+  it('accepts a complete answer, drops invented names and keeps the column spelling', () => {
+    const v = validateDescribeAnswer(
+      { ...answerFor('{"name":"ID"\n{"name":"status"', { extra: ['made_up'] }) },
+      ['id', 'status'],
+    );
+    expect(v.ok).toBe(true);
+    if (!v.ok) return;
+    expect(v.unknownFields).toEqual(['made_up']);
+    expect(v.value.fields.map((f) => f.name)).toEqual(['id', 'status']);
+  });
+
+  it('reports schema errors and missing columns', () => {
+    const bad = validateDescribeAnswer({ dataset: { name: 'orders' }, fields: [] }, ['id']);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.error).toMatch(/dataset\.label/);
+    const missing = validateDescribeAnswer(answerFor('{"name":"id"'), ['id', 'status']);
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) {
+      expect(missing.error).toMatch(/missing: status/);
+      expect(missing.value?.fields).toHaveLength(1);
+    }
+  });
+});
+
+describe('buildDataset', () => {
+  it('builds every field in column order with code-decided keys and is_time', () => {
+    const p = profile([
+      column('id', 'integer', { isPrimaryKey: true }),
+      column('order_date', 'date'),
+      column('created_txt', 'character varying', { dateFormat: 'YYYY-MM-DD' }),
+      column('note_code', 'character varying'),
+      column('legacy', 'text', { allEmpty: true, emptyShare: 1 }),
+      column('invoice_no', 'character varying', { isUnique: true }),
+    ], { uniqueKeyCandidates: ['invoice_no'], declaredUniqueKeys: [['note_code', 'created_txt']] });
+    const answer = {
+      dataset: { name: 'something_else', label: 'Orders', description: null, synonyms: ['orders', 'Sales', 'sales', ''], instructions: null },
+      fields: [
+        { name: 'id', label: 'Order ID', description: 'Key.', is_time: true, synonyms: ['order number', 'Order ID', 'id'] },
+        { name: 'order_date', label: 'Order Date', description: null, is_time: false, synonyms: [] },
+        { name: 'created_txt', label: 'Created', description: 'Creation date as text.', is_time: true, synonyms: [] },
+        { name: 'note_code', label: 'Note Code', description: 'Code.', is_time: true, synonyms: [] },
+        { name: 'legacy', label: 'Legacy', description: 'Something old.', is_time: false, synonyms: [] },
+      ],
+    };
+    const { dataset, needsReview } = buildDataset(p, 'shop', answer);
+    expect(dataset).toMatchObject({
+      name: 'orders',
+      source: 'shop.sales.orders',
+      primary_key: ['id'],
+      unique_keys: [['note_code', 'created_txt'], ['invoice_no']],
+      label: 'Orders',
+    });
+    expect(dataset.description).toBeUndefined();
+    expect((dataset.ai_context as any).synonyms).toEqual(['Sales']);
+    expect(dataset.fields!.map((f) => f.name)).toEqual(['id', 'order_date', 'created_txt', 'note_code', 'legacy', 'invoice_no']);
+    const f = Object.fromEntries(dataset.fields!.map((x) => [x.name, x]));
+    expect(f.id.dimension).toBeUndefined(); // the model said is_time, the type says no
+    expect(f.order_date.dimension).toEqual({ is_time: true }); // the type says yes
+    expect(f.created_txt.dimension).toEqual({ is_time: true }); // text with a date format, and the model agrees
+    expect(f.note_code.dimension).toBeUndefined(); // no date format: not a time
+    expect((f.id.ai_context as any).synonyms).toEqual(['order number']);
+    expect(f.order_date.description).toBeUndefined();
+    expect(f.legacy.description).toBe(ALL_EMPTY_DESCRIPTION);
+    expect(f.invoice_no.label).toBe('Invoice No');
+    expect(needsReview).toEqual([
+      { elementKey: 'orders.legacy', reasonCode: 'all_empty' },
+      { elementKey: 'orders.invoice_no', reasonCode: 'not_described' },
+    ]);
+  });
+
+  it('sanitises synonyms', () => {
+    expect(sanitizeSynonyms(['  a  b ', 'A B', 'x'.repeat(150), 'name'], 'name')).toEqual(['a b', 'x'.repeat(100)]);
+    expect(sanitizeSynonyms(Array.from({ length: 20 }, (_, i) => `s${i}`))).toHaveLength(10);
+  });
+});
+
+describe('describe prompt', () => {
+  it('asks for evidence-based answers, no invented synonyms and no metrics', () => {
+    const p = profile([column('status', 'character varying', { sampleValues: ['Open', 'Closed'] })], { comment: 'Customer orders' });
+    const prompt = buildDescribeDatasetPrompt({ profile: p, databaseName: 'shop', modelName: 'Shop', batch: batchColumns(p.columns, 40)[0] });
+    expect(prompt).toContain('Do not guess');
+    expect(prompt).toContain('An empty list is a valid answer');
+    expect(prompt).toContain('Table comment: Customer orders');
+    expect(prompt).toContain('"values":["Open","Closed"]');
+    expect(prompt).not.toMatch(/at least \d+/i);
+    expect(prompt).not.toMatch(/metric/i);
+    expect(prompt).not.toContain('OSI Specification');
+  });
+
+  it('batches columns', () => {
+    const cols = Array.from({ length: 100 }, (_, i) => column(`c${i}`));
+    const batches = batchColumns(cols, 40);
+    expect(batches.map((b) => b.columns.length)).toEqual([40, 40, 20]);
+    expect(batches.map((b) => `${b.index}/${b.count}`)).toEqual(['1/3', '2/3', '3/3']);
+  });
+});
+
+describe('describeTable', () => {
+  it('describes a table of 100 columns in batches with every field present', async () => {
+    const cols = Array.from({ length: 100 }, (_, i) => column(`col_${String(i).padStart(3, '0')}`));
+    const llm = new StubChatModel((prompt) => JSON.stringify(answerFor(prompt)));
+    const res = await describeTable(llm as any, profile(cols), opts);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.batches).toBe(3);
+    expect(res.calls).toBe(3);
+    expect(res.retries).toBe(0);
+    expect(res.dataset.fields).toHaveLength(100);
+    expect(res.dataset.fields!.map((f) => f.name)).toEqual(cols.map((c) => c.name));
+    expect(res.dataset.fields!.every((f) => f.description?.startsWith('The '))).toBe(true);
+    // The table summary is repeated in every batch, each batch lists only its columns
+    expect(llm.prompts.every((p) => p.includes('This is part') && p.includes('All column names of the table'))).toBe(true);
+    expect(llm.prompts[2]).toContain('{"name":"col_099"');
+    expect(llm.prompts[2]).not.toContain('{"name":"col_000"');
+    expect(res.tokens.total).toBe(45);
+  });
+
+  it('uses structured output when the model supports it', async () => {
+    const llm = structuredModel((prompt) => answerFor(prompt));
+    const res = await describeTable(llm as any, profile([column('id', 'integer'), column('status')]), opts);
+    expect(res.ok).toBe(true);
+    expect(llm.withStructuredOutput).toHaveBeenCalled();
+    expect(llm.invoke).not.toHaveBeenCalled();
+    expect(res.tokens.total).toBe(10);
+  });
+
+  it('retries once with the validation error fed back, then succeeds', async () => {
+    const llm = new StubChatModel((prompt, call) =>
+      call === 1 ? JSON.stringify({ dataset: { name: 'orders' }, fields: [] }) : JSON.stringify(answerFor(prompt)),
+    );
+    const res = await describeTable(llm as any, profile([column('id', 'integer'), column('status')]), opts);
+    expect(res.ok).toBe(true);
+    expect(res.retries).toBe(1);
+    expect(llm.prompts).toHaveLength(2);
+    expect(llm.prompts[0]).not.toContain('Your previous answer was rejected');
+    expect(llm.prompts[1]).toContain('Your previous answer was rejected');
+    expect(llm.prompts[1]).toMatch(/dataset\.label/);
+  });
+
+  it('fails the table with invalid_response after one retry', async () => {
+    const llm = new StubChatModel(() => 'I cannot help with that');
+    const res = await describeTable(llm as any, profile([column('id', 'integer')]), opts);
+    expect(res).toMatchObject({ ok: false, reasonCode: 'invalid_response', calls: 2, retries: 1 });
+    expect(llm.prompts[1]).toContain('The answer was not a JSON object.');
+  });
+
+  it('fails the table with llm_error when the call fails twice, and retries a transient error', async () => {
+    const failing = new StubChatModel(() => new Error('provider down'));
+    const res = await describeTable(failing as any, profile([column('id', 'integer')]), opts);
+    expect(res).toMatchObject({ ok: false, reasonCode: 'llm_error', calls: 2, retries: 1 });
+
+    const flaky = new StubChatModel((prompt, call) => (call === 1 ? new Error('timeout') : JSON.stringify(answerFor(prompt))));
+    const ok = await describeTable(flaky as any, profile([column('id', 'integer')]), opts);
+    expect(ok).toMatchObject({ ok: true, retries: 1, calls: 2 });
+  });
+
+  it('fills columns still missing after the retry and lists them for review', async () => {
+    const llm = new StubChatModel((prompt) => JSON.stringify(answerFor(prompt, { omit: ['status'], extra: ['ghost'] })));
+    const res = await describeTable(llm as any, profile([column('id', 'integer'), column('status')]), opts);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.retries).toBe(1);
+    expect(res.dataset.fields!.map((f) => f.name)).toEqual(['id', 'status']);
+    expect(res.needsReview).toEqual([{ elementKey: 'orders.status', reasonCode: 'not_described' }]);
+  });
+});

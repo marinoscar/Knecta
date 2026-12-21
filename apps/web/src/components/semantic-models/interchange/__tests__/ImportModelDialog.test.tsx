@@ -1,0 +1,258 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, within, waitFor, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../../../__tests__/mocks/server';
+import { render } from '../../../../__tests__/utils/test-utils';
+import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
+import { ImportModelDialog } from '../ImportModelDialog';
+import type { ImportResult } from '../../../../services/semanticModelInterchange';
+
+const DOC = `semantic_model:
+  - name: retail_sales
+    datasets:
+      - name: orders
+        source: public.orders
+      - name: products
+        source: public.products
+`;
+
+const none = { added: [], changed: [], removed: [] };
+const zero = { added: 0, changed: 0, removed: 0 };
+
+const DRY: ImportResult = {
+  dryRun: true,
+  mode: 'replace',
+  valid: true,
+  problems: [],
+  warnings: [
+    {
+      source: 'knecta',
+      severity: 'warning',
+      code: 'SOURCE_NOT_FOUND',
+      pointer: '/semantic_model/0/datasets/1/source',
+      message: 'Source public.products was not found on the connection',
+      element: { kind: 'dataset', key: 'products' },
+    },
+  ],
+  fixedIssues: [],
+  diff: {
+    dataset: { added: ['products'], changed: ['orders'], removed: ['notes'] },
+    field: { added: [], changed: ['orders.amount'], removed: [] },
+    relationship: none,
+    metric: none,
+  },
+  counts: {
+    dataset: { added: 1, changed: 1, removed: 1 },
+    field: { added: 0, changed: 1, removed: 0 },
+    relationship: zero,
+    metric: zero,
+    total: { added: 1, changed: 2, removed: 1 },
+  },
+  modelChanged: false,
+  documentChanged: true,
+  sources: { status: 'checked', checked: 2, missing: [{ dataset: 'products', source: 'public.products', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  specVersion: '0.1.1',
+  modelVersion: 4,
+};
+
+function setup(over: Partial<Parameters<typeof ImportModelDialog>[0]> = {}) {
+  const props = { open: true, modelId: 'model-1', modelVersion: 4, onClose: vi.fn(), onImported: vi.fn(), onReload: vi.fn(), ...over };
+  render(<ImportModelDialog {...props} />);
+  return props;
+}
+
+async function paste(user: ReturnType<typeof userEvent.setup>, text = DOC) {
+  await user.click(screen.getByRole('button', { name: 'Paste text' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Ossie document text' }), { target: { value: text } });
+}
+
+describe('ImportModelDialog (SMQ.15)', () => {
+  let requests: { body: any; ifMatch: string | null }[];
+
+  beforeEach(() => {
+    requests = [];
+  });
+
+  function serve(dry: ImportResult = DRY, applied?: () => Response) {
+    server.use(
+      http.post('*/api/semantic-models/model-1/import', async ({ request }) => {
+        const body = (await request.json()) as any;
+        requests.push({ body, ifMatch: request.headers.get('if-match') });
+        if (!body.dryRun && applied) return applied();
+        return HttpResponse.json({ data: { ...dry, dryRun: body.dryRun, mode: body.mode } });
+      }),
+    );
+  }
+
+  it('explains that merge never removes, and applies only after a dry run', async () => {
+    setup();
+    expect(screen.getByRole('radio', { name: /Merge never removes an element/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /Replace: the document becomes the model/ })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Dry run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply import' })).toBeDisabled();
+  });
+
+  it('runs a dry run without If-Match and shows the counts and keys per kind, and the source warning', async () => {
+    const user = userEvent.setup();
+    serve();
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('radio', { name: /Replace/ }));
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+
+    const preview = await screen.findByTestId('import-preview');
+    expect(requests[0].body).toEqual({ document: DOC, format: 'yaml', mode: 'replace', dryRun: true });
+    expect(requests[0].ifMatch).toBeNull();
+    expect(preview).toHaveTextContent('Dry run · nothing is saved yet');
+    expect(preview).toHaveTextContent('1 element added, 2 changed, 1 removed');
+
+    const table = within(preview).getByRole('table', { name: 'Changes per kind' });
+    const datasets = within(table).getByRole('row', { name: /Datasets/ });
+    expect(within(datasets).getAllByRole('cell').map((c) => c.textContent)).toEqual(['1', '1', '1']);
+    expect(within(preview).getByText('notes')).toBeInTheDocument();
+    expect(within(preview).getByText('orders.amount')).toBeInTheDocument();
+
+    // A missing source is a warning, located in the pasted text
+    expect(within(preview).getByTestId('import-source-check')).toHaveTextContent('1 dataset source not found on the connection.');
+    const warnings = within(preview).getByRole('list', { name: 'Import warnings' });
+    expect(within(warnings).getByText('line 7')).toBeInTheDocument();
+    // products would be added by the import: no jump to it
+    expect(within(warnings).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(warnings).getByText('(dataset products)')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: 'Apply import' })).toBeEnabled();
+  });
+
+  it('shows an inconclusive source check as inconclusive, never as found', async () => {
+    const user = userEvent.setup();
+    serve({
+      ...DRY,
+      warnings: [],
+      sources: { status: 'inconclusive', checked: 0, missing: [], unchecked: [{ dataset: 'orders', source: 'public.orders', pointer: '/x', reason: 'listing_failed' }] },
+    });
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const check = await screen.findByTestId('import-source-check');
+    expect(check).toHaveTextContent('Source check inconclusive: 1 source could not be looked up.');
+    expect(check).not.toHaveTextContent(/All .* found/);
+  });
+
+  it('applies with If-Match after the dry run and reports the result', async () => {
+    const user = userEvent.setup();
+    serve(DRY, () => HttpResponse.json({ data: { ...DRY, dryRun: false, modelVersion: 5 } }));
+    const props = setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByTestId('import-preview');
+    await user.click(screen.getByRole('button', { name: 'Apply import' }));
+
+    await waitFor(() => expect(props.onImported).toHaveBeenCalledWith(expect.objectContaining({ dryRun: false, modelVersion: 5 })));
+    expect(requests[1].body).toEqual({ document: DOC, format: 'yaml', mode: 'merge', dryRun: false });
+    expect(requests[1].ifMatch).toBe('"4"');
+    expect(props.onClose).toHaveBeenCalled();
+  });
+
+  it('needs a new dry run when the input changes', async () => {
+    const user = userEvent.setup();
+    serve();
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByTestId('import-preview');
+    await user.click(screen.getByRole('radio', { name: /JSON/ }));
+    expect(screen.queryByTestId('import-preview')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply import' })).toBeDisabled();
+  });
+
+  it('lists the problems of an invalid document with pointers and keeps Apply disabled', async () => {
+    const user = userEvent.setup();
+    serve({
+      ...DRY,
+      valid: false,
+      diff: null,
+      counts: null,
+      warnings: [],
+      problems: [{ source: 'ossie', severity: 'error', pointer: '/semantic_model/0/datasets/0/source', message: 'must be string', element: { kind: 'dataset', key: 'orders' } }],
+    });
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    const list = await screen.findByRole('list', { name: 'Import problems' });
+    expect(within(list).getByText('/semantic_model/0/datasets/0/source')).toBeInTheDocument();
+    expect(within(list).getByText('Ossie schema')).toBeInTheDocument();
+    expect(within(list).getByText('line 5')).toBeInTheDocument();
+    expect(screen.getByText(/The document has errors/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply import' })).toBeDisabled();
+  });
+
+  it('shows a refused document (422) with its problems', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post('*/api/semantic-models/model-1/import', () =>
+        HttpResponse.json(
+          {
+            code: 'IMPORT_UNREADABLE',
+            message: 'The document is not valid YAML',
+            details: { problems: [{ source: 'parse', severity: 'error', pointer: '', message: 'bad indentation of a mapping entry', line: 3, column: 5 }] },
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    setup();
+    await paste(user, 'a: [\n');
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    expect(await screen.findByText('The document is not valid YAML')).toBeInTheDocument();
+    const list = screen.getByRole('list', { name: 'Import problems' });
+    expect(within(list).getByText('line 3, column 5')).toBeInTheDocument();
+  });
+
+  it('offers a reload when the model changed since the page loaded (409)', async () => {
+    const user = userEvent.setup();
+    serve(DRY, () => HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 }));
+    const props = setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByTestId('import-preview');
+    await user.click(screen.getByRole('button', { name: 'Apply import' }));
+    expect(await screen.findByText(/Someone changed this model since you opened it/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reload' }));
+    expect(props.onReload).toHaveBeenCalled();
+    expect(props.onImported).not.toHaveBeenCalled();
+  });
+
+  it('says when the document would change nothing', async () => {
+    const user = userEvent.setup();
+    serve({ ...DRY, warnings: [], documentChanged: false, counts: { dataset: zero, field: zero, relationship: zero, metric: zero, total: zero }, diff: { dataset: none, field: none, relationship: none, metric: none } });
+    setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    expect(await screen.findByText(/importing it would change nothing/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply import' })).toBeDisabled();
+  });
+
+  it('reads a chosen file and takes its format from the extension', async () => {
+    const user = userEvent.setup();
+    serve();
+    setup();
+    const file = new File(['{"semantic_model": []}'], 'model.json', { type: 'application/json' });
+    await user.upload(screen.getByLabelText('Ossie document file'), file);
+    expect(await screen.findByText('model.json')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'JSON' })).toBeChecked();
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    await screen.findByTestId('import-preview');
+    expect(requests[0].body).toMatchObject({ document: '{"semantic_model": []}', format: 'json' });
+  });
+
+  it('is full screen on a phone', () => {
+    const restore = mockViewportWidth(390);
+    try {
+      setup();
+      expect(screen.getByRole('dialog').className).toMatch(/FullScreen/);
+    } finally {
+      restore();
+    }
+  });
+});

@@ -8,16 +8,22 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AgentService } from './agent/agent.service';
 import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
+import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
+import { CANCEL_POLL_MS } from './agent/run-cancellation';
 
 /**
  * Step labels for UI display
  */
 const STEP_LABELS: Record<string, string> = {
-  discover_and_generate: 'Discovering & Generating Datasets',
+  profile_tables: 'Profiling Tables',
+  describe_datasets: 'Describing Datasets',
   generate_relationships: 'Generating Relationships',
+  prove_relationships: 'Proving Relationships',
   assemble_model: 'Assembling Model',
-  validate_model: 'Validating Model',
+  verify_model: 'Verifying Model',
+  repair_model: 'Repairing Model',
   persist_model: 'Saving Model',
+  fail_run: 'Run Failed',
 };
 
 /**
@@ -181,8 +187,8 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - table_complete: A table was processed successfully
  * - table_error: A table failed to process
  * - token_update: Cumulative token usage update
- * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, duration)
- * - run_error: Agent execution failed (with error message)
+ * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, report, duration)
+ * - run_error: Agent execution failed (with error message; with the run report when the model failed validation)
  */
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
@@ -192,6 +198,7 @@ export class AgentStreamController {
   constructor(
     private readonly agentService: AgentService,
     private readonly semanticModelsService: SemanticModelsService,
+    private readonly regenerationService: SemanticModelRegenerationService,
   ) {}
 
   @Post('runs/:runId/stream')
@@ -208,6 +215,8 @@ export class AgentStreamController {
     try {
       // 1. Validate run exists
       const run = await this.semanticModelsService.getRun(runId);
+      // SMQ.16: a run that regenerates part of a model carries its scope in `plan`
+      const regeneration = await this.regenerationService.loadContext(run);
 
       // Atomically claim the run
       const claimed = await this.semanticModelsService.claimRun(runId);
@@ -235,6 +244,18 @@ export class AgentStreamController {
       };
 
       let keepAlive: ReturnType<typeof setInterval> | null = null;
+      // SMQ.14: Cancel sets the run to `cancelled`; watch for it and abort the graph
+      const abort = new AbortController();
+      const cancelWatch = setInterval(() => {
+        this.semanticModelsService
+          .getRunStatus(runId)
+          .then((status) => {
+            if (status === 'cancelled' && !abort.signal.aborted) abort.abort();
+          })
+          .catch(() => undefined);
+      }, CANCEL_POLL_MS);
+      cancelWatch.unref?.();
+      const emitCancelled = () => emit({ type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' });
       // BM.19: every LLM call of the run, recorded on the run row when it ends
       const usage = new RunUsageCounter();
       const recordUsage = async () => {
@@ -264,6 +285,7 @@ export class AgentStreamController {
           undefined, // llmProvider
           run.name || undefined,
           run.instructions || undefined,
+          regeneration,
         );
 
         // 6. Start keep-alive heartbeat
@@ -287,6 +309,7 @@ export class AgentStreamController {
         const stream = await graph.stream(initialState, {
           streamMode: 'updates',
           callbacks: [sseHandler, usage],
+          signal: abort.signal,
         });
 
         // Track the last node output for failedTables
@@ -294,6 +317,7 @@ export class AgentStreamController {
 
         // 9. Process updates for step tracking
         for await (const data of stream) {
+          if (abort.signal.aborted) break;
           const update = data as Record<string, any>;
           const nodeName = Object.keys(update)[0];
           const output = update[nodeName];
@@ -321,6 +345,8 @@ export class AgentStreamController {
         // Close final step
         sseHandler.closeCurrentStep();
 
+        clearInterval(cancelWatch);
+
         // 10. Fetch updated run
         const updatedRun = await this.semanticModelsService.getRun(runId);
         const duration = Date.now() - startTime;
@@ -341,23 +367,48 @@ export class AgentStreamController {
 
         await recordUsage();
 
-        // 12. Emit run_complete with failedTables and duration
-        emit({
-          type: 'run_complete',
-          semanticModelId: updatedRun.semanticModelId,
-          tokensUsed: {
-            prompt: sseHandler.promptTokens,
-            completion: sseHandler.completionTokens,
-            total: sseHandler.totalTokens,
-          },
-          failedTables: lastOutput.failedTables || [],
-          duration,
-        });
+        // 12. SMQ.2: a model with a fatal issue ends in fail_run — the run is
+        // failed, no model is saved. Tell the client with run_error.
+        const report = (updatedRun as { report?: any }).report ?? null;
+        if (updatedRun.status === 'cancelled') {
+          emitCancelled();
+        } else if (updatedRun.status === 'failed') {
+          emit({
+            type: 'run_error',
+            message: updatedRun.errorMessage || 'The generated model failed validation and was not saved',
+            report,
+          });
+        } else {
+          // Emit run_complete with failedTables and duration
+          const reportFailed: { table: string }[] | undefined = report?.datasets?.failed;
+          emit({
+            type: 'run_complete',
+            semanticModelId: updatedRun.semanticModelId,
+            tokensUsed: {
+              prompt: sseHandler.promptTokens,
+              completion: sseHandler.completionTokens,
+              total: sseHandler.totalTokens,
+            },
+            failedTables: Array.isArray(reportFailed) ? reportFailed.map((f) => f.table) : lastOutput.failedTables || [],
+            report,
+            duration,
+          });
+        }
 
         if (keepAlive) clearInterval(keepAlive);
         raw.end();
       } catch (error: any) {
         if (keepAlive) clearInterval(keepAlive);
+        clearInterval(cancelWatch);
+
+        if (abort.signal.aborted) {
+          // Cancelled: the run stays `cancelled`, nothing is saved
+          this.logger.log(`Run ${runId} cancelled; graph stopped`);
+          await recordUsage();
+          emitCancelled();
+          raw.end();
+          return;
+        }
 
         this.logger.error(`Agent execution failed for run ${runId}`, error.stack);
         await recordUsage();

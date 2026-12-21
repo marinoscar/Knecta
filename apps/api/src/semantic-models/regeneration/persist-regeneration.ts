@@ -1,0 +1,324 @@
+/**
+ * SMQ.16 (#324): `persist_model` for a regeneration run. Instead of creating a
+ * model, it merges the run's elements into the stored one, in one
+ * transaction:
+ *
+ * 1. Read the model and its element rows as they are now (a person may have
+ *    reviewed or edited while the run worked) and merge again with
+ *    `mergeRegeneration`, using the run's elements after verify and repair.
+ * 2. Check the merged document (structural validator and Ossie schema). A
+ *    fatal issue fails the run and changes nothing.
+ * 3. Store it only if the model version is still the one read (otherwise
+ *    read and merge again, at most three times), bump `modelVersion`.
+ * 4. Write the element rows: the run's rows for what it produced, the new
+ *    version as a proposal on accepted or edited elements, and flags
+ *    (`no_longer_generated`, `column_missing`) in the evidence.
+ * 5. Complete the run with its report, including the merge counts and the
+ *    ontologies the change makes out of date. No ontology is rebuilt.
+ *
+ * Logs and audit meta hold ids, keys, counts and reason codes only.
+ */
+import { Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { AgentStateType } from '../agent/state';
+import type { PrismaService } from '../../prisma/prisma.service';
+import type { TableProfile } from '../agent/profile/table-profile';
+import { buildRunReport, capList, mergeRunReport, MAX_REPORT_LIST, SemanticModelRunReport } from '../agent/report/run-report';
+import { readStoredReport } from '../agent/nodes/persist-model';
+import { validateAndFixModel } from '../agent/validation/structural-validator';
+import { checkOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
+import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
+import { computeModelStats } from '../utils/compute-model-stats';
+import { hashSemanticModel } from '../utils/semantic-model-hash';
+import { buildGenerationRows, writeGenerationRows } from '../elements/generation-elements';
+import { withMetricOutcomes } from '../elements/metric-elements';
+import { withReviewFindings } from '../elements/review-elements';
+import { syncElements } from '../elements/element-sync';
+import { definitionOf, elementId, ElementKind } from '../elements/element-document';
+import { MergeResult, mergeCounts, mergeRegeneration } from './merge-regeneration';
+import { MergeRow, RegenerationContext } from './regeneration-types';
+
+const logger = new Logger('PersistRegeneration');
+
+type Obj = Record<string, any>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Live column names (lower case) per `schema.table` from the run's profile; a failed profile is unknown. */
+export function liveColumnsOf(profiles: TableProfile[]): Record<string, string[] | null> {
+  const out: Record<string, string[] | null> = {};
+  for (const p of profiles) {
+    out[p.table.toLowerCase()] = p.status === 'failed' || p.columns.length === 0 ? null : p.columns.map((c) => c.name.toLowerCase());
+  }
+  return out;
+}
+
+/**
+ * The run's partial document with the versions verify and repair left in the
+ * merged document, for the elements the run produced (`owned`). Pure.
+ */
+export function overlayRunVersions(partial: unknown, merged: unknown, owned: Set<string>): Obj {
+  const out = JSON.parse(JSON.stringify(partial ?? { semantic_model: [{}] })) as Obj;
+  const p = definitionOf(out);
+  const m = definitionOf(merged);
+  if (!p || !m) return out;
+  const mDatasets = new Map<string, Obj>((Array.isArray(m.datasets) ? m.datasets : []).filter(isObj).map((d: Obj) => [d.name, d]));
+  for (const [i, ds] of (Array.isArray(p.datasets) ? p.datasets : []).entries()) {
+    const md = mDatasets.get(ds?.name);
+    if (!isObj(ds) || !md) continue;
+    if (owned.has(elementId('dataset', ds.name))) {
+      const { fields: _f, metrics: _m, ...own } = md;
+      p.datasets[i] = { ...JSON.parse(JSON.stringify(own)), fields: ds.fields, ...(ds.metrics !== undefined ? { metrics: ds.metrics } : {}) };
+    }
+    const target = p.datasets[i];
+    target.fields = (Array.isArray(target.fields) ? target.fields : []).map((f: Obj) => {
+      if (!isObj(f) || !owned.has(elementId('field', `${ds.name}.${f.name}`))) return f;
+      const mf = (Array.isArray(md.fields) ? md.fields : []).find((x: Obj) => isObj(x) && x.name === f.name);
+      return mf ? JSON.parse(JSON.stringify(mf)) : f;
+    });
+  }
+  for (const [key, kind] of [['relationships', 'relationship'], ['metrics', 'metric']] as const) {
+    const mine = Array.isArray(p[key]) ? p[key] : [];
+    const theirs = new Map<string, Obj>((Array.isArray(m[key]) ? m[key] : []).filter(isObj).map((x: Obj) => [x.name, x]));
+    p[key] = mine.map((x: Obj) => (isObj(x) && owned.has(elementId(kind, x.name)) && theirs.has(x.name) ? JSON.parse(JSON.stringify(theirs.get(x.name))) : x));
+  }
+  return out;
+}
+
+class StaleModelError extends Error {}
+class MergeInvalidError extends Error {
+  constructor(readonly fatal: string[]) {
+    super('The merged semantic model is not valid');
+  }
+}
+
+/** At most this many keys per list in the report's `regeneration` block. */
+const MAX_KEYS = MAX_REPORT_LIST;
+
+export interface OutOfDateOntology {
+  id: string;
+  name: string;
+}
+
+/** The `regeneration` block of the run report: scope, merge counts and keys, out-of-date ontologies. */
+export function regenerationReport(ctx: RegenerationContext, merge: MergeResult, modelVersion: number, ontologies: OutOfDateOntology[]) {
+  const keys = (ids: string[]) => capList(ids, MAX_KEYS, 'elements');
+  return {
+    semanticModelId: ctx.semanticModelId,
+    scope: ctx.scope,
+    datasets: ctx.datasets,
+    tables: ctx.tables,
+    includeMetrics: ctx.includeMetrics,
+    baseModelVersion: ctx.baseModelVersion,
+    modelVersion,
+    merge: mergeCounts(merge),
+    items: {
+      added: keys(merge.added),
+      replaced: keys(merge.replaced),
+      unchanged: keys(merge.unchanged),
+      proposals: keys(merge.proposals.map((p) => elementId(p.kind, p.key))),
+      keptRejected: keys(merge.keptRejected),
+      noLongerGenerated: keys(merge.noLongerGenerated),
+      columnMissing: keys(merge.columnMissing.map((k) => elementId('field', k))),
+      notRegenerated: keys(merge.notRegenerated.map((k) => elementId('dataset', k))),
+    },
+    renamed: merge.renamed,
+    outOfDateOntologies: ontologies,
+  };
+}
+
+export function createRegenerationPersistNode(prisma: PrismaService) {
+  return async (state: AgentStateType) => {
+    const ctx = state.regeneration!;
+    const modelId = ctx.semanticModelId;
+    const runId = state.runId;
+    if (!state.semanticModel) return { error: 'No semantic model was generated' };
+
+    const run = await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { status: true } });
+    if (run?.status === 'cancelled') {
+      logger.warn(`Run ${runId} was cancelled; model ${modelId} left unchanged`);
+      return { semanticModelId: modelId };
+    }
+
+    const generated = overlayRunVersions(state.regenerationGenerated, state.semanticModel, new Set(state.regenerationOwned ?? []));
+    const liveColumns = liveColumnsOf(state.tableProfiles ?? []);
+    const stored = await readStoredReport(prisma, runId);
+
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const out = await prisma.$transaction(async (tx) => {
+          const model = await tx.semanticModel.findUnique({ where: { id: modelId }, select: { model: true, modelVersion: true } });
+          if (!model || !model.model) throw new MergeInvalidError(['The semantic model no longer exists or has no document']);
+          if ((await tx.semanticModelElement.count({ where: { semanticModelId: modelId } })) === 0) {
+            await syncElements(tx, modelId, null, model.model, { origin: 'imported' });
+          }
+          const rows = await tx.semanticModelElement.findMany({
+            where: { semanticModelId: modelId },
+            select: { id: true, kind: true, key: true, origin: true, reviewStatus: true, editedByUser: true, inModel: true, evidence: true },
+          });
+          const merge = mergeRegeneration({
+            current: inlineKnectaDocument(model.model),
+            rows: rows as unknown as MergeRow[],
+            generated,
+            scope: { datasets: ctx.datasets, includeMetrics: ctx.includeMetrics },
+            liveColumns,
+          });
+
+          const copy = JSON.parse(JSON.stringify(merge.document));
+          const validation = validateAndFixModel(copy);
+          if (!validation.isValid) throw new MergeInvalidError(validation.fatalIssues);
+          const checked = checkOssieDocument(copy);
+          if (!checked.schema.valid) {
+            throw new MergeInvalidError(checked.schema.problems.slice(0, 20).map((p) => `Ossie schema: ${p.pointer} ${p.message}`));
+          }
+          const document = checked.document;
+
+          const bumped = await tx.semanticModel.updateMany({
+            where: { id: modelId, modelVersion: model.modelVersion },
+            data: {
+              model: document as Prisma.InputJsonValue,
+              modelVersion: { increment: 1 },
+              status: 'ready',
+              ...computeModelStats(document as Record<string, unknown>),
+              ...ossieSpecColumns(checked),
+            },
+          });
+          if (bumped.count === 0) throw new StaleModelError();
+
+          // Element rows of what the run produced, with their checks and findings
+          const rowOf = new Map(rows.map((r) => [elementId(r.kind as ElementKind, r.key), r]));
+          const owned = new Set(merge.owned);
+          const ownRejectedProposals = new Set([
+            ...(state.relationshipOutcomes ?? []).filter((o) => !o.inModel).map((o) => elementId('relationship', o.key)),
+            ...(ctx.includeMetrics ? (state.metricOutcomes ?? []).filter((o) => !o.kept).map((o) => elementId('metric', o.name)) : []),
+          ]);
+          const generationRows = withReviewFindings(
+            withMetricOutcomes(
+              buildGenerationRows(document, state.relationshipCandidates ?? [], state.relationshipOutcomes ?? []),
+              ctx.includeMetrics ? state.metricOutcomes ?? [] : [],
+            ),
+            state.verifyFindings ?? [],
+            state.repairs ?? null,
+          ).filter((r) => {
+            const id = elementId(r.kind, r.key);
+            if (owned.has(id)) return true;
+            // A relationship or metric this run proposed and its checks rejected: a new rejected proposal
+            return r.inModel === false && ownRejectedProposals.has(id) && !rowOf.has(id);
+          });
+          await writeGenerationRows(tx, modelId, runId, generationRows);
+
+          const flag = async (id: string, status: string, extra: Prisma.SemanticModelElementUpdateInput = {}) => {
+            const row = rowOf.get(id);
+            if (!row) return;
+            const evidence = isObj(row.evidence) ? row.evidence : {};
+            await tx.semanticModelElement.update({
+              where: { id: row.id },
+              data: { ...extra, evidence: { ...evidence, regeneration: { status, runId } } as Prisma.InputJsonValue },
+            });
+          };
+          for (const p of merge.proposals) {
+            await flag(elementId(p.kind, p.key), 'proposal', {
+              proposal: { ...p, source: 'regeneration', runId } as unknown as Prisma.InputJsonValue,
+            });
+          }
+          // A kept element the run produced unchanged has no open proposal from an earlier run
+          const proposed = new Set(merge.proposals.map((p) => elementId(p.kind, p.key)));
+          const settled = merge.keptProtected.filter((id) => !proposed.has(id)).map((id) => rowOf.get(id)?.id).filter((id): id is string => !!id);
+          if (settled.length > 0) {
+            await tx.semanticModelElement.updateMany({
+              where: { semanticModelId: modelId, id: { in: settled }, inModel: true },
+              data: { proposal: Prisma.DbNull },
+            });
+          }
+          for (const id of merge.noLongerGenerated) await flag(id, 'no_longer_generated');
+          for (const key of merge.columnMissing) {
+            const row = rowOf.get(elementId('field', key));
+            const isProtected = !!row && (row.reviewStatus === 'accepted' || row.editedByUser);
+            await flag(elementId('field', key), 'column_missing', {
+              checkStatus: 'failed',
+              reasonCode: 'column_missing',
+              ...(isProtected ? {} : { reviewStatus: 'needs_review' }),
+            });
+          }
+          // Anything else the document gained gets a row
+          await syncElements(tx, modelId, model.model, document, { origin: 'generated', runId });
+
+          const ontologies = await tx.ontology.findMany({
+            where: { semanticModelId: modelId },
+            select: { id: true, name: true, sourceModelHash: true },
+          });
+          const hash = hashSemanticModel(document);
+          const outOfDate = ontologies
+            .filter((o) => !!o.sourceModelHash && o.sourceModelHash !== hash)
+            .map((o) => ({ id: o.id, name: o.name }));
+
+          const modelVersion = model.modelVersion + 1;
+          const report = finalReport(state, merge, modelVersion, outOfDate);
+          await tx.semanticModelRun.update({
+            where: { id: runId },
+            data: { status: 'completed', semanticModelId: modelId, completedAt: new Date(), report: mergeRunReport(stored, report) as any },
+          });
+          if (state.userId) {
+            await tx.auditEvent.create({
+              data: {
+                actorUserId: state.userId,
+                action: 'semantic_models:run:merge',
+                targetType: 'semantic_model',
+                targetId: modelId,
+                meta: {
+                  runId,
+                  scope: ctx.scope,
+                  datasets: ctx.datasets.length,
+                  tables: ctx.tables.length,
+                  modelVersion,
+                  ...mergeCounts(merge),
+                  outOfDateOntologyIds: outOfDate.map((o) => o.id),
+                } as Prisma.InputJsonValue,
+              },
+            });
+          }
+          return { merge, modelVersion, outOfDate: outOfDate.length };
+        });
+        logger.log(
+          `Run ${runId} merged into model ${modelId} (version ${out.modelVersion}): ${JSON.stringify(mergeCounts(out.merge))}, ${out.outOfDate} ontologies out of date`,
+        );
+        return { semanticModelId: modelId };
+      } catch (err) {
+        if (err instanceof StaleModelError && attempt < 3) {
+          logger.warn(`Model ${modelId} changed while run ${runId} merged; merging again (attempt ${attempt + 1})`);
+          continue;
+        }
+        if (err instanceof MergeInvalidError || err instanceof StaleModelError) {
+          const fatal = err instanceof MergeInvalidError ? err.fatal : ['The semantic model kept changing while the run merged; try again'];
+          const report = buildRunReport({ ...state, validation: { fatal, warnings: [], autoFixes: [] } } as AgentStateType, { failed: true });
+          await prisma.semanticModelRun.update({
+            where: { id: runId },
+            data: {
+              status: 'failed',
+              errorMessage: 'The regenerated elements could not be merged into the model; the model was not changed',
+              completedAt: new Date(),
+              report: mergeRunReport(stored, report) as any,
+            },
+          });
+          logger.warn(`Run ${runId} not merged into model ${modelId}: ${fatal.length} fatal issue(s)`);
+          return { semanticModelId: null, error: 'The regenerated elements could not be merged into the model' };
+        }
+        throw err;
+      }
+    }
+  };
+}
+
+function finalReport(state: AgentStateType, merge: MergeResult, modelVersion: number, outOfDate: OutOfDateOntology[]) {
+  const base: SemanticModelRunReport = buildRunReport(state);
+  const owned = merge.owned;
+  const report: SemanticModelRunReport & { regeneration: ReturnType<typeof regenerationReport> } = {
+    ...base,
+    relationships: { ...base.relationships, kept: owned.filter((id) => id.startsWith('relationship:')).length },
+    metrics: { ...base.metrics, kept: owned.filter((id) => id.startsWith('metric:')).length },
+    regeneration: regenerationReport(state.regeneration!, merge, modelVersion, outOfDate),
+  };
+  if (report.outcome === 'completed' && (merge.columnMissing.length > 0 || merge.notRegenerated.length > 0)) {
+    report.outcome = 'completed_with_warnings';
+  }
+  return report;
+}

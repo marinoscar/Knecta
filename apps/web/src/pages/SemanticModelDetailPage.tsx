@@ -1,80 +1,169 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+/**
+ * A semantic model (SMQ.11 shell, docs/research/semantic-model-quality.md §6):
+ * the header (name, Ossie spec version, schema result, edit version,
+ * description; Validate against Ossie, Import, Export, Delete), the review
+ * progress card, and tabs that are route segments, so a link opens one:
+ * `/semantic-models/:id/<overview|datasets|relationships|metrics|run-report|yaml>`.
+ *
+ * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12 and
+ * the Relationships tab is SMQ.13; the Run report tab is SMQ.14. Write
+ * controls need `semantic_models:write`.
+ * SMQ.16: "Schema changes" (drift), "Keep the model up to date" on Overview
+ * and regeneration of datasets or failed tables (`semantic_models:generate`),
+ * also "Retry this table" on the Run report.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
+  Alert,
   Box,
-  Paper,
-  Typography,
-  Tabs,
-  Tab,
-  CircularProgress,
-  Chip,
   Card,
   CardContent,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
+  Chip,
+  CircularProgress,
   Divider,
   Snackbar,
-  Alert,
+  Tab,
+  Tabs,
+  Typography,
 } from '@mui/material';
-import { Delete as DeleteIcon, FileDownload as DownloadIcon } from '@mui/icons-material';
-import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
-import type { SemanticModel } from '../types';
-import { usePermissions } from '../hooks/usePermissions';
-import { ModelViewer } from '../components/semantic-models/ModelViewer';
-import { YamlEditor } from '../components/semantic-models/YamlEditor';
-import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
+import {
+  CheckCircleOutline as ValidIcon,
+  Delete as DeleteIcon,
+  ErrorOutline as InvalidIcon,
+  FactCheckOutlined as ValidateIcon,
+  FileDownload as DownloadIcon,
+  FileUpload as ImportIcon,
+  Sync as DriftIcon,
+} from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
+import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
+import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
+import type { SemanticModel } from '../types';
+import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
+import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
+import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
+import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
+import { usePermissions } from '../hooks/usePermissions';
+import { YamlEditor } from '../components/semantic-models/YamlEditor';
+import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
+import { MetricsReviewTab } from '../components/semantic-models/review/MetricsReviewTab';
+import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
+import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
+import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
+import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
+import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
+import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
+import type { OutstandingFailedTable } from '../services/semanticModelRegeneration';
+import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
 
-/** Saves text as a file through a temporary object URL. */
-function downloadText(text: string, fileName: string) {
-  const blob = new Blob([text], { type: 'text/yaml' });
-  const url = window.URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.URL.revokeObjectURL(url);
+/** The tabs, in order. Each is a route segment; Overview is the bare address. */
+export const MODEL_TABS = ['overview', 'datasets', 'relationships', 'metrics', 'run-report', 'yaml'] as const;
+export type ModelTab = (typeof MODEL_TABS)[number];
+
+const TAB_LABEL: Record<ModelTab, string> = {
+  overview: 'Overview',
+  datasets: 'Datasets',
+  relationships: 'Relationships',
+  metrics: 'Metrics',
+  'run-report': 'Run report',
+  yaml: 'YAML',
+};
+
+function asTab(segment: string | undefined): ModelTab {
+  return (MODEL_TABS as readonly string[]).includes(segment ?? '') ? (segment as ModelTab) : 'overview';
 }
 
-interface TabPanelProps {
-  children?: React.ReactNode;
-  index: number;
-  value: number;
+/** The address of a tab of a model. */
+export function modelTabPath(id: string, tab: ModelTab): string {
+  return tab === 'overview' ? `/semantic-models/${id}` : `/semantic-models/${id}/${tab}`;
 }
 
-function TabPanel({ children, value, index, ...other }: TabPanelProps) {
+/** The Ossie chips of the header: spec version, schema result, edit version. */
+function OssieChips({ model }: { model: SemanticModel }) {
+  const problems = model.specProblems?.length ?? 0;
   return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`tabpanel-${index}`}
-      aria-labelledby={`tab-${index}`}
-      {...other}
-    >
-      {value === index && <Box sx={{ py: 3 }}>{children}</Box>}
-    </div>
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+      <StatusChip status={model.status} />
+      {model.specVersion && <Chip size="small" color="info" variant="outlined" label={`Ossie ${model.specVersion}`} />}
+      {model.specValid === true && <Chip size="small" color="success" icon={<ValidIcon aria-hidden />} label="Valid against the Ossie schema" />}
+      {model.specValid === false && (
+        <Chip size="small" color="error" icon={<InvalidIcon aria-hidden />} label={`${problems.toLocaleString('en-US')} schema ${problems === 1 ? 'problem' : 'problems'}`} />
+      )}
+      {(model.specValid === null || model.specValid === undefined) && model.model && <Chip size="small" label="Not checked against the Ossie schema yet" />}
+      <Chip size="small" label={`Version ${model.modelVersion}`} />
+    </Box>
+  );
+}
+
+function OverviewTab({ model }: { model: SemanticModel }) {
+  return (
+    <Card variant="outlined">
+      <CardContent>
+        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+          Connection
+        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+          <Typography variant="body1">{model.connection?.name || 'Unknown'}</Typography>
+          <Chip label={model.connection?.dbType || 'N/A'} size="small" />
+        </Box>
+        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+          Database
+        </Typography>
+        <Typography variant="body1" sx={{ mb: 2 }}>
+          {model.databaseName}
+        </Typography>
+        <Divider sx={{ my: 2 }} />
+        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+          Model Statistics
+        </Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 2 }}>
+          {(
+            [
+              ['Tables', model.tableCount],
+              ['Fields', model.fieldCount],
+              ['Relationships', model.relationshipCount],
+              ['Metrics', model.metricCount],
+            ] as const
+          ).map(([label, n]) => (
+            <Box key={label}>
+              <Typography variant="body2" color="text.secondary">
+                {label}
+              </Typography>
+              <Typography variant="h6">{n}</Typography>
+            </Box>
+          ))}
+        </Box>
+        <Divider sx={{ my: 2 }} />
+        <Typography variant="subtitle2" color="text.secondary" gutterBottom>
+          Timestamps
+        </Typography>
+        <Typography variant="body2">Created: {new Date(model.createdAt).toLocaleString()}</Typography>
+        <Typography variant="body2">Updated: {new Date(model.updatedAt).toLocaleString()}</Typography>
+        <Typography variant="body2">Version: {model.modelVersion}</Typography>
+      </CardContent>
+    </Card>
   );
 }
 
 export default function SemanticModelDetailPage() {
-  const { id } = useParams<{ id: string }>();
+  const { id, tab: tabSegment } = useParams<{ id: string; tab?: string }>();
+  const tab = asTab(tabSegment);
   const navigate = useNavigate();
   const [model, setModel] = useState<SemanticModel | null>(null);
+  const [summary, setSummary] = useState<ElementSummaryCounts | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [yaml, setYaml] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingYaml, setIsLoadingYaml] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
-  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
+  const [validating, setValidating] = useState(false);
+  const [validation, setValidation] = useState<ValidateResult | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
     message: '',
     severity: 'success',
@@ -82,71 +171,124 @@ export default function SemanticModelDetailPage() {
   const confirm = useConfirm();
   const { hasPermission } = usePermissions();
   const canDelete = hasPermission('semantic_models:delete');
+  const canWrite = hasPermission('semantic_models:write');
+  const canGenerate = hasPermission('semantic_models:generate');
+  const [driftOpen, setDriftOpen] = useState(false);
 
-  const handleYamlSave = useCallback((updatedModel: any, _validation?: { fixedIssues: string[]; warnings: string[] }) => {
-    setModel(updatedModel);
-    // Regenerate YAML from the updated model so editor reflects auto-fixes
-    if (updatedModel.model) {
-      try {
-        setYaml(jsYaml.dump(updatedModel.model, { indent: 2, lineWidth: 120, noRefs: true }));
-      } catch {
-        // If YAML generation fails, clear it so it re-fetches on next tab switch
-        setYaml('');
-      }
+  const loadSummary = useCallback(async (modelId: string) => {
+    try {
+      setSummary(await getElementSummary(modelId));
+      setSummaryError(null);
+    } catch (err) {
+      setSummaryError(err instanceof Error ? err.message : 'The review counts could not be loaded');
     }
   }, []);
 
+  // First load (and Retry): the skeleton shows until the model is here
   useEffect(() => {
     if (!id) return;
-
     const fetchModel = async () => {
       setIsLoading(true);
       setError(null);
       try {
-        const result = await getSemanticModel(id);
-        setModel(result);
+        setModel(await getSemanticModel(id));
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load semantic model');
       } finally {
         setIsLoading(false);
       }
     };
+    void fetchModel();
+    void loadSummary(id);
+  }, [id, reloadKey, loadSummary]);
 
-    fetchModel();
-  }, [id, reloadKey]);
+  /** After a change: the model, its version and the counts again, without the skeleton. */
+  const refresh = useCallback(async () => {
+    if (!id) return;
+    setYaml('');
+    try {
+      setModel(await getSemanticModel(id));
+    } catch (err) {
+      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to reload the model', severity: 'error' });
+    }
+    await loadSummary(id);
+  }, [id, loadSummary]);
+
+  // SMQ.16: tables no run could generate yet (older APIs: the last run's list)
+  const failedTables: OutstandingFailedTable[] = useMemo(
+    () => model?.failedTables ?? (model?.lastRun?.failedTables ?? []).map((t) => ({ ...t, runId: model!.lastRun!.id })),
+    [model],
+  );
+  const regeneration = useRegenerationFlow({
+    modelId: model?.id ?? id ?? '',
+    modelVersion: model?.modelVersion ?? 0,
+    failedTables,
+    onFinished: () => void refresh(),
+  });
 
   useEffect(() => {
-    if (!id || activeTab !== 4) return; // YAML tab is index 4
-
+    if (!id || tab !== 'yaml' || yaml) return;
     const fetchYaml = async () => {
-      if (yaml) return; // Already loaded
       setIsLoadingYaml(true);
       try {
         const result = await exportSemanticModelYaml(id);
         setYaml(result.yaml);
       } catch (err) {
-        console.error('Failed to load YAML:', err);
+        setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to load the YAML', severity: 'error' });
       } finally {
         setIsLoadingYaml(false);
       }
     };
+    void fetchYaml();
+  }, [id, tab, yaml]);
 
-    fetchYaml();
-  }, [id, activeTab, yaml]);
+  const handleYamlSave = useCallback(
+    (updatedModel: any) => {
+      setModel((m) => (m ? { ...m, ...updatedModel } : updatedModel));
+      if (updatedModel.model) {
+        try {
+          setYaml(jsYaml.dump(updatedModel.model, { indent: 2, lineWidth: 120, noRefs: true }));
+        } catch {
+          setYaml('');
+        }
+      }
+      if (id) void loadSummary(id);
+    },
+    [id, loadSummary],
+  );
 
-  const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
-    setActiveTab(newValue);
-  };
-
-  const handleExport = async () => {
+  const handleExport = async (choice: ExportChoice) => {
     if (!model) return;
     try {
-      const result = yaml ? { yaml } : await exportSemanticModelYaml(model.id);
-      downloadText(result.yaml, `${model.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.yaml`);
-      setSnackbar({ open: true, message: 'YAML exported successfully', severity: 'success' });
+      const { severity, message } = await downloadModelExport(model.id, choice);
+      setSnackbar({ open: true, message, severity });
     } catch (err) {
-      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to export YAML', severity: 'error' });
+      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to export the model', severity: 'error' });
     }
+  };
+
+  /** "Validate against Ossie": checks the stored model and stores its Ossie result (the header chips). */
+  const handleValidate = async () => {
+    if (!model?.model) return;
+    setValidating(true);
+    try {
+      setValidation(await validateSemanticModelDocument(model.id));
+      void refresh();
+    } catch (err) {
+      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Validation failed to run', severity: 'error' });
+    } finally {
+      setValidating(false);
+    }
+  };
+
+  const handleImported = (result: ImportResult) => {
+    const t = result.counts?.total;
+    setSnackbar({
+      open: true,
+      message: t ? `Imported: ${t.added} added, ${t.changed} changed, ${t.removed} removed. Imported elements need review.` : 'Imported.',
+      severity: 'success',
+    });
+    void refresh();
   };
 
   const handleDelete = async () => {
@@ -184,10 +326,13 @@ export default function SemanticModelDetailPage() {
     );
   }
 
-  const modelData = model.model as any;
-  const osiDef = modelData?.semantic_model?.[0];
-  const relationships = osiDef?.relationships || [];
-  const metrics = osiDef?.metrics || [];
+  const tabCount = (t: ModelTab): number | null => {
+    if (!summary) return null;
+    if (t === 'datasets') return summary.byKind.dataset.total;
+    if (t === 'relationships') return summary.byKind.relationship.total;
+    if (t === 'metrics') return summary.byKind.metric.total;
+    return null;
+  };
 
   return (
     <PageContainer width="wide">
@@ -196,197 +341,153 @@ export default function SemanticModelDetailPage() {
         subtitle={model.description || undefined}
         back={BACK}
         actions={[
-          { key: 'export', label: 'Export YAML', Icon: DownloadIcon, onClick: handleExport, disabled: !model.model },
-          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: handleDelete, hidden: !canDelete },
+          {
+            key: 'validate',
+            label: validating ? 'Validating…' : 'Validate against Ossie',
+            Icon: ValidateIcon,
+            onClick: () => void handleValidate(),
+            disabled: !model.model || validating,
+            hidden: !canWrite,
+          },
+          {
+            key: 'import',
+            label: 'Import',
+            Icon: ImportIcon,
+            onClick: () => setImportOpen(true),
+            hidden: !canWrite,
+          },
+          { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model },
+          {
+            key: 'export',
+            label: 'Export',
+            Icon: DownloadIcon,
+            disabled: !model.model,
+            menu: EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
+          },
+          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void handleDelete(), hidden: !canDelete },
         ]}
       >
-        <StatusChip status={model.status} />
+        <OssieChips model={model} />
       </PageHeader>
 
-      <Paper>
-        <Tabs
-          value={activeTab}
-          onChange={handleTabChange}
-          variant="scrollable"
-          allowScrollButtonsMobile
-          sx={{ borderBottom: 1, borderColor: 'divider' }}
-        >
-          <Tab label="Overview" />
-          <Tab label="Datasets" />
-          <Tab label="Relationships" />
-          <Tab label="Metrics" />
-          <Tab label="YAML" />
-        </Tabs>
+      <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
 
-        <TabPanel value={activeTab} index={0}>
-          <Box sx={{ px: { xs: 2, sm: 3 } }}>
-            <Card variant="outlined" sx={{ mb: 3 }}>
-              <CardContent>
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  Connection
-                </Typography>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-                  <Typography variant="body1">{model.connection?.name || 'Unknown'}</Typography>
-                  <Chip label={model.connection?.dbType || 'N/A'} size="small" />
+      <Tabs
+        value={tab}
+        variant="scrollable"
+        allowScrollButtonsMobile
+        aria-label="Semantic model sections"
+        sx={{ borderBottom: 1, borderColor: 'divider', mb: 3, '& .MuiTab-root': { minHeight: 48 } }}
+      >
+        {MODEL_TABS.map((t) => {
+          const n = tabCount(t);
+          return (
+            <Tab
+              key={t}
+              value={t}
+              component={RouterLink}
+              to={modelTabPath(model.id, t)}
+              label={
+                <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+                  {TAB_LABEL[t]}
+                  {n !== null && <Chip size="small" label={n.toLocaleString('en-US')} sx={{ height: 20, pointerEvents: 'none' }} />}
                 </Box>
+              }
+            />
+          );
+        })}
+      </Tabs>
 
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  Database
-                </Typography>
-                <Typography variant="body1" sx={{ mb: 2 }}>
-                  {model.databaseName}
-                </Typography>
-
-                <Divider sx={{ my: 2 }} />
-
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  Model Statistics
-                </Typography>
-                <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 2 }}>
-                  <Box>
-                    <Typography variant="body2" color="text.secondary">
-                      Tables
-                    </Typography>
-                    <Typography variant="h6">{model.tableCount}</Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="body2" color="text.secondary">
-                      Fields
-                    </Typography>
-                    <Typography variant="h6">{model.fieldCount}</Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="body2" color="text.secondary">
-                      Relationships
-                    </Typography>
-                    <Typography variant="h6">{model.relationshipCount}</Typography>
-                  </Box>
-                  <Box>
-                    <Typography variant="body2" color="text.secondary">
-                      Metrics
-                    </Typography>
-                    <Typography variant="h6">{model.metricCount}</Typography>
-                  </Box>
-                </Box>
-
-                <Divider sx={{ my: 2 }} />
-
-                <Typography variant="subtitle2" color="text.secondary" gutterBottom>
-                  Timestamps
-                </Typography>
-                <Typography variant="body2">
-                  Created: {new Date(model.createdAt).toLocaleString()}
-                </Typography>
-                <Typography variant="body2">
-                  Updated: {new Date(model.updatedAt).toLocaleString()}
-                </Typography>
-                <Typography variant="body2">Version: {model.modelVersion}</Typography>
-              </CardContent>
-            </Card>
-          </Box>
-        </TabPanel>
-
-        <TabPanel value={activeTab} index={1}>
-          <Box sx={{ px: { xs: 2, sm: 3 } }}>
-            <ModelViewer model={osiDef || {}} />
-          </Box>
-        </TabPanel>
-
-        <TabPanel value={activeTab} index={2}>
-          <Box sx={{ px: { xs: 2, sm: 3 } }}>
-            {relationships.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                No relationships defined in this model.
-              </Typography>
-            ) : (
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Name</TableCell>
-                      <TableCell>Type</TableCell>
-                      <TableCell>From Dataset</TableCell>
-                      <TableCell>From Columns</TableCell>
-                      <TableCell>To Dataset</TableCell>
-                      <TableCell>To Columns</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {relationships.map((rel: any, index: number) => {
-                      const fromCols = rel.from_columns || rel.fromColumns
-                        || rel.join?.map((j: any) => j.from_field || j.fromField) || [];
-                      const toCols = rel.to_columns || rel.toColumns
-                        || rel.join?.map((j: any) => j.to_field || j.toField) || [];
-                      return (
-                        <TableRow key={index}>
-                          <TableCell>{rel.name || rel.constraintName || '-'}</TableCell>
-                          <TableCell>{rel.type ? <Chip label={rel.type} size="small" /> : '-'}</TableCell>
-                          <TableCell>{rel.from || rel.from_dataset || rel.fromTable || '-'}</TableCell>
-                          <TableCell>{fromCols.join(', ') || '-'}</TableCell>
-                          <TableCell>{rel.to || rel.to_dataset || rel.toTable || '-'}</TableCell>
-                          <TableCell>{toCols.join(', ') || '-'}</TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
+      <Box role="tabpanel" aria-label={TAB_LABEL[tab]}>
+        {tab === 'overview' && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <OverviewTab model={model} />
+            {model.model && (
+              <KeepUpToDateCard failedTables={failedTables} canGenerate={canGenerate} onRegenerate={regeneration.start} onCheckDrift={() => setDriftOpen(true)} />
             )}
           </Box>
-        </TabPanel>
+        )}
+        {tab === 'datasets' && (
+          <DatasetsReviewTab
+            modelId={model.id}
+            document={model.model}
+            modelVersion={model.modelVersion}
+            lastRun={model.lastRun}
+            failedTables={failedTables}
+            canWrite={canWrite}
+            canGenerate={canGenerate}
+            onRegenerate={regeneration.start}
+            onChanged={() => void refresh()}
+            onReload={() => void refresh()}
+          />
+        )}
+        {tab === 'relationships' && (
+          <RelationshipsReviewTab
+            modelId={model.id}
+            document={model.model}
+            modelVersion={model.modelVersion}
+            counts={summary?.byKind.relationship ?? null}
+            canWrite={canWrite}
+            onChanged={() => void refresh()}
+            onReload={() => void refresh()}
+          />
+        )}
+        {tab === 'metrics' && (
+          <MetricsReviewTab
+            modelId={model.id}
+            document={model.model}
+            modelVersion={model.modelVersion}
+            counts={summary?.byKind.metric ?? null}
+            canWrite={canWrite}
+            onChanged={() => void refresh()}
+            onReload={() => void refresh()}
+          />
+        )}
+        {tab === 'run-report' && (
+          <RunReportTab
+            key={model.modelVersion}
+            model={model}
+            metricCounts={summary?.byKind.metric ?? null}
+            canWrite={canWrite}
+            onRetryTable={canGenerate ? (table) => regeneration.start({ scope: 'failed_tables', tables: [table] }) : undefined}
+            retryableTables={failedTables.map((t) => t.table)}
+          />
+        )}
+        {tab === 'yaml' &&
+          (isLoadingYaml ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+              <CircularProgress aria-label="Loading the YAML" />
+            </Box>
+          ) : (
+            <YamlEditor
+              initialYaml={yaml}
+              fileName={`${model.name.replace(/\s+/g, '-')}.yaml`}
+              modelId={model.id}
+              modelVersion={model.modelVersion}
+              readOnly={!canWrite}
+              onSaveSuccess={handleYamlSave}
+              onReload={() => void refresh()}
+            />
+          ))}
+      </Box>
 
-        <TabPanel value={activeTab} index={3}>
-          <Box sx={{ px: { xs: 2, sm: 3 } }}>
-            {metrics.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                No metrics defined in this model.
-              </Typography>
-            ) : (
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Name</TableCell>
-                      <TableCell>Expression</TableCell>
-                      <TableCell>Description</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {metrics.map((metric: any, index: number) => (
-                      <TableRow key={index}>
-                        <TableCell>{metric.name || '-'}</TableCell>
-                        <TableCell>
-                          <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: '0.875rem' }}>
-                            {metric.expression?.dialects?.[0]?.expression || '-'}
-                          </Typography>
-                        </TableCell>
-                        <TableCell>{metric.description || '-'}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            )}
-          </Box>
-        </TabPanel>
-
-        <TabPanel value={activeTab} index={4}>
-          <Box sx={{ px: { xs: 2, sm: 3 } }}>
-            {isLoadingYaml ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
-                <CircularProgress />
-              </Box>
-            ) : (
-              <YamlEditor
-                initialYaml={yaml}
-                fileName={`${model.name.replace(/\s+/g, '-')}.yaml`}
-                modelId={model.id}
-                onSaveSuccess={handleYamlSave}
-              />
-            )}
-          </Box>
-        </TabPanel>
-      </Paper>
+      <OssieValidationDialog
+        result={validation}
+        onClose={() => setValidation(null)}
+        linkFor={(p) => (p.element ? elementLink(model.id, p.element) : null)}
+      />
+      {canWrite && (
+        <ImportModelDialog
+          open={importOpen}
+          modelId={model.id}
+          modelVersion={model.modelVersion}
+          onClose={() => setImportOpen(false)}
+          onImported={handleImported}
+          onReload={() => void refresh()}
+        />
+      )}
+      <SchemaDriftDialog open={driftOpen} modelId={model.id} canGenerate={canGenerate} onClose={() => setDriftOpen(false)} onRegenerate={regeneration.start} />
+      {regeneration.dialogs}
 
       <Snackbar
         open={snackbar.open}

@@ -61,7 +61,11 @@ export interface RelationshipCandidate {
   overlap?: OverlapEvidence;
   /** FK constraint name (for explicit FK candidates) */
   constraintName?: string;
-  /** Whether this represents a many-to-many relationship via junction table */
+  /** SMQ.7: a type-only fallback (key-like name and a compatible type, no table-name match) */
+  typeOnly?: boolean;
+  /** SMQ.7: the `from` table was detected as a junction (bridge) table */
+  fromJunction?: boolean;
+  /** Whether this represents a many-to-many relationship via junction table (no longer produced, SMQ.7) */
   isJunctionRelationship?: boolean;
   /** Fully qualified junction table name (schema.table) for M:N relationships */
   junctionTable?: string;

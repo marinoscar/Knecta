@@ -1,6 +1,23 @@
+import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
+import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
+import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
+import { withMetricOutcomes } from '../../elements/metric-elements';
+import { RunCancelledError } from '../run-cancellation';
+import { withReviewFindings } from '../../elements/review-elements';
+
+const logger = new Logger('PersistModel');
+
+/**
+ * Store the run report on the run row, keeping fields of a stored report that
+ * this version does not know (later issues add fields).
+ */
+export async function readStoredReport(prisma: PrismaService, runId: string): Promise<unknown> {
+  const existing = await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { report: true } });
+  return existing?.report ?? null;
+}
 
 export function createPersistNode(prisma: PrismaService) {
   return async (state: AgentStateType) => {
@@ -15,33 +32,86 @@ export function createPersistNode(prisma: PrismaService) {
     const description = modelDef?.description || '';
     const stats = computeModelStats(state.semanticModel as Record<string, unknown>);
 
-    // Create or update the semantic model
-    const semanticModel = await prisma.semanticModel.create({
-      data: {
-        name,
-        description,
-        connectionId: state.connectionId,
-        databaseName: state.databaseName,
-        status: 'ready',
-        model: state.semanticModel as any,
-        tableCount: stats.tableCount,
-        fieldCount: stats.fieldCount,
-        relationshipCount: stats.relationshipCount,
-        metricCount: stats.metricCount,
-        createdByUserId: state.userId,
-      },
-    });
+    // The model, its spec columns (SMQ.4), one element row per dataset, field,
+    // relationship and metric (SMQ.5) and the run with its report (SMQ.2) are
+    // written in one transaction: either all of them are stored or none.
+    // SMQ.7: relationship rows carry their proof; SMQ.8: kept metrics carry their checks, rejected ones become rejected proposals
+    // SMQ.9: verify findings and repairs go to the element evidence; an open finding keeps the element needs_review
+    const elementRows = withReviewFindings(
+      withMetricOutcomes(
+        buildGenerationRows(
+          state.semanticModel,
+          state.relationshipCandidates ?? [],
+          state.relationshipOutcomes ?? [],
+          state.tableProfiles ?? [],
+        ),
+        state.metricOutcomes ?? [],
+      ),
+      state.verifyFindings ?? [],
+      state.repairs ?? null,
+    );
+    const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
+    const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
-    // Update the run
-    if (state.runId) {
-      await prisma.semanticModelRun.update({
-        where: { id: state.runId },
-        data: {
-          status: 'completed',
-          semanticModelId: semanticModel.id,
-          completedAt: new Date(),
-        },
+    let persisted: { semanticModel: { id: string }; elements: { created: number } };
+    try {
+      persisted = await prisma.$transaction(async (tx) => {
+        // SMQ.14: a run cancelled meanwhile stores nothing and stays cancelled
+        if (state.runId) {
+          const current = await tx.semanticModelRun.findUnique({ where: { id: state.runId }, select: { status: true } });
+          if (current?.status === 'cancelled') throw new RunCancelledError(state.runId);
+        }
+        const created = await tx.semanticModel.create({
+          data: {
+            name,
+            description,
+            connectionId: state.connectionId,
+            databaseName: state.databaseName,
+            status: 'ready',
+            model: state.semanticModel as any,
+            tableCount: stats.tableCount,
+            fieldCount: stats.fieldCount,
+            relationshipCount: stats.relationshipCount,
+            metricCount: stats.metricCount,
+            createdByUserId: state.userId,
+            ...(state.specValidation
+              ? {
+                  specVersion: state.specValidation.specVersion,
+                  specValid: state.specValidation.valid,
+                  specProblems: state.specValidation.problems as unknown as object,
+                  specValidatedAt: new Date(state.specValidation.validatedAt),
+                }
+              : {}),
+          },
+        });
+        const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+
+        if (state.runId && report) {
+          await tx.semanticModelRun.update({
+            where: { id: state.runId },
+            data: {
+              status: 'completed',
+              semanticModelId: created.id,
+              completedAt: new Date(),
+              report: mergeRunReport(stored, report) as any,
+            },
+          });
+        }
+        return { semanticModel: created, elements: written };
       });
+    } catch (err) {
+      if (err instanceof RunCancelledError) {
+        logger.warn(`Run ${state.runId} was cancelled: no model saved`);
+        return { semanticModelId: null };
+      }
+      throw err;
+    }
+    const { semanticModel, elements } = persisted;
+    logger.log(`Model ${semanticModel.id}: ${elements.created} element rows written`);
+    if (state.runId && report) {
+      logger.log(
+        `Run ${state.runId} completed (${report.outcome}): ${report.datasets.generated}/${report.datasets.selected} datasets, ${report.datasets.failed.length} failed tables`,
+      );
     }
 
     return {

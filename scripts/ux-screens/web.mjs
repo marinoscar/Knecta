@@ -72,6 +72,297 @@ const models = [
   model('m-3', 'General ledger', 'generating', connections[2], 0, 0, 0, 0, 4),
   model('m-4', 'Inventory snapshot', 'failed', connections[1], 0, 0, 0, 0, 60 * 30),
 ];
+// SMQ.11: the metrics review of a model (mock 1, docs/semantic-models/screens/01-metrics-review.png).
+// Evidence in the shape `check_metrics` writes (SMQ.8, apps/api/src/semantic-models/agent/metrics/metric-checks.ts):
+// a record of check outcomes, the dry run's outcome, rows and timing (never a value), and the names a reason needs.
+const SM_CHECKS = ['parses', 'columns_exist', 'join_path', 'not_key', 'not_code', 'not_plain_aggregate', 'not_duplicate', 'dry_run'];
+const SM_FAIL_REASON = { parses: 'parse_error', columns_exist: 'column_missing', join_path: 'no_join_path', not_key: 'aggregates_key', not_code: 'aggregates_code', not_plain_aggregate: 'plain_aggregate', not_duplicate: 'duplicate' };
+const smMetric = (id, name, question, { dataset = null, datasets = [dataset ?? 'orders'], ms = null, dryRun = null, fail = null, extra = {} } = {}) => {
+  // Every static check runs; the dry run only when they all passed (else `not_run`, with no dryRun).
+  const checks = Object.fromEntries(SM_CHECKS.map((c) => [c, c === fail ? 'failed' : c === 'dry_run' ? (fail ? 'not_run' : (dryRun?.outcome ?? 'passed')) : 'passed']));
+  const dry = fail ? null : (dryRun ?? { outcome: 'passed', rows: 1, ms: ms ?? 40 });
+  const inconclusive = !fail && dry.outcome === 'inconclusive';
+  return {
+    id, kind: 'metric', key: dataset ? `${dataset}::${name}` : name, name, dataset,
+    summary: { expression: extra.expression ?? `SUM(${dataset ?? 'orders'}.${name})`, ...(question ? { question } : {}), synonyms: extra.synonyms ?? [] },
+    origin: 'generated', reviewStatus: fail ? 'rejected' : 'needs_review', checkStatus: fail ? 'failed' : inconclusive ? 'inconclusive' : 'passed',
+    reasonCode: fail ? SM_FAIL_REASON[fail] : inconclusive ? dry.reason : null,
+    evidence: { checks, datasetsUsed: datasets, ...(dry ? { dryRun: dry } : {}), ...(extra.evidence ?? {}) },
+    inModel: !fail, editedByUser: false, decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(90),
+  };
+};
+const SM_METRICS = [
+  smMetric('sm-1', 'total_revenue', 'What was revenue last quarter?', { datasets: ['order_lines'], ms: 182, extra: { expression: 'SUM(order_lines.quantity * order_lines.unit_price)', synonyms: ['sales', 'turnover'] } }),
+  smMetric('sm-2', 'average_order_value', 'How much does a customer spend per order?', { datasets: ['order_lines', 'orders'], ms: 236, extra: { expression: 'SUM(order_lines.quantity * order_lines.unit_price) / COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-3', 'active_customers', 'How many customers bought in the period?', { ms: 95, extra: { expression: 'COUNT(DISTINCT orders.customer_id)' } }),
+  smMetric('sm-4', 'return_rate', 'What share of orders is returned?', { datasets: ['returns', 'orders'], dryRun: { outcome: 'inconclusive', reason: 'dry_run_error', stage: 'execute', ms: 30000 }, extra: { expression: 'COUNT(DISTINCT returns.order_id) * 1.0 / COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-5', 'order_count', 'How many orders were placed?', { ms: 71, extra: { expression: 'COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-6', 'gross_margin', 'How much margin did we make?', { datasets: [], fail: 'columns_exist', extra: { expression: 'SUM(order_lines.margin)', evidence: { missingColumns: ['order_lines.margin'] } } }),
+  smMetric('sm-7', 'sum_store_id', null, { dataset: 'orders', fail: 'not_key', extra: { expression: 'SUM(orders.store_id)', evidence: { field: 'orders.store_id', basis: 'foreign_key' } } }),
+  smMetric('sm-8', 'avg_postal_code', null, { dataset: 'customers', fail: 'not_code', extra: { expression: 'AVG(customers.postal_code)', evidence: { field: 'customers.postal_code', basis: 'name' } } }),
+  smMetric('sm-9', 'count_distinct_order_id', 'How many orders were placed?', { fail: 'not_duplicate', extra: { expression: 'COUNT(DISTINCT orders.order_id)', evidence: { duplicateOf: 'order_count' } } }),
+  smMetric('sm-10', 'total_tax', 'How much tax was charged?', { fail: 'not_plain_aggregate', extra: { expression: 'SUM(orders.tax_amount)', evidence: { defaultAggregation: { field: 'orders.tax_amount', aggregation: 'sum' } } } }),
+];
+// SMQ.13: the relationships review of a model (mock 3, docs/semantic-models/screens/03-relationships-evidence.png).
+// Evidence in the shape `prove_relationships` writes (SMQ.7, apps/api/src/semantic-models/agent/relationships/prove-relationship.ts).
+const smRel = (id, from, fromCols, to, toCols, origin, { check = 'passed', reason = null, review = 'needs_review', ratio = 1, rows = 5000, orphans = 0, unique = 'declared', decoys = 'passed', best = 0.02, card = 'many_to_one', note = null } = {}) => ({
+  id, kind: 'relationship', key: `${from}_to_${to}`, name: `${from}_to_${to}`, dataset: null,
+  summary: { from, to, fromColumns: fromCols, toColumns: toCols, cardinality: card, ...(note ? { note } : {}) },
+  origin, reviewStatus: review, checkStatus: check, reasonCode: reason, inModel: review !== 'rejected', editedByUser: false,
+  evidence: {
+    origin, uniqueness: { status: unique }, probe: { status: 'hit', castToText: false },
+    containment: { ratio, fromRows: rows, fromDistinct: Math.round(rows / 4), matchedDistinct: Math.round((rows / 4) * ratio) }, orphanRows: orphans,
+    decoys: { status: decoys, count: 2, bestContainment: best, margin: ratio - best, requiredMargin: 0.2 }, denseIntegers: { status: 'not_applicable' },
+    cardinality: card, fullyMatching: ratio === 1 && orphans === 0, warehouseQueries: 5, ms: 412,
+  },
+  decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(30),
+});
+const SM_RELATIONSHIPS = [
+  smRel('sr-1', 'order_items', ['order_id'], 'orders', ['order_id'], 'declared', { review: 'accepted', rows: 184_220 }),
+  smRel('sr-2', 'orders', ['customer_id'], 'customers', ['customer_id'], 'declared', { review: 'accepted', rows: 55_640 }),
+  smRel('sr-3', 'order_items', ['product_id'], 'products', ['product_id'], 'declared', { review: 'accepted', ratio: 0.996, rows: 184_220, orphans: 41 }),
+  smRel('sr-4', 'orders', ['store_code'], 'stores', ['code'], 'inferred', { ratio: 0.989, rows: 55_640, orphans: 612, unique: 'declared', note: 'Use this join for questions about sales by store or region.' }),
+  smRel('sr-5', 'order_items', ['order_id', 'line_no'], 'returns', ['order_id', 'line_no'], 'inferred', { ratio: 0.97, rows: 184_220, orphans: 180_200, decoys: 'skipped', card: 'one_to_one' }),
+  smRel('sr-6', 'customers', ['region_id'], 'stores', ['region_id'], 'model_suggested', { check: 'inconclusive', reason: 'target_not_unique', ratio: 1, unique: 'not_unique' }),
+  smRel('sr-7', 'products', ['supplier_id'], 'stores', ['store_id'], 'inferred', { check: 'failed', reason: 'no_better_than_chance', review: 'rejected', ratio: 0.64, best: 0.61, unique: 'unique', decoys: 'failed' }),
+  smRel('sr-8', 'returns', ['reason_code'], 'products', ['category_code'], 'model_suggested', { check: 'failed', reason: 'low_containment', review: 'rejected', ratio: 0.12, unique: 'unique', decoys: 'not_run' }),
+];
+const SM_REL_COUNTS = { total: 8, needs_review: 3, accepted: 3, rejected: 2, checks: { passed: 5, failed: 2, inconclusive: 1, not_checked: 0 } };
+const smCounts = (total, needs, accepted, rejected, failed, inconclusive = 0) => ({ total, needs_review: needs, accepted, rejected, checks: { passed: total - failed - inconclusive, failed, inconclusive, not_checked: 0 } });
+const SM_SUMMARY = {
+  modelVersion: 7, ...smCounts(63, 14, 33, 16, 8, 1),
+  byKind: { dataset: smCounts(12, 0, 11, 1, 0), field: smCounts(27, 4, 22, 1, 0), relationship: SM_REL_COUNTS, metric: smCounts(10, 5, 0, 5, 5, 1) },
+};
+// SMQ.12: the dataset and field editor (mock 2, docs/semantic-models/screens/02-dataset-field-editor.png).
+// Datasets and fields in the shape the elements API lists them: review counts per dataset, the profile's counts as
+// evidence (never a value), unique keys with their basis.
+const smExt = (data) => [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: data }) }];
+const smField = (name, label, type, description, extra = {}) => ({
+  name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] }, label, ...(description ? { description } : {}),
+  ...(extra.time ? { dimension: { is_time: true } } : {}),
+  ...(extra.ai ? { ai_context: extra.ai } : {}),
+  custom_extensions: smExt({ data_type: type, ...(extra.pk ? { is_primary_key: true } : {}) }),
+});
+const SM12_ORDER_FIELDS = [
+  smField('order_id', 'Order id', 'integer', 'Identifier of the order.', { pk: true }),
+  smField('order_date', 'Order date', 'date', 'Day the customer placed the order.', { time: true, ai: { synonyms: ['purchase date', 'date ordered'], instructions: 'Use this date for "when was it ordered". Use ship_date for delivery questions.', examples: ['Orders by month'] } }),
+  smField('customer_id', 'Customer id', 'integer', 'Customer who placed the order.'),
+  smField('status', 'Status', 'varchar', 'Stage of the order: placed, shipped, delivered or returned.'),
+  smField('tax_amount', 'Tax amount', 'numeric', 'Tax charged on the order. Default aggregation: sum.'),
+  smField('legacy_flag', 'Legacy flag', 'varchar', 'No description: the column is empty in every row.'),
+];
+const SM12_DATASETS = [
+  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders' }), fields: SM12_ORDER_FIELDS, metrics: [] },
+  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [] })),
+];
+const smRow = (id, kind, key, name, dataset, extra = {}) => ({
+  id, kind, key, name, dataset, summary: extra.summary ?? {}, origin: 'generated', reviewStatus: extra.status ?? 'needs_review', checkStatus: 'not_checked',
+  reasonCode: extra.reason ?? null, evidence: extra.evidence ?? {}, inModel: true, editedByUser: false, decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(90),
+  ...(extra.counts ? { reviewCounts: extra.counts } : {}),
+});
+const SM12_DATASET_ROWS = [
+  smRow('ds-1', 'dataset', 'orders', 'orders', 'orders', { status: 'accepted', counts: { total: 7, needs_review: 2, accepted: 5, rejected: 0 }, evidence: { profileStatus: 'profiled', rowCountEstimate: 48210, sampledRows: 1000, uniqueKeys: [{ columns: ['order_number'], basis: 'declared' }] } }),
+  smRow('ds-2', 'dataset', 'order_items', 'order_items', 'order_items', { status: 'accepted', counts: { total: 9, needs_review: 0, accepted: 9, rejected: 0 } }),
+  smRow('ds-3', 'dataset', 'customers', 'customers', 'customers', { counts: { total: 8, needs_review: 5, accepted: 3, rejected: 0 } }),
+  smRow('ds-4', 'dataset', 'products', 'products', 'products', { status: 'accepted', counts: { total: 6, needs_review: 0, accepted: 6, rejected: 0 } }),
+  smRow('ds-5', 'dataset', 'stores', 'stores', 'stores', { status: 'accepted', counts: { total: 5, needs_review: 0, accepted: 5, rejected: 0 } }),
+];
+const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field', `orders.${f.name}`, f.name, 'orders', {
+  status: ['order_date', 'legacy_flag'].includes(f.name) ? 'needs_review' : 'accepted',
+  reason: f.name === 'legacy_flag' ? 'all_empty' : null,
+  summary: { dataType: JSON.parse(f.custom_extensions[0].data).knecta.data_type, description: f.description, ...(f.dimension ? { isTime: true } : {}) },
+  evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
+    : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
+}));
+// SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
+const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
+const SM16_STATUS_PROPOSAL = {
+  ...SM16_STATUS_FIELD,
+  description: 'Stage of the order in its lifecycle: placed, paid, shipped, delivered or returned.',
+  ai_context: { synonyms: ['order state', 'fulfilment stage'], instructions: 'Use "delivered" for completed orders; "returned" orders are not revenue.' },
+};
+for (const row of SM12_FIELD_ROWS) {
+  if (row.key === 'orders.status') Object.assign(row, { editedByUser: true, regeneratedProposal: { runId: 'r-2', summary: { description: SM16_STATUS_PROPOSAL.description } } });
+}
+const smElementDetail = (elementId) => {
+  const row = [...SM12_FIELD_ROWS, ...SM12_DATASET_ROWS].find((r) => r.id === elementId) ?? SM12_FIELD_ROWS[0];
+  const fragment = SM12_ORDER_FIELDS.find((f) => `orders.${f.name}` === row.key) ?? null;
+  return { ...row, fragment, regeneratedProposal: row.key === 'orders.status' ? { runId: 'r-2', fragment: SM16_STATUS_PROPOSAL } : null, modelVersion: 7 };
+};
+// SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
+const SM16_DRIFT = {
+  semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
+  schemas: [{ schema: 'public', status: 'checked' }, { schema: 'sales', status: 'checked' }],
+  newTables: [
+    { table: 'public.gift_cards', type: 'TABLE', previouslyFailed: false },
+    { table: 'sales.returns_archive', type: 'TABLE', previouslyFailed: true },
+  ],
+  removedTables: [],
+  newColumns: [{ dataset: 'orders', table: 'public.orders', column: 'sales_channel', dataType: 'character varying' }],
+  removedColumns: [{ dataset: 'orders', table: 'public.orders', field: 'orders.legacy_flag', column: 'legacy_flag' }],
+  changedTypes: [{ dataset: 'customers', table: 'public.customers', field: 'customers.postal_code', column: 'postal_code', modelType: 'integer', liveType: 'character varying' }],
+  inconclusiveTables: [{ dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' }],
+  uncheckedFields: 2,
+  counts: { newTables: 2, removedTables: 0, newColumns: 1, removedColumns: 1, changedTypes: 1 },
+};
+function smDatasetElements(q) {
+  let rows = q.get('kind') === 'field' ? SM12_FIELD_ROWS : SM12_DATASET_ROWS;
+  const ds = q.get('dataset');
+  if (ds) rows = rows.filter((r) => r.key === ds || r.key.startsWith(`${ds}.`));
+  const term = (q.get('q') ?? '').toLowerCase();
+  if (term) rows = rows.filter((r) => r.key.toLowerCase().includes(term));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+}
+const SM_DOCUMENT = {
+  version: '0.1.1',
+  semantic_model: [{
+    name: 'Sales and customers',
+    datasets: SM12_DATASETS,
+    relationships: [],
+    metrics: SM_METRICS.filter((m) => m.inModel && !m.dataset).map((m) => ({
+      name: m.name,
+      expression: { dialects: [{ dialect: 'ANSI_SQL', expression: m.summary.expression }] },
+      ai_context: { synonyms: m.summary.synonyms, examples: m.summary.question ? [m.summary.question] : [] },
+    })),
+  }],
+};
+// SMQ.15: a dry run of an edited copy of the model (replace), and "Validate against Ossie" on the stored model.
+const SM_IMPORT_TEXT = [
+  'version: 0.1.1',
+  'semantic_model:',
+  '  - name: Sales and customers',
+  '    datasets:',
+  '      - name: orders',
+  '        source: ANALYTICS.SALES.ORDERS',
+  '      - name: promotions',
+  '        source: ANALYTICS.SALES.PROMOTIONS',
+  '',
+].join('\n');
+const smKind = (added = [], changed = [], removed = []) => ({ added, changed, removed });
+const smKindCount = (d) => ({ added: d.added.length, changed: d.changed.length, removed: d.removed.length });
+const SM_IMPORT_DIFF = {
+  dataset: smKind(['promotions'], ['orders'], ['returns_archive']),
+  field: smKind(['promotions.promotion_id', 'promotions.discount_pct', 'orders.promotion_id'], ['orders.order_date'], ['returns_archive.return_id']),
+  relationship: smKind(['orders_promotions'], [], []),
+  metric: smKind(['promotion_uplift'], ['total_revenue'], ['count_distinct_order_id']),
+};
+const smImportCounts = () => {
+  const per = Object.fromEntries(Object.entries(SM_IMPORT_DIFF).map(([k, d]) => [k, smKindCount(d)]));
+  const total = Object.values(per).reduce((t, c) => ({ added: t.added + c.added, changed: t.changed + c.changed, removed: t.removed + c.removed }), { added: 0, changed: 0, removed: 0 });
+  return { ...per, total };
+};
+const SM_IMPORT_DRY_RUN = {
+  dryRun: true, mode: 'replace', valid: true, problems: [],
+  warnings: [{
+    source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source',
+    message: 'Dataset promotions: source ANALYTICS.SALES.PROMOTIONS was not found on the connection', element: { kind: 'dataset', key: 'promotions' },
+  }],
+  fixedIssues: ['Field orders.Order_Date renamed to order_date to match the column'],
+  diff: SM_IMPORT_DIFF, counts: smImportCounts(), modelChanged: false, documentChanged: true,
+  sources: { status: 'checked', checked: 2, missing: [{ dataset: 'promotions', source: 'ANALYTICS.SALES.PROMOTIONS', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  specVersion: '0.1.1', modelVersion: 7,
+};
+const SM_VALIDATION = {
+  stored: true, modelVersion: 7, validatedAt: ago(0),
+  ossie: {
+    specVersion: '0.1.1', valid: false, truncated: false,
+    problems: [{ source: 'ossie', severity: 'error', pointer: '/semantic_model/0/metrics/2/expression/dialects/0/dialect', message: 'must be equal to one of the allowed values', element: { kind: 'metric', key: 'active_customers' } }],
+  },
+  knecta: {
+    valid: true, problems: [], fixedIssues: [],
+    warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_CHECK_INCONCLUSIVE', pointer: '/semantic_model/0/datasets/0/source', message: 'Dataset orders: the catalog of ANALYTICS.SALES could not be listed', element: { kind: 'dataset', key: 'orders' } }],
+    sources: { status: 'inconclusive', checked: 0, missing: [], unchecked: [{ dataset: 'orders', source: 'ANALYTICS.SALES.ORDERS', pointer: '/semantic_model/0/datasets/0/source', reason: 'listing_failed' }] },
+  },
+};
+/** Open a header action: a button from sm up, an item of the More menu on a phone. */
+async function headerAction(p, vp, name) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More', exact: true }).click();
+    await p.getByRole('menuitem', { name }).click();
+  } else {
+    await p.getByRole('button', { name, exact: true }).click();
+  }
+}
+
+function smElements(q) {
+  if (q.get('kind') === 'dataset' || q.get('kind') === 'field') return smDatasetElements(q);
+  const all = [...SM_METRICS, ...SM_RELATIONSHIPS];
+  let rows = q.get('kind') ? all.filter((m) => m.kind === q.get('kind')) : all;
+  if (q.get('status')) rows = rows.filter((m) => m.reviewStatus === q.get('status'));
+  if (q.get('check')) rows = rows.filter((m) => q.get('check').split(',').includes(m.checkStatus));
+  if (q.get('origin')) rows = rows.filter((m) => q.get('origin').split(',').includes(m.origin));
+  const term = (q.get('q') ?? '').toLowerCase();
+  if (term) rows = rows.filter((m) => m.key.toLowerCase().includes(term) || (m.summary.question ?? '').toLowerCase().includes(term) || JSON.stringify(m.summary).toLowerCase().includes(term));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+}
+// SMQ.14: the run report (mock 4) of m-1's newest run, an older run, and a run that is still going.
+const SM_PHASES = [
+  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
+  ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
+  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
+  ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
+].map(([name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms]) => ({ name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms }));
+const SM_REPORT = {
+  version: 1, outcome: 'completed_with_warnings',
+  datasets: { selected: 13, generated: 12, failed: [{ table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] },
+  relationships: { kept: 14, rejected: 3, proofEnabled: true, checks: { passed: 13, inconclusive: 1, failed: 3, notChecked: 0 } },
+  metrics: { kept: 5, rejected: 5, proposed: 10, answer: 'proposed', items: [] },
+  validation: { fatal: [], warnings: ['w1', 'w2'], autoFixes: [] }, review: { ran: true, findings: [] }, phases: SM_PHASES,
+};
+const smRun = (id, minutes, over = {}) => ({
+  id, semanticModelId: 'm-1', connectionId: 'c-1', databaseName: 'ANALYTICS', selectedSchemas: ['SALES'],
+  selectedTables: Array.from({ length: 13 }, (_, i) => `SALES.T${i}`), name: 'Sales and customers', instructions: 'Amounts are in US dollars.',
+  status: 'completed', plan: null, progress: null, errorMessage: null, startedAt: ago(minutes), completedAt: ago(minutes - 4.2),
+  createdAt: ago(minutes), updatedAt: ago(minutes - 4.2), report: SM_REPORT, promptTokens: 212400, completionTokens: 38900, llmCalls: 19, ...over,
+});
+// SMQ.16: a regeneration of the orders dataset, with its merge report (the `regeneration` block of the run report).
+const SM_REGENERATION_RUN = smRun('r-2', 60 * 20, {
+  instructions: 'Status codes follow the order lifecycle.', selectedTables: ['SALES.ORDERS'], promptTokens: 18400, completionTokens: 4100, llmCalls: 3,
+  report: {
+    ...SM_REPORT, outcome: 'completed_with_warnings',
+    phases: SM_PHASES.map((ph) => (ph.status === 'partial' ? { ...ph, status: 'done' } : ph)),
+    datasets: { selected: 1, generated: 1, failed: [] },
+    relationships: { kept: 3, rejected: 0, proofEnabled: true, checks: { passed: 3, inconclusive: 0, failed: 0, notChecked: 0 } },
+    metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
+    regeneration: {
+      semanticModelId: 'm-1', scope: 'datasets', datasets: ['orders'], tables: ['SALES.ORDERS'], includeMetrics: false, baseModelVersion: 6, modelVersion: 7,
+      merge: { replaced: 6, unchanged: 9, added: 1, keptProtected: 2, proposals: 1, keptRejected: 1, noLongerGenerated: 0, columnMissing: 1, notRegenerated: 0, renamed: 0 },
+      items: { added: ['field:orders.sales_channel'], proposals: ['field:orders.status'], columnMissing: ['field:orders.legacy_flag'], keptRejected: ['relationship:orders_to_promotions'] },
+      renamed: [], outOfDateOntologies: [{ id: 'o-1', name: 'Sales knowledge graph' }],
+    },
+  },
+});
+const SM_RUNS = [smRun('r-1', 95), SM_REGENERATION_RUN, smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
+const SM_LIVE_RUN = smRun('r-live', 3, {
+  semanticModelId: null, name: 'General ledger', databaseName: 'gl', status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null,
+  progress: { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 5, totalTables: 13, percentComplete: 40, failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 } },
+});
+const SM_ALL_RUNS = [SM_LIVE_RUN, ...SM_RUNS, smRun('r-failed', 60 * 30, { semanticModelId: null, name: 'Inventory snapshot', status: 'failed', errorMessage: 'The generated model has 1 fatal issue(s) and was not saved', report: { ...SM_REPORT, outcome: 'failed' } })];
+// The wizard (SMQ.14 search box): databases, schemas and tables of the Snowflake connection.
+const WIZ_TABLES = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'STORES', 'REGIONS', 'INVENTORY_SNAPSHOTS', 'PROMOTIONS']
+  .map((name, i) => ({ name, schema: 'SALES', database: 'ANALYTICS', type: 'TABLE', rowCountEstimate: [1_204_331, 4_871_002, 81_220, 92_410, 12, 3_420, 214, 9, 2_660_140, 310][i] }));
+// The run view (AgentLog) of a new run: still going, so Cancel shows.
+const RUN_STREAM_EVENTS = [
+  { type: 'run_start' },
+  { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDERS', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDERS', tableIndex: 0, totalTables: 3, datasetName: 'orders' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDER_LINES', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDER_LINES', tableIndex: 1, totalTables: 3, datasetName: 'order_lines' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDER_RETURNS', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDER_RETURNS', tableIndex: 2, totalTables: 3, datasetName: 'order_returns' },
+  { type: 'step_end', step: 'profile_tables' },
+  { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' },
+  { type: 'progress', currentTable: 1, totalTables: 3, tableName: 'SALES.ORDERS', phase: 'generate', percentComplete: 45 },
+  { type: 'token_update', tokensUsed: { prompt: 18400, completion: 3100, total: 21500 } },
+];
+
+const smModel = (m) => (m.id === 'm-1'
+  ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
+  : m);
+
 const ontologies = [
   { id: 'o-1', name: 'Sales knowledge graph', description: 'Customers, orders, products and territories', semanticModelId: 'm-1', semanticModel: { name: 'Sales and customers', status: 'ready' }, status: 'ready', nodeCount: 232, relationshipCount: 268, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(80), updatedAt: ago(80) },
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
@@ -709,6 +1000,32 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
+/** SMQ.14: the wizard up to its table step (Production warehouse, ANALYTICS), searching the tables. */
+async function wizardToTables(p, search) {
+  await p.getByRole('combobox').first().click();
+  await p.getByRole('option', { name: /Production warehouse/ }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByRole('combobox').first().click();
+  await p.getByRole('option', { name: 'ANALYTICS' }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByText('ORDERS', { exact: true }).waitFor();
+  if (search) {
+    await p.getByRole('searchbox', { name: 'Search tables' }).fill(search);
+    await p.waitForTimeout(300);
+  }
+}
+
+/** SMQ.14: start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
+async function startWizardRun(p) {
+  await wizardToTables(p, 'order');
+  await p.getByRole('button', { name: 'Select All' }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByRole('textbox', { name: /Model Name/ }).fill('Sales orders');
+  await p.getByRole('button', { name: 'Start Agent' }).click();
+  await p.getByRole('button', { name: 'Cancel run' }).waitFor();
+  await p.waitForTimeout(600);
+}
+
 async function editYamlWithProblem(p, vp) {
   // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
   if (vp === 'phone') return;
@@ -824,8 +1141,11 @@ function respond(method, path) {
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
+    if (p === '/semantic-models/runs') return smRun('r-new', 0, { semanticModelId: null, status: 'pending', report: null, completedAt: null });
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
+    if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
+    if (/^\/semantic-models\/[^/]+\/validate$/.test(p)) return SM_VALIDATION;
     return {};
   }
   // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
@@ -844,10 +1164,19 @@ function respond(method, path) {
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
-    [/^\/semantic-models\/runs$/, () => page([])],
-    [/^\/semantic-models\/([^/]+)\/runs$/, () => []],
+    [/^\/semantic-models\/runs$/, () => ({ runs: SM_ALL_RUNS, total: SM_ALL_RUNS.length, page: 1, pageSize: 20 })],
+    [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
+    [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
+    [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
+    [/^\/connections\/([^/]+)\/databases$/, () => [{ name: 'ANALYTICS' }, { name: 'MARKETING' }]],
+    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas$/, () => [{ name: 'SALES', database: 'ANALYTICS' }]],
+    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas\/([^/]+)\/tables$/, () => WIZ_TABLES],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
-    [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
+    [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
+    [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
+    [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
+    [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
+    [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
@@ -922,6 +1251,55 @@ const SHOTS = [
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
+  // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
+  { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  // SMQ.15: Import (a pasted edited copy, dry run in replace mode) and Validate against Ossie on the stored model.
+  {
+    name: 'semantic-model-import', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
+      await p.getByRole('radio', { name: /^Replace/ }).check();
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await p.getByTestId('import-preview').waitFor();
+      // The shot shows the dry run: the dialog scrolls to the summary and the diff.
+      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(400);
+    },
+  },
+  {
+    name: 'semantic-model-validate', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Validate against Ossie');
+      await p.getByTestId('ossie-validation-result').waitFor();
+      await p.waitForTimeout(400);
+    },
+  },
+  // SMQ.13: the relationships review (mock 3) with the panel of an inferred join; on a phone cards and a full-screen panel.
+  { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
+  { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
+  { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
+  { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
+  { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.16: regenerate one dataset (confirm dialog), schema changes (drift), and the compare view of a regenerated version.
+  { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-drift', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      if (vp === 'phone') { await p.getByRole('button', { name: 'More', exact: true }).click(); await p.getByRole('menuitem', { name: 'Schema changes', exact: true }).click(); }
+      else await p.getByRole('button', { name: 'Schema changes', exact: true }).click();
+      await p.waitForTimeout(800);
+    },
+  },
+  { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -1046,6 +1424,9 @@ try {
           // Deep research (DA4.16) is off unless the shot turns it on, as in the product
           if (/\/data-agent\/features$/.test(path)) {
             return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true } } } });
+          }
+          if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
+            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
             // Streamed with real pauses by streamServer (#357)

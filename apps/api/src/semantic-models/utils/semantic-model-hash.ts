@@ -16,6 +16,7 @@
  * date"), and for the factory and current hashes of verified examples.
  */
 import { createHash } from 'crypto';
+import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 
 /** Arrays sorted by the `name` of their items. */
 const SORT_BY_NAME = new Set(['semantic_model', 'datasets', 'fields', 'relationships', 'metrics']);
@@ -63,9 +64,15 @@ export function canonicalHash(value: unknown): string {
   return `sha256:${createHash('sha256').update(canonicalJson(value)).digest('hex')}`;
 }
 
-/** `sha256:<hex>` of the canonical JSON of a semantic model (the OSI document). */
+/**
+ * `sha256:<hex>` of the canonical JSON of a semantic model (the OSI document).
+ * Where Knecta values are stored (the Knecta extension since SMQ.4, or
+ * `ai_context` before) and the root `version` do not change the hash: the
+ * document is hashed in the pre-SMQ.4 shape (`inlineKnectaDocument`), so the
+ * hashes stored before SMQ.4 stay valid.
+ */
 export function hashSemanticModel(model: unknown): string {
-  return canonicalHash(model ?? null);
+  return canonicalHash(inlineKnectaDocument(model ?? null));
 }
 
 /** A verified example as hashed and compared: question, SQL, notes and status. */

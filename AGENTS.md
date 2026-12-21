@@ -438,13 +438,26 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 ### Semantic Models
 - `GET /api/semantic-models` - List semantic models (paginated)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
-- `PATCH /api/semantic-models/:id` - Update semantic model
+- `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`)
 - `DELETE /api/semantic-models/:id` - Delete semantic model
-- `GET /api/semantic-models/:id/yaml` - Export as YAML
+- `GET /api/semantic-models/:id/yaml` - Export as YAML (same code as export, not audited)
+- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; audited `semantic_model.exported`)
+- `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; audited `semantic_model.imported`, applied imports only)
+- `POST /api/semantic-models/:id/validate` - Check against the Ossie schema and Knecta's rules: no body checks and stores the stored model's result (`spec_*`); `{ document, format? }` checks that text and stores nothing (`semantic_models:write`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
+- `GET /api/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` - Review state of datasets, fields, relationships and metrics (`semantic_models:read`; 50 per page, at most 100; rows created lazily for older models)
+- `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
+- `PATCH /api/semantic-models/:id/elements/:elementId` - Accept, reject or reopen one element (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; reject removes it from the document into `proposal`, accept restores it; 409 `ELEMENT_REFERENCED` with `details.conflicts`; audited `semantic_model.element_reviewed`)
+- `POST /api/semantic-models/:id/elements/bulk` - `{ action: accept|reject|delete_rejected, kind?, ids?, filter? }`, all or nothing (`semantic_models:write`; `If-Match`; `accept` with a filter takes only passed checks; `delete_rejected` never touches the document)
+- `GET /api/semantic-models/:id/elements/:elementId` - One element with its fragment and any regenerated version waiting (`regeneratedProposal`) (`semantic_models:read`)
+- `POST /api/semantic-models/:id/elements/:elementId/proposal` - Apply or dismiss the regenerated version of an accepted or edited element (`{ action: apply|dismiss }`; `semantic_models:write`; `If-Match` required; 409 `NO_PROPOSAL`)
+- `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics? }` (`semantic_models:generate`; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
+- `GET /api/semantic-models/:id/drift` - Schema drift against the live catalog: new tables, new and removed columns, changed types, failed tables (`semantic_models:read`; read-only, no model call)
+- `POST /api/semantic-models/:id/elements/:elementId/recheck` - Run the relationship proof again, read-only (`semantic_models:write`; `If-Match`; updates check status, reason code and evidence, never the review decision; 400 `NOT_A_RELATIONSHIP`; audited `semantic_model.relationship_rechecked`, ids and counts only)
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
+- `GET /api/semantic-models/runs/:runId/traces` - LLM traces of a generation run, one per call in call order (`semantic_models:read`; prompts can hold warehouse samples: sensitive, never logged)
 
 ### Ontologies
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
@@ -647,8 +660,9 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
-- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run)
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
@@ -661,7 +675,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
-- `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
+- `llm_traces` - One row per LLM call of an answer or of a semantic model generation run (`message_id` or `semantic_model_run_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
@@ -872,6 +886,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
 - `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
 - `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
+- `semanticModel.profiling.sampleRows` (1000, 10-100000), `profiling.maxSampleValues` (5, 0-20) and `semanticModel.describe.columnsPerCall` (40, 5-200) - Semantic model generation: rows profiled per table, sample values sent to the model, columns per describe call (SMQ.6); `semanticModel.proveRelationships.enabled` (true) proves each relationship in SQL before it enters the model (SMQ.7); `semanticModel.metrics.maxPerModel` (15, 0-50) and `metrics.dryRun.enabled` (true) - most metrics proposed per model, and whether each is dry-run on the warehouse (SMQ.8); `semanticModel.verifier.enabled` (true) and `verifier.tokenBudget` (30000, 1000-500000) - the verifier with one repair pass, and the prompt size above which it reviews one connected group per call (SMQ.9)
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
@@ -879,6 +894,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
 - `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `enabled` (false), `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
+- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`); see `docs/specs/SETTINGS.md`
 
 **Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
 - `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`
