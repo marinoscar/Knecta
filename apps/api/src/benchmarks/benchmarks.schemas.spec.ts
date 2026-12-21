@@ -53,8 +53,8 @@ describe('benchmark JSON schemas (BM.4)', () => {
   });
 
   it('validates checks, result summary and check-run results', () => {
-    expect(benchmarkChecksSchema.safeParse([{ name: 'sql_executes', outcome: 'passed' }]).success).toBe(true);
-    expect(benchmarkChecksSchema.safeParse([{ name: 'x', outcome: 'maybe' }]).success).toBe(false);
+    expect(benchmarkChecksSchema.safeParse([{ name: 'rows', pass: true, detail: null }]).success).toBe(true);
+    expect(benchmarkChecksSchema.safeParse([{ name: 'x', pass: 'maybe' }]).success).toBe(false);
     expect(benchmarkResultSummarySchema.safeParse({ expectedRowCount: 3, actualRowCount: 2, mismatchKind: 'rows' }).success).toBe(true);
     expect(
       benchmarkCheckRunResultsSchema.parse({ checks: [{ name: 'c', outcome: 'passed', total: 1, passed: 1 }] }).checks[0].perQuestion,
