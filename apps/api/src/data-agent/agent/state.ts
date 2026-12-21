@@ -18,6 +18,7 @@ import {
 import type { GroundedRequirements } from './utils/question-requirements';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
+import type { ExecutedQuery } from './executed-queries/types';
 import type { TurnSummary } from './conversation/turn-summary';
 
 export const DataAgentState = Annotation.Root({
@@ -113,6 +114,12 @@ export const DataAgentState = Annotation.Root({
   resultData: Annotation<Record<number, StepResultData>>({
     reducer: (_, next) => next,
     default: () => ({}),
+  }),
+  // ─── Executed queries (DA4.20): the statements the executor's last attempt ran, in run order ───
+  // A revision re-runs the executor and replaces the list. Stored in message metadata; never logged.
+  executedQueries: Annotation<ExecutedQuery[] | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
   verificationReport: Annotation<VerificationReport | null>({
     reducer: (_, next) => next,

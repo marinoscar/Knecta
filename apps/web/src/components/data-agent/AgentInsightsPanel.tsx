@@ -22,12 +22,7 @@ import {
   AccountTree,
   TravelExplore,
   SmartToy,
-  Code,
-  ExpandMore,
 } from '@mui/icons-material';
-import { Light as SyntaxHighlighter } from 'react-syntax-highlighter';
-import sql from 'react-syntax-highlighter/dist/esm/languages/hljs/sql';
-import { vs2015 } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 import type { DataChatMessage, DataAgentStreamEvent } from '../../types';
 import {
   extractPlan,
@@ -42,7 +37,16 @@ import {
   formatTokenCount,
   formatDurationMs,
   formatRetrievalScore,
+  extractLiveExecutedQueries,
+  extractLiveSubQuestions,
 } from './insightsUtils';
+import {
+  buildSqlQueriesView,
+  entriesFromExecutedQueries,
+  entriesFromTraceQueries,
+  type SqlQueryLabelContext,
+} from './executedQueries';
+import { SqlQueriesSection } from './SqlQueriesSection';
 import { GroundingSection } from './GroundingSection';
 import { RequirementsSection } from './RequirementsSection';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
@@ -51,8 +55,6 @@ import { JoinGraphDialog } from './JoinGraphDialog';
 import { LlmTracesSection } from './LlmTracesSection';
 import type { PhaseDetailWithTiming } from './traceInsightsParser';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
-
-SyntaxHighlighter.registerLanguage('sql', sql);
 
 interface AgentInsightsPanelProps {
   messages: DataChatMessage[];
@@ -158,8 +160,25 @@ export function AgentInsightsPanel({
   // Provider/model from traces
   const providerModel = insights?.providerModel ?? null;
 
-  // SQL queries from traces
-  const sqlQueries = insights?.sqlQueries ?? [];
+  // SQL queries (DA4.20): the statements that ran, from metadata (live: the
+  // query_database tool events); messages stored before #353 fall back to the
+  // SQL read out of the traces.
+  const research = (targetMessage?.metadata as any)?.research;
+  const executedQueries = isLiveMode
+    ? extractLiveExecutedQueries(streamEvents)
+    : metadata?.executedQueries;
+  const sqlEntries = useMemo(() => {
+    const ctx: SqlQueryLabelContext = {
+      planSteps: plan?.steps,
+      subQuestions: isLiveMode ? extractLiveSubQuestions(streamEvents) : research?.brief?.subQuestions,
+      findings: research?.report?.findings,
+      research: Boolean(research) || (metadata as any)?.mode === 'deep_research',
+    };
+    const entries = executedQueries
+      ? entriesFromExecutedQueries(executedQueries, ctx)
+      : entriesFromTraceQueries(insights?.sqlQueries ?? []);
+    return { entries, view: buildSqlQueriesView(entries, ctx) };
+  }, [executedQueries, insights?.sqlQueries, plan, research, metadata, isLiveMode, streamEvents]);
 
   // Verification & lineage — metadata only
   const verificationReport = insights?.verificationReport ?? metadata?.verificationReport;
@@ -374,6 +393,14 @@ export function AgentInsightsPanel({
           </Box>
         )}
       </Box>
+
+      {/* SQL Queries (DA4.20): at the top, copyable */}
+      {sqlEntries.entries.length > 0 && (
+        <>
+          <Divider />
+          <SqlQueriesSection view={sqlEntries.view} entries={sqlEntries.entries} />
+        </>
+      )}
 
       {/* Dataset Discovery Section */}
       {discovery && (
@@ -716,62 +743,6 @@ export function AgentInsightsPanel({
                 </Accordion>
               );
             })}
-          </Box>
-        </>
-      )}
-
-      {/* SQL Queries Section (from traces) */}
-      {sqlQueries.length > 0 && (
-        <>
-          <Divider />
-          <Box sx={{ p: 2 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-              <Code sx={{ fontSize: 18, color: 'text.secondary' }} />
-              <Typography variant="subtitle2" fontWeight={600}>
-                SQL Queries
-              </Typography>
-              <Chip size="small" label={`${sqlQueries.length}`} variant="outlined" sx={{ height: 20 }} />
-            </Box>
-            {sqlQueries.map((query) => (
-              <Accordion
-                key={query.stepId}
-                disableGutters
-                elevation={0}
-                sx={{
-                  '&:before': { display: 'none' },
-                  bgcolor: 'transparent',
-                }}
-              >
-                <AccordionSummary
-                  expandIcon={<ExpandMore />}
-                  sx={{
-                    px: 1,
-                    minHeight: 36,
-                    '&.Mui-expanded': { minHeight: 36 },
-                    '& .MuiAccordionSummary-content': { my: 0.5 },
-                  }}
-                >
-                  <Typography variant="body2">
-                    Step {query.stepId}: {query.description}
-                  </Typography>
-                </AccordionSummary>
-                <AccordionDetails sx={{ p: 0 }}>
-                  <SyntaxHighlighter
-                    language="sql"
-                    style={vs2015}
-                    customStyle={{
-                      margin: 0,
-                      borderRadius: 4,
-                      fontSize: '0.8rem',
-                      maxHeight: 200,
-                    }}
-                    wrapLongLines
-                  >
-                    {query.sql}
-                  </SyntaxHighlighter>
-                </AccordionDetails>
-              </Accordion>
-            ))}
           </Box>
         </>
       )}

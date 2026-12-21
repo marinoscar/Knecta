@@ -11,6 +11,11 @@ import { DataAgentController } from './data-agent.controller';
 import { AgentStreamController } from './agent-stream.controller';
 import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';
+import { AnswerFeedbackService } from './feedback/answer-feedback.service';
+import {
+  AnswerFeedbackController,
+  AnswerFeedbackReviewController,
+} from './feedback/answer-feedback.controller';
 
 @Module({
   imports: [
@@ -23,8 +28,13 @@ import { DataAgentAgentService } from './agent/agent.service';
     SandboxModule,
     SettingsModule,
   ],
-  controllers: [DataAgentController, AgentStreamController],
-  providers: [DataAgentService, DataAgentAgentService],
+  controllers: [
+    DataAgentController,
+    AgentStreamController,
+    AnswerFeedbackController,
+    AnswerFeedbackReviewController,
+  ],
+  providers: [DataAgentService, DataAgentAgentService, AnswerFeedbackService],
   exports: [DataAgentService, DataAgentAgentService],
 })
 export class DataAgentModule {}

@@ -17,6 +17,7 @@ import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebui
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
+import { AnswerFeedbackReviewPanel } from '../components/ontologies/AnswerFeedbackReviewPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { usePermissions } from '../hooks/usePermissions';
@@ -28,8 +29,8 @@ import type { MetricGroupSelection } from '../components/ontologies/OntologyGrap
 const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
 
 /** Page sections; the URL's `?section=` (the Graph tab when absent). */
-type Section = 'graph' | 'glossary' | 'verified';
-const SECTIONS: Section[] = ['graph', 'glossary', 'verified'];
+type Section = 'graph' | 'glossary' | 'verified' | 'review';
+const SECTIONS: Section[] = ['graph', 'glossary', 'verified', 'review'];
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -71,7 +72,9 @@ export default function OntologyDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const sectionParam = searchParams.get('section') as Section | null;
-  const tab: Section = sectionParam && SECTIONS.includes(sectionParam) ? sectionParam : 'graph';
+  // The Review tab (DA4.18) is for users with ontologies:write only.
+  const tab: Section =
+    sectionParam && SECTIONS.includes(sectionParam) && (sectionParam !== 'review' || canWrite) ? sectionParam : 'graph';
   // A section starts clean: the other sections' URL state is dropped.
   const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
@@ -352,6 +355,7 @@ export default function OntologyDetailPage() {
           <Tab value="graph" label="Graph" />
           <Tab value="glossary" label="Glossary" />
           <Tab value="verified" label="Verified queries" />
+          {canWrite && <Tab value="review" label="Review" />}
         </Tabs>
       )}
 
@@ -373,6 +377,14 @@ export default function OntologyDetailPage() {
           canWrite={canWrite}
           reloadKey={verifiedReloadKey}
           onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
+        />
+      )}
+
+      {tab === 'review' && ontology.status !== 'creating' && (
+        <AnswerFeedbackReviewPanel
+          ontologyId={ontology.id}
+          onNotify={(message, severity) => setSnackbar({ open: true, message, severity })}
+          onVerifiedQuerySaved={() => setVerifiedReloadKey((k) => k + 1)}
         />
       )}
 

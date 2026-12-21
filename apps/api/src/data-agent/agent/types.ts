@@ -20,6 +20,7 @@ import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
 import type { FanOutClass } from './utils/fan-out';
 import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from './evidence/types';
+import type { ExecutedQuery } from './executed-queries/types';
 
 // ─── Planner Artifacts ───
 
@@ -258,6 +259,11 @@ export interface StepResult {
   repairSuggestions?: string[];
   /** When the step's query ran (ISO 8601; DA4.4 evidence). Absent on older messages. */
   executedAt?: string;
+  /**
+   * Id of the statement that answered the step in `metadata.executedQueries`
+   * (DA4.20). Absent on older messages and when nothing reached the warehouse.
+   */
+  queryId?: string;
   /**
    * Metric conformance repair (DA4.4, `dataAgent.guards.metricConformance.repair`):
    * the metrics whose definition was sent back once, and whether the repaired
@@ -618,6 +624,12 @@ export interface DataAgentMessageMetadata {
    * conversational, information, clarification and cannot-answer messages.
    */
   evidence?: Evidence;
+  /**
+   * Every statement that ran for the answer, in run order (DA4.20): exactly
+   * the text sent to the engine, after any repair. Absent on older messages
+   * and on answers that ran no query. Never logged.
+   */
+  executedQueries?: ExecutedQuery[];
   /** Guard outcomes (DA4.4: `metricConformance`); absent when no such guard ran. */
   guards?: MessageGuardOutcomes;
 }

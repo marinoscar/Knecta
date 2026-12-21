@@ -56,6 +56,25 @@ export type ValidatedQueryOutcome =
       metrics: WarehouseQueryMetrics;
     };
 
+/**
+ * One statement sent to the engine for execution (DA4.20): the text that ran,
+ * after any repair, and how it ended. A statement stopped at its dry run never
+ * ran and has no record.
+ */
+export interface QueryExecutionRecord {
+  sql: string;
+  ok: boolean;
+  rowCount: number | null;
+  truncated: boolean;
+  /** Execution time (the dry runs are not counted). */
+  durationMs: number;
+  /** When the execution started (ISO 8601). */
+  executedAt: string;
+  error?: string;
+  /** The text is a repair of the one given (dry-run failure or metric conformance). */
+  repaired: boolean;
+}
+
 export interface RunValidatedQueryOptions {
   discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>;
   connectionId: string;
@@ -83,6 +102,12 @@ export interface RunValidatedQueryOptions {
    * failure that already used the repair is never followed by this one.
    */
   conformance?: (sql: string) => string | null;
+  /**
+   * Called once when the statement is sent for execution, after it ran or
+   * failed (DA4.20, `metadata.executedQueries`). Not called when the query
+   * stopped at its dry run. Never logs.
+   */
+  onExecuted?: (record: QueryExecutionRecord) => void;
 }
 
 function messageOf(err: unknown): string {
@@ -196,15 +221,25 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   }
 
   const started = Date.now();
+  const executedAt = new Date(started).toISOString();
+  const report = (record: Omit<QueryExecutionRecord, 'sql' | 'executedAt' | 'repaired'>) => {
+    try {
+      opts.onExecuted?.({ sql, executedAt, repaired, ...record });
+    } catch {
+      // Recording never changes the query's outcome
+    }
+  };
   try {
     const { data, timings } = await opts.discoveryService.executeQuery(opts.connectionId, sql, maxRows, opts.databaseName);
     metrics.executeMs = timings?.elapsedMs ?? Date.now() - started;
     addConnect(timings);
     metrics.rows = data.rowCount;
     metrics.truncated = data.truncated === true;
+    report({ ok: true, rowCount: data.rowCount, truncated: data.truncated === true, durationMs: metrics.executeMs });
     return { ok: true, sql, result: data, repaired, metrics, ...(conformanceRepair ? { conformanceRepair } : {}) };
   } catch (err) {
     metrics.executeMs = Date.now() - started;
+    report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err) });
     return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
   }
 }
