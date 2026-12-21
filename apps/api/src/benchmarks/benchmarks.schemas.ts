@@ -13,6 +13,20 @@ export const ARM_MODES = ['ontology', 'schema_only'] as const;
 export const armModeSchema = z.enum(ARM_MODES);
 export type ArmMode = z.infer<typeof armModeSchema>;
 
+/**
+ * The semantics an `ontology` arm answers on (BM.19): `gold` is the suite's
+ * installed semantic model and ontology (factory or modified); `generated` is
+ * the variant Knecta's semantic-model agent generated for the suite
+ * database. Absent means `gold`. A `schema_only` arm has no semantics and must not say `generated`.
+ */
+export const ARM_SEMANTICS = ['gold', 'generated'] as const;
+export const armSemanticsSchema = z.enum(ARM_SEMANTICS);
+export type ArmSemantics = z.infer<typeof armSemanticsSchema>;
+
+/** `benchmarks.semantics_state`: the gold state, or `generated` when every ontology arm used the generated variant. */
+export const SEMANTICS_STATES = ['factory', 'modified', 'generated'] as const;
+export type SemanticsState = (typeof SEMANTICS_STATES)[number];
+
 const phaseOverrideSchema = z.object({
   model: z.string().min(1).max(100).optional(),
   reasoningLevel: z.string().min(1).max(30).optional(),
@@ -39,6 +53,7 @@ export const benchmarkArmSchema = z.object({
   provider: z.string().trim().min(1).max(50),
   model: z.string().trim().min(1).max(100).optional(),
   mode: armModeSchema.default('ontology'),
+  semantics: armSemanticsSchema.optional(),
   phases: armPhasesSchema.optional(),
 });
 export type BenchmarkArm = z.infer<typeof benchmarkArmSchema>;
@@ -65,6 +80,13 @@ export const benchmarkConfigSchema = z
         });
       }
       seen.add(arm.ref);
+      if (arm.mode === 'schema_only' && arm.semantics === 'generated') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['arms', i, 'semantics'],
+          message: 'A schema_only arm has no semantics: use semantics "gold" (the default)',
+        });
+      }
     });
   });
 export type BenchmarkConfig = z.infer<typeof benchmarkConfigSchema>;

@@ -232,6 +232,12 @@ model SemanticModelRun {
   plan            Json?                     // Agent's discovery plan
   progress        Json?                     // Real-time progress updates
   errorMessage    String?                   @map("error_message")
+  promptTokens     Int?                     @map("prompt_tokens")      // BM.19
+  completionTokens Int?                     @map("completion_tokens")
+  totalTokens      Int?                     @map("total_tokens")
+  llmCalls         Int?                     @map("llm_calls")
+  llmProvider      String?                  @map("llm_provider") @db.VarChar(50)
+  llmModel         String?                  @map("llm_model") @db.VarChar(200)
   startedAt       DateTime?                 @map("started_at") @db.Timestamptz
   completedAt     DateTime?                 @map("completed_at") @db.Timestamptz
   createdByUserId String?                   @map("created_by_user_id") @db.Uuid
@@ -264,6 +270,12 @@ model SemanticModelRun {
 | `plan` | JSONB | No | Reserved for future use (unused in current implementation) |
 | `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
 | `errorMessage` | String | No | Error details if status is failed |
+| `promptTokens` | Int | No | Prompt tokens of every LLM call of the run (BM.19). Null on runs recorded before the column existed |
+| `completionTokens` | Int | No | Completion tokens of every LLM call of the run |
+| `totalTokens` | Int | No | `promptTokens + completionTokens` |
+| `llmCalls` | Int | No | Number of chat-model calls of the run |
+| `llmProvider` | String | No | Provider type the run used (the default provider unless one was given) |
+| `llmModel` | String | No | Model the run used, so its tokens can be priced (`src/llm/pricing.ts`) |
 | `startedAt` | Timestamp | No | When agent execution began |
 | `completedAt` | Timestamp | No | When agent execution finished |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
@@ -533,6 +545,8 @@ GET /api/semantic-models/runs/:runId
 }
 ```
 
+The run also carries its token usage once it has ended (completed or failed): `promptTokens`, `completionTokens`, `totalTokens`, `llmCalls`, `llmProvider` and `llmModel` (all null while it runs, and on runs recorded before BM.19).
+
 **Response (404):** Run not found
 
 ---
@@ -797,6 +811,19 @@ POST /api/semantic-models/runs/:runId/stream
 **Note:** No `tool_start` or `tool_result` events — discovery is programmatic via DiscoveryService methods, not LLM-driven tool calls.
 
 ---
+
+### Token usage of a run (BM.19)
+
+Every run records the tokens it spent on its `semantic_model_runs` row, so its cost is real rather than estimated.
+
+- `RunUsageCounter` (`apps/api/src/semantic-models/utils/run-usage.ts`) is a LangChain callback passed in the graph's `callbacks`. It sees every chat-model call of the run (per-table generation, relationship generation with its structured-output path and retry, and the quality review) and keeps one entry per call: prompt and completion tokens and the time. It reads `usage_metadata` of each generation first, then `llmOutput.tokenUsage` (OpenAI) or `llmOutput.usage` (Anthropic).
+- `SemanticModelsService.recordRunUsage(runId, usage)` writes the totals, the call count, and the provider type and model of the run (`AgentService.describeLlm()`, which resolves them as `createAgentGraph` does: the default provider and its configured model unless one is given). It is called when the run ends, whether it completed or failed.
+- The SSE endpoint (`POST /api/semantic-models/runs/:runId/stream`) records the usage this way; so does the benchmark's generated-semantics mode (`apps/api/src/benchmarks/generated/`, `docs/specs/BENCHMARKS.md` §4.3), which runs the same agent in process and prices the run call by call with `costOfAnswer`.
+- The agent itself (graph, nodes, prompts) is unchanged. The `tokensUsed` the nodes keep in graph state and send as `token_update` events is unchanged too; the run row's columns are the figures to price.
+
+### Use by the benchmark (generated semantics)
+
+The benchmark can measure the whole pipeline: it runs this agent on a suite's read-only connection (`SemanticModelsService.createRun`, `claimRun`, `AgentService.createAgentGraph`, then `graph.invoke`), builds an ontology from the resulting model (switched off in the Data Agent), and scores the model against the suite's hand-written gold model. The generated model is an ordinary `semantic_models` row named `Benchmark (generated): <suite>`, and its run an ordinary `semantic_model_runs` row with its tokens. The suite manages both: regenerating replaces them, and removing the variant, restoring with `removeGenerated` or uninstalling the suite deletes the model and its ontology (the run row stays, with its tokens). See `docs/specs/BENCHMARKS.md` §4.3.
 
 ## Security
 
