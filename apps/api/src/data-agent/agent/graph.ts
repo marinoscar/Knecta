@@ -140,7 +140,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   const m = resolveGraphModels(deps);
   const fastPath = deps.fastPath === true;
   // Answer-time guards (epic #166), resolved here for the node factories of
-  // the guard issues; no node reads them yet.
+  // the guard issues.
   const guards = resolveGraphGuards(deps);
   void guards;
 
@@ -150,7 +150,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
     .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
     .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool));
+    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, { answerNumbers: guards.answerNumbers.enabled }));
 
   // The fast path nodes are added on a loosely typed view of the same graph
   // (addNode mutates it): chaining them onto `base` makes the builder's type

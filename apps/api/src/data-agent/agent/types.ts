@@ -225,6 +225,12 @@ export interface StepResult {
    * classification is not safe and the SQL Builder supplied `reconcileSql`.
    */
   reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+  /**
+   * Closest ontology names given to the repair call (DA3.5) when the dry run
+   * failed on an unknown table or column; empty when none was similar enough.
+   * Names only. Absent when the error named no unknown table or column.
+   */
+  repairSuggestions?: string[];
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */
@@ -313,6 +319,21 @@ export interface ExplainerOutput {
   dataLineage: DataLineage;
   caveats: string[];
   charts: string[];
+  /** Answer numbers check (DA3.4); set only when `dataAgent.guards.answerNumbers.enabled` and the answer is a data answer */
+  answerCheck?: AnswerCheckMetadata;
+}
+
+/**
+ * Outcome of the answer numbers check (DA3.4, #171): `ok` (the answer cites
+ * supported numbers, or none), `rewritten` (failed, one rewrite passed),
+ * `fallback` (failed twice or the rewrite errored: row-based answer),
+ * `not_applicable` (no numeric rows, truncated or oversized result).
+ * `cited` and `supported` count the numbers of the accepted text's check.
+ */
+export interface AnswerCheckMetadata {
+  outcome: 'ok' | 'rewritten' | 'fallback' | 'not_applicable';
+  cited: number;
+  supported: number;
 }
 
 // ─── Cannot Answer Artifact ───
@@ -442,7 +463,13 @@ export interface RoutingInfo {
   /** The check violations of the first attempt, when a repair was needed. */
   violations?: string[];
   /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
-  fanOut?: string;  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  fanOut?: string;
+  /**
+   * Closest ontology names given to the simple tier's repair call (DA3.5)
+   * when the dry run failed on an unknown table or column. Names only.
+   */
+  repairSuggestions?: string[];
+  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
   ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
 }
 
@@ -499,6 +526,8 @@ export interface DataAgentMessageMetadata {
   verifiedExamples?: Array<{ id: string; score: number }>;
   /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
   routing?: RoutingInfo;
+  /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
+  answerCheck?: AnswerCheckMetadata;
 }
 
 // ─── LLM Tracing ───
