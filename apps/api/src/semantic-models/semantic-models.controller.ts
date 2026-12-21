@@ -11,7 +11,9 @@ import {
   HttpCode,
   HttpStatus,
   Headers,
+  Res,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   ApiTags,
   ApiOperation,
@@ -19,6 +21,7 @@ import {
   ApiParam,
   ApiQuery,
   ApiHeader,
+  ApiProduces,
 } from '@nestjs/swagger';
 
 import { SemanticModelsService } from './semantic-models.service';
@@ -30,6 +33,7 @@ import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { ValidateModelDto } from './dto/validate-model.dto';
 import { parseModelVersion } from './elements/semantic-model-elements.service';
+import { ExportModelQueryDto } from './dto/export-model-query.dto';
 
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
@@ -230,6 +234,39 @@ export class SemanticModelsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.service.exportYaml(id);
+  }
+
+  @Get(':id/export')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Export a semantic model as an Ossie document (semantic_models:read)',
+    description:
+      'format=yaml (default) or json; spec=0.1.1 (default, the stored shape) or 0.3 (Ossie 0.3.0.dev0, an unreleased development ' +
+      'version, produced by the export adapter). Sent as an attachment. Response headers: X-Ossie-Spec-Version, ' +
+      'X-Ossie-Spec-Status (released or development), X-Ossie-Schema-Valid (true or false against the pinned schema of that ' +
+      'version) and, for 0.3, X-Ossie-Lossy-Mappings (how many mappings could not carry information portably).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'format', required: false, enum: ['yaml', 'json'] })
+  @ApiQuery({ name: 'spec', required: false, enum: ['0.1.1', '0.3'] })
+  @ApiProduces('application/yaml', 'application/json')
+  @ApiResponse({ status: 200, description: 'The Ossie document' })
+  @ApiResponse({ status: 400, description: 'No model data to export, or an invalid format or spec' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  async exportDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ExportModelQueryDto,
+    @Res() res: FastifyReply,
+  ) {
+    const out = await this.service.exportDocument(id, query);
+    res
+      .header('Content-Type', out.contentType)
+      .header('Content-Disposition', `attachment; filename="${out.fileName}"`)
+      .header('X-Ossie-Spec-Version', out.specVersion)
+      .header('X-Ossie-Spec-Status', out.developmentVersion ? 'development' : 'released')
+      .header('X-Ossie-Schema-Valid', String(out.schemaValid));
+    if (query.spec === '0.3') res.header('X-Ossie-Lossy-Mappings', String(out.lossyMappings));
+    res.send(out.body);
   }
 
   @Get(':id/runs')

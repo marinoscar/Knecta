@@ -820,6 +820,105 @@ describe('Semantic Models (Integration)', () => {
   });
 
   // ==========================================================================
+  // GET /api/semantic-models/:id/export (SMQ.17)
+  // ==========================================================================
+
+  describe('GET /api/semantic-models/:id/export', () => {
+    const id = '123e4567-e89b-12d3-a456-426614174012';
+    const storedModel = () =>
+      createMockSemanticModel({
+        id,
+        name: 'Sales Model',
+        connectionId: '123e4567-e89b-12d3-a456-426614174001',
+        model: {
+          semantic_model: [
+            {
+              name: 'sales',
+              datasets: [
+                {
+                  name: 'orders',
+                  source: 'shop.public.orders',
+                  fields: [
+                    {
+                      name: 'id',
+                      label: 'Order id',
+                      expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] },
+                      ai_context: { data_type: 'integer' },
+                    },
+                  ],
+                },
+              ],
+              metrics: [{ name: 'orders', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'COUNT(*)::int' }] } }],
+            },
+          ],
+        },
+      });
+
+    it('should return 401 if not authenticated', async () => {
+      await request(context.app.getHttpServer()).get(`/api/semantic-models/${id}/export?spec=0.3`).expect(401);
+    });
+
+    it('should export the Ossie 0.3 development shape as JSON with headers that say so', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(storedModel());
+
+      const response = await request(context.app.getHttpServer())
+        .get(`/api/semantic-models/${id}/export?spec=0.3&format=json`)
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.headers['content-disposition']).toBe('attachment; filename="Sales_Model.ossie-0.3.json"');
+      expect(response.headers['x-ossie-spec-version']).toBe('0.3.0.dev0');
+      expect(response.headers['x-ossie-spec-status']).toBe('development');
+      expect(response.headers['x-ossie-schema-valid']).toBe('true');
+      expect(response.headers['x-ossie-lossy-mappings']).toBe('1');
+      const doc = JSON.parse(response.text);
+      expect(doc.version).toBe('0.3.0.dev0');
+      expect(doc).not.toHaveProperty('semantic_model');
+      expect(doc.datasets[0].fields[0]).toMatchObject({ name: 'id', display_name: 'Order id', datatype: 'Integer', expression: { sql: 'id' } });
+      expect(doc.metrics[0].expression).toEqual({ nonportable_dialects: [{ dialect: 'ANSI_SQL', expression: 'COUNT(*)::int' }] });
+    });
+
+    it('should export the stored 0.1.1 shape as YAML by default', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(storedModel());
+
+      const response = await request(context.app.getHttpServer())
+        .get(`/api/semantic-models/${id}/export`)
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.headers['content-type']).toContain('application/yaml');
+      expect(response.headers['content-disposition']).toBe('attachment; filename="Sales_Model.yaml"');
+      expect(response.headers['x-ossie-spec-version']).toBe('0.1.1');
+      expect(response.headers['x-ossie-spec-status']).toBe('released');
+      expect(response.headers['x-ossie-lossy-mappings']).toBeUndefined();
+      expect(response.text).toContain('semantic_model');
+    });
+
+    it('should return 400 for an unknown spec', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(storedModel());
+
+      await request(context.app.getHttpServer())
+        .get(`/api/semantic-models/${id}/export?spec=0.2`)
+        .set(authHeader(contributor.accessToken))
+        .expect(400);
+    });
+
+    it('should return 404 for non-existent model', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(null);
+
+      await request(context.app.getHttpServer())
+        .get(`/api/semantic-models/${id}/export?spec=0.3`)
+        .set(authHeader(contributor.accessToken))
+        .expect(404);
+    });
+  });
+
+  // ==========================================================================
   // POST /api/semantic-models/runs
   // ==========================================================================
 

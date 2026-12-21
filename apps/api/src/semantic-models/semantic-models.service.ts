@@ -16,6 +16,38 @@ import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { syncElements } from './elements/element-sync';
 import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from './agent/osi/ossie-document';
+import {
+  OSSIE_03_IS_DEVELOPMENT_VERSION,
+  Ossie03ExportError,
+  type Ossie03ExportFinding,
+  exportToOssie03,
+  validateOssie03Document,
+} from './agent/osi/ossie-03';
+import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
+import type { ExportModelQuery } from './dto/export-model-query.dto';
+import * as jsYaml from 'js-yaml';
+
+/** One semantic model export (`GET /api/semantic-models/:id/export`). */
+export interface SemanticModelExport {
+  body: string;
+  contentType: string;
+  fileName: string;
+  /** The Ossie version of the document: `0.1.1` or `0.3.0.dev0`. */
+  specVersion: string;
+  /** True when the target is an unreleased development version of Ossie (0.3.0.dev0). */
+  developmentVersion: boolean;
+  schemaValid: boolean;
+  problems: OssieSchemaProblem[];
+  /** 0.3 only: mappings that could not carry information portably (reason codes, never values). */
+  findings: Ossie03ExportFinding[];
+  lossyMappings: number;
+}
+
+/** A safe file name stem: letters, digits, dot, dash and underscore. */
+function exportFileStem(name: string): string {
+  const stem = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|_+$/g, '');
+  return stem.length > 0 ? stem.slice(0, 120) : 'semantic_model';
+}
 
 @Injectable()
 export class SemanticModelsService {
@@ -319,6 +351,71 @@ export class SemanticModelsService {
       specVersion: checked.schema.specVersion,
       specValid: checked.schema.valid,
       problems: checked.schema.problems,
+    };
+  }
+
+  /**
+   * Export a semantic model as YAML or JSON, in the stored Ossie 0.1.1 shape
+   * or the Ossie 0.3.0.dev0 development shape (SMQ.17). Not refused when the
+   * document does not pass the target schema: the result says so. Logs ids,
+   * the spec, counts and the validity only.
+   */
+  async exportDocument(id: string, query: ExportModelQuery): Promise<SemanticModelExport> {
+    const model = await this.getById(id);
+    if (!model.model) {
+      throw new BadRequestException('Semantic model has no data to export');
+    }
+
+    let document: unknown;
+    let specVersion: string;
+    let schemaValid: boolean;
+    let problems: OssieSchemaProblem[];
+    let findings: Ossie03ExportFinding[] = [];
+    let developmentVersion = false;
+
+    if (query.spec === '0.3') {
+      let exported;
+      try {
+        exported = exportToOssie03(model.model);
+      } catch (err) {
+        if (err instanceof Ossie03ExportError) throw new BadRequestException(err.message);
+        throw err;
+      }
+      const schema = validateOssie03Document(exported.document);
+      document = exported.document;
+      specVersion = schema.specVersion;
+      schemaValid = schema.valid;
+      problems = schema.problems;
+      findings = exported.findings;
+      developmentVersion = OSSIE_03_IS_DEVELOPMENT_VERSION;
+      this.logger.log(
+        `Semantic model ${id} exported as Ossie ${specVersion}: ${exported.summary.lossy} lossy mapping(s), ` +
+          `${exported.summary.expressions.nonportable} non-portable expression(s), schema ${schemaValid ? 'valid' : `invalid (${problems.length} problem(s))`}`,
+      );
+    } else {
+      const checked = checkOssieDocument(model.model);
+      document = checked.document;
+      specVersion = checked.schema.specVersion;
+      schemaValid = checked.schema.valid;
+      problems = checked.schema.problems;
+    }
+    if (!schemaValid) {
+      this.logger.warn(`Semantic model ${id} exported with ${problems.length} Ossie ${specVersion} schema problem(s)`);
+    }
+
+    const json = query.format === 'json';
+    const body = json ? `${JSON.stringify(document, null, 2)}\n` : jsYaml.dump(document, { indent: 2, lineWidth: 120, noRefs: true, sortKeys: false });
+    const suffix = query.spec === '0.3' ? '.ossie-0.3' : '';
+    return {
+      body,
+      contentType: json ? 'application/json; charset=utf-8' : 'application/yaml; charset=utf-8',
+      fileName: `${exportFileStem(model.name)}${suffix}.${json ? 'json' : 'yaml'}`,
+      specVersion,
+      developmentVersion,
+      schemaValid,
+      problems,
+      findings,
+      lossyMappings: findings.filter((f) => f.lossy).length,
     };
   }
 
