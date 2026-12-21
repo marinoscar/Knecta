@@ -78,7 +78,10 @@ describe('ConceptDrawer header', () => {
     const edit = within(drawer).getAllByRole('button', { name: 'Edit YAML' })[0];
     await user.click(edit);
     expect(within(drawer).getByRole('tab', { name: 'YAML' })).toHaveAttribute('aria-selected', 'true');
-    expect(within(drawer).getByText(/The YAML view is on its way/)).toBeInTheDocument();
+    // BO.11: the tab opens on the checked editor; nothing is edited yet, so Save waits.
+    expect(within(drawer).getByText('Editing YAML')).toBeInTheDocument();
+    expect(within(drawer).getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(within(drawer).queryByRole('button', { name: 'Edit YAML' })).not.toBeInTheDocument();
   });
 
   it('a Viewer sees no Edit button', async () => {
@@ -288,7 +291,7 @@ describe('ConceptDrawer Data', () => {
     expect(row('is near Well')).toHaveTextContent('Calculated');
 
     expect(await within(drawer).findByTestId('mapping-yaml')).toHaveTextContent('concept: Well');
-    expect(within(drawer).getByRole('button', { name: 'Edit mapping' })).toBeDisabled();
+    expect(within(drawer).getByRole('button', { name: 'Edit mapping' })).toBeEnabled();
     await user.click(within(drawer).getByRole('button', { name: 'Open in Physical view' }));
     expect(onOpenPhysical).toHaveBeenCalled();
   });

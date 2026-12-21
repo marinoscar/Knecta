@@ -1,11 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 
 vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 vi.mock('cytoscape-dagre', () => import('../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
-vi.mock('@uiw/react-codemirror', () => ({ default: ({ value }: { value: string }) => <pre>{value}</pre> }));
+vi.mock('@uiw/react-codemirror', () => ({
+  default: ({ value, onChange, readOnly }: { value: string; onChange?: (v: string) => void; readOnly?: boolean }) => (
+    <textarea data-testid="code" value={value} readOnly={readOnly} onChange={(e) => onChange?.(e.target.value)} />
+  ),
+}));
 vi.mock('@codemirror/lang-yaml', () => ({ yaml: () => [] }));
 
 const service = vi.hoisted(() => ({
@@ -16,6 +20,7 @@ const service = vi.hoisted(() => ({
   seedBusinessModel: vi.fn(),
   getConcept: vi.fn(),
   getConceptMapping: vi.fn(),
+  validateBusiness: vi.fn(),
 }));
 vi.mock('../../../services/businessOntology', () => service);
 
@@ -62,6 +67,7 @@ beforeEach(() => {
     Promise.resolve(name === 'Well' ? wellDetail : { ...wellDetail, name, displayName: name, attributes: [], flags: [], links: [], inherited: [], referencedBy: [] }),
   );
   service.getConceptMapping.mockResolvedValue(wellMapping);
+  service.validateBusiness.mockResolvedValue({ valid: true, problems: [] });
 });
 
 describe('OntologyGraphPanel and the concept drawer', () => {
@@ -118,5 +124,39 @@ describe('OntologyGraphPanel and the concept drawer', () => {
     const drawer = await screen.findByTestId('concept-drawer');
     await within(drawer).findByTestId('concept-summary');
     expect(within(drawer).queryByRole('button', { name: 'Edit YAML' })).not.toBeInTheDocument();
+  });
+
+  it('asks before leaving unsaved YAML edits (another concept, close)', async () => {
+    const user = userEvent.setup();
+    renderPanel('/?concept=Well&tab=yaml');
+    const drawer = await screen.findByTestId('concept-drawer');
+    await within(drawer).findByTestId('concept-summary');
+    await user.click(within(drawer).getAllByRole('button', { name: 'Edit YAML' })[0]);
+    fireEvent.change(within(drawer).getByTestId('code'), { target: { value: 'name: Well\ntype: EntityType\n' } });
+
+    // Selecting another card: Keep editing stays on Well.
+    await waitFor(() => expect(lastCy().nodeIds()).toContain('c:Customer'));
+    act(() => lastCy().tapNode('c:Customer'));
+    const ask = await screen.findByRole('dialog', { name: 'Discard your changes?' });
+    await user.click(within(ask).getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument());
+    expect(search().get('concept')).toBe('Well');
+    expect(within(drawer).getByText('Editing YAML')).toBeInTheDocument();
+
+    // Closing: Discard changes closes the drawer.
+    await user.click(within(drawer).getByRole('button', { name: 'Close concept details' }));
+    const again = await screen.findByRole('dialog', { name: 'Discard your changes?' });
+    await user.click(within(again).getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(search().get('concept')).toBeNull());
+  });
+
+  it('leaves without asking when nothing is edited', async () => {
+    const user = userEvent.setup();
+    renderPanel('/?concept=Well&tab=yaml');
+    const drawer = await screen.findByTestId('concept-drawer');
+    await within(drawer).findByTestId('concept-summary');
+    await user.click(within(drawer).getByRole('button', { name: 'Close concept details' }));
+    expect(screen.queryByRole('dialog', { name: 'Discard your changes?' })).not.toBeInTheDocument();
+    expect(search().get('concept')).toBeNull();
   });
 });
