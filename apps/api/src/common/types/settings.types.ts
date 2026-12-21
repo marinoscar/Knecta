@@ -1,4 +1,4 @@
-import type { BenchmarksSettings, DataAgentSettings, McpSettings } from '../schemas/settings.schema';
+import type { BenchmarksSettings, DataAgentSettings, McpSettings, SemanticModelSettings } from '../schemas/settings.schema';
 import { AgentPhasesConfig, SemanticModelPhasesConfig } from './agent-phases';
 
 // =============================================================================
@@ -66,6 +66,7 @@ export interface SystemSettingsValue {
   mcp?: McpSettings;
   dataAgent?: DataAgentSettings;
   benchmarks?: BenchmarksSettings;
+  semanticModel?: SemanticModelSettings;
 }
 
 /**

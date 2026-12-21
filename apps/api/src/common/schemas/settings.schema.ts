@@ -161,6 +161,57 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
 }
 
 /**
+ * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
+ * section 5.4). Optional block with defaults so settings rows written before
+ * it existed still parse. Later SMQ issues add their own sub-blocks.
+ * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
+ *   the most sample values a low-cardinality text column passes to the model.
+ * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
+ */
+export const semanticModelProfilingSettingsSchema = z.object({
+  sampleRows: z.number().int().min(10).max(100000).default(1000),
+  maxSampleValues: z.number().int().min(0).max(20).default(5),
+});
+
+export const semanticModelDescribeSettingsSchema = z.object({
+  columnsPerCall: z.number().int().min(5).max(200).default(40),
+});
+
+export const semanticModelSettingsSchema = z.object({
+  profiling: semanticModelProfilingSettingsSchema.default({}),
+  describe: semanticModelDescribeSettingsSchema.default({}),
+});
+
+export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings (merged per sub-block). */
+export const semanticModelSettingsPatchSchema = z.object({
+  profiling: semanticModelProfilingSettingsSchema.partial().optional(),
+  describe: semanticModelDescribeSettingsSchema.partial().optional(),
+});
+
+export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
+
+/** Resolve a stored (possibly missing or partial) `semanticModel` block to full settings. */
+export function resolveSemanticModelSettings(raw: unknown): SemanticModelSettings {
+  const parsed = semanticModelSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : semanticModelSettingsSchema.parse({});
+}
+
+/** Merge a `semanticModel` patch over the current block, one sub-block at a time. */
+export function mergeSemanticModelSettings(
+  current: SemanticModelSettings,
+  patch?: SemanticModelSettingsPatch | null,
+): SemanticModelSettings {
+  const merged = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === undefined) continue;
+    merged[key] = { ...(current as Record<string, object>)[key], ...value };
+  }
+  return merged as SemanticModelSettings;
+}
+
+/**
  * Data Agent settings (epic #108). `grounding` tunes how the context pack is
  * built (DA2.6): how many retrieved datasets become candidates and the token
  * budget for their schemas before they are trimmed.
@@ -354,6 +405,7 @@ export const systemSettingsSchema = z.object({
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
+  semanticModel: semanticModelSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

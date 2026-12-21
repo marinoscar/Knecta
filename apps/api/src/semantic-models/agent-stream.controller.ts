@@ -13,7 +13,8 @@ import { RunUsageCounter } from './utils/run-usage';
  * Step labels for UI display
  */
 const STEP_LABELS: Record<string, string> = {
-  discover_and_generate: 'Discovering & Generating Datasets',
+  profile_tables: 'Profiling Tables',
+  describe_datasets: 'Describing Datasets',
   generate_relationships: 'Generating Relationships',
   assemble_model: 'Assembling Model',
   validate_model: 'Validating Model',

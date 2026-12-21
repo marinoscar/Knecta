@@ -9,6 +9,7 @@
  * holds a prompt, SQL text or a warehouse value.
  */
 import type { AgentStateType } from '../state';
+import { summarizeTableProfile, TableProfileSummary } from '../profile/table-profile';
 
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
@@ -19,7 +20,7 @@ export type FailedTableReasonCode =
   | 'discovery_failed'
   /** The model call failed (provider error, timeout) */
   | 'llm_error'
-  /** The model answered, but not with a JSON object holding a dataset */
+  /** The model answered, but not with an answer that matches the output schema, after one retry (SMQ.6) */
   | 'invalid_response'
   | 'unknown_error';
 
@@ -51,6 +52,21 @@ export interface RunReviewReport {
   findings: { elementKey?: string; message: string }[];
 }
 
+/** Profile of the selected tables (SMQ.6): flags, counts and column names, never a value. */
+export interface RunProfileReport {
+  sampleRows: number;
+  tables: TableProfileSummary[];
+}
+
+/** describe_datasets (SMQ.6): calls, batches, retries, invented names dropped, fields to review. */
+export interface RunDescribeReport {
+  calls: number;
+  batches: number;
+  retries: number;
+  droppedNames: number;
+  needsReview: { elementKey: string; reasonCode: string }[];
+}
+
 export interface SemanticModelRunReport {
   version: 1;
   outcome: RunReportOutcome;
@@ -60,6 +76,10 @@ export interface SemanticModelRunReport {
   validation: RunValidationReport;
   review: RunReviewReport;
   phases: RunPhaseReport[];
+  /** SMQ.6 */
+  profile?: RunProfileReport;
+  /** SMQ.6 */
+  describe?: RunDescribeReport;
 }
 
 /** Review skip reasons (`review.skippedReason`). */
@@ -164,7 +184,30 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     },
     review,
     phases: state.phases ?? [],
+    ...profileAndDescribe(state),
   };
+}
+
+/** The SMQ.6 report sections, when the run profiled anything. Pure. */
+function profileAndDescribe(state: AgentStateType): Pick<SemanticModelRunReport, 'profile' | 'describe'> {
+  const out: Pick<SemanticModelRunReport, 'profile' | 'describe'> = {};
+  const profiles = state.tableProfiles ?? [];
+  if (profiles.length > 0) {
+    out.profile = {
+      sampleRows: profiles[0].sampleRowsLimit,
+      tables: profiles.map(summarizeTableProfile),
+    };
+  }
+  if (state.describeReport) {
+    const needsReview = state.describeReport.needsReview;
+    out.describe = {
+      ...state.describeReport,
+      needsReview: needsReview.length > MAX_REPORT_LIST
+        ? [...needsReview.slice(0, MAX_REPORT_LIST), { elementKey: `+${needsReview.length - MAX_REPORT_LIST} more`, reasonCode: 'not_listed' }]
+        : [...needsReview],
+    };
+  }
+  return out;
 }
 
 /**
