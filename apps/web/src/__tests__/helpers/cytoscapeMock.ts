@@ -21,7 +21,28 @@ export interface FakeElement {
   position: { x: number; y: number };
 }
 
-type Handler = (evt: { target: unknown }) => void;
+type Handler = (evt: { target: unknown; renderedPosition?: { x: number; y: number } }) => void;
+
+/** What a handler sees of one element (the subset the app uses). */
+export interface FakeElementHandle {
+  id: () => string;
+  data: () => Record<string, unknown>;
+  hasClass: (name: string) => boolean;
+  renderedBoundingBox: () => { x1: number; y1: number; x2: number; y2: number; w: number; h: number };
+}
+
+function addClassTo(classes: string | undefined, name: string): string {
+  const set = new Set(String(classes ?? '').split(/\s+/).filter(Boolean));
+  set.add(name);
+  return [...set].join(' ');
+}
+
+function removeClassFrom(classes: string | undefined, name: string): string {
+  return String(classes ?? '')
+    .split(/\s+/)
+    .filter((c) => c && c !== name)
+    .join(' ');
+}
 
 /** Fake card size used for bounding boxes when the element data has none. */
 const DEFAULT_W = 120;
@@ -129,6 +150,44 @@ export class FakeCollection {
     return this;
   }
 
+  forEach(fn: (el: FakeElementHandle) => void): void {
+    for (const el of this.items) fn(this.cy.handle(el));
+  }
+
+  map<T>(fn: (el: FakeElementHandle) => T): T[] {
+    return this.items.map((el) => fn(this.cy.handle(el)));
+  }
+
+  filter(fn: (el: FakeElementHandle) => boolean): FakeCollection {
+    return new FakeCollection(this.cy, this.items.filter((el) => fn(this.cy.handle(el))));
+  }
+
+  addClass(name: string): this {
+    for (const el of this.items) el.classes = addClassTo(el.classes, name);
+    return this;
+  }
+
+  removeClass(name: string): this {
+    for (const el of this.items) el.classes = removeClassFrom(el.classes, name);
+    return this;
+  }
+
+  /** Rendered box of the first element: model box × zoom + pan. */
+  renderedBoundingBox() {
+    const bb = this.boundingBox();
+    const z = this.cy.zoomLevel;
+    const { x, y } = this.cy.panPos;
+    return { x1: bb.x1 * z + x, y1: bb.y1 * z + y, x2: bb.x2 * z + x, y2: bb.y2 * z + y, w: bb.w * z, h: bb.h * z };
+  }
+
+  id(): string {
+    return String(this.items[0]?.data.id ?? '');
+  }
+
+  data(): Record<string, unknown> {
+    return this.items[0]?.data ?? {};
+  }
+
   unselect(): this {
     for (const el of this.items) el.selected = false;
     return this;
@@ -139,7 +198,14 @@ export class FakeCy {
   store: FakeElement[] = [];
   destroyed = false;
   readonly handlers: { event: string; selector?: string; handler: Handler }[] = [];
+  zoomLevel = 1;
+  panPos = { x: 0, y: 0 };
+  viewWidth = 1000;
+  viewHeight = 700;
   readonly calls = {
+    zoom: [] as unknown[],
+    animate: [] as Record<string, unknown>[],
+    center: [] as unknown[],
     add: [] as Record<string, unknown>[][],
     layout: [] as { options: Record<string, unknown>; ids: string[] }[],
     fit: [] as unknown[][],
@@ -158,6 +224,14 @@ export class FakeCy {
     const handler = (typeof selectorOrHandler === 'function' ? selectorOrHandler : maybeHandler) as Handler;
     this.handlers.push({ event, selector, handler });
     this.calls.on.push({ event, selector });
+    return this;
+  }
+
+  off(event: string, handler?: Handler): this {
+    for (let i = this.handlers.length - 1; i >= 0; i -= 1) {
+      const h = this.handlers[i];
+      if (h.event === event && (!handler || h.handler === handler)) this.handlers.splice(i, 1);
+    }
     return this;
   }
 
@@ -210,6 +284,62 @@ export class FakeCy {
     return this;
   }
 
+  zoom(arg?: number | { level: number }): number | this {
+    if (arg === undefined) return this.zoomLevel;
+    this.calls.zoom.push(arg);
+    this.zoomLevel = typeof arg === 'number' ? arg : arg.level;
+    return this;
+  }
+
+  minZoom(): number {
+    return Number(this.options.minZoom ?? 0.08);
+  }
+
+  maxZoom(): number {
+    return Number(this.options.maxZoom ?? 3);
+  }
+
+  pan(): { x: number; y: number } {
+    return this.panPos;
+  }
+
+  width(): number {
+    return this.viewWidth;
+  }
+
+  height(): number {
+    return this.viewHeight;
+  }
+
+  /** The visible model box. */
+  extent() {
+    const z = this.zoomLevel;
+    const x1 = -this.panPos.x / z;
+    const y1 = -this.panPos.y / z;
+    return { x1, y1, x2: x1 + this.viewWidth / z, y2: y1 + this.viewHeight / z, w: this.viewWidth / z, h: this.viewHeight / z };
+  }
+
+  animate(opts: Record<string, unknown>): this {
+    this.calls.animate.push(opts);
+    if (typeof opts.zoom === 'number') this.zoomLevel = opts.zoom;
+    return this;
+  }
+
+  center(eles?: unknown): this {
+    this.calls.center.push(eles);
+    return this;
+  }
+
+  /** A handle for one stored element, as event targets and iteration see it. */
+  handle(el: FakeElement): FakeElementHandle {
+    return {
+      id: () => String(el.data.id),
+      data: () => el.data,
+      hasClass: (name: string) => String(el.classes ?? '').split(/\s+/).includes(name),
+      renderedBoundingBox: () => new FakeCollection(this, [el]).renderedBoundingBox(),
+    };
+  }
+
   destroy(): void {
     this.destroyed = true;
     this.calls.destroy += 1;
@@ -238,6 +368,31 @@ export class FakeCy {
     const target = { data: () => el.data, id: () => id };
     for (const h of this.handlers) if (h.event === 'tap' && h.selector === 'node') h.handler({ target });
     for (const h of this.handlers) if (h.event === 'tap' && !h.selector) h.handler({ target });
+  }
+
+  /** Fire a double tap on a node. */
+  doubleTapNode(id: string): void {
+    const el = this.node(id);
+    if (!el) throw new Error(`no node ${id}`);
+    const target = this.handle(el);
+    for (const h of this.handlers) if (h.event === 'dbltap' && h.selector === 'node') h.handler({ target });
+  }
+
+  /** Fire a pointer event ('mouseover', 'mouseout') on an element, at a rendered position. */
+  pointer(event: string, id: string, renderedPosition = { x: 100, y: 100 }): void {
+    const el = this.store.find((e) => e.data.id === id);
+    if (!el) throw new Error(`no element ${id}`);
+    const target = this.handle(el);
+    for (const h of this.handlers) {
+      if (!h.event.split(/\s+/).includes(event) || !h.selector) continue;
+      const matches = h.selector.split(',').some((part) => {
+        const [group, ...classes] = part.trim().split('.');
+        if (group === 'node' && el.group !== 'nodes') return false;
+        if (group === 'edge' && el.group !== 'edges') return false;
+        return classes.every((c) => target.hasClass(c));
+      });
+      if (matches) h.handler({ target, renderedPosition });
+    }
   }
 
   /** Fire a core event such as 'scrollzoom' (handlers may listen to several, space-separated). */
