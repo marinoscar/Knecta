@@ -275,6 +275,36 @@ describe('benchmarks commands', () => {
       });
       expect(() => cmd.buildStartBody({ suite: 'knecta-fixture', arms: [] })).toThrow('At least one --arm');
     });
+
+    it('parses --agent-mode (DRD.2)', () => {
+      expect(cmd.parseAgentMode('standard')).toBe('standard');
+      expect(cmd.parseAgentMode('deep_research')).toBe('deep_research');
+      expect(() => cmd.parseAgentMode('research')).toThrow('--agent-mode must be standard or deep_research');
+    });
+
+    it('--agent-mode deep_research goes on every ontology arm, never on a control arm', () => {
+      const body = cmd.buildStartBody({
+        suite: 'knecta-fixture',
+        name: 'Research',
+        arms: ['openai:gpt-5.5', 'anthropic'],
+        control: true,
+        agentMode: 'deep_research',
+      });
+      expect(body.arms).toEqual([
+        { provider: 'openai', model: 'gpt-5.5', mode: 'ontology', agentMode: 'deep_research' },
+        { provider: 'anthropic', mode: 'ontology', agentMode: 'deep_research' },
+        { provider: 'openai', model: 'gpt-5.5', mode: 'schema_only' },
+        { provider: 'anthropic', mode: 'schema_only' },
+      ]);
+    });
+
+    it('--agent-mode standard leaves the body as before; deep_research with only control arms is refused', () => {
+      const standard = cmd.buildStartBody({ suite: 'knecta-fixture', name: 'S', arms: ['openai'], agentMode: 'standard' });
+      expect(standard.arms).toEqual([{ provider: 'openai', mode: 'ontology' }]);
+      expect(() =>
+        cmd.buildStartBody({ suite: 'knecta-fixture', arms: ['provider=openai,mode=schema_only'], agentMode: 'deep_research' }),
+      ).toThrow('needs an ontology arm');
+    });
   });
 
   describe('run', () => {
@@ -291,6 +321,22 @@ describe('benchmarks commands', () => {
       expect(api.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /benchmarks/estimate']);
       expect(printed()).toContain('166 (83 questions × 1)');
       expect(printed()).toContain('$4.10 to $6.40');
+    });
+
+    it('--estimate with --agent-mode deep_research sends research arms and prints the research basis', async () => {
+      api.on('POST', '/benchmarks/estimate', ok({
+        trials: 2, questions: 1, trialsPerQuestion: 1,
+        spendUsd: { low: 0.1, high: 2 }, costKnown: true,
+        durationSeconds: { low: 60, high: 600 }, budgetUsd: 20, mayExceedBudget: false,
+        basis: { description: 'Pack defaults', research: { description: 'Deep research arms: the research caps' } },
+      }));
+      await cmd.runBenchmark({ suite: 'knecta-fixture', arms: ['openai'], control: true, agentMode: 'deep_research', estimate: true });
+      const sent = api.calls[0].body as { arms: Array<Record<string, unknown>> };
+      expect(sent.arms).toEqual([
+        { provider: 'openai', mode: 'ontology', agentMode: 'deep_research' },
+        { provider: 'openai', mode: 'schema_only' },
+      ]);
+      expect(printed()).toContain('Deep research arms: the research caps');
     });
 
     it('starts without waiting', async () => {

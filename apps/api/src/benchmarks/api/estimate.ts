@@ -18,6 +18,14 @@
  *   estimate `costKnown: false` (a lower bound), like the scorecard.
  * - **Time**: trials run one at a time, so trials × median (low) and
  *   trials × p90 (high) duration.
+ * - **Deep research arms** (DRD.2, #448): priced from the research-arm trials
+ *   of the last completed benchmark on the suite that had some; with none,
+ *   from the research caps (`dataAgent.research`): the low end is the
+ *   Standard profile's median (a research run does at least one answer's
+ *   work), the high end `maxLlmCalls` calls at the Standard p90 tokens per call
+ *   and `maxDurationSeconds`. Either way no trial is priced above
+ *   `research.budgetUsd`, where a research run stops. `basis.research` says
+ *   which; it is present only when an arm is `deep_research`.
  */
 import { costOfCall, normaliseProvider, type PriceOverride } from '../../llm/pricing';
 import type { GenerationEstimate } from '../generated/generated-semantics.service';
@@ -98,6 +106,49 @@ export interface EstimateArm {
   mode: 'ontology' | 'schema_only';
   /** Semantics of an ontology arm (BM.19); null for a schema-only arm. */
   semantics?: 'gold' | 'generated' | null;
+  /** DRD.2: a Deep research arm is priced from `basis.research`; absent means standard. */
+  agentMode?: 'standard' | 'deep_research';
+}
+
+/** The `dataAgent.research` caps a research trial is priced from when no research history exists. */
+export interface ResearchCaps {
+  maxLlmCalls: number;
+  maxDurationSeconds: number;
+  budgetUsd: number;
+}
+
+/** How Deep research arms are priced (DRD.2). */
+export interface ResearchEstimateBasis {
+  /** `last_benchmark`: research-arm trials of a completed benchmark; `research_caps`: the caps. */
+  source: 'last_benchmark' | 'research_caps';
+  benchmarkId: string | null;
+  benchmarkName: string | null;
+  completedAt: string | null;
+  /** In words, for the side panel. */
+  description: string;
+  profile: ProfileRange;
+  /** `dataAgent.research.budgetUsd`: a research run stops there, so no trial is priced above it. */
+  spendCeilingUsd: number;
+}
+
+/**
+ * Research profile from the caps (no research history): the low end is the
+ * Standard median, the high end `maxLlmCalls` calls at the Standard p90 tokens
+ * per call and `maxDurationSeconds`.
+ */
+export function researchProfileFromCaps(standard: ProfileRange, caps: ResearchCaps): ProfileRange {
+  const calls = Math.max(1, caps.maxLlmCalls);
+  const perCall = Math.max(1, standard.p90.llmCalls);
+  return {
+    median: { ...standard.median },
+    p90: {
+      promptTokens: Math.round((standard.p90.promptTokens / perCall) * calls),
+      completionTokens: Math.round((standard.p90.completionTokens / perCall) * calls),
+      llmCalls: calls,
+      durationMs: caps.maxDurationSeconds * 1000,
+    },
+    sampleTrials: 0,
+  };
 }
 
 /**
@@ -123,6 +174,8 @@ export interface EstimateBasis {
   profile: ProfileRange;
   /** Schema-only trials of that benchmark, when it had some. */
   schemaOnlyProfile: ProfileRange | null;
+  /** DRD.2: how Deep research arms are priced; present only when an arm is `deep_research`. */
+  research?: ResearchEstimateBasis;
 }
 
 export interface EstimateInput {
@@ -154,6 +207,8 @@ export interface BenchmarkEstimateResult {
     model: string | null;
     mode: 'ontology' | 'schema_only';
     semantics: 'gold' | 'generated' | null;
+    /** DRD.2: present only for a Deep research arm. */
+    agentMode?: 'deep_research';
     trials: number;
     spendUsd: { low: number; high: number };
     priced: boolean;
@@ -199,10 +254,16 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
   let durHigh = 0;
   let costKnown = true;
   const perArm = input.arms.map((arm) => {
-    const profile =
-      arm.mode === 'schema_only' && input.basis.schemaOnlyProfile ? input.basis.schemaOnlyProfile : input.basis.profile;
-    const lowCost = trialCost(arm, profile.median, input.overrides);
-    const highCost = trialCost(arm, profile.p90, input.overrides);
+    const research = arm.agentMode === 'deep_research' && arm.mode !== 'schema_only' ? input.basis.research : undefined;
+    const profile = research
+      ? research.profile
+      : arm.mode === 'schema_only' && input.basis.schemaOnlyProfile
+        ? input.basis.schemaOnlyProfile
+        : input.basis.profile;
+    // A research run stops at its own budget: no trial is priced above it.
+    const ceiling = (usd: number | null) => (usd !== null && research ? Math.min(usd, research.spendCeilingUsd) : usd);
+    const lowCost = ceiling(trialCost(arm, profile.median, input.overrides));
+    const highCost = ceiling(trialCost(arm, profile.p90, input.overrides));
     const priced = lowCost !== null && highCost !== null;
     if (!priced) costKnown = false;
     const armLow = (lowCost ?? 0) * perArmTrials;
@@ -218,6 +279,7 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
       model: arm.model,
       mode: arm.mode,
       semantics: armSemantics(arm),
+      ...(research ? { agentMode: 'deep_research' as const } : {}),
       trials: perArmTrials,
       spendUsd: { low: round(armLow, 4), high: round(armHigh, 4) },
       priced,

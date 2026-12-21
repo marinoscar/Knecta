@@ -1,6 +1,12 @@
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
-import { McpToolsService, MCP_TOOL_DEFINITIONS } from './mcp-tools.service';
+import {
+  askQuestionWaitSeconds,
+  McpToolsService,
+  MCP_RESEARCH_REPORT_GRACE_SECONDS,
+  MCP_RESEARCH_WAIT_CAP_SECONDS,
+  MCP_TOOL_DEFINITIONS,
+} from './mcp-tools.service';
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../test/fixtures/business-layer.fixture';
 
@@ -408,6 +414,92 @@ describe('McpToolsService', () => {
       await jest.advanceTimersByTimeAsync(60_000);
       finishAgent();
       expect(notifications.length).toBe(sent);
+    });
+
+    describe('wait per mode (DRD.2, #448)', () => {
+      it('askQuestionWaitSeconds: standard keeps the MCP timeout; research gets its budget plus grace, capped under the proxy', () => {
+        expect(MCP_RESEARCH_REPORT_GRACE_SECONDS).toBe(60);
+        expect(MCP_RESEARCH_WAIT_CAP_SECONDS).toBe(230);
+        expect(askQuestionWaitSeconds(undefined, 120, 300)).toBe(120);
+        expect(askQuestionWaitSeconds('standard', 120, 300)).toBe(120);
+        expect(askQuestionWaitSeconds('deep_research', 30, 120)).toBe(180);
+        expect(askQuestionWaitSeconds('deep_research', 120, 300)).toBe(230);
+        expect(askQuestionWaitSeconds('deep_research', 120, 30)).toBe(120);
+        expect(askQuestionWaitSeconds('deep_research', 220, 1800)).toBe(230);
+        expect(askQuestionWaitSeconds('deep_research', 120, 150)).toBe(210);
+      });
+
+      const slowAgent = () => {
+        const finish: { fn?: () => void } = {};
+        agent.executeAgent.mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              finish.fn = resolve;
+            }),
+        );
+        return finish;
+      };
+      const settle = async (p: Promise<any>) => {
+        let done = false;
+        p.then(() => (done = true));
+        await jest.advanceTimersByTimeAsync(0);
+        return () => done;
+      };
+
+      it('a standard question returns partial at askQuestionTimeoutSeconds even with a long research budget', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: {}, dataAgent: { research: { maxDurationSeconds: 600 } } });
+        slowAgent();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q' }, {});
+        const isDone = await settle(pending);
+        await jest.advanceTimersByTimeAsync(29_999);
+        expect(isDone()).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect((await pending).structuredContent).toEqual(expect.objectContaining({ status: 'partial' }));
+      });
+
+      it('a deep_research question waits maxDurationSeconds + 60 and keeps the heartbeat', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: {}, dataAgent: { research: { maxDurationSeconds: 120 } } });
+        slowAgent();
+        const { extra, notifications } = progressExtra();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', mode: 'deep_research' }, extra);
+        const isDone = await settle(pending);
+        await jest.advanceTimersByTimeAsync(179_999);
+        expect(isDone()).toBe(false);
+        // the heartbeat ran the whole time (one start notification plus one every 15 s)
+        expect(notifications.length).toBeGreaterThanOrEqual(1 + Math.floor(179_999 / McpToolsService.progressHeartbeatMs));
+        await jest.advanceTimersByTimeAsync(1);
+        const result = await pending;
+        expect(result.structuredContent).toEqual(expect.objectContaining({ chatId: 'chat-1', status: 'partial' }));
+        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'partial');
+      });
+
+      it('a deep_research question with the default 300 s budget is capped at 230 s', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 });
+        slowAgent();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', mode: 'deep_research' }, {});
+        const isDone = await settle(pending);
+        await jest.advanceTimersByTimeAsync(229_999);
+        expect(isDone()).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect((await pending).structuredContent).toEqual(expect.objectContaining({ status: 'partial' }));
+      });
+
+      it('a deep_research answer that finishes in time is returned, not partial', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+        const finish = slowAgent();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', mode: 'deep_research' }, {});
+        await settle(pending);
+        await jest.advanceTimersByTimeAsync(200_000);
+        finish.fn!();
+        const result = await pending;
+        expect((result.structuredContent as any)?.status).not.toBe('partial');
+      });
     });
 
     describe('mode deep_research (DA4.15)', () => {
