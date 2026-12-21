@@ -1,5 +1,5 @@
 // Wording and number formats of the Benchmarks pages (docs/specs/BENCHMARKS.md §9, §11).
-import type { BenchmarkListItem, BenchmarkSuite, BenchmarkSuiteState } from '../../types/benchmarks';
+import type { BenchmarkListItem, BenchmarkSuiteState } from '../../types/benchmarks';
 
 /** 0.8667 → "86.7%"; null → null. */
 export function formatShare(value: number | null | undefined, digits = 1): string | null {
@@ -83,10 +83,50 @@ export function suiteStateChip(state: BenchmarkSuiteState): { status: string; la
   }
 }
 
-/** "Knecta fixture v3"; the key when the suite is not listed. */
-export function suiteName(suites: readonly BenchmarkSuite[] | undefined, key: string, version?: string | number): string {
-  const title = suites?.find((s) => s.key === key)?.title ?? key;
-  return version !== undefined && version !== null && version !== '' ? `${title} v${version}` : title;
+/** A suite as `suiteName` needs it: built-in, public pack or ontology suite (whose title is the ontology's name). */
+export interface SuiteTitle {
+  key: string;
+  title: string;
+}
+
+/** An ontology suite's key, `ontology:<id>`. */
+function isOntologySuiteKeyText(key: string): boolean {
+  return key.startsWith('ontology:');
+}
+
+/**
+ * A suite version as shown: a pack version is a number ("v3"); an ontology
+ * suite's version is a hash of its verified queries (`vq:3f9a1c…`), shown
+ * shortened and never with a "v" in front ("vq:3f9a1c").
+ */
+export function suiteVersionText(version: string | number | null | undefined): string | null {
+  if (version === undefined || version === null || version === '') return null;
+  const text = String(version);
+  if (/^\d+$/.test(text)) return `v${text}`;
+  const hash = /^([a-z]+:)([0-9a-f]+)$/i.exec(text);
+  return hash ? `${hash[1]}${hash[2].slice(0, 6)}` : text;
+}
+
+/**
+ * "Knecta fixture v3"; an ontology suite by its ontology's name, "Sales ·
+ * vq:3f9a1c". A suite not listed shows its key, except an ontology suite,
+ * which reads "Ontology suite" (the raw id means nothing to a reader).
+ */
+export function suiteName(suites: readonly SuiteTitle[] | undefined, key: string, version?: string | number | null): string {
+  const listed = suites?.find((s) => s.key === key)?.title;
+  const title = listed ?? (isOntologySuiteKeyText(key) ? 'Ontology suite' : key);
+  const v = suiteVersionText(version);
+  if (!v) return title;
+  return /^v\d+$/.test(v) ? `${title} ${v}` : `${title} · ${v}`;
+}
+
+/**
+ * A trial's failure reason code in words, the same on every page:
+ * "wrong_result" → "wrong result"; null for none.
+ */
+export function reasonText(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return code.replace(/_/g, ' ');
 }
 
 // ─── Benchmark detail (issue #253) ───────────────────────────────────────────

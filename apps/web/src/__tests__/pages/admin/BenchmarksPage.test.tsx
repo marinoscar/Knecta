@@ -214,6 +214,69 @@ describe('BenchmarksPage', () => {
     expect(getLatestBenchmarkChecks).toHaveBeenCalledWith('knecta-fixture');
   });
 
+  it('the semantic model tile reads the F1 the API sends as relationshipsF1 (#303)', async () => {
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue({
+      ...checksRun,
+      results: {
+        ...checksRun.results!,
+        checks: [
+          ...checksRun.results!.checks,
+          {
+            name: 'semantic_model_vs_gold',
+            outcome: 'failed',
+            total: 3,
+            passed: 1,
+            metrics: { relationshipsPrecision: 0.9, relationshipsRecall: 0.75, relationshipsF1: 0.818, metricsF1: 1, primaryKeysF1: 0.5 },
+            perQuestion: [],
+          },
+        ],
+      },
+    });
+    visit();
+    const tiles = await screen.findByRole('list', { name: 'Component checks' });
+    const gold = within(tiles).getByRole('listitem', { name: 'Semantic model against gold' });
+    expect(within(gold).getByText('0.82')).toBeInTheDocument();
+    expect(within(gold).queryByText('—')).toBeNull();
+    expect(gold).toHaveTextContent('1 of 3 passed · calls the model');
+  });
+
+  it("an ontology suite's benchmark shows the ontology's name, and its version without a v (#303)", async () => {
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([
+      {
+        key: 'ontology:o-1',
+        kind: 'ontology',
+        ontologyId: 'o-1',
+        title: 'Sales knowledge graph',
+        description: '',
+        version: 'vq:3f9a1c0000000000',
+        category: 'verified',
+        verifiedQueries: 12,
+        minVerifiedQueries: 5,
+        available: true,
+        state: 'available',
+        dataAgentEnabled: true,
+      },
+    ]);
+    vi.mocked(getBenchmarks).mockResolvedValue(
+      list([bench({ id: 'b9', name: 'Sales graph, verified queries', suiteKey: 'ontology:o-1', suiteVersion: 'vq:3f9a1c0123456789abcdef0123456789' })]),
+    );
+    visit();
+    const table = await screen.findByRole('table', { name: 'Answer benchmarks' });
+    const row = within(table).getByText('Sales graph, verified queries').closest('tr')!;
+    await waitFor(() => expect(within(row).getByText('Sales knowledge graph · vq:3f9a1c')).toBeInTheDocument());
+    expect(row).not.toHaveTextContent('ontology:o-1');
+    expect(row).not.toHaveTextContent('vvq');
+  });
+
+  it('a long name keeps a minimum width and breaks between words, never letter by letter (#303)', async () => {
+    visit();
+    const table = await screen.findByRole('table', { name: 'Answer benchmarks' });
+    const name = within(table).getByRole('link', { name: 'DA3 guards, full suite' });
+    expect(getComputedStyle(name).minWidth).toBe('140px');
+    expect(getComputedStyle(name).overflowWrap).toBe('break-word');
+    expect(getComputedStyle(name).wordBreak).toBe('normal');
+  });
+
   it('populated: lists the suites with their state and a link to the suite page', async () => {
     visit();
     const suites = await screen.findByRole('list', { name: 'Suites' });

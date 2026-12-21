@@ -11,7 +11,8 @@ import { McpToolsService } from './mcp-tools.service';
 /** Server instructions; the first 512 characters stand on their own */
 export const MCP_SERVER_INSTRUCTIONS =
   'Knecta answers questions about business data. Call list_ontologies to find an ontology, ' +
-  'get_ontology and get_dataset_schema to see its datasets and columns (metadata only), then ' +
+  'get_ontology and get_dataset_schema to see its datasets and columns (metadata only), ' +
+  'list_concepts and get_concept to read its business concepts (read-only), then ' +
   'ask_question to have the Knecta Data Agent answer in plain language with charts and lineage. ' +
   'ask_question creates a chat the user can open in Knecta; a long question may return status ' +
   '"partial" with the chat id.';

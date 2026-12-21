@@ -2046,7 +2046,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
 
-Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
 
 #### PATCH /ontologies/:id
 Switch the ontology on or off for the Data Agent. Off keeps it out of new chats, new messages and MCP; existing chats stay readable, share links keep working, and the ontology pages, graph, rebuild, value index and verified queries are unchanged. Audited as `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <value> }`.
@@ -2106,6 +2106,14 @@ After a successful rebuild every active verified query of the ontology is dry-ru
 ```json
 "verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
 ```
+
+The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings are checked against the new semantic model; concepts whose mapping references a dataset or field the model no longer has are listed (and kept), and the projection is refreshed:
+
+```json
+"business": { "checked": true, "concepts": 143, "mappings": 13, "gaps": [ { "concept": "Inventory", "missingDatasets": ["inventory"], "missingFields": [] } ] }
+```
+
+`checked: false` (with `reason`) when the check could not run; the rebuild still succeeds. `POST /ontologies` likewise answers `businessSeed: { status: "seeded" | "skipped" | "failed", conceptCount, reason? }`: a draft business model is seeded once the graph is built, and a failed seed never fails the ontology.
 
 **Error Cases:**
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
@@ -2189,6 +2197,136 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 404 Not Found - Ontology or verified query not found
 - 502 Bad Gateway - The question could not be embedded
 
+#### Business layer (BO.4)
+
+Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ontologies/:id/business` | `ontologies:read` | `{ ontologyId, exists, name, description, aiContext, prefixes, requires, annotations, specVersion, version, counts: { concepts, entityTypes, valueTypes, relationships, mappings }, projectionStale, updatedAt }`. `projectionStale` is true while the Neo4j projection is behind (a refresh failed; this read retries it first). Before the first write: `exists: false`, `version: 0`, counts 0 |
+| POST | `/ontologies/:id/business/concepts` | `ontologies:write` | Body: an Ossie concept. 201 `{ concept, warnings, layerVersion }`, `ETag` = concept version; 409 when the name exists |
+| GET | `/ontologies/:id/business/concepts/:name` | `ontologies:read` | `{ name, type, version, origin, reviewStatus, displayName, domain, synonyms, calculated, document, attributes, links, flags, rules, kindOf, subtypes, inherited, referencedBy, hasMapping, status, statusReason, statusReasons, sources, updatedAt }`; every entry of `attributes`, `links`, `flags` and `inherited` also has `status` and `statusReason`. `ETag` = version |
+| PUT | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | Replace; `If-Match: "<version>"` required (428 without, 409 when stale). A body `name` different from the path renames and rewrites references. 200 `{ concept, warnings, layerVersion, renamedFrom?, rewritten }` |
+| DELETE | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | 204; 409 `details: { reason: "referenced", concepts, references }` while referenced; `If-Match` optional |
+| GET | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:read` | `{ concept, version, mapping }` (`mapping` null when none) |
+| PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version |
+| POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing |
+| GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... |
+| GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
+| POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" }` (body optional) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept. 400 when the semantic model has no data. See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
+| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
+| GET | `/ontologies/:id/business/search?q=&types=&limit=` | `ontologies:read` | Search by meaning over concepts, relationship sentences, KPIs and rules → 200 `{ results, tookMs, mode }`. `q` 2-200 characters, `types` a comma-separated subset of `concept,relationship,kpi,rule` (default all), `limit` 1-50 (default 20); 60 searches per user per minute (429). See **Search** below |
+
+**Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
+
+```json
+{
+  "statusCode": 422,
+  "code": "UNPROCESSABLE_ENTITY",
+  "message": "The business model is not valid: 1 error",
+  "details": {
+    "problems": [
+      {
+        "severity": "error",
+        "code": "unknown_reference",
+        "message": "The role of \"Well.belongs_to\" is played by \"Feild\", which is not a declared or built-in concept. Did you mean \"Field\"?",
+        "path": "/concepts/1/relationships/0/roles/0/concept",
+        "document": "ontology",
+        "suggestion": "Field",
+        "concept": "Well",
+        "conceptPath": "/relationships/0/roles/0/concept"
+      }
+    ]
+  }
+}
+```
+
+`path` points into the whole ontology (or mapping) document; `concept` and `conceptPath` locate it in the one concept (or concept mapping) an editor shows.
+
+**Concurrency.** Each concept has a `version`, incremented when its document or mapping changes (also when a rename of another concept rewrites it). `PUT` needs `If-Match` with it. The layer version (`GET /business`) increases on every write; two writes at the same moment cannot both pass (409 `concurrent_write`).
+
+**Rename** rewrites, in the same transaction: `extends`, role concepts, `{Concept}` and `{Concept:role}` placeholders, the name as an identifier in `requires` and `derived_by` (concepts, relationships and the ontology; string literals and `X.Name` members untouched), and in the mapping the concept mapping, object mapping concepts and `Concept.relationship` names.
+
+**Import.** `replace` makes the document the layer (without a mapping document, the mappings of concepts that remain are kept); `merge` adds or replaces concepts and concept mappings by name, keeps the rest and the current name, merges `prefixes` and `annotations` key by key and unions `requires`. A dry run returns 200 with the diff and every problem (errors included) and writes nothing. Added concepts get `origin: import`. The export writes `version: 0.3.0.dev0`; the mapping document is named `<ontology>_mapping` with `semantic_model_ref` the Knecta semantic model's name (the imported mapping's own name and description are not stored). Unknown annotation keys survive the round trip.
+
+**Mapping status** (BO.6, derived, never sent by a client): `status` is `none` (No data yet), `partial` (Partly mapped), `conflicting` (Sources disagree), `mapped`, or `null` for value types and calculated concepts and relationships. Reason codes: `no_object_mapping`, `no_link_mapping`, `unmapped_members`, `unknown_dataset`, `unknown_field`, `several_sources`. `sources` is `[{ dataset, via, known }]`: the datasets the mapping reads (`via`: `object` or relationship names; `known: false` when the semantic model lacks the dataset). Rules: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#mapping-status-bo6).
+
+**Search** (BO.8). `GET /ontologies/:id/business/search` ranks the business layer against what the user typed, with no chat-model call:
+
+- **Meaning**: one embedding call for `q`, then cosine similarity against the ontology's `Concept` and `ConceptRelationship` embeddings (vector indexes `concept_embedding`, `concept_relationship_embedding`, filtered to the ontology; an exact ontology-scoped scan when the shared index is crowded by other ontologies or missing) and its `Metric` embeddings. Hits below a cosine of 0.2 are dropped.
+- **Words**: names and display names, synonyms, relationship verbalizations (with display names substituted) and rule text, with the grounding tokeniser (`grounding/lexical.ts`).
+- The two rankings are fused by reciprocal rank fusion (`grounding/fusion.ts`).
+
+```json
+{
+  "results": [
+    { "type": "relationship", "key": "Well.produces", "title": "Well produces Product", "subtitle": "Well · produces", "snippet": null, "score": 0.9918, "matchedBy": "sentence", "concept": "Well" },
+    { "type": "concept", "key": "ProductionVolume", "title": "Production volume", "subtitle": "Entity · Operations", "snippet": "Barrels per day.", "score": 0.4959, "matchedBy": "meaning", "concept": "ProductionVolume" }
+  ],
+  "tookMs": 112,
+  "mode": "hybrid"
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `type` | `concept`, `relationship`, `kpi` (a `Metric` of the semantic model) or `rule` (a `requires` entry) |
+| `key` | Concept name; relationship `Owner.name`; metric name; rule `Concept#n`, `Concept.relationship#n` or `#n` (ontology rule), n from 1 |
+| `title`, `subtitle`, `snippet` | Display name (or name), the first sentence of a relationship, the rule text; subtitle names the kind, domain or owner; snippet is the description (200 characters at most) or `null` |
+| `score` | Fused score in (0, 1]; 1 is rank 1 by both meaning and words |
+| `matchedBy` | `name`, `synonym` or `sentence` (the best lexical match), `meaning` when only the embedding matched |
+| `concept` | The concept to centre the graph on: the concept itself, a relationship's first role (its owner), a rule's owner, a KPI's concept mapped to a dataset the metric uses; `null` when none |
+
+`mode` is `hybrid` when the meaning search ran, `lexical` when it could not: no embedding provider is configured, the embedding call or the graph read failed, or only `rule` was asked for (rules are matched by words). The response then still holds the word matches; the UI says that search by meaning was unavailable. **The query text is never logged or audited**: logs hold the ontology id, the query length, counts, the mode and timings, and request URLs of this endpoint are logged and traced with `q=[redacted]`. 429 answers `details.retryAfterSeconds`.
+
+**Audit** (`targetType: ontology`): `ontology.concept_created`, `ontology.concept_updated` (with `renamedFrom`, `referencesRewritten`), `ontology.concept_deleted`, `ontology.mapping_updated` (mapping counts), `ontology.business_imported` (`mode`, added/changed/removed counts), `ontology.business_seeded` (`mode`, added/changed/removed counts). Ids, names and counts only; never descriptions, expressions or documents.
+
+**Error Cases:**
+- 400 Bad Request - Invalid envelope (import mode, export query, search `q`, `types` or `limit`), unreadable `If-Match`
+- 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (reads)
+- 404 Not Found - Ontology or concept not found
+- 429 Too Many Requests - More than 60 searches a minute by one user
+- 409 Conflict - Name exists, stale version, referenced concept, or a concurrent write (`details.reason`: `exists`, `stale`, `referenced`, `concurrent_write`)
+- 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
+- 428 Precondition Required - `PUT /concepts/:name` without `If-Match`
+
+#### Business layer slices (BO.7)
+
+Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary` and `overview` are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
+
+| Path | Query | Response (`data`) |
+|---|---|---|
+| `/summary` | | `{ concepts, valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }], domainLinks: [{ from, to, count }], status: { mapped, partial, conflicting, none }, notConnected, calculated }`. `concepts`, `domains`, `status` and `notConnected` count entity concepts; `calculated` counts entity and value types. Domains largest first, concepts without one under `"Unassigned"`. `domainLinks`: link relationships between two different domains (`from` < `to`), most first |
+| `/overview` | | `{ names, domain, degree, status, domains, links }`: entity concepts in name order as parallel arrays. `domain[i]` indexes `domains` (summary order); `status[i]`: 0 `none`, 1 `partial`, 2 `conflicting`, 3 `mapped`, -1 no status; `links`: flat pairs `[a0, b0, a1, b1, ...]` of indices into `names`, one per linked pair |
+| `/concepts` | `page` (1), `pageSize` (50, at most 100), `q` (prefix or contains, case-insensitive, on name, display name and synonyms; prefix matches first), `domain` (`Unassigned` for none), `status` (one or a comma list), `kindOf` (transitive), `calculated`, `connected` (entity concepts with or without a link to another concept), `type` (`entity` \| `value`), `sort` (`name` ascending; `degree`, `attributes` descending, then name) | `{ items: [{ name, type, displayName, domain, kindOf, summary, linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }`. `kindOf`: supertypes, nearest first |
+| `/concepts/:name/neighbourhood` | `depth` (1-3, default 1), `limit` (default 60, at most 150), `expand` (group ids; repeat or comma-separate) | `{ center, concepts, relationships, groups, truncated, total }`, below |
+| `/hierarchy` | `parent` (omit for the roots: entity concepts with no declared supertype), `limit` (1000, at most 5000) | `[{ name, displayName, children, descendants, parents }]` in name order. A concept with several parents appears under each (`parents` lists them). Header `X-Total-Count`: rows before the limit |
+
+**Neighbourhood.**
+
+- `concepts`: at most `limit`, the centre first (`depth` 0), then by distance and degree: `{ name, type, displayName, domain, summary, kindOf, status, statusReason, sources, calculated, linkCount, attributeCount, degree, depth, attributes: [{ key, name, valueType, verbalizes, multiplicity, calculated, status, statusReason }], flags: [{ key, name, verbalizes, calculated, status, statusReason }] }`. `sources`: names of the datasets the concept's mapping reads (`MAPS_TO`). Attributes and flags are only here, never in `relationships`.
+- `relationships`: links with two of their concepts in the slice, or a loop on one: `{ key, owner, name, kind, verbalizes, multiplicity, roles: [{ concept, roleName, position, valueType }], calculated, status, statusReason, inheritedFrom? }`. `roles` lists every role, the owner at position 0; `valueType` is true when a value type or a built-in value type plays it. A link of a supertype that the centre inherits carries `inheritedFrom` (the supertype; the centre plays its role).
+- `groups`: when more than 12 concepts are reached from one concept through relationships of the same name (playing the same role), they come back as one entry `{ id, around, relationshipKey, label, count }` instead (`relationshipKey` is the key, or `*.<name>` when several relationships are pooled). Pass `expand=<id>` to get the members.
+- `truncated`: true when a concept was left out to stay within `limit`. `total`: concepts within `depth` of the centre with every group expanded and nothing cut (centre included).
+
+```json
+{
+  "center": "Well",
+  "concepts": [{ "name": "Well", "depth": 0, "summary": "A drilled hole ...", "status": "mapped", "statusReason": null, "sources": ["well_master"], "attributes": [{ "key": "Well.depth", "name": "depth", "valueType": "Depth", "verbalizes": ["{Well} has {Depth}"], "multiplicity": null, "calculated": false, "status": "mapped", "statusReason": null }], "flags": [], "...": "..." }],
+  "relationships": [{ "key": "Well.belongs_to", "owner": "Well", "name": "belongs_to", "kind": "link", "verbalizes": ["{Well} belongs to {Field}"], "multiplicity": "ManyToOne", "roles": [{ "concept": "Well", "roleName": null, "position": 0, "valueType": false }, { "concept": "Field", "roleName": null, "position": 1, "valueType": false }], "calculated": false, "status": "mapped", "statusReason": null }],
+  "groups": [],
+  "truncated": false,
+  "total": 3
+}
+```
+
+**Error Cases:**
+- 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`)
+- 401 Unauthorized - No token
+- 403 Forbidden - Missing `ontologies:read`
+- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found
+- 503 Service Unavailable - The graph could not be read
+
 ---
 
 ### Data Agent
@@ -2230,6 +2368,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed |
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
+| `dataAgent.businessOntology.enabled` | **false** | boolean | Business concepts in grounding, a "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13). Off, the pack and every prompt are unchanged. Stays off until the benchmark has run with it |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
@@ -2735,7 +2874,7 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
 **Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
 ##### GET /benchmarks/:id
-The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
+The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `hints` (a public pack's hints setting as the config records it, else `null`), `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
 
 ##### GET /benchmarks/:id/trials
 Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd`, `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
@@ -2922,6 +3061,8 @@ Deployed version information. The git commit is the version; there is no product
 | 404 | Not Found - Resource not found |
 | 409 | Conflict - Resource already exists or version mismatch (optimistic concurrency) |
 | 410 | Gone - Resource no longer available (e.g., revoked or expired share link) |
+| 422 | Unprocessable Entity - The request is well formed but the resulting document is invalid (business layer `details.problems`) |
+| 428 | Precondition Required - `If-Match` is required (business concept `PUT`) |
 | 500 | Internal Server Error - Server error occurred |
 | 503 | Service Unavailable - Service temporarily unavailable |
 
@@ -2953,6 +3094,8 @@ Deployed version information. The git commit is the version; there is no product
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
+| `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 
 ---
 

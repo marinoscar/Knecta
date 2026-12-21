@@ -219,9 +219,24 @@ export interface BenchmarkSuiteOperationResponse {
 export type BenchmarkOntologyOutOfDateReason = 'model_changed' | 'build_not_recorded';
 
 /** `GET /api/benchmarks/suites/:key`: the suite, its install and its four layers. */
+/** What a registered public pack carries (BM.21, #258; `publicPack` of `GET /api/benchmarks/suites/:key`). */
+export interface BenchmarkSuitePublicPack {
+  /** The `rows` check's rule: `bird_ex`, `livesqlbench_soft_ex`. */
+  gradingRule: string;
+  /** The pack gives per-question hints, so the start may send `hints`. */
+  hintsAvailable: boolean;
+  publisher: string;
+  homepage: string;
+  licence: string;
+  sourceQuestions: number;
+  sampleSize: number | null;
+}
+
 export interface BenchmarkSuiteDetail extends BenchmarkSuite {
   /** Question count by category. */
   categories: Record<string, number>;
+  /** Set for a downloaded public pack; null (or absent on older APIs) for a built-in suite. */
+  publicPack?: BenchmarkSuitePublicPack | null;
   /** The installed version differs from the pack's. */
   versionMismatch: boolean;
   /** Null until the semantic model exists. */
@@ -340,6 +355,9 @@ export const BENCHMARK_CHECK_NAMES = {
  *   with a reversed fan-out), `notDerivable` (skipped), `inconclusive`.
  * - `value_index_matches`: `phrases`, `recall`, `precision`, `matches`,
  *   `correctMatches`, `inconclusive`.
+ * - `semantic_model_vs_gold` (BM.19): `relationshipsPrecision`,
+ *   `relationshipsRecall`, `relationshipsF1`, and the same three for
+ *   `metrics…` and `primaryKeys…` (apps/api/src/benchmarks/checks/component-checks.service.ts).
  */
 export type BenchmarkCheckMetrics = Record<string, number | null>;
 
@@ -489,6 +507,8 @@ export interface BenchmarkDetail extends BenchmarkListItem {
   /** Seconds before one trial is stopped. */
   trialTimeoutSeconds?: number | null;
   orderSeed?: number | null;
+  /** BM.21: a public pack's hints given to every arm (true) or none (false); null when the config does not record it. */
+  hints?: boolean | null;
   /** The commit the API ran (KNECTA_GIT_SHA); null when not recorded. */
   commit?: string | null;
   semanticsFingerprint?: string | null;
@@ -534,6 +554,11 @@ export interface CreateBenchmarkBody {
   budgetUsd?: number;
   /** 10 to 3600. */
   trialTimeoutSeconds?: number;
+  /**
+   * BM.21 (#258): give a public pack's per-question hints to every arm (true)
+   * or to none (false, the default). Sent only for a suite with hints.
+   */
+  hints?: boolean;
 }
 
 /** `POST /api/benchmarks/estimate` body: the start body; the name is optional. */

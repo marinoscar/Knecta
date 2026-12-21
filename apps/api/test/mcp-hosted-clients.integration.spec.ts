@@ -135,7 +135,7 @@ describe('Hosted MCP clients (MCP.10)', () => {
       expect(client.sessionId).toBeTruthy();
 
       const tools = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual(['ask_question', 'get_dataset_schema', 'get_ontology', 'list_ontologies']);
+      expect(tools.map((t) => t.name).sort()).toEqual(['ask_question', 'get_concept', 'get_dataset_schema', 'get_ontology', 'list_concepts', 'list_ontologies']);
       for (const tool of tools) {
         expect(tool.title).toBeTruthy();
         for (const hint of ['readOnlyHint', 'destructiveHint', 'openWorldHint']) {

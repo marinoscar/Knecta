@@ -8,6 +8,7 @@ import type {
   BenchmarkArmSummary,
   BenchmarkDetail,
   BenchmarkGeneratedSemantics,
+  BenchmarkSuiteDetail,
   CreateBenchmarkArm,
   CreateBenchmarkBody,
   EstimateBenchmarkBody,
@@ -100,6 +101,11 @@ export interface BenchmarkFormState {
   trials: string;
   budget: string;
   timeout: string;
+  /**
+   * Give every arm the public pack's per-question hints (BM.29, #300). Sent
+   * only when the chosen suite has hints; off by default.
+   */
+  hints: boolean;
 }
 
 export type ArmErrors = Partial<Record<'label' | 'providerId' | 'model' | 'mode' | 'semantics', string>>;
@@ -220,11 +226,17 @@ function armBody(arm: ArmDraft): CreateBenchmarkArm {
   };
 }
 
+/** Whether the suite offers the hints switch: a public pack that ships per-question hints. */
+export function suiteHasHints(detail: Pick<BenchmarkSuiteDetail, 'publicPack'> | null | undefined): boolean {
+  return detail?.publicPack?.hintsAvailable === true;
+}
+
 /**
  * The estimate body. Every category selected sends no `categories` (the whole
- * suite); call only when {@link isValid} holds (name aside).
+ * suite); call only when {@link isValid} holds (name aside). `hintsAvailable`:
+ * the suite has hints ({@link suiteHasHints}); only then is `hints` sent.
  */
-export function toEstimateBody(state: BenchmarkFormState, allCategories: readonly string[]): EstimateBenchmarkBody {
+export function toEstimateBody(state: BenchmarkFormState, allCategories: readonly string[], hintsAvailable = false): EstimateBenchmarkBody {
   const whole = allCategories.length > 0 && allCategories.every((c) => state.categories.includes(c));
   return {
     suite: state.suite,
@@ -233,11 +245,12 @@ export function toEstimateBody(state: BenchmarkFormState, allCategories: readonl
     trialsPerQuestion: Number(state.trials),
     budgetUsd: Number(state.budget),
     trialTimeoutSeconds: Number(state.timeout),
+    ...(hintsAvailable ? { hints: state.hints } : {}),
   };
 }
 
-export function toCreateBody(state: BenchmarkFormState, allCategories: readonly string[]): CreateBenchmarkBody {
-  return { name: state.name.trim(), ...toEstimateBody(state, allCategories) };
+export function toCreateBody(state: BenchmarkFormState, allCategories: readonly string[], hintsAvailable = false): CreateBenchmarkBody {
+  return { name: state.name.trim(), ...toEstimateBody(state, allCategories, hintsAvailable) };
 }
 
 /** "$38 to $46"; cents below $10 ("$0.42 to $1.10"). */
@@ -290,7 +303,8 @@ export function matchProvider(arm: Pick<BenchmarkArmSummary, 'provider' | 'model
 
 /**
  * The form as the benchmark `source` was configured: name, suite, categories,
- * arms (label, provider, model, mode, semantics), trials per question, budget and timeout.
+ * arms (label, provider, model, mode, semantics), trials per question, budget,
+ * timeout and hints (on only when the source recorded `hints: true`).
  * A value the source did not record takes the settings' default. The model is
  * left empty when it is the provider's saved model.
  */
@@ -320,6 +334,7 @@ export function formFromBenchmark(
       trials: String(source.trialsPerQuestion || defaults.defaultTrials),
       budget: String(source.budgetUsd ?? defaults.defaultBudgetUsd),
       timeout: String(source.trialTimeoutSeconds ?? defaults.trialTimeoutSeconds),
+      hints: source.hints === true,
     },
     categories: filter?.categories && filter.categories.length > 0 ? [...filter.categories] : null,
     missingProviders,

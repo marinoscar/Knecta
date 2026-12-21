@@ -189,6 +189,48 @@ describe('Ontologies (Integration)', () => {
       );
     });
 
+
+    it('marks an ontology a benchmark suite owns with benchmarkSuiteKey (BM.29, #300)', async () => {
+      const contributor = await createMockContributorUser(context);
+      const base = { semanticModel: { name: 'M', status: 'ready' } };
+      context.prismaMock.ontology.findMany.mockResolvedValue([
+        {
+          ...createMockOntology({ id: '55555555-5555-5555-5555-555555555551', name: 'Fixture gold' }),
+          ...base,
+          benchmarkSuiteInstalls: [{ suiteKey: 'knecta-fixture' }],
+          benchmarkGeneratedInstalls: [],
+        },
+        {
+          ...createMockOntology({ id: '55555555-5555-5555-5555-555555555552', name: 'Fixture generated' }),
+          ...base,
+          benchmarkSuiteInstalls: [],
+          benchmarkGeneratedInstalls: [{ suiteKey: 'bird-minidev' }],
+        },
+        {
+          ...createMockOntology({ id: '55555555-5555-5555-5555-555555555553', name: 'Sales' }),
+          ...base,
+          benchmarkSuiteInstalls: [],
+          benchmarkGeneratedInstalls: [],
+        },
+      ]);
+      context.prismaMock.ontology.count.mockResolvedValue(3);
+
+      const response = await request(context.app.getHttpServer())
+        .get('/api/ontologies')
+        .set(authHeader(contributor.accessToken))
+        .expect(200);
+
+      expect(response.body.data.items.map((o: any) => o.benchmarkSuiteKey)).toEqual(['knecta-fixture', 'bird-minidev', null]);
+      // Read-only: the list loads the suite installs' keys and nothing else of them.
+      expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
+            benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
+          }),
+        }),
+      );
+    });
   });
 
   // ==========================================================================

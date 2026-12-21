@@ -53,6 +53,10 @@ function ChartImage({ label, tableId, height, children }: { label: string; table
 }
 
 const headCell = { fontWeight: 600, whiteSpace: 'nowrap' } as const;
+/** The cost table's headers may wrap ("Cost per / correct"), so the Arm column keeps its room. */
+const wrapHeadCell = { fontWeight: 600, whiteSpace: 'normal', minWidth: 72 } as const;
+/** A scroll region that takes focus shows it. */
+const focusRing = { '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: 2 } } as const;
 
 export interface BenchmarkChartsSectionProps {
   scorecard: BenchmarkScorecard;
@@ -99,7 +103,7 @@ export function BenchmarkChartsSection({ scorecard, arms }: BenchmarkChartsSecti
             <Typography variant="body2">Accuracy by category as a table</Typography>
           </AccordionSummary>
           <AccordionDetails sx={{ p: 0 }}>
-            <TableContainer sx={{ maxWidth: '100%' }}>
+            <TableContainer tabIndex={0} role="region" aria-label="Accuracy by category, as a table" sx={{ maxWidth: '100%', ...focusRing }}>
               <Table size="small" id={categoryTableId} aria-label="Accuracy by category, percent of trials correct">
                 <TableHead>
                   <TableRow>
@@ -149,7 +153,8 @@ export function BenchmarkChartsSection({ scorecard, arms }: BenchmarkChartsSecti
             No arm has a correct answer yet, so there is no cost per correct answer to plot.
           </Typography>
         )}
-        <TableContainer sx={{ maxWidth: '100%', mt: 1 }}>
+        {/* Scrolls sideways only when the card is narrower than the table; it can then take focus and be scrolled with the keyboard. */}
+        <TableContainer tabIndex={0} role="region" aria-label="Accuracy against cost, as a table" sx={{ maxWidth: '100%', mt: 1, ...focusRing }}>
           <Table size="small" id={costTableId} aria-label="Accuracy against cost per correct answer">
             <TableHead>
               <TableRow>
@@ -157,10 +162,10 @@ export function BenchmarkChartsSection({ scorecard, arms }: BenchmarkChartsSecti
                 <TableCell sx={headCell} align="right">
                   Accuracy
                 </TableCell>
-                <TableCell sx={headCell} align="right">
+                <TableCell sx={wrapHeadCell} align="right">
                   95% interval
                 </TableCell>
-                <TableCell sx={headCell} align="right">
+                <TableCell sx={wrapHeadCell} align="right">
                   Cost per correct
                 </TableCell>
               </TableRow>
@@ -168,14 +173,19 @@ export function BenchmarkChartsSection({ scorecard, arms }: BenchmarkChartsSecti
             <TableBody>
               {points.map((p) => (
                 <TableRow key={p.arm.ref}>
-                  <TableCell component="th" scope="row" sx={{ overflowWrap: 'anywhere' }}>
+                  {/* At least 10 characters wide, broken between words only: never letter by letter. */}
+                  <TableCell component="th" scope="row" sx={{ minWidth: 112, overflowWrap: 'break-word', wordBreak: 'normal' }}>
                     {p.arm.letter} · {p.arm.label}
                   </TableCell>
-                  <TableCell align="right">{p.accuracy === null ? '—' : `${p.accuracy.toFixed(1)}%`}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {p.accuracy === null ? '—' : `${p.accuracy.toFixed(1)}%`}
+                  </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                     {p.low === null || p.high === null ? '—' : `${p.low.toFixed(1)} to ${p.high.toFixed(1)}`}
                   </TableCell>
-                  <TableCell align="right">{formatUsdSmall(p.costPerCorrect, p.atLeast) ?? 'No correct answer'}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {formatUsdSmall(p.costPerCorrect, p.atLeast) ?? 'No correct answer'}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -22,6 +22,19 @@ import {
 import { FusedHit, reciprocalRankFusion, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
 import { trimToBudget } from './trim';
+import { BusinessTermsReader } from './business-terms.reader';
+import {
+  BUSINESS_TERMS_BUDGET_SHARE,
+  buildBusinessTermsPack,
+  CONCEPT_VECTOR_TOP_K,
+  conceptDatasets,
+  matchBusinessTerms,
+  MAX_CONCEPT_DATASETS,
+  type BusinessTermMatches,
+  type BusinessTermsCatalog,
+  type BusinessTermsPack,
+  type BusinessVectorHits,
+} from './business-terms';
 import { ValueIndexService } from '../value-index/value-index.service';
 import type { FieldValueList, ValueMatch } from '../value-index/value-index.types';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
@@ -60,6 +73,7 @@ export const CATALOG_CACHE_SIZE = 50;
 
 const DEFAULT_GROUNDING = dataAgentSettingsSchema.parse({}).grounding;
 const DEFAULT_VERIFIED = dataAgentSettingsSchema.parse({}).verifiedQueries;
+const DEFAULT_BUSINESS = dataAgentSettingsSchema.parse({}).businessOntology;
 const FIELD_KEY_SEP = '\u0000';
 
 interface ResolvedGroundingSettings {
@@ -67,6 +81,8 @@ interface ResolvedGroundingSettings {
   schemaTokenBudget: number;
   verifiedQueryThreshold: number;
   maxVerifiedExamples: number;
+  /** `dataAgent.businessOntology.enabled` (BO.13). */
+  businessOntology: boolean;
 }
 
 /** What grounding caches per ontology: names and metrics, no YAML. */
@@ -106,6 +122,7 @@ export class GroundingService {
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
     @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
+    @Optional() private readonly businessTermsReader?: BusinessTermsReader,
   ) {}
 
   /** Drop the cached catalog of an ontology (call on delete and rebuild). */
@@ -177,6 +194,11 @@ export class GroundingService {
       options.excludeVerifiedQueryIds,
     );
 
+    // ── Business concepts (BO.13): only with dataAgent.businessOntology.enabled ──
+    const business = settings.businessOntology
+      ? await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings)
+      : null;
+
     const q = questionTerms(question);
     const lexDatasets = rankLexical(
       q,
@@ -219,7 +241,16 @@ export class GroundingService {
         const [dataset, field] = splitFieldKey(h.key);
         return { ...h, dataset, field };
       }),
-      metrics: matchedMetrics.map((h) => ({ ...h, datasets: metricByName.get(h.key)?.datasets ?? [] })),
+      metrics: [
+        ...matchedMetrics.map((h) => ({ ...h, datasets: metricByName.get(h.key)?.datasets ?? [] })),
+        // A matched concept scores the datasets it maps to, like a matched metric (BO.13)
+        ...(business
+          ? business.matches.concepts.map((h) => ({
+              ...h,
+              datasets: business.catalog.concepts.find((c) => c.name === h.key)?.mapsTo.filter((d) => known.has(d)) ?? [],
+            }))
+          : []),
+      ],
     });
     const rollupByName = new Map(rollup.map((r) => [r.name, r]));
 
@@ -246,6 +277,12 @@ export class GroundingService {
       lineageDatasets: lineageDatasets(conversation),
       valueDatasets: valueMatchDatasets(allValueMatches),
       verifiedDatasets: [...new Set(verifiedExamples.flatMap((e) => e.datasets))],
+      ...(business
+        ? {
+            conceptDatasets: conceptDatasets(business.matches.concepts, business.catalog, known),
+            maxConceptDatasets: MAX_CONCEPT_DATASETS,
+          }
+        : {}),
       known,
     });
     const candidateNames = candidates.map((c) => c.name);
@@ -285,6 +322,15 @@ export class GroundingService {
       valuesMs += Date.now() - lookupStart;
     }
 
+    // ── Business terms (BO.13): matched concepts and relationships, inside the budget ──
+    let terms: BusinessTermsPack | null = null;
+    if (business) {
+      const conceptsStart = Date.now();
+      terms = await this.businessTermsPack(ontologyId, business, settings.schemaTokenBudget, warnings);
+      business.ms += Date.now() - conceptsStart;
+      if (terms.trimmed) warnings.push('business_terms_trimmed');
+    }
+
     // ── Assemble datasets, then trim to the budget ──
     const reasonsByName = new Map(candidates.map((c) => [c.name, c.reasons]));
     let datasets: ContextPackDataset[] = packNames
@@ -313,8 +359,10 @@ export class GroundingService {
         role: d.role,
         keepFields: [...d.matchedFields, ...joinColumns(relationships, d.name)],
       })),
-      settings.schemaTokenBudget,
+      // Business terms take their share of the same budget (BO.13; 0 when off)
+      settings.schemaTokenBudget - (terms?.estimatedTokens ?? 0),
     );
+    if (terms) trimming.budgetTokens = settings.schemaTokenBudget;
     if (trimming.applied) {
       warnings.push('schemas_trimmed');
       datasets = datasets.map((d) =>
@@ -349,6 +397,7 @@ export class GroundingService {
       ...(fieldValues.length > 0 ? { fieldValues } : {}),
       verifiedExamples,
       preferences,
+      ...(terms ? { concepts: terms.concepts, conceptRelationships: terms.conceptRelationships } : {}),
       timings: {
         embeddingMs,
         retrievalMs,
@@ -356,6 +405,7 @@ export class GroundingService {
         yamlFetchMs,
         totalMs: Date.now() - started,
         ...(valueIndexOn ? { valuesMs } : {}),
+        ...(business ? { conceptsMs: business.ms } : {}),
       },
       retrieval: retrievalReport(fusedDatasets, fusedFields, fusedMetrics),
       retrievalMode: mode,
@@ -369,7 +419,8 @@ export class GroundingService {
         `(${datasets.filter((d) => d.role === 'bridge').length} bridge), ${metrics.length} metrics, ` +
         `joins=${joins.status}${trimming.applied ? `, trimmed ${trimming.trimmedDatasets.length}` : ''}` +
         `${valueIndexOn ? `, ${valueMatches.length} value matches, ${fieldValues.length} value lists` : ''}` +
-        `, ${verifiedExamples.length} verified examples ` +
+        `, ${verifiedExamples.length} verified examples` +
+        `${terms ? `, ${terms.concepts.length} concepts, ${terms.conceptRelationships.length} business relationships` : ''} ` +
         `in ${pack.timings.totalMs} ms`,
     );
     return pack;
@@ -415,17 +466,20 @@ export class GroundingService {
   private async resolveSettings(options: GroundingOptions): Promise<ResolvedGroundingSettings> {
     let grounding = DEFAULT_GROUNDING;
     let verified = DEFAULT_VERIFIED;
+    let business = DEFAULT_BUSINESS;
     const needsStored =
       options.maxDatasets === undefined ||
       options.schemaTokenBudget === undefined ||
       options.verifiedQueryThreshold === undefined ||
-      options.maxVerifiedExamples === undefined;
+      options.maxVerifiedExamples === undefined ||
+      options.businessOntology === undefined;
     if (this.systemSettingsService && needsStored) {
       try {
         const settings: any = await this.systemSettingsService.getSettings();
         const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
         grounding = dataAgent.grounding;
         verified = dataAgent.verifiedQueries;
+        business = dataAgent.businessOntology;
       } catch (error) {
         this.logger.warn(`Could not read grounding settings, using defaults: ${errorText(error)}`);
       }
@@ -435,7 +489,74 @@ export class GroundingService {
       schemaTokenBudget: options.schemaTokenBudget ?? grounding.schemaTokenBudget,
       verifiedQueryThreshold: options.verifiedQueryThreshold ?? verified.threshold,
       maxVerifiedExamples: options.maxVerifiedExamples ?? verified.maxExamples,
+      businessOntology: options.businessOntology ?? business.enabled,
     };
+  }
+
+  /**
+   * Business concepts and relationships that match the question (BO.13):
+   * lexical over names, display names, synonyms and sentences, fused with
+   * cosine similarity over their embeddings. Read-only Cypher filtered by the
+   * ontology. A failure is a warning, never an error: the pack is built as
+   * if the switch were off. Never lets a model navigate the business layer.
+   */
+  private async retrieveBusinessTerms(
+    ontologyId: string,
+    question: string,
+    embedding: number[] | null,
+    warnings: string[],
+  ): Promise<{ catalog: BusinessTermsCatalog; matches: BusinessTermMatches; ms: number } | null> {
+    if (!this.businessTermsReader) {
+      warnings.push('business_terms_unavailable');
+      return null;
+    }
+    const started = Date.now();
+    let catalog: BusinessTermsCatalog;
+    try {
+      catalog = await this.businessTermsReader.loadCatalog(ontologyId);
+    } catch (error) {
+      warnings.push('business_terms_failed');
+      this.logger.warn(`Business concept retrieval failed for ontology ${ontologyId}: ${errorText(error)}`);
+      return null;
+    }
+    if (catalog.concepts.length === 0 && catalog.relationships.length === 0) {
+      return { catalog, matches: { concepts: [], relationships: [] }, ms: Date.now() - started };
+    }
+    let vector: BusinessVectorHits = { concepts: [], relationships: [] };
+    if (embedding) {
+      try {
+        vector = await this.businessTermsReader.searchVector(ontologyId, embedding, CONCEPT_VECTOR_TOP_K);
+      } catch (error) {
+        warnings.push('business_vector_search_failed');
+        this.logger.warn(`Business concept vector search failed for ontology ${ontologyId}: ${errorText(error)}`);
+      }
+    }
+    return { catalog, matches: matchBusinessTerms(question, catalog, vector), ms: Date.now() - started };
+  }
+
+  /** The pack's business terms within their share of the schema budget, with the matched concepts' rules. */
+  private async businessTermsPack(
+    ontologyId: string,
+    business: { catalog: BusinessTermsCatalog; matches: BusinessTermMatches },
+    schemaTokenBudget: number,
+    warnings: string[],
+  ): Promise<BusinessTermsPack> {
+    let rules = new Map<string, string[]>();
+    const names = business.matches.concepts.map((h) => h.key);
+    if (names.length > 0 && this.businessTermsReader) {
+      try {
+        rules = await this.businessTermsReader.loadRules(ontologyId, names);
+      } catch (error) {
+        warnings.push('business_rules_failed');
+        this.logger.warn(`Loading concept rules failed for ontology ${ontologyId}: ${errorText(error)}`);
+      }
+    }
+    return buildBusinessTermsPack(
+      business.matches,
+      business.catalog,
+      Math.floor(schemaTokenBudget * BUSINESS_TERMS_BUDGET_SHARE),
+      rules,
+    );
   }
 
   /**

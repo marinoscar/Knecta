@@ -420,6 +420,11 @@ export interface Ontology {
   errorMessage: string | null;
   /** Offered in the Data Agent (chat picker, new messages, MCP). Absent on older APIs: treat as on. */
   dataAgentEnabled?: boolean;
+  /**
+   * Key of the benchmark suite that owns the ontology (its gold ontology or its
+   * generated variant; BM.29, #300); null when none does. Absent on older APIs.
+   */
+  benchmarkSuiteKey?: string | null;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;

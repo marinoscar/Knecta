@@ -92,6 +92,30 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
     expect(grounding.invalidate).toHaveBeenCalledWith(ontologyId);
   });
 
+  it('delete removes the business projection too (BO.6), and a Neo4j failure does not block it', async () => {
+    const prisma: any = {
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O' }),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const projection: any = { removeAll: jest.fn().mockRejectedValue(new Error('neo4j down')) };
+    const service = new OntologiesService(
+      prisma,
+      { deleteGraph: jest.fn().mockResolvedValue(undefined) } as any,
+      { invalidate: jest.fn() } as any,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      projection,
+    );
+    await service.delete(ontologyId, 'user-1');
+    expect(projection.removeAll).toHaveBeenCalledWith(ontologyId);
+    expect(prisma.ontology.delete).toHaveBeenCalledWith({ where: { id: ontologyId } });
+  });
+
   it('works without a grounding service (optional dependency)', async () => {
     const prisma: any = {
       ontology: {

@@ -10,3 +10,4 @@ export { CardSkeleton, ListSkeleton, type SkeletonProps } from './Skeletons';
 export { ResponsiveList, WINDOW_CHUNK, type Column, type ListSelection, type ResponsiveListProps } from './ResponsiveList';
 export { useBreakpoint, type Breakpoint } from './useBreakpoint';
 export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
+export { YamlCodeEditor, type YamlCodeEditorProps, type YamlLineMark } from './YamlCodeEditor';

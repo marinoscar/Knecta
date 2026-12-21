@@ -12,8 +12,9 @@ This document describes the testing strategy, frameworks, and conventions used i
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
 8. [Benchmarks](#benchmarks)
-9. [Test Configuration](#test-configuration)
-10. [Best Practices](#best-practices)
+9. [Business Ontology Tests](#business-ontology-tests-epic-202)
+10. [Test Configuration](#test-configuration)
+11. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -835,6 +836,57 @@ All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside 
 | Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
 
 The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
+
+## Business Ontology Tests (epic #202)
+
+The business layer (concepts, relationships, mappings; [`specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)) is tested at four sizes. Only the last two need anything outside the repository.
+
+### The fixtures
+
+| Fixture | Where | Use |
+|---|---|---|
+| Ossie examples (`flights`, `people`, `sap_business_partner`) | `apps/api/test/fixtures/ossie/` | Validator, rows, projection plan, export and import round trips |
+| Small business ontology | `apps/api/test/fixtures/small-business-ontology.ts` | Slices, search and the web graph: a three-role link, a loop, a flag, a concept with two parents, a concept with no link, a fan-out of 20, an inherited link |
+| **Large business ontology** | `apps/api/test/fixtures/large-business-ontology.ts` (`buildLargeBusinessOntology(seed = 202)`, deterministic) | The scale target of epic 4.9: 3,000 concepts (2,900 entity, 100 value types), 3,000 relationships (2,000 links, 800 attributes, 200 flags), 12 domains, 40 entity concepts with no link, four-level "kind of" hierarchies (some concepts with two parents), a hub with a fan-out of 150, three-role links, loops, long descriptions and a mix of mapping statuses. `LARGE_FIXTURE` holds the counts |
+| In-memory fakes | `apps/api/test/helpers/business-store.fake.ts`, `business-graph.fake.ts` | The store and the Neo4j graph behind the integration specs, so CI needs no database |
+
+`business-slices.scale.spec.ts` (in CI, in-memory graph) and `business-search.service.spec.ts` assert every response is under 300 KB and 500 ms on the large fixture. The web graph tests use the small fixture; `scripts/ux-screens/scaleFixture.mjs` generates a separate 412-concept layer only for the screenshots.
+
+### Live Neo4j projection tests (opt-in)
+
+Two specs run against a real Neo4j and are skipped unless `BUSINESS_NEO4J_URL` is set (CI has no Neo4j). They write throwaway ontology ids and delete only their own nodes:
+
+| Spec | Checks |
+|---|---|
+| `test/integration/business-projection-neo4j.spec.ts` | The projection of the large fixture equals the plan, node property by node property and edge by edge; a full refresh and a one-concept refresh meet the BO.18 times |
+| `test/integration/business-slices-neo4j.spec.ts` | The real graph answers exactly what the in-memory fake answers (small and large fixtures), each response under 300 KB and 500 ms |
+
+```bash
+docker run -d --name neo4j-bo -p 7688:7687 -e NEO4J_AUTH=neo4j/changeme123 neo4j:5.26
+cd apps/api
+BUSINESS_NEO4J_URL=bolt://localhost:7688 BUSINESS_NEO4J_PASSWORD=changeme123 \
+  npx jest --config ./test/jest.config.js test/integration/business-
+docker rm -f neo4j-bo
+```
+
+`BUSINESS_NEO4J_USER` defaults to `neo4j`. The opt-in PostgreSQL specs (`test/business-layer-cascade.pg.integration.spec.ts`, `business-ontology.pg.integration.spec.ts`, `business-seed.pg.integration.spec.ts`) need `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`.
+
+### The scale script
+
+`scripts/ontology-scale-check.mjs` measures the real endpoints on the large fixture and exits 1 on a miss. It calls `summary`, `overview`, `concepts` (a page and a filtered page), `neighbourhood` (depth 1, a group expanded to the 150-concept cap, depth 3) and `search`, over HTTP to a running API, and prints response size, the first (cold) time and the median of `--runs` repeats per call against the targets of epic 4.9: under 500 ms, under 300 KB per response, at most 150 concepts on the canvas, pages of 50.
+
+```bash
+# a running API with Neo4j, and a personal access token (Settings -> Access tokens) of a user with ontologies:read/write
+cd apps/api && npm run build && cd ../..
+KNECTA_API_URL=http://localhost:8319/api KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<an ontology id> \
+  node scripts/ontology-scale-check.mjs --seed
+```
+
+`--seed` replaces that ontology's business layer with the large fixture, in process through `BusinessOntologyService.seed` (it needs `apps/api` built and the API's `POSTGRES_*` and `NEO4J_*` variables in the environment: `POST /import` cannot carry a 2 MB document, the body limit is 1 MiB). Use a throwaway ontology. Without `--seed` it measures whatever the ontology holds. Search needs an embedding provider for its meaning leg: without one the API answers `mode: "lexical"` and the script says the meaning leg was not measured. The pure parts (targets, verdicts, report, arguments) are unit-tested in `scripts/lib/ontology-scale.test.mjs`, run by `npm run test:scripts`.
+
+### Screenshots of the business screens
+
+`scripts/ux-screens/web.mjs` renders every screen of the epic (Business, Mapping, Physical, Domains, overview, Explore with results, Browse, Glossary, details, YAML, edit with a problem, the unconnected case) in a headful Chromium under `xvfb-run -a`, desktop and phone, light and dark, into `docs/ux/screenshots/web-ontology-<shot>-<desktop|phone>-<light|dark>.png`.
 
 ## Test Configuration
 

@@ -25,6 +25,8 @@ vi.mock('../../../services/benchmarks', () => ({
   getBenchmark: vi.fn(),
   getBenchmarkScorecard: vi.fn(),
   getBenchmarkSuiteQuestions: vi.fn(),
+  getBenchmarkSuites: vi.fn(),
+  getOntologyBenchmarkSuites: vi.fn(),
   getBenchmarks: vi.fn(),
   getBenchmarkTrials: vi.fn(),
   cancelBenchmark: vi.fn(),
@@ -39,6 +41,8 @@ import {
   getBenchmark,
   getBenchmarkScorecard,
   getBenchmarkSuiteQuestions,
+  getBenchmarkSuites,
+  getOntologyBenchmarkSuites,
   getBenchmarkTrials,
   getBenchmarks,
 } from '../../../services/benchmarks';
@@ -102,11 +106,30 @@ describe('BenchmarkDetailPage', () => {
       totalPages: 1,
     });
     vi.mocked(getBenchmarkTrials).mockResolvedValue({ items: [trialOf()], total: 1, page: 1, pageSize: 50, totalPages: 1 });
+    // Only the key and title are read (the facts line names the suite).
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([{ key: 'knecta-fixture', title: 'Knecta fixture' } as never]);
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([{ key: 'ontology:o-1', title: 'Sales knowledge graph' } as never]);
   });
   afterEach(() => {
     restoreViewport?.();
     restoreViewport = null;
     vi.useRealTimers();
+  });
+
+  it.each([
+    [true, /3 trials each · hints given to every arm · commit 1473ff3/],
+    [false, /3 trials each · no hints · commit 1473ff3/],
+  ])('shows the hints setting the config records (%s; BM.29, #300)', async (hints, line) => {
+    setup({ ...benchmarkOf(THREE_ARMS), hints }, scorecardOf(THREE_ARMS));
+    visit();
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
+  it('says nothing about hints when the config does not record them', async () => {
+    setup({ ...benchmarkOf(THREE_ARMS), hints: null }, scorecardOf(THREE_ARMS));
+    visit();
+    expect(await screen.findByText(/3 trials each · commit 1473ff3/)).toBeInTheDocument();
+    expect(screen.queryByText(/hints/)).not.toBeInTheDocument();
   });
 
   it('completed: header, summary strip, leaderboard, lift, charts with tables and the question lists', async () => {
@@ -115,7 +138,7 @@ describe('BenchmarkDetailPage', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'DA3 guards, full suite' })).toBeInTheDocument();
     expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(screen.getByText('Factory')).toBeInTheDocument();
-    expect(await screen.findByText(/Suite knecta-fixture v3 · 2 questions · 3 arms · 3 trials each · commit 1473ff3 · started .* · 1 h 52 min/)).toBeInTheDocument();
+    expect(await screen.findByText(/Suite Knecta fixture v3 · 2 questions · 3 arms · 3 trials each · commit 1473ff3 · started .* · 1 h 52 min/)).toBeInTheDocument();
 
     const summary = screen.getByRole('region', { name: 'Summary' });
     expect(within(summary).getByText('747 of 747')).toBeInTheDocument();
@@ -359,6 +382,37 @@ describe('BenchmarkDetailPage', () => {
     await user.click(within(nap).getByRole('combobox', { name: 'Outcome' }));
     await user.click(await screen.findByRole('option', { name: 'Some passed' }));
     expect(within(nap).getByText('Showing 1 of 1')).toBeInTheDocument();
+  });
+
+  it("an ontology suite's facts line names the ontology and its version without a v (#303)", async () => {
+    setup(benchmarkOf(THREE_ARMS, { suiteKey: 'ontology:o-1', suiteVersion: 'vq:3f9a1c0123456789abcdef0123456789' }), scorecardOf(THREE_ARMS));
+    visit();
+    expect(await screen.findByText(/^Suite Sales knowledge graph · vq:3f9a1c · /)).toBeInTheDocument();
+    expect(screen.queryByText(/ontology:o-1|vvq/)).not.toBeInTheDocument();
+  });
+
+  it('reason codes read as words in the trials and the questions that did not always pass (#303)', async () => {
+    const card = scorecardOf(THREE_ARMS);
+    setup(benchmarkOf(THREE_ARMS), { ...card, notAlwaysPassed: card.notAlwaysPassed.map((q) => ({ ...q, mostCommonReason: 'wrong_result' })) });
+    vi.mocked(getBenchmarkTrials).mockResolvedValue({ items: [trialOf({ failureReason: 'wrong_result' })], total: 1, page: 1, pageSize: 50, totalPages: 1 });
+    visit();
+    const trials = await screen.findByRole('region', { name: 'Trials' });
+    expect(await within(trials).findByText('wrong result')).toBeInTheDocument();
+    const nap = screen.getByRole('region', { name: 'Questions that did not always pass' });
+    expect(within(nap).getByText('wrong result')).toBeInTheDocument();
+    expect(screen.queryByText('wrong_result')).not.toBeInTheDocument();
+  });
+
+  it('the accuracy-against-cost table scrolls in a named region that takes keyboard focus (#303)', async () => {
+    setup(benchmarkOf(THREE_ARMS), scorecardOf(THREE_ARMS));
+    visit();
+    const region = await screen.findByRole('region', { name: 'Accuracy against cost, as a table' });
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(within(region).getByRole('table', { name: 'Accuracy against cost per correct answer' })).toBeInTheDocument();
+    // The Arm column has a minimum width and breaks between words only.
+    const arm = within(region).getByRole('rowheader', { name: /^A · Ontology · gpt-5\.5$/ });
+    expect(getComputedStyle(arm).overflowWrap).toBe('break-word');
+    expect(getComputedStyle(arm).minWidth).toBe('112px');
   });
 
   it('a benchmark that does not load shows the error with Retry', async () => {

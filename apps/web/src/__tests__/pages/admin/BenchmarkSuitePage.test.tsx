@@ -306,7 +306,9 @@ describe('BenchmarkSuitePage', () => {
     const chips = (await screen.findByText('Built in · v3')).closest('.MuiStack-root') as HTMLElement;
     expect(within(chips).getByText('Factory')).toBeInTheDocument();
     for (const name of ['Data', 'Semantic model', 'Ontology', 'Questions']) {
-      expect(screen.getByRole('region', { name: `${name} layer` })).toBeInTheDocument();
+      const layer = screen.getByRole('region', { name: `${name} layer` });
+      // h2 under the page's h1: no skipped heading level (axe heading-order, #303).
+      expect(within(layer).getByRole('heading', { level: 2, name })).toBeInTheDocument();
     }
     const data = screen.getByRole('region', { name: 'Data layer' });
     expect(data).toHaveTextContent('13 tables · 3,712 rows');

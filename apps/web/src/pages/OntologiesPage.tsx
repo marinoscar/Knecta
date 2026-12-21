@@ -28,6 +28,7 @@ import {
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
 import { usePermissions } from '../hooks/usePermissions';
+import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import {
@@ -173,9 +174,12 @@ export default function OntologiesPage() {
       header: 'Name',
       render: (o) => (
         <Box>
-          <Typography variant="body2" sx={{ fontWeight: 500 }}>
-            {o.name}
-          </Typography>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>
+              {o.name}
+            </Typography>
+            <BenchmarkSuiteChip ontology={o} />
+          </Stack>
           {o.description && (
             <Typography variant="caption" color="text.secondary">
               {o.description}
@@ -201,7 +205,10 @@ export default function OntologiesPage() {
             <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
               {o.name}
             </Typography>
-            <StatusChip status={o.status} />
+            <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <BenchmarkSuiteChip ontology={o} />
+              <StatusChip status={o.status} />
+            </Stack>
           </Stack>
           {o.description && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>

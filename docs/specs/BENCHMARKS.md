@@ -1,6 +1,6 @@
 # Benchmarks
 
-**Status: shipped.** Built in epic #237. The screenshots below are of the real pages rendered from fixtures (no benchmark was run for them). No paid LLM benchmark has been run: the owner provided no key. Where this document describes something that was **not built**, it says so (search for "Not built").
+**Status: shipped.** Built in epic #237. The screenshots below are of the real pages rendered from fixtures (no benchmark was run for them). No paid LLM benchmark has been run: the owner provided no key. Every item of the spec was built; where the build differs from the original design, the text describes the build.
 
 - Epic: #237 (`[EPIC BM] Benchmarks: measure the Data Agent and the ontology in the product`)
 - Screens (dark theme): see "Screens" below; the original design mocks are kept in `docs/benchmarks/`
@@ -315,7 +315,7 @@ When the switch is off:
 
 The check lives in one place (a guard function in the Data Agent service used by chat creation, `createMessagePair`, the stream endpoint and the MCP tools), with an architecture test that no other caller sets the bypass.
 
-Benchmark suite ontologies install switched off. The ontologies list marks them with a "Benchmark suite" chip.
+Benchmark suite ontologies install switched off. The ontologies list marks them with a "Benchmark suite" chip (BM.29, #300): `GET /api/ontologies` and `GET /api/ontologies/:id` return `benchmarkSuiteKey`, the key of the suite install whose gold ontology or generated variant it is, or `null`. It is read-only and derived from `benchmark_suite_installs`; no column was added.
 
 ## 7. Component checks (no chat model calls)
 
@@ -452,19 +452,19 @@ How the API applies these rules (BM.12, #249). The pure logic is in `apps/api/sr
 
 ## 11. Screens
 
-All pages compose the kit in `apps/web/src/ui`, read colours from the theme only, and use `@mui/x-charts`. Each chart has the same numbers as a table beside or under it. The screenshots above are desktop and dark only; other widths and light mode were not captured for this document.
+All pages compose the kit in `apps/web/src/ui`, read colours from the theme only, and use `@mui/x-charts`. Each chart has the same numbers as a table beside or under it. The screenshots above are desktop and dark; each page is also captured at phone width and in light mode in `docs/ux/screenshots/` (`web-benchmarks-<page>-<desktop|phone>-<light|dark>.png`), regenerated with `scripts/ux-screens/web.mjs`.
 
 ### 11.1 Benchmarks (`/admin/settings/benchmarks`)
 
 ![Benchmarks list](../ux/screenshots/web-benchmarks-list-desktop-dark.png)
 
-Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state; the public packs (§4.6), each with its publisher, licence and download size, and a **Download and install** button that opens a confirmation stating the source (publisher, homepage, download host), the licence with its note, the size and the grading rule, with a choice between the stratified sample and every question. Nothing is requested until the administrator confirms; a missing checksum or supplied file is shown there and disables the button. A running benchmark shows its progress; an unhealthy one shows "Headline withheld". The page has four sections (Component checks, Answer benchmarks, Suites with the ontology suites `ontology:<id>` and their state, Public packs) and polls every 5 seconds while anything is live. **Not built:** the "Benchmark suite" chip on the Ontologies list (§6); the Ontologies page has the availability switch only.
+Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state; the public packs (§4.6), each with its publisher, licence and download size, and a **Download and install** button that opens a confirmation stating the source (publisher, homepage, download host), the licence with its note, the size and the grading rule, with a choice between the stratified sample and every question. Nothing is requested until the administrator confirms; a missing checksum or supplied file is shown there and disables the button. A running benchmark shows its progress; an unhealthy one shows "Headline withheld". The page has four sections (Component checks, Answer benchmarks, Suites with the ontology suites `ontology:<id>` and their state, Public packs) and polls every 5 seconds while anything is live.
 
 ### 11.2 New benchmark (`/admin/settings/benchmarks/new`)
 
 ![New benchmark form](../ux/screenshots/web-benchmarks-new-desktop-dark.png)
 
-Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. The per-arm **Semantics** select (Gold or Generated) and ontology suites (`ontology:<id>`) in the suite choice come with #295. **Not built:** a control for `hints` (public packs): the API accepts it, the form does not. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
+Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. Each arm has a **Semantics** select (Gold or Generated; Generated is disabled with the reason when the suite's generated variant is not ready or is stale, and on ontology suites), and the suite choice includes the available ontology suites (`ontology:<id>`). For a public pack with hints (§4.6), a **Give every arm the pack's hints** switch, off by default, sent as `hints` in the estimate and the start and kept by Run again (`?from=`); the detail page's facts line says "hints given to every arm" or "no hints" when the config records it. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
 
 ### 11.3 Benchmark detail (`/admin/settings/benchmarks/:id`)
 

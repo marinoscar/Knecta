@@ -2,6 +2,8 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
 interface RequestOptions extends RequestInit {
   skipAuth?: boolean;
+  /** Sees the final successful response before its body is read (response headers such as X-Total-Count). */
+  onResponse?: (response: Response) => void;
 }
 
 class ApiService {
@@ -20,7 +22,7 @@ class ApiService {
     endpoint: string,
     options: RequestOptions = {},
   ): Promise<T> {
-    const { skipAuth = false, ...fetchOptions } = options;
+    const { skipAuth = false, onResponse, ...fetchOptions } = options;
 
     const headers: HeadersInit = {
       ...fetchOptions.headers,
@@ -68,6 +70,7 @@ class ApiService {
           );
         }
 
+        onResponse?.(retryResponse);
         if (retryResponse.status === 204) {
           return undefined as T;
         }
@@ -88,6 +91,7 @@ class ApiService {
       );
     }
 
+    onResponse?.(response);
     // Handle 204 No Content
     if (response.status === 204) {
       return undefined as T;
@@ -141,6 +145,27 @@ class ApiService {
       this.accessToken = null;
       return false;
     }
+  }
+
+  /**
+   * A GET whose body is not the JSON envelope (a file export): the raw
+   * response, with the same auth and single refresh retry as `request`.
+   * Throws an ApiError on a non-2xx status.
+   */
+  async getRaw(endpoint: string): Promise<Response> {
+    const send = () =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        method: 'GET',
+        headers: this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {},
+        credentials: 'include',
+      });
+    let response = await send();
+    if (response.status === 401 && (await this.refreshToken())) response = await send();
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new ApiError(error.message || 'Request failed', response.status, error.code, error.details);
+    }
+    return response;
   }
 
   // Generic methods

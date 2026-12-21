@@ -2,7 +2,7 @@
  * Fusion, roll-up and candidate selection for grounding (DA2.6). Pure and
  * deterministic: every tie is broken by name.
  */
-import type { RetrievalSource } from './grounding.types';
+import type { ConceptReason, RetrievalSource } from './grounding.types';
 
 /** Reciprocal rank fusion constant (Cormack et al.); damps the weight of rank 1. */
 export const RRF_K = 60;
@@ -128,13 +128,20 @@ export interface CandidateSelectionInput {
   valueDatasets?: string[];
   /** Datasets referenced by retrieved verified queries (DA2.15, added beyond the cap). */
   verifiedDatasets?: string[];
+  /**
+   * Datasets matched business concepts map to (BO.13), best concept first,
+   * with their `concept:<name>` reasons. At most `maxConceptDatasets` of them
+   * are added beyond the cap; one already selected only gains the reasons.
+   */
+  conceptDatasets?: Array<{ dataset: string; reasons: ConceptReason[] }>;
+  maxConceptDatasets?: number;
   /** Datasets that exist in the ontology; anything else is ignored. */
   known: Set<string>;
 }
 
 export interface SelectedCandidate {
   name: string;
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | ConceptReason>;
 }
 
 /**
@@ -161,5 +168,15 @@ export function selectCandidates(input: CandidateSelectionInput): SelectedCandid
   for (const name of input.lineageDatasets) add(name, 'lineage');
   for (const name of input.valueDatasets ?? []) add(name, 'value');
   for (const name of input.verifiedDatasets ?? []) add(name, 'verified');
+  let added = 0;
+  const maxConcept = Math.max(0, Math.floor(input.maxConceptDatasets ?? Infinity));
+  for (const { dataset, reasons } of input.conceptDatasets ?? []) {
+    if (!input.known.has(dataset)) continue;
+    if (!out.has(dataset)) {
+      if (added >= maxConcept) continue;
+      added += 1;
+    }
+    for (const reason of reasons) add(dataset, reason);
+  }
   return [...out.values()];
 }

@@ -403,6 +403,14 @@ What each key does:
 
 `requirementsCheck` and `answerNumbers` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers). No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
+### Business ontology in the Data Agent (`dataAgent.businessOntology`, BO.13)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `businessOntology.enabled` | `false` | BO.13, #215 | Grounding also matches business concepts (name, display name, synonyms, sentences; lexical and vector) and brings the datasets they map to into the pack with the reason `concept:<name>`; the pack carries `concepts` and `conceptRelationships` inside `grounding.schemaTokenBudget`; the Router, Planner and SQL Builder prompts get a "Business terms" block; a question about a concept with no data mapped yet is refused with `no_data_yet`; the information route quotes concept definitions, sentences and rules labelled by source. | No change: the pack and every prompt are byte-identical to before, and no business query runs. |
+
+It stays **off** until the Data Agent benchmark has run with it on (not run yet: no LLM key; see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)). PATCH merges the block: `{ "dataAgent": { "businessOntology": { "enabled": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#business-concepts-bo13-215).
+
 ### Benchmarks settings (`benchmarks`, epic #237)
 
 The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) configures the Benchmarks feature ([BENCHMARKS.md](BENCHMARKS.md) section 13). Every key has a default, so rows saved before the block existed still parse; an invalid stored block falls back to the defaults (`resolveBenchmarksSettings`). PATCH merges the block shallowly: a patch of one key keeps the others (`prices` is replaced as a whole).

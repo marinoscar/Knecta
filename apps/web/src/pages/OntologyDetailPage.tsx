@@ -1,33 +1,45 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, Suspense, lazy } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box,
   Paper,
-  Typography,
   Chip,
-  CircularProgress,
   Alert,
-  FormControlLabel,
   Stack,
-  Switch,
   Snackbar,
   Tab,
   Tabs,
+  Typography,
   useTheme,
 } from '@mui/material';
-import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon } from '@mui/icons-material';
+import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
-import { OntologyGraph as OntologyGraphComponent } from '../components/ontologies/OntologyGraph';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { usePermissions } from '../hooks/usePermissions';
+import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
+import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
+import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
+
+// The Glossary tab (BO.12): its own chunk, loaded when opened.
+const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
+
+/** Page sections; the URL's `?section=` (the Graph tab when absent). */
+type Section = 'graph' | 'glossary' | 'verified';
+const SECTIONS: Section[] = ['graph', 'glossary', 'verified'];
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
+/**
+ * On a phone the toolbar takes three rows and the legend and "Not connected"
+ * shelf sit below the drawing (BO.15): the panel is about one screen high, and
+ * the page scrolls to it, so the drawing keeps room.
+ */
+const PHONE_GRAPH_MIN_HEIGHT = 720;
 
 const BACK = { to: '/ontologies', label: 'Ontologies' };
 
@@ -51,13 +63,21 @@ export default function OntologyDetailPage() {
   const [graphLoading, setGraphLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
-  const [showFields, setShowFields] = useState(false);
-  const [showMetrics, setShowMetrics] = useState(true);
+  const [selectedGroup, setSelectedGroup] = useState<MetricGroupSelection | null>(null);
+  /** The node selected in the Physical view; the inspector's "Related datasets" moves it. */
+  const [physicalSelectedId, setPhysicalSelectedId] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [tab, setTab] = useState<'graph' | 'verified'>('graph');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sectionParam = searchParams.get('section') as Section | null;
+  const tab: Section = sectionParam && SECTIONS.includes(sectionParam) ? sectionParam : 'graph';
+  // A section starts clean: the other sections' URL state is dropped.
+  const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
+  /** Bumped after an import: the graph panel loads the business model again. */
+  const [businessKey, setBusinessKey] = useState(0);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -108,7 +128,24 @@ export default function OntologyDetailPage() {
   }, [id, ontology]);
 
   const handleNodeClick = (node: GraphNode) => {
+    setSelectedGroup(null);
     setSelectedNode(node);
+  };
+
+  const handleMetricGroupClick = (group: MetricGroupSelection) => {
+    setSelectedNode(null);
+    setSelectedGroup(group);
+  };
+
+  const handleSelectRelated = (node: GraphNode) => {
+    setSelectedGroup(null);
+    setSelectedNode(node);
+    setPhysicalSelectedId(node.id);
+  };
+
+  const closeInspector = () => {
+    setSelectedNode(null);
+    setSelectedGroup(null);
   };
 
   const handleExportRdf = async () => {
@@ -237,6 +274,13 @@ export default function OntologyDetailPage() {
       hidden: ontology.status !== 'ready',
     },
     {
+      key: 'import',
+      label: 'Import business model',
+      Icon: ImportIcon,
+      onClick: () => setImportOpen(true),
+      hidden: !canWrite || ontology.status !== 'ready',
+    },
+    {
       key: 'rebuild',
       label: rebuilding ? 'Rebuilding...' : 'Rebuild',
       Icon: RebuildIcon,
@@ -299,13 +343,28 @@ export default function OntologyDetailPage() {
       {ontology.status !== 'creating' && (
         <Tabs
           value={tab}
-          onChange={(_e, value: 'graph' | 'verified') => setTab(value)}
+          onChange={(_e, value: Section) => setTab(value)}
+          variant="scrollable"
+          allowScrollButtonsMobile
           aria-label="Ontology sections"
           sx={{ flex: 'none', mb: 1, borderBottom: 1, borderColor: 'divider' }}
         >
           <Tab value="graph" label="Graph" />
+          <Tab value="glossary" label="Glossary" />
           <Tab value="verified" label="Verified queries" />
         </Tabs>
+      )}
+
+      {tab === 'glossary' && ontology.status !== 'creating' && (
+        <Suspense fallback={<CardSkeleton rows={3} />}>
+          <GlossaryPanel
+            ontologyId={ontology.id}
+            ontologyName={ontology.name}
+            q={searchParams.get('gq') ?? ''}
+            onSearch={(gq) => setSearchParams(gq ? { section: 'glossary', gq } : { section: 'glossary' }, { replace: true })}
+            onOpenConcept={(name) => setSearchParams({ concept: name })}
+          />
+        </Suspense>
       )}
 
       {tab === 'verified' && ontology.status !== 'creating' && (
@@ -319,42 +378,56 @@ export default function OntologyDetailPage() {
 
       {tab === 'graph' && ontology.status === 'ready' && (
         <>
-          <Box sx={{ flex: 'none', mb: 1 }}>
-            <FormControlLabel
-              control={<Switch checked={showFields} onChange={(e) => setShowFields(e.target.checked)} />}
-              label="Show Fields"
-            />
-            <FormControlLabel
-              control={<Switch checked={showMetrics} onChange={(e) => setShowMetrics(e.target.checked)} />}
-              label="Show Metrics"
-            />
-          </Box>
-
           {/* Takes the height the header leaves, never less than the floor. */}
           <Paper
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: GRAPH_MIN_HEIGHT, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT, sm: GRAPH_MIN_HEIGHT }, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
-              {graphLoading ? (
-                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                  <CircularProgress />
-                </Box>
-              ) : graph ? (
-                <Box sx={{ position: 'absolute', inset: 0 }}>
-                  <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} showMetrics={showMetrics} />
-                </Box>
-              ) : (
-                <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                  <Typography color="text.secondary">No graph data available</Typography>
-                </Box>
-              )}
+              <Box sx={{ position: 'absolute', inset: 0 }}>
+                <OntologyGraphPanel
+                  key={businessKey}
+                  ontologyId={ontology.id}
+                  semanticModelId={ontology.semanticModelId}
+                  canWrite={canWrite}
+                  graph={graph}
+                  graphLoading={graphLoading}
+                  semanticModelName={ontology.semanticModel?.name ?? null}
+                  onPhysicalNodeClick={handleNodeClick}
+                  onMetricGroupClick={handleMetricGroupClick}
+                  physicalSelectedId={physicalSelectedId}
+                  onPhysicalSelectionChange={setPhysicalSelectedId}
+                />
+              </Box>
             </Box>
           </Paper>
 
           {/* Node Inspector Drawer */}
-          <NodeInspector node={selectedNode} open={!!selectedNode} onClose={() => setSelectedNode(null)} />
+          <NodeInspector
+            node={selectedNode}
+            group={selectedGroup}
+            graph={graph}
+            open={!!selectedNode || !!selectedGroup}
+            onClose={closeInspector}
+            onSelectNode={handleSelectRelated}
+          />
         </>
+      )}
+
+      {canWrite && (
+        <ImportBusinessDialog
+          open={importOpen}
+          ontologyId={ontology.id}
+          onClose={() => setImportOpen(false)}
+          onImported={(result) => {
+            setBusinessKey((k) => k + 1);
+            setSnackbar({
+              open: true,
+              message: `Imported: ${result.added.length} added, ${result.changed.length} changed, ${result.removed.length} removed`,
+              severity: 'success',
+            });
+          }}
+        />
       )}
 
       <Snackbar

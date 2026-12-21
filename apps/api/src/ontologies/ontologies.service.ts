@@ -13,11 +13,41 @@ import { GroundingService } from './grounding/grounding.service';
 import { ValueIndexService } from './value-index/value-index.service';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
 import type { VerifiedQueryRevalidation } from './verified-queries/verified-query.types';
+import {
+  BusinessSeedService,
+  type CreationSeedResult,
+  type RebuildBusinessReport,
+} from './business/business-seed.service';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { BusinessProjectionService } from './business/business-projection.service';
+
+/**
+ * What the list, get and availability routes load with an ontology: its
+ * semantic model's name and status, and the benchmark suite install that owns
+ * it (BM.29, #300), as its gold ontology or its generated variant.
+ */
+const ONTOLOGY_VIEW_INCLUDE = {
+  semanticModel: { select: { name: true, status: true } },
+  benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
+  benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
+} as const;
+
+/**
+ * The key of the benchmark suite that owns the ontology (its gold ontology or
+ * its generated variant), null when none does; undefined when the install
+ * relations were not loaded, so the field is left out rather than reported wrong.
+ */
+export function benchmarkSuiteKeyOf(ontology: {
+  benchmarkSuiteInstalls?: { suiteKey: string }[];
+  benchmarkGeneratedInstalls?: { suiteKey: string }[];
+}): string | null | undefined {
+  if (!ontology.benchmarkSuiteInstalls && !ontology.benchmarkGeneratedInstalls) return undefined;
+  return ontology.benchmarkSuiteInstalls?.[0]?.suiteKey ?? ontology.benchmarkGeneratedInstalls?.[0]?.suiteKey ?? null;
+}
 
 @Injectable()
 export class OntologiesService {
@@ -30,6 +60,8 @@ export class OntologiesService {
     @Optional() private readonly groundingService?: GroundingService,
     @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
+    @Optional() private readonly businessSeedService?: BusinessSeedService,
+    @Optional() private readonly businessProjection?: BusinessProjectionService,
   ) {}
 
   /**
@@ -65,14 +97,7 @@ export class OntologiesService {
         skip,
         take: pageSize,
         orderBy: { [sortBy]: sortOrder },
-        include: {
-          semanticModel: {
-            select: {
-              name: true,
-              status: true,
-            },
-          },
-        },
+        include: ONTOLOGY_VIEW_INCLUDE,
       }),
       this.prisma.ontology.count({ where }),
     ]);
@@ -92,14 +117,7 @@ export class OntologiesService {
   async getById(id: string) {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id },
-      include: {
-        semanticModel: {
-          select: {
-            name: true,
-            status: true,
-          },
-        },
-      },
+      include: ONTOLOGY_VIEW_INCLUDE,
     });
 
     if (!ontology) {
@@ -211,6 +229,14 @@ export class OntologiesService {
       );
     }
 
+    // Business layer (BO.5): a draft seeded from the semantic model once the
+    // physical graph exists. A failed seed is logged and recorded, never
+    // fails the ontology.
+    let businessSeed: CreationSeedResult | undefined;
+    if (ontology.status === 'ready' && this.businessSeedService) {
+      businessSeed = await this.businessSeedService.seedAtCreation(ontology.id, userId);
+    }
+
     // Create audit event
     await this.createAuditEvent(
       userId,
@@ -221,13 +247,18 @@ export class OntologiesService {
         name: ontology.name,
         semanticModelId: dto.semanticModelId,
         status: ontology.status,
+        ...(businessSeed
+          ? { businessSeed: businessSeed.status, businessSeedConcepts: businessSeed.conceptCount }
+          : {}),
       },
     );
 
     // Value index (DA2.14): built in the background, never fails the ontology
     if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(ontology.id);
 
-    return this.mapOntology(ontology);
+    return businessSeed
+      ? { ...this.mapOntology(ontology), businessSeed }
+      : this.mapOntology(ontology);
   }
 
   /**
@@ -250,14 +281,7 @@ export class OntologiesService {
     const ontology = await this.prisma.ontology.update({
       where: { id },
       data: { dataAgentEnabled: dto.dataAgentEnabled },
-      include: {
-        semanticModel: {
-          select: {
-            name: true,
-            status: true,
-          },
-        },
-      },
+      include: ONTOLOGY_VIEW_INCLUDE,
     });
 
     await this.createAuditEvent(
@@ -298,6 +322,13 @@ export class OntologiesService {
       );
     }
 
+    // The business projection is kept by deleteGraph; drop it too (BO.6).
+    try {
+      await this.businessProjection?.removeAll(id);
+    } catch (error) {
+      this.logger.warn(`Failed to delete the business projection of ontology ${id}, continuing with PG deletion`, error);
+    }
+
     // The graph is gone: drop the cached join topology
     this.joinPathResolver.invalidate(id);
     this.groundingService?.invalidate(id);
@@ -323,6 +354,11 @@ export class OntologiesService {
    * sets `ready` with fresh counts or `failed` with the error. The ontology id
    * is kept, so its chats and preferences are kept. Audited as
    * `ontology.rebuilt`.
+   *
+   * The business layer (BO.5) is never deleted or changed: its mappings are
+   * re-validated against the new semantic model, concepts whose mapped
+   * dataset or field disappeared are reported in `business.gaps`, and the
+   * projection is refreshed.
    */
   async rebuild(id: string, userId: string) {
     const existing = await this.prisma.ontology.findUnique({
@@ -413,11 +449,17 @@ export class OntologiesService {
       verifiedQueries = await this.verifiedQueriesService.revalidateForOntology(id, userId);
     }
 
+    let business: RebuildBusinessReport | undefined;
+    if (ontology.status === 'ready' && this.businessSeedService) {
+      business = await this.businessSeedService.afterRebuild(id);
+    }
+
     await this.createAuditEvent(userId, 'ontology.rebuilt', 'ontology', id, {
       name: existing.name,
       semanticModelId: existing.semanticModelId,
       status: ontology.status,
       dataAgentEnabled: ontology.dataAgentEnabled,
+      ...this.benchmarkSuiteField(ontology),
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       ...(verifiedQueries
@@ -426,14 +468,22 @@ export class OntologiesService {
             verifiedQueriesDisabled: verifiedQueries.disabled.map((d) => d.id),
           }
         : {}),
+      ...(business?.checked
+        ? {
+            businessConcepts: business.concepts,
+            businessConceptsWithGaps: business.gaps.map((g) => g.concept),
+          }
+        : {}),
     });
 
     // Value index (DA2.14): rebuilt in the background, never fails the ontology
     if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
 
-    return verifiedQueries
-      ? { ...this.mapOntology(ontology), verifiedQueries }
-      : this.mapOntology(ontology);
+    return {
+      ...this.mapOntology(ontology),
+      ...(verifiedQueries ? { verifiedQueries } : {}),
+      ...(business ? { business } : {}),
+    };
   }
 
   /**
@@ -477,6 +527,12 @@ export class OntologiesService {
   /**
    * Map Prisma ontology to API response
    */
+  /** `benchmarkSuiteKey` (BM.29), only when the install relations were loaded. */
+  private benchmarkSuiteField(ontology: any): { benchmarkSuiteKey?: string | null } {
+    const key = benchmarkSuiteKeyOf(ontology);
+    return key === undefined ? {} : { benchmarkSuiteKey: key };
+  }
+
   private mapOntology(ontology: any) {
     return {
       id: ontology.id,
@@ -491,6 +547,7 @@ export class OntologiesService {
         : null,
       status: ontology.status,
       dataAgentEnabled: ontology.dataAgentEnabled,
+      ...this.benchmarkSuiteField(ontology),
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,

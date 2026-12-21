@@ -84,13 +84,18 @@ export function ArmsEditor({
               display: 'grid',
               gap: 1.5,
               alignItems: 'start',
+              // Two rows from `md`: who answers (label, provider, model), then how
+              // (mode, semantics). Six fields in one row cut their values off.
               gridTemplateColumns: {
-                xs: '1fr',
-                sm: '1fr 1fr',
-                lg: 'minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,1.1fr) auto',
+                xs: 'minmax(0, 1fr)',
+                sm: 'repeat(2, minmax(0, 1fr))',
+                md: 'repeat(3, minmax(0, 1fr)) auto',
               },
-              pb: { xs: 2, lg: 0 },
-              borderBottom: { xs: 1, lg: 0 },
+              gridTemplateAreas: {
+                md: '"label provider model remove" "mode semantics . remove"',
+              },
+              pb: 2,
+              borderBottom: 1,
               borderColor: 'divider',
             }}
           >
@@ -104,8 +109,9 @@ export function ArmsEditor({
               disabled={disabled}
               fullWidth
               InputLabelProps={{ shrink: true }}
+              sx={{ gridArea: { md: 'label' } }}
             />
-            <FormControl fullWidth error={!!e.providerId} disabled={disabled}>
+            <FormControl fullWidth error={!!e.providerId} disabled={disabled} sx={{ gridArea: { md: 'provider' } }}>
               <InputLabel id={`${ids.provider}-label`}>Provider</InputLabel>
               <Select
                 labelId={`${ids.provider}-label`}
@@ -132,8 +138,9 @@ export function ArmsEditor({
               disabled={disabled}
               fullWidth
               InputLabelProps={{ shrink: true }}
+              sx={{ gridArea: { md: 'model' } }}
             />
-            <FormControl fullWidth disabled={disabled} error={!!modeError}>
+            <FormControl fullWidth disabled={disabled} error={!!modeError} sx={{ gridArea: { md: 'mode' } }}>
               <InputLabel id={`${ids.mode}-label`}>Mode</InputLabel>
               <Select
                 labelId={`${ids.mode}-label`}
@@ -154,7 +161,7 @@ export function ArmsEditor({
               </Select>
               {modeError && <FormHelperText>{modeError}</FormHelperText>}
             </FormControl>
-            <FormControl fullWidth disabled={disabled || schemaOnly} error={!schemaOnly && !!semanticsError}>
+            <FormControl fullWidth disabled={disabled || schemaOnly} error={!schemaOnly && !!semanticsError} sx={{ gridArea: { md: 'semantics' } }}>
               <InputLabel id={`${ids.semantics}-label`}>Semantics</InputLabel>
               <Select
                 labelId={`${ids.semantics}-label`}
@@ -174,23 +181,24 @@ export function ArmsEditor({
                   );
                 })}
               </Select>
-              <FormHelperText>
+              {/* The explanation stays readable (AA contrast) when the field is disabled. */}
+              <FormHelperText sx={{ '&.Mui-disabled': { color: 'text.secondary' } }}>
                 {schemaOnly
                   ? 'A schema-only arm has no semantics.'
                   : semanticsError ?? (arm.semantics === 'generated' ? 'The model Knecta generated for this suite.' : 'The installed model, as you see it.')}
               </FormHelperText>
             </FormControl>
             <Tooltip title={arms.length <= 1 ? 'A benchmark needs at least one arm' : ''}>
-              <span>
+              <Box component="span" sx={{ gridArea: { md: 'remove' }, justifySelf: { xs: 'start', md: 'end' } }}>
                 <IconButton
                   aria-label={`Remove arm ${n}`}
                   onClick={() => onRemove(i)}
                   disabled={disabled || arms.length <= 1}
-                  sx={{ width: 44, height: 44, mt: { lg: 0.5 } }}
+                  sx={{ width: 44, height: 44, mt: { md: 0.5 } }}
                 >
                   <DeleteOutlineIcon />
                 </IconButton>
-              </span>
+              </Box>
             </Tooltip>
           </Box>
         );
