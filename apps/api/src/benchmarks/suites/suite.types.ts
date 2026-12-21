@@ -70,6 +70,18 @@ export interface BenchmarkPackManifest {
      */
     schemaDump: string;
   };
+  /**
+   * A generated pack (BM.22, the scale pack) builds the text of its files in
+   * memory, deterministically from code: nothing is read from `dir`, and
+   * `files` only names them. Absent for a pack whose files sit beside `pack.ts`.
+   */
+  buildFiles?(): Record<keyof BenchmarkPackManifest['files'], string>;
+  /**
+   * The suite database is `<BENCHMARK_DB_NAME>_<databaseSuffix>` (and its login
+   * `<that>_ro`), so two installed suites never share a database or a login.
+   * Absent: the database is `BENCHMARK_DB_NAME` itself (the fixture).
+   */
+  databaseSuffix?: string;
   /** Deterministic seed data, parents before children. */
   buildData(): Record<string, PackTableData>;
   /** Table names in load order (parents before children). */

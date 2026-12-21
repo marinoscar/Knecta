@@ -1,7 +1,7 @@
 // The app's own UI kit (ported from the Hexactra Console). Pages compose these.
 // A new destructive action asks through `useConfirm()`.
 export { PageContainer, type PageContainerProps, type PageWidth } from './PageContainer';
-export { PageHeader, PRIMARY_ICON_MAX_LABEL, type PageAction, type PageHeaderProps } from './PageHeader';
+export { PageHeader, PRIMARY_ICON_MAX_LABEL, type PageAction, type PageActionChoice, type PageHeaderProps } from './PageHeader';
 export { StatusChip, STATUS_COLOR, STATUS_ICON, isLive, isTerminal, statusLabel, type KnownStatus, type StatusChipProps, type StatusColor } from './StatusChip';
 export { ConfirmDialog, ConfirmProvider, useConfirm, type Confirm, type ConfirmDialogProps, type ConfirmOptions } from './ConfirmDialog';
 export { EmptyState, type EmptyStateProps } from './EmptyState';

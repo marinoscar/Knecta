@@ -2,11 +2,13 @@
 // name, status with progress, suite, arms, top accuracy with its interval (or
 // "Headline withheld"), ontology lift (or "Not measured"), spend against budget,
 // start time. A table from `md` up, cards below.
-import { Box, LinearProgress, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, LinearProgress, Link, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
 import type { BenchmarkListItem, BenchmarkSuite } from '../../types/benchmarks';
 import { ResponsiveList, StatusChip, type Column } from '../../ui';
 import { formatInterval, formatLift, formatShare, formatSpend, formatStarted, suiteName } from './format';
+import { benchmarkPath } from './paths';
 
 /** The status in words and colour: "Running · 212 of 498", "Headline withheld", "Completed". */
 export function benchmarkStatusChip(b: BenchmarkListItem): { status: string; label: string } {
@@ -119,14 +121,15 @@ export interface BenchmarksTableProps {
 }
 
 export function BenchmarksTable({ items, suites }: BenchmarksTableProps) {
+  const navigate = useNavigate();
   const columns: Column<BenchmarkListItem>[] = [
     {
       key: 'name',
       header: 'Name',
       render: (b) => (
-        <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+        <Link component={RouterLink} to={benchmarkPath(b.id)} variant="body2" underline="hover" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
           {b.name}
-        </Typography>
+        </Link>
       ),
     },
     { key: 'status', header: 'Status', render: (b) => <StatusCell b={b} />, width: 190 },
@@ -141,7 +144,9 @@ export function BenchmarksTable({ items, suites }: BenchmarksTableProps) {
   const renderCard = (b: BenchmarkListItem) => (
     <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
       <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600, overflowWrap: 'anywhere', mb: 1 }}>
-        {b.name}
+        <Link component={RouterLink} to={benchmarkPath(b.id)} underline="hover" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+          {b.name}
+        </Link>
       </Typography>
       <StatusCell b={b} />
       <Box component="dl" sx={{ m: 0, mt: 1.5, display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', columnGap: 2, rowGap: 1 }}>
@@ -168,5 +173,5 @@ export function BenchmarksTable({ items, suites }: BenchmarksTableProps) {
     </Paper>
   );
 
-  return <ResponsiveList items={items} columns={columns} renderCard={renderCard} getKey={(b) => b.id} aria-label="Answer benchmarks" />;
+  return <ResponsiveList items={items} columns={columns} renderCard={renderCard} getKey={(b) => b.id} onRowClick={(b) => navigate(benchmarkPath(b.id))} aria-label="Answer benchmarks" />;
 }
