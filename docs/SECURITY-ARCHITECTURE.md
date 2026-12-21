@@ -879,12 +879,13 @@ erDiagram
 |-------|---------|-------------------|
 | `users` | Core user accounts | `isActive` flag for soft deletion, prevents auth |
 | `user_identities` | OAuth provider links | `provider + providerSubject` unique constraint |
+| `user_credentials` | Password hash and lockout state | Argon2id encoded string; one row per user; cascade delete; never returned or logged |
 | `roles` | Role definitions | Seeded at deployment, rarely modified |
 | `permissions` | Permission definitions | Seeded at deployment, rarely modified |
 | `role_permissions` | Role-to-permission mapping | Defines RBAC matrix |
 | `user_roles` | User role assignments | Modified by admins via API, cascade delete |
 | `refresh_tokens` | Active refresh tokens | SHA256 hashed, includes revocation timestamp |
-| `allowed_emails` | Email allowlist | Restricts access, tracks claim status, prevents removal if claimed |
+| `allowed_emails` | Email allowlist | Restricts access, tracks claim status, prevents removal if claimed; optional `invited_role` |
 | `audit_events` | Security audit log | Immutable log of all security events |
 
 ### Audit Logging
