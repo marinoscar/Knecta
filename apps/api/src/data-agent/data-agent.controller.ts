@@ -11,6 +11,7 @@ import {
   HttpCode,
   HttpStatus,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -33,11 +34,54 @@ import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import { PreferenceQueryDto } from './dto/preference-query.dto';
 import { CreateShareDto } from './dto/create-share.dto';
+import { StarterQuestionsService } from '../ontologies/suggestions/starter-questions.service';
+import { AnswerFeedbackService } from './feedback/answer-feedback.service';
 
 @ApiTags('Data Agent')
 @Controller('data-agent')
 export class DataAgentController {
-  constructor(private readonly dataAgentService: DataAgentService) {}
+  constructor(
+    private readonly dataAgentService: DataAgentService,
+    private readonly starterQuestionsService: StarterQuestionsService,
+    @Optional() private readonly answerFeedbackService?: AnswerFeedbackService,
+  ) {}
+
+  // ─── Features (DA4.15, #348) ───
+
+  @Get('features')
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
+  @ApiOperation({
+    summary: 'Which Data Agent features are on',
+    description:
+      'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
+      '(features.webSearchEnabled), Deep research (dataAgent.research.enabled) and suggestions (dataAgent.suggestions.enabled). ' +
+      'The web app hides the Deep research control when research.enabled is false.',
+  })
+  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled } }' })
+  async getFeatures() {
+    return this.dataAgentService.getFeatures();
+  }
+
+  // ─── Starter questions (DA4.22, #356) ───
+
+  @Get('ontologies/:id/starter-questions')
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
+  @ApiOperation({
+    summary: 'Starter questions of an ontology for a new chat',
+    description:
+      'At most 6 questions built in code, no model call: the question text of active verified queries (most recently validated first), ' +
+      'then "{metric} by {dimension}" templates over the semantic model. Never a value of a field. ' +
+      'Empty when dataAgent.suggestions.enabled is off.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: '{ ontologyId, questions: [{ text, source: verified_query | template }] }' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'ONTOLOGY_NOT_AVAILABLE: the ontology is switched off for the Data Agent' })
+  async getStarterQuestions(@Param('id', ParseUUIDPipe) id: string) {
+    await this.dataAgentService.assertOntologyAvailableForAgent(id);
+    const questions = await this.starterQuestionsService.getStarterQuestions(id);
+    return { ontologyId: id, questions };
+  }
 
   // ─── Preferences endpoints ───
 
@@ -175,13 +219,26 @@ export class DataAgentController {
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
   @ApiOperation({ summary: 'Get data agent chat with messages' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Chat found' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Chat found. Each assistant message carries `feedback`: your own rating ({ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }) or null (DA4.18; absent on benchmark trial chats).',
+  })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   async getChat(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,
   ) {
-    return this.dataAgentService.findChatById(id, userId);
+    const chat = await this.dataAgentService.findChatById(id, userId);
+    if (!this.answerFeedbackService || chat.benchmarkId || !Array.isArray(chat.messages)) return chat;
+    const answers = chat.messages.filter((m) => m.role === 'assistant').map((m) => m.id);
+    const feedback = await this.answerFeedbackService.forMessages(userId, answers);
+    return {
+      ...chat,
+      messages: chat.messages.map((m) =>
+        m.role === 'assistant' ? { ...m, feedback: feedback.get(m.id) ?? null } : m,
+      ),
+    };
   }
 
   @Patch('chats/:id')
@@ -221,13 +278,18 @@ export class DataAgentController {
   @ApiResponse({
     status: 409,
     description:
-      "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE)",
+      "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE), " +
+      'or mode is deep_research while dataAgent.research.enabled is off (code RESEARCH_DISABLED)',
   })
   async sendMessage(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendMessageDto,
     @CurrentUser('id') userId: string,
   ) {
+    // DA4.15: Standard keeps today's call; deep_research is stored on the pending message
+    if (dto.mode === 'deep_research') {
+      return this.dataAgentService.createMessagePair(id, dto.content, userId, { mode: 'deep_research' });
+    }
     return this.dataAgentService.createMessagePair(id, dto.content, userId);
   }
 

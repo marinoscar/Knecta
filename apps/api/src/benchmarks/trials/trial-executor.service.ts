@@ -50,7 +50,19 @@ import { ControlArmService } from '../control/control-arm.service';
 import type { BenchmarkQuestion, ResultSet, RunMetrics, TimedEvent } from '../grading/types';
 import { buildArmProviderConfig, providerConfigFromSettings, snapshotHasAgentConfigs } from './arm-config';
 import { ensureBenchmarkSystemUser } from './benchmark-system-user';
-import { caveatCount, guardOutcomes, joinViolationsOf, modelsOf } from './trial-metrics';
+import {
+  caveatCount,
+  eventsOfSubQuestion,
+  guardOutcomes,
+  joinViolationsOf,
+  modelsOf,
+  primaryFinding,
+  primaryFindingSql,
+  researchMetricsOf,
+  researchReportOf,
+  type TrialResearchMetrics,
+} from './trial-metrics';
+import { gradedOnRows } from '../suites/questions';
 import { runReadOnlyQuery } from '../own-ontology/read-only-query';
 
 /** Rows the reference and the re-run final SQL may return. */
@@ -179,6 +191,8 @@ export class TrialExecutor {
     const { question, arm, benchmark } = ctx;
     const asked = questionText(question, ctx.hints);
     const startedAtDate = new Date();
+    // DA4.15: an ontology arm may answer in Deep research (never a schema_only arm)
+    const deepResearch = arm.mode !== 'schema_only' && arm.agentMode === 'deep_research';
     let chatId: string | null = null;
     let messageId: string | null = null;
 
@@ -202,6 +216,8 @@ export class TrialExecutor {
       chatId = await this.chatFor(trial, ctx, suite, userId);
       const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, userId, {
         allowDisabled: true,
+        // DA4.15: a deep_research arm marks its pending message with the mode
+        ...(deepResearch ? { mode: 'deep_research' as const } : {}),
       });
       messageId = assistantMessage.id;
       // Conditional: the runner claims the trial (pending → running) and may
@@ -245,9 +261,11 @@ export class TrialExecutor {
           providerConfig,
           onEvent,
         })
-      : ctx.ownOntology
+      : ctx.ownOntology || deepResearch
         ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, {
-            excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds,
+            ...(ctx.ownOntology ? { excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds } : {}),
+            // DA4.15: the arm's Data Agent mode
+            ...(deepResearch ? { mode: 'deep_research' as const } : {}),
           })
         : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false);
     const agentRun = run
@@ -286,6 +304,14 @@ export class TrialExecutor {
       metrics.errorMessage = metrics.errorMessage ?? 'the agent ended without a final message';
     }
 
+    // DA4.17: a Deep research answer is graded on its report. The primary
+    // finding's last statement stands in for the final SQL; its joins are
+    // checked on the events of its own sub-question.
+    const report = researchReportOf(metadata);
+    const primary = report ? primaryFindingSql(report) : null;
+    if (report) metrics.finalSql = primary?.sql ?? null;
+    const research: TrialResearchMetrics | null = report ? researchMetricsOf(report) : null;
+
     // ── Grade ──
     let grade: TrialGrade;
     try {
@@ -304,7 +330,7 @@ export class TrialExecutor {
       let referenceError: string | null = null;
       let actual: ResultSet | null = null;
       let actualError: string | null = null;
-      if (!infraError && !question.expect && metrics.outcome === 'answer') {
+      if (!infraError && gradedOnRows(question) && metrics.outcome === 'answer') {
         if (ctx.ownOntology) {
           // Ran (and passed) before the agent; kept in memory only.
           reference = ownReference;
@@ -338,9 +364,17 @@ export class TrialExecutor {
         actual,
         actualError,
         // Not applied to a schema_only arm (no ontology, §14).
-        joinViolations: metrics.finalSql && !control ? joinViolationsOf(events, metadata) : [],
+        joinViolations:
+          metrics.finalSql && !control
+            ? report
+              ? joinViolationsOf(eventsOfSubQuestion(events, primaryFinding(report)?.subQuestionId ?? null), null)
+              : joinViolationsOf(events, metadata)
+            : [],
         infraError,
         rule: ctx.gradingRule,
+        research: report
+          ? { findings: report.findings, unanswered: report.unanswered, primaryRerunnable: primary?.rerunnable ?? true }
+          : null,
       });
     } catch (err) {
       grade = gradeTrial({
@@ -367,6 +401,7 @@ export class TrialExecutor {
       guards: guardOutcomes(metadata),
       caveats: caveatCount(metadata),
       models: modelsOf(traces),
+      research,
     });
   }
 
@@ -544,6 +579,8 @@ export class TrialExecutor {
       guards?: Record<string, unknown>;
       caveats?: number;
       models?: unknown[];
+      /** DA4.17: figures of a research answer, kept in `result_summary.research`. */
+      research?: TrialResearchMetrics | null;
     },
   ): Promise<TrialExecutionResult> {
     const m = r.metrics;
@@ -560,7 +597,7 @@ export class TrialExecutor {
         outcome: r.outcome ?? null,
         checks: r.grade.checks as any,
         finalSql: r.finalSql ?? null,
-        resultSummary: r.grade.resultSummary as any,
+        resultSummary: (r.research ? { ...r.grade.resultSummary, research: r.research } : r.grade.resultSummary) as any,
         chatId: r.chatId,
         messageId: r.messageId,
         durationMs: m ? Math.round(m.durationMs) : null,

@@ -117,4 +117,25 @@ describe('selectCandidates', () => {
     });
     expect(out.map((c) => c.name)).toEqual(['a', 'b']);
   });
+
+  it('adds required research datasets beyond every cap, with their reasons (#343)', () => {
+    const out = selectCandidates({
+      ranked,
+      maxDatasets: 1,
+      metricDatasets: [],
+      lineageDatasets: [],
+      requiredDatasets: [
+        { dataset: 'm1', reasons: ['concept:Revenue'] },
+        { dataset: 'a', reasons: ['concept:Revenue'] },
+        { dataset: 'prev', reasons: ['dependency'] },
+        { dataset: 'ghost', reasons: ['dependency'] },
+      ],
+      conceptDatasets: [],
+      maxConceptDatasets: 0,
+      known,
+    });
+    expect(out.map((c) => c.name)).toEqual(['a', 'm1', 'prev']);
+    expect(out.find((c) => c.name === 'a')!.reasons).toEqual(['retrieved', 'concept:Revenue']);
+    expect(out.find((c) => c.name === 'prev')!.reasons).toEqual(['dependency']);
+  });
 });

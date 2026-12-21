@@ -116,7 +116,7 @@ export function GroundingSection({ joinPlan, discovery }: GroundingSectionProps)
     <Box sx={{ p: 2 }} data-testid="grounding-section">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
         <Hub sx={{ fontSize: 18, color: 'text.secondary' }} />
-        <Typography variant="subtitle2" fontWeight={600}>
+        <Typography variant="subtitle2" component="h4" fontWeight={600}>
           Grounding
         </Typography>
       </Box>

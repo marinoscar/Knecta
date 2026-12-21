@@ -739,6 +739,7 @@ describe('DataAgentAgentService', () => {
         fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
         guards: DEFAULT_GUARD_SETTINGS, // dataAgent.guards defaults (epic #166)
         valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
+        evidenceInPrompt: false, // dataAgent.evidence.inPrompt defaults to off (DA4.4)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
@@ -1048,6 +1049,126 @@ describe('DataAgentAgentService', () => {
       await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
       metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata).not.toHaveProperty('answerCheck');
+    });
+
+    it('stores metadata.evidence and the metric conformance outcome of a data answer, and sends them in message_complete (DA4.4)', async () => {
+      const evidence = {
+        concepts: [], path: [], mappings: [], metrics: [], datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [],
+        timeWindow: null, grain: null, checks: [], caveats: [], source: 'parsed_sql',
+        queries: [{ queryId: 'step-1', sql: 'SELECT 1', engine: 'warehouse', rowCount: 1, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+      };
+      const metricConformance = { checked: true, verbatim: 0, adapted: [] };
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: {
+          narrative: 'One.',
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 },
+          caveats: [],
+          charts: [],
+          evidence,
+          metricConformance,
+        },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'How many?', mockUserId, onEvent);
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.evidence).toEqual(evidence);
+      expect(metadata.guards).toEqual({ metricConformance });
+      const complete = onEvent.mock.calls.map((c) => c[0]).find((e) => e.type === 'message_complete');
+      expect(complete.metadata.evidence).toEqual(evidence);
+    });
+
+    describe('follow-up questions (DA4.22)', () => {
+      const evidence = {
+        concepts: [], path: [], mappings: [], datasets: ['Dataset1'], columns: ['Dataset1.region_name'], joins: [], filters: [],
+        metrics: [{ name: 'net_revenue', expression: 'SUM(x)', fingerprint: 'f', usage: 'verbatim' }],
+        timeWindow: '2024', grain: 'Dataset1.region_name', checks: [], caveats: [], source: 'parsed_sql',
+        queries: [{ queryId: 'step-1', sql: 'SELECT 1', engine: 'warehouse', rowCount: 2, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+      };
+      const yaml = 'name: Dataset1\nprimary_key: [id]\nfields:\n  - name: id\n  - name: region_name\n  - name: segment\n';
+
+      beforeEach(() => {
+        mockGroundingService.buildContextPack.mockImplementation(async () => {
+          const pack = makePack();
+          return { ...pack, datasets: [{ ...pack.datasets[0], yaml }, pack.datasets[1]] };
+        });
+        mockGraph.invoke.mockResolvedValue({
+          plan: { complexity: 'simple', steps: [] },
+          explainerOutput: {
+            narrative: 'Two.',
+            dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 2 },
+            caveats: [],
+            charts: [],
+            evidence,
+          },
+          resultData: { 1: { columns: ['region_name', 'net_revenue'], rows: [['West', 10], ['East', 5]], rowCount: 2, truncated: false } },
+          toolCalls: [],
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        });
+      });
+
+      it('stores metadata.followUps built from the evidence and the pack, and sends them in message_complete', async () => {
+        const onEvent = jest.fn();
+        await service.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, onEvent);
+        const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(metadata.followUps).toEqual([
+          { text: 'Net revenue by segment for 2024', kind: 'drill' },
+          { text: 'Net revenue by region name for 2023', kind: 'compare' },
+          { text: 'Net revenue for region name "West" by segment for 2024', kind: 'detail' },
+        ]);
+        const complete = onEvent.mock.calls.map((c) => c[0]).find((e) => e.type === 'message_complete');
+        expect(complete.metadata.followUps).toEqual(metadata.followUps);
+      });
+
+      it('stores no followUps when dataAgent.suggestions.enabled is off', async () => {
+        const settings = { getSettings: jest.fn().mockResolvedValue({ dataAgent: { suggestions: { enabled: false } } }) };
+        const withSettings = new DataAgentAgentService(
+          mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+          mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+        );
+        await withSettings.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+        const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(metadata.evidence).toBeDefined();
+        expect(metadata).not.toHaveProperty('followUps');
+      });
+
+      it('never logs the text of a follow-up', async () => {
+        const log = jest.spyOn((service as any).logger, 'log');
+        await service.executeAgent(mockChatId, mockMessageId, 'Net revenue by region in 2024', mockUserId, jest.fn());
+        const lines = log.mock.calls.map((c) => String(c[0]));
+        expect(lines.some((l) => l.startsWith('follow_ups count=3 kinds=drill,compare,detail'))).toBe(true);
+        expect(lines.some((l) => /West|segment for 2024/.test(l))).toBe(false);
+      });
+    });
+
+    it('stores no evidence on a conversational or cannot-answer message, nor on a clarification (DA4.4)', async () => {
+      for (const extra of [{ plan: { complexity: 'conversational', steps: [] } }, { plan: { complexity: 'simple', steps: [] }, cannotAnswer: { reason: 'no data' } }]) {
+        mockDataAgentService.updateAssistantMessage.mockClear();
+        mockGraph.invoke.mockResolvedValue({
+          ...extra,
+          explainerOutput: { narrative: 'Hi.', dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null }, caveats: [], charts: [] },
+          toolCalls: [],
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        });
+        await service.executeAgent(mockChatId, mockMessageId, 'Hello', mockUserId, jest.fn());
+        const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(metadata).not.toHaveProperty('evidence');
+        expect(metadata).not.toHaveProperty('guards');
+        expect(metadata).not.toHaveProperty('followUps');
+      }
+
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [], shouldClarify: true, clarificationQuestions: [{ question: 'Which year?', assumption: '2024' }] },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'Revenue?', mockUserId, jest.fn());
+      const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any[];
+      expect(status).toBe('clarification_needed');
+      expect(metadata).not.toHaveProperty('evidence');
     });
 
     it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {

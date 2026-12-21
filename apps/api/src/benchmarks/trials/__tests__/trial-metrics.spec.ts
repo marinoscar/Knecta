@@ -1,5 +1,15 @@
 import { buildArmProviderConfig, providerConfigFromSettings, snapshotHasAgentConfigs } from '../arm-config';
-import { caveatCount, guardOutcomes, joinViolationsOf, modelsOf } from '../trial-metrics';
+import {
+  caveatCount,
+  eventsOfSubQuestion,
+  guardOutcomes,
+  joinViolationsOf,
+  modelsOf,
+  primaryFinding,
+  primaryFindingSql,
+  researchMetricsOf,
+  researchReportOf,
+} from '../trial-metrics';
 
 describe('arm configuration (per-phase agentConfigs honoured)', () => {
   const settings = {
@@ -109,5 +119,61 @@ describe('trial metrics from message metadata and traces', () => {
     expect(joinViolationsOf(events(['orders_customer']), {})).toEqual([]);
     expect(joinViolationsOf(events(['made_up'])!, {})!.length).toBeGreaterThan(0);
     expect(joinViolationsOf([], {})).toBeNull();
+  });
+});
+
+describe('research report (DA4.17)', () => {
+  const metadata = {
+    research: {
+      report: {
+        findings: [
+          { id: 'f1', subQuestionId: 'sq1', status: 'confirmed', primary: false, evidence: { queries: [{ sql: 'SELECT 1', engine: 'warehouse', rowCount: 1 }] } },
+          {
+            id: 'f2',
+            subQuestionId: 'sq2',
+            status: 'confirmed',
+            primary: true,
+            evidence: { queries: [{ sql: 'SELECT a', engine: 'warehouse', rowCount: 4 }, { sql: 'SELECT b', engine: 'warehouse', rowCount: 4 }] },
+          },
+          { id: 'f3', subQuestionId: 'sq3', status: 'not_answerable', primary: false, evidence: { queries: [] } },
+        ],
+        unanswered: [{ what: 'Customer satisfaction', reason: 'no_data_yet' }],
+        stoppedBy: 'done',
+        totals: { subQuestions: 3, queries: 3, llmCalls: 9 },
+      },
+    },
+  };
+
+  it('is null for a Standard answer', () => {
+    expect(researchReportOf({ routing: {} })).toBeNull();
+    expect(researchReportOf(null)).toBeNull();
+    expect(researchReportOf({ research: { report: { findings: 'x' } } })).toBeNull();
+  });
+
+  it('reads findings, the primary finding and its last statement', () => {
+    const report = researchReportOf(metadata)!;
+    expect(report.findings).toHaveLength(3);
+    expect(primaryFinding(report)?.id).toBe('f2');
+    expect(primaryFindingSql(report)).toEqual({ sql: 'SELECT b', rerunnable: true });
+    expect(researchMetricsOf(report)).toEqual({ subQuestions: 3, queries: 3, stoppedBy: 'done', findings: 3, answeredFindings: 2, unanswered: 1 });
+  });
+
+  it('marks a primary finding computed in DuckDB as not re-runnable, and no primary as no SQL', () => {
+    const duck = JSON.parse(JSON.stringify(metadata));
+    duck.research.report.findings[1].evidence.queries.push({ sql: 'SELECT c FROM f1', engine: 'duckdb', rowCount: 4 });
+    expect(primaryFindingSql(researchReportOf(duck)!)).toEqual({ sql: 'SELECT c FROM f1', rerunnable: false });
+    const none = JSON.parse(JSON.stringify(metadata));
+    none.research.report.findings.forEach((f: { primary: boolean }) => (f.primary = false));
+    expect(primaryFindingSql(researchReportOf(none)!)).toEqual({ sql: null, rerunnable: true });
+  });
+
+  it('selects the events of one sub-question', () => {
+    const events = [
+      { at: 1, event: { type: 'phase_artifact', subQuestionId: 'sq1' } },
+      { at: 2, event: { type: 'phase_artifact', subQuestionId: 'sq2' } },
+      { at: 3, event: { type: 'message_complete' } },
+    ] as any;
+    expect(eventsOfSubQuestion(events, 'sq2')).toEqual([events[1]]);
+    expect(eventsOfSubQuestion(events, null)).toEqual([]);
   });
 });

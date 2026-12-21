@@ -489,3 +489,61 @@ Order: DA4.1, then DA4.2. Then track A, trust and experience in Standard mode, f
 2. Knecta, `docs/research/data-agent-v2.md`, `docs/research/ontology-landscape-2026-12.md`
 3. Knecta, `docs/specs/DATA_AGENT.md`, `docs/specs/ONTOLOGY.md`, `AGENTS.md`
 4. Epics #108 (Data Agent v2), #166 (answer-time guards), #167 (knowledge layer), #202 (business ontology), #308 (semantic model quality), #333 (this study)
+
+## Results (#352)
+
+Written by issue #352 (DA4.19, 2026-12-21). Short version: the epic is built and covered by offline tests; **none of it is measured on answers**, and every switch that changes answers ships at its safe default.
+
+### What was built, by issue
+
+| Issue | What |
+|---|---|
+| #335 (DA4.1) | The specification, `docs/specs/DATA_AGENT_RESEARCH.md` |
+| #336 (DA4.3) | SQL analysis: tables, joins, filters and group-by read from the parsed statement |
+| #337 (DA4.4) | The evidence receipt (`metadata.evidence`), the metric conformance guard and `evidence.inPrompt` |
+| #353 (DA4.20) | `metadata.executedQueries`, every executed query visible and copyable |
+| #355 (DA4.21), #357 (DA4.23), #356 (DA4.22), #351 (DA4.18) | Answer card, progress feed and phone layout fixes, suggested questions, answer feedback and audit |
+| #341 (DA4.8) | The bounded read-only concept tools and the `dataAgent.research` settings |
+| #342 to #347 (DA4.9 to DA4.14) | The stages: scope, locate, investigate, combine, corroborate, report |
+| #348 (DA4.15) | The mode on the API, the stream, MCP and benchmark arms, and the research graph |
+| #350 (DA4.17) | 18 research questions and a curated business layer in the fixture pack (version 4) |
+| #349 (DA4.16) | The Standard and Deep research toggle, the live run view with "Answer now", the report with evidence per finding, "Investigate further" and the shared view (Frontend section of `docs/specs/DATA_AGENT.md`) |
+| #363 (DA4.24) | The record that the semantic query compiler (#339, #340) is deferred |
+
+### What was measured
+
+Offline only (no database, Neo4j, LLM key or running API). The API specs ran from `apps/api` on the epic branch before #349 merged; #349 changed only the web app, whose suite ran on its own branch (`npx vitest run`: 186 files, 3273 tests passed):
+
+| Command | Result |
+|---|---|
+| `npx jest --config ./test/jest.config.js test/benchmark/__tests__ --silent` | 8 suites, 464 tests passed |
+| `npx jest --config ./test/jest.config.js src/data-agent src/benchmarks --silent` | 113 suites, 1638 tests passed, 8 snapshots passed |
+| `npx jest --config ./test/jest.config.js --testPathIgnorePatterns='e2e' --silent` | 313 suites passed (13 skipped), 5488 tests passed (50 skipped), 8 snapshots passed |
+
+These prove behaviour with stubbed models: the stages and the research graph, the caps and partial reports, the concept-tool architecture rules, grading and the scorecard of research reports, the research reference SQL on DuckDB, and that Standard mode is byte-identical with research off. They say nothing about whether the answers are right.
+
+### What was not measured, and why
+
+- **The paid answer benchmark: not run.** The owner does not provide an LLM key for benchmark runs (an earlier run cost about USD 70). No accuracy, LLM-call, latency or cost figure exists for the `research` category, for Deep research mode, for `evidence.inPrompt` or for `metricConformance.repair`. The `cannot_answer` and `ambiguous_join` categories, below baseline since the fast path (62.5% against 75.0% and 0.0% against 14.3%), are also unmeasured since the epic #166 guards (#174 stays open).
+- **Component checks (`app benchmarks checks --wait`): not run.** They need a running API and an administrator session; the cloud container that did #352 had neither.
+- **The estimate (`app benchmarks run --estimate`): not run**, for the same reason. A rough count from the pack: the full suite is 101 questions, `cannot_answer` plus `ambiguous_join` 15 and `research` 18, so one trial each is 101, 15 and 18 trials per arm. Time and spend are not stated: the pack defaults of the estimate are the pre-v2 baseline profile (median 7 model calls, 52 s per trial), which overstates a Standard trial (2 calls, 6.9 s at the v2 median) and does not describe a research trial at all.
+- **How often a metric is "not applied as defined"** (`metadata.guards.metricConformance.adapted`): unknown. There are no fixture runs and no production figures. Recommendation: keep the semantic query compiler (#339, #340) deferred until a run, or a sample of production answers, gives that rate. The reason: a compiler adds a second SQL path, which is worth it only if the rate is high; today there is no number to say so.
+
+### Defaults
+
+| Setting | Default | Decision |
+|---|---|---|
+| `dataAgent.research.enabled` | `false` | Stays off: effect on answers unmeasured |
+| `dataAgent.guards.metricConformance.enabled` | `true` | Unchanged: detection only, no model call, no change to the SQL or prompt |
+| `dataAgent.guards.metricConformance.repair` | `false` | Stays off: changes answers, unmeasured |
+| `dataAgent.evidence.inPrompt` | `false` | Stays off: changes the prompt, unmeasured |
+| `dataAgent.suggestions.enabled` | `true` | Unchanged: built in code, no model call |
+| Research caps | 8 / 20 / 40 / 15 / 300 s / 3 / USD 2 / 10000 | Unchanged: nothing to tune them from |
+
+### Conditions to turn research on
+
+1. A run of the `research` category with a research arm and a Standard arm of the same provider and model, with a `budgetUsd` set, stored under `apps/api/test/benchmark/reports/da4-final/`.
+2. No category of the Standard arm below `reports/da2-13-fast-path-on/` without an explanation (the Standard arm is the check that research did not change Standard).
+3. The research arm's accuracy on `research` clearly above the Standard arm's on the same questions, with its median cost and duration inside the caps and the share of runs stopped by a cap reported. If most runs hit a cap, tune the caps from that run, not before.
+4. `app benchmarks checks --wait` green on a running API.
+5. The owner decides, then sets `dataAgent.research.enabled` to `true` in system settings (the web toggle appears and the API stops answering 409 `RESEARCH_DISABLED`).

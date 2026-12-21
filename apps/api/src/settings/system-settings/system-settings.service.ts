@@ -213,11 +213,17 @@ export class SystemSettingsService {
         conversation: { ...current.dataAgent.conversation, ...(dto.dataAgent.conversation ?? {}) },
         valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
         verifiedQueries: { ...current.dataAgent.verifiedQueries, ...(dto.dataAgent.verifiedQueries ?? {}) },
+        // Evidence receipt (DA4.4)
+        evidence: { ...current.dataAgent.evidence, ...(dto.dataAgent.evidence ?? {}) },
+        // Suggested questions (DA4.22)
+        suggestions: { ...current.dataAgent.suggestions, ...(dto.dataAgent.suggestions ?? {}) },
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
         // Business ontology in the Data Agent (BO.13)
         businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
+        // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
+        research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

@@ -348,12 +348,12 @@ Each Data Agent provider entry (`agentConfigs.dataAgent[provider]`) may carry a 
 
 ```typescript
 phases?: Partial<Record<
-  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart',
+  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
   { model?: string /* max 100 */; reasoningLevel?: string /* max 50 */; temperature?: number /* 0–2 */ }
 >>
 ```
 
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner` and `sql`; `low` for `verifier`). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
@@ -442,6 +442,8 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.requirementsCheck.enabled` | `false` | DA3.3, #170 | Check the answer meets the question's stated requirements |
 | `guards.answerNumbers.enabled` | `false` | DA3.4, #171 | Check the numbers in the answer come from the result rows |
 | `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
+| `guards.metricConformance.enabled` | `true` | DA4.4, #337 | Detect a pack metric the query names but does not apply as defined (no model call, no change to the SQL) |
+| `guards.metricConformance.repair` | `false` | DA4.4, #337 | Send such a query back once with the definition, through the single repair of `runValidatedQuery` |
 
 What each key does:
 
@@ -454,8 +456,10 @@ What each key does:
 | `requirementsCheck.enabled` | Explicit requirements (year, top N, order, ratio, ...) are extracted and checked in SQL; unmet ones feed the existing repair or regeneration and become caveats. No extra call. | Agent unchanged. |
 | `answerNumbers.enabled` | Figures in the answer text are checked against the result rows; a failure costs one rewrite call, then a fallback table. | No check. |
 | `information.enabled` | A question about what the data holds or means is answered from the context pack, with no query. | The route does not exist; today's routes, schema and prompts. |
+| `metricConformance.enabled` | On a data answer, each pack metric the SQL names but computes differently from its definition adds the caveat "<metric> was not applied as defined" and the outcome `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass. Detection only: no model call, the SQL is unchanged, the prompt is unchanged. | Nothing recorded, no caveat. `metadata.evidence.metrics` still lists the metrics and their usage. |
+| `metricConformance.repair` | Needs `enabled` too. A statement whose dry run passed but that names a metric without applying it is sent back once with the definitions, using the query's one repair; the original runs when the repair is unusable. Adds at most one LLM call per query and a caveat. | No repair. |
 
-`requirementsCheck` and `answerNumbers` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers). No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`requirementsCheck`, `answerNumbers` and `metricConformance.repair` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Business ontology in the Data Agent (`dataAgent.businessOntology`, BO.13)
 
@@ -464,6 +468,40 @@ What each key does:
 | `businessOntology.enabled` | `false` | BO.13, #215 | Grounding also matches business concepts (name, display name, synonyms, sentences; lexical and vector) and brings the datasets they map to into the pack with the reason `concept:<name>`; the pack carries `concepts` and `conceptRelationships` inside `grounding.schemaTokenBudget`; the Router, Planner and SQL Builder prompts get a "Business terms" block; a question about a concept with no data mapped yet is refused with `no_data_yet`; the information route quotes concept definitions, sentences and rules labelled by source. | No change: the pack and every prompt are byte-identical to before, and no business query runs. |
 
 It stays **off** until the Data Agent benchmark has run with it on (not run yet: no LLM key; see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)). PATCH merges the block: `{ "dataAgent": { "businessOntology": { "enabled": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#business-concepts-bo13-215).
+
+### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `evidence.inPrompt` | `false` | DA4.4, #337 | The Explainer's data-answer prompt gains a "Definitions used" block: the name and expression of each pack metric the query used (from `evidence.metrics`), and the instruction to state a definition only from that block. With no metric used the prompt is unchanged. | The prompt is byte-identical to before (snapshot test `apps/api/src/data-agent/agent/__tests__/evidence-in-prompt-off.spec.ts`). |
+
+The evidence receipt itself (`metadata.evidence`) is always built for a data answer; this switch only decides whether its metric definitions reach the prompt. It stays **off** until the benchmark has run with it (not run: no LLM key). PATCH merges the block: `{ "dataAgent": { "evidence": { "inPrompt": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#evidence-receipt-da44-337).
+
+### Suggested questions (`dataAgent.suggestions`, DA4.22)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `suggestions.enabled` | `true` | DA4.22, #356 | `GET /api/data-agent/ontologies/:id/starter-questions` returns up to 6 starter questions (active verified queries first, then "{metric} by {dimension}" templates), and a data answer stores up to 3 `metadata.followUps` (`drill`, `compare`, `detail`), all built in code. | The endpoint returns an empty list (still 409 for a switched-off ontology) and no `followUps` is stored. |
+
+No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
+
+### Deep research (`dataAgent.research`, epic #333)
+
+The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `research.enabled` | `false` | | Deep research exists. Off hides the toggle and refuses `mode: deep_research` with 409 `RESEARCH_DISABLED` |
+| `research.maxSubQuestions` | `8` | 1-20 | Sub-questions per run, planned and added by reflection together |
+| `research.maxQueries` | `20` | 1-100 | Warehouse and DuckDB statements per run |
+| `research.maxLlmCalls` | `40` | 5-200 | Model calls per run, all phases |
+| `research.maxConceptToolCalls` | `15` | 0-50 | Concept tool calls of the scope stage, shared by the four tools; 0 means scope uses only the starting concepts. Over it a tool returns "limit reached; write the brief with what you have" |
+| `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
+| `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
+| `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
+| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345) |
+
+PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`research.enabled` `false`, `guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
 ### Benchmarks settings (`benchmarks`, epic #237)
 

@@ -378,6 +378,25 @@ export const verifiedQuerySettingsSchema = z.object({
 });
 
 /**
+ * Evidence receipt (DA4.4, #337): `inPrompt` adds the "Definitions used"
+ * block to the Explainer's data-answer prompt. Off keeps the prompt
+ * byte-identical.
+ */
+export const evidenceSettingsSchema = z.object({
+  inPrompt: z.boolean().default(false),
+});
+
+/**
+ * Suggested questions (DA4.22, #356): starter questions of an ontology and
+ * follow-up questions under a data answer, both built in code (no model
+ * call, no prompt change). Off: the endpoint returns an empty list and no
+ * `followUps` is stored.
+ */
+export const suggestionsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+/**
  * Fast path (DA2.13): a router call answers a question that one SQL statement
  * can answer with two LLM calls. Turning it off makes the Planner the entry
  * point again (rollback).
@@ -396,6 +415,8 @@ export const fastPathSettingsSchema = z.object({
  * - `requirementsCheck` (DA3.3, #170): check the answer meets the question's requirements.
  * - `answerNumbers` (DA3.4, #171): numbers in the answer come from the result rows.
  * - `information` (DA3.6, #173): metadata questions answered from the context pack.
+ * - `metricConformance` (DA4.4, #337): a pack metric the query uses is applied
+ *   as defined (detection only); `repair` sends the query back once.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -409,6 +430,12 @@ export const guardsSettingsSchema = z.object({
   requirementsCheck: z.object({ enabled: z.boolean().default(false) }).default({}),
   answerNumbers: z.object({ enabled: z.boolean().default(false) }).default({}),
   information: z.object({ enabled: z.boolean().default(true) }).default({}),
+  metricConformance: z
+    .object({
+      enabled: z.boolean().default(true),
+      repair: z.boolean().default(false),
+    })
+    .default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -424,6 +451,7 @@ export const guardsSettingsPatchSchema = z.object({
   requirementsCheck: guardsSettingsSchema.shape.requirementsCheck.removeDefault().partial().optional(),
   answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
+  metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
@@ -448,14 +476,44 @@ export const businessOntologySettingsSchema = z.object({
   enabled: z.boolean().default(false),
 });
 
+/**
+ * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
+ * Off by default. The caps are read once at the start of a run and bound it:
+ * sub-questions, warehouse and DuckDB statements, model calls, concept tool
+ * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
+ * and the rows of an intermediate result.
+ */
+export const researchSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  maxSubQuestions: z.number().int().min(1).max(20).default(8),
+  maxQueries: z.number().int().min(1).max(100).default(20),
+  maxLlmCalls: z.number().int().min(5).max(200).default(40),
+  maxConceptToolCalls: z.number().int().min(0).max(50).default(15),
+  maxDurationSeconds: z.number().int().min(30).max(1800).default(300),
+  maxParallel: z.number().int().min(1).max(8).default(3),
+  budgetUsd: z.number().min(0.05).max(100).default(2),
+  intermediateRowCap: z.number().int().min(100).max(50000).default(10000),
+});
+
+export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
+
+/** Every research setting at its default. */
+export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchema.parse({});
+
+/** Partial form of the research block: each key optional, ranges still enforced. */
+export const researchSettingsPatchSchema = researchSettingsSchema.partial();
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
+  evidence: evidenceSettingsSchema.default({}),
+  suggestions: suggestionsSettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
+  research: researchSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -466,9 +524,12 @@ export const dataAgentSettingsPatchSchema = z.object({
   conversation: conversationSettingsSchema.partial().optional(),
   valueIndex: valueIndexSettingsSchema.partial().optional(),
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
+  evidence: evidenceSettingsSchema.partial().optional(),
+  suggestions: suggestionsSettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),
+  research: researchSettingsPatchSchema.optional(),
 });
 
 /**

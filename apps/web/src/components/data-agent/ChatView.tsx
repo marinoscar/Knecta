@@ -33,11 +33,15 @@ import {
   KeyboardArrowDown as ArrowDownIcon,
   MoreVert as MoreVertIcon,
   AccountTree as AccountTreeIcon,
+  TravelExplore as ResearchIcon,
 } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
-import { PhaseIndicator } from './PhaseIndicator';
+import { AgentProgressFeed } from './AgentProgressFeed';
 import { StepResultPreview } from './StepResultPreview';
-import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
+import { FollowUpSuggestions } from './FollowUpSuggestions';
+import { ResearchRunPanel, type AnswerNowState } from './ResearchRunPanel';
+import { canInvestigateFurther, isResearchMessage, questionBefore } from './researchView';
+import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
@@ -53,14 +57,26 @@ interface ChatViewProps {
   onDelete: () => Promise<void>;
   insightsPanelOpen: boolean;
   onToggleInsightsPanel: () => void;
-  onClarificationAnswer?: (originalQuestion: string, response: string) => void;
-  onProceedWithAssumptions?: (originalQuestion: string, assumptions: string) => void;
+  /** `mode`: the mode of the message that asked (a Deep research clarification is answered in Deep research). */
+  onClarificationAnswer?: (originalQuestion: string, response: string, mode?: AgentMode) => void;
+  onProceedWithAssumptions?: (originalQuestion: string, assumptions: string, mode?: AgentMode) => void;
   onOpenPreferences?: () => void;
   onShare?: () => void;
+  /** Sends a suggested follow-up (DA4.22) as the next question, in Standard mode. */
+  onFollowUp?: (question: string) => void;
   selectedMessageId?: string;
   onMessageSelect?: (messageId: string) => void;
+  /** "View SQL" on an answer card (DA4.21): open the Insights panel at the SQL section for that message. */
+  onViewSql?: (messageId: string) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  /** "Investigate further" on a completed Standard data answer (DA4.16): resends its question in Deep research. Hidden without it. */
+  onInvestigateFurther?: (question: string) => void;
+  /** "Answer now" of the running Deep research answer (DA4.16). */
+  onAnswerNow?: () => void;
+  answerNowState?: AnswerNowState;
+  /** "View queries" of a research finding (DA4.16): the Insights panel at that finding's queries. */
+  onViewFindingQueries?: (messageId: string, findingId: string) => void;
 }
 
 export function ChatView({
@@ -76,15 +92,25 @@ export function ChatView({
   onProceedWithAssumptions,
   onOpenPreferences,
   onShare,
+  onFollowUp,
   selectedMessageId,
   onMessageSelect,
+  onViewSql,
   sidebarOpen,
   onToggleSidebar,
+  onInvestigateFurther,
+  onAnswerNow,
+  answerNowState,
+  onViewFindingQueries,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
   // Verified queries change answers for everyone on the ontology: ontologies:write only (DA2.15)
   const canVerify = hasPermission('ontologies:write');
+  // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
+  // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
+  const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
+  const feedbackChatId = chat && !isBenchmarkChat && hasPermission('data_agent:write') ? chat.id : undefined;
   const [verifyTarget, setVerifyTarget] = useState<{ messageId: string; initial: VerifiedQueryFormValues } | null>(null);
   const [verifiedNotice, setVerifiedNotice] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -98,6 +124,8 @@ export function ChatView({
   const isCompact = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const closeMore = () => setMoreAnchor(null);
+  // Header buttons are 44 px touch targets on a phone (#357)
+  const touch = { minWidth: { xs: 44, sm: 0 }, minHeight: { xs: 44, sm: 0 } };
   const runFromMenu = (action: () => void) => () => {
     closeMore();
     action();
@@ -176,7 +204,7 @@ export function ChatView({
       <Box
         sx={{
           px: { xs: 1, sm: 2 },
-          py: 1.5,
+          py: { xs: 0.5, sm: 1.5 },
           gap: 1,
           borderBottom: 1,
           borderColor: 'divider',
@@ -192,20 +220,27 @@ export function ChatView({
             size="small"
             onClick={onToggleSidebar}
             aria-label={sidebarOpen ? 'Hide conversations' : 'Show conversations'}
-            sx={{ flexShrink: 0 }}
+            sx={{ flexShrink: 0, ...touch }}
           >
             {sidebarOpen ? <ChevronLeftIcon /> : <MenuIcon />}
           </IconButton>
           <Tooltip title={titleTooltip} enterDelay={500}>
             <Typography
               variant="h6"
-              noWrap
               data-testid="chat-title"
               sx={{
                 // The title is the most important text: the chip (flexShrink 100)
                 // gives way long before it, then it truncates with an ellipsis.
+                // On a phone it wraps to two lines first (#357).
                 flex: '0 1 auto',
                 minWidth: '3rem',
+                overflow: 'hidden',
+                display: '-webkit-box',
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: { xs: 2, sm: 1 },
+                overflowWrap: 'anywhere',
+                lineHeight: { xs: 1.3, sm: 1.6 },
+                fontSize: { xs: '1.05rem', sm: '1.25rem' },
                 cursor: 'pointer',
                 '&:hover': { color: 'primary.main' },
               }}
@@ -214,7 +249,7 @@ export function ChatView({
               {chat.name}
             </Typography>
           </Tooltip>
-          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation" sx={{ flexShrink: 0 }}>
+          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation" sx={{ flexShrink: 0, ...touch }}>
             <EditIcon fontSize="small" />
           </IconButton>
           {chat.ontology && !isCompact && (
@@ -235,7 +270,7 @@ export function ChatView({
             </Tooltip>
           )}
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0, sm: 0.5 }, flexShrink: 0 }}>
           {onOpenPreferences && !isCompact && (
             <Tooltip title="Agent Preferences">
               <IconButton onClick={onOpenPreferences} size="small" aria-label="Agent Preferences">
@@ -248,7 +283,9 @@ export function ChatView({
             color={insightsPanelOpen ? 'primary' : 'default'}
             title={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
             aria-label={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
+            aria-expanded={insightsPanelOpen}
             size="small"
+            sx={touch}
           >
             <AnalyticsIcon />
           </IconButton>
@@ -261,6 +298,7 @@ export function ChatView({
                 aria-controls={moreAnchor ? 'chat-more-actions' : undefined}
                 aria-expanded={moreAnchor ? 'true' : undefined}
                 onClick={(e) => setMoreAnchor(e.currentTarget)}
+                sx={touch}
               >
                 <MoreVertIcon />
               </IconButton>
@@ -364,6 +402,24 @@ export function ChatView({
               {messages.map((message, index) => {
                 const isSelectable = message.role === 'assistant' && message.status === 'complete' && onMessageSelect;
                 const isSelected = message.id === selectedMessageId;
+                // The stream's events belong to the answer they were sent for (stamped
+                // by useDataChat); unstamped events go to the answer being written.
+                const runFor = streamEvents[0]?.clientMessageId;
+                const feedEvents =
+                  message.role === 'assistant' &&
+                  streamEvents.length > 0 &&
+                  (runFor
+                    ? runFor === message.id
+                    : message.status === 'generating' && index === messages.length - 1)
+                    ? streamEvents
+                    : null;
+                // A Deep research run while it streams shows its brief, findings and "Answer now" (DA4.16)
+                const researchRun =
+                  feedEvents !== null &&
+                  (isResearchMessage(message) || feedEvents.some((e) => e.type === 'research_brief' || e.type === 'sub_question_start'));
+                const researchLive = researchRun && message.status === 'generating';
+                const investigateQuestion =
+                  onInvestigateFurther && !isStreaming && canInvestigateFurther(message) ? questionBefore(messages, index) : null;
 
                 return (
                   <Box
@@ -382,9 +438,54 @@ export function ChatView({
                       } : {},
                     }}
                   >
+                    {feedEvents && researchRun && (
+                      <ResearchRunPanel
+                        events={feedEvents}
+                        isStreaming={isStreaming}
+                        messageStatus={message.status}
+                        totalMs={message.metadata?.durationMs ?? null}
+                        onAnswerNow={researchLive && isStreaming ? onAnswerNow : undefined}
+                        answerNowState={answerNowState}
+                      />
+                    )}
+                    {feedEvents && !researchRun && (
+                      <AgentProgressFeed
+                        events={feedEvents}
+                        isStreaming={isStreaming}
+                        messageStatus={message.status}
+                        totalMs={message.metadata?.durationMs ?? null}
+                      />
+                    )}
+                    {/* While research runs, the panel above stands in for the typing dots */}
+                    {!(researchLive && !message.content) && (
                     <ChatMessage
                       message={message}
                       isStreaming={isStreaming}
+                      onViewFindingQueries={
+                        onViewFindingQueries && message.role === 'assistant'
+                          ? (findingId) => onViewFindingQueries(message.id, findingId)
+                          : undefined
+                      }
+                      answerActions={
+                        investigateQuestion ? (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="secondary"
+                            startIcon={<ResearchIcon />}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInvestigateFurther?.(investigateQuestion);
+                            }}
+                            sx={{ minHeight: 44 }}
+                            data-testid="investigate-further"
+                          >
+                            Investigate further
+                          </Button>
+                        ) : undefined
+                      }
+                      onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
+                      feedbackChatId={feedbackChatId}
                       onMarkVerified={(() => {
                         if (!canVerify || !chat || message.role !== 'assistant' || message.status !== 'complete') return undefined;
                         const sql = executedSqlOf(message);
@@ -399,7 +500,7 @@ export function ChatView({
                         const prevUserMsg = index > 0 ? messages[index - 1] : null;
                         const originalQuestion =
                           prevUserMsg?.role === 'user' ? prevUserMsg.content : '';
-                        onClarificationAnswer?.(originalQuestion, response);
+                        onClarificationAnswer?.(originalQuestion, response, isResearchMessage(message) ? 'deep_research' : undefined);
                       }}
                       onProceedWithAssumptions={() => {
                         const prevUserMsg = index > 0 ? messages[index - 1] : null;
@@ -410,22 +511,30 @@ export function ChatView({
                         )
                           .map((q) => q.assumption)
                           .join('; ');
-                        onProceedWithAssumptions?.(originalQuestion, assumptions);
+                        onProceedWithAssumptions?.(originalQuestion, assumptions, isResearchMessage(message) ? 'deep_research' : undefined);
                       }}
                     />
+                    )}
                     {message.role === 'assistant' &&
                       message.status === 'generating' &&
                       index === messages.length - 1 &&
+                      !researchRun &&
                       streamEvents.length > 0 && (
-                        <>
-                          <PhaseIndicator events={streamEvents} isStreaming={isStreaming} />
-                          {/* Early result tables; the final message replaces them */}
-                          <StepResultPreview events={streamEvents} />
-                        </>
+                        // Early result tables; the final message replaces them
+                        <StepResultPreview events={streamEvents} />
                       )}
                   </Box>
                 );
               })}
+              {(() => {
+                // Next questions under the latest completed answer, just above the question box.
+                const last = messages[messages.length - 1];
+                const followUps = last?.metadata?.followUps;
+                if (!onFollowUp || isStreaming || last?.role !== 'assistant' || last.status !== 'complete' || !followUps?.length) {
+                  return null;
+                }
+                return <FollowUpSuggestions followUps={followUps} onSelect={onFollowUp} />;
+              })()}
               <div ref={messagesEndRef} />
             </Box>
           )}

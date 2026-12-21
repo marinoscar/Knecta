@@ -20,7 +20,7 @@ export interface StepResultEvent {
 }
 
 /** Make a warehouse value safe for JSON (BigInt, Date, Buffer, objects). */
-function toCell(value: unknown): StepResultCell {
+export function toCell(value: unknown): StepResultCell {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') return Number.isFinite(value) ? value : String(value);

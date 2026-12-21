@@ -1,8 +1,9 @@
 import { useState, useCallback, useRef } from 'react';
-import { getDataChat, sendDataAgentMessage, updateDataChat } from '../services/api';
+import { answerResearchNow, getDataChat, sendDataAgentMessage, updateDataChat } from '../services/api';
 import { ONTOLOGY_NOT_AVAILABLE, hasErrorCode } from '../services/errorCodes';
 import { api } from '../services/api';
-import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
+import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../types';
+import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
 import { useNotifications } from '../contexts/NotificationContext';
 
 /** Streamed answer text is flushed to state at most this often (ms), not per token. */
@@ -32,7 +33,11 @@ interface UseDataChatResult {
    */
   ontologyUnavailable: boolean;
   loadChat: (id: string) => Promise<void>;
-  sendMessage: (content: string) => Promise<void>;
+  /** `mode` defaults to Standard; `deep_research` runs Deep research (DA4.16). */
+  sendMessage: (content: string, mode?: AgentMode) => Promise<void>;
+  /** "Answer now" of a running Deep research answer: the report is written from what it found. */
+  answerNow: () => Promise<void>;
+  answerNowState: AnswerNowState;
   changeProvider: (provider: string) => Promise<void>;
   toggleWebSearch: () => Promise<void>;
   cancelStream: () => void;
@@ -57,6 +62,7 @@ export function useDataChat(): UseDataChatResult {
   >([]);
   const [error, setError] = useState<string | null>(null);
   const [refusedAsUnavailable, setRefusedAsUnavailable] = useState(false);
+  const [answerNowState, setAnswerNowState] = useState<AnswerNowState>('idle');
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatRef = useRef<DataChat | null>(null);
   // Streamed answer text: deltas are buffered and flushed in batches
@@ -109,10 +115,11 @@ export function useDataChat(): UseDataChatResult {
   }, []);
 
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, mode: AgentMode = 'standard') => {
       if (!chat || isStreaming) return;
 
       setError(null);
+      setAnswerNowState('idle');
       setStreamEvents([]);
       setPreferenceSuggestions([]);
       setAutoSavedPreferences([]);
@@ -122,6 +129,7 @@ export function useDataChat(): UseDataChatResult {
         const { userMessage, assistantMessage } = await sendDataAgentMessage(
           chat.id,
           content,
+          mode,
         );
 
         // Step 2: Add user message to local state immediately
@@ -140,6 +148,8 @@ export function useDataChat(): UseDataChatResult {
           role: 'assistant',
           content: '',
           status: 'generating',
+          // The research view shows from the first event; the stored message says the same (DA4.15)
+          ...(mode === 'deep_research' ? { metadata: { mode } } : {}),
           createdAt: new Date().toISOString(),
         };
 
@@ -194,7 +204,12 @@ export function useDataChat(): UseDataChatResult {
 
             if (part.startsWith('data: ')) {
               try {
-                const event: DataAgentStreamEvent = JSON.parse(part.slice(6));
+                const event: DataAgentStreamEvent = {
+                  ...JSON.parse(part.slice(6)),
+                  // Arrival time and answer, for the progress feed's step timings (#357)
+                  receivedAt: Date.now(),
+                  clientMessageId: assistantMessage.id,
+                };
 
                 // Answer text deltas: buffer and flush in batches. They are not
                 // kept in streamEvents, so a token never re-renders the phases.
@@ -371,6 +386,18 @@ export function useDataChat(): UseDataChatResult {
     setIsStreaming(false);
   }, [flushChunks]);
 
+  const answerNow = useCallback(async () => {
+    const id = assistantIdRef.current;
+    if (!chat || !id || answerNowState !== 'idle') return;
+    setAnswerNowState('pending');
+    try {
+      await answerResearchNow(chat.id, id);
+      setAnswerNowState('stopping');
+    } catch (err) {
+      setAnswerNowState(hasErrorCode(err, 'RESEARCH_NOT_RUNNING') ? 'not_running' : 'error');
+    }
+  }, [chat, answerNowState]);
+
   const clearError = useCallback(() => setError(null), []);
 
   const clearPreferenceSuggestions = useCallback(() => setPreferenceSuggestions([]), []);
@@ -391,6 +418,8 @@ export function useDataChat(): UseDataChatResult {
     ontologyUnavailable,
     loadChat,
     sendMessage,
+    answerNow,
+    answerNowState,
     changeProvider,
     toggleWebSearch,
     cancelStream,

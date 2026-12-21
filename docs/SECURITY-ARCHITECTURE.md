@@ -1059,6 +1059,7 @@ The `audit_events` table provides a comprehensive audit trail for compliance and
 - Allowlist email additions/removals
 - Allowlist entry claims (when user first logs in)
 - Authentication events (login, logout, token refresh)
+- Data Agent answers (`data_agent.answer_completed`) and answer feedback (`data_agent.feedback_recorded`, `.feedback_removed`, `.feedback_reviewed`), with ids, outcomes and ratings only (see "Answer feedback and the review queue")
 
 **Audit Event Structure:**
 ```typescript
@@ -1483,6 +1484,19 @@ A verified query is a saved question and SQL pair that the Data Agent shows to t
 - **Audited with ids only.** `verified_query.created`, `.updated` and `.deleted` record ids and field names, not the question or SQL text.
 - **Not executed as written.** A verified query is an example in a prompt. The model's generated SQL still goes through the join check, the read-only validator and the dry run.
 - **Stored text.** The question and SQL are stored in `data_agent_verified_queries` in Knecta's database, with an embedding of the question. Do not put secrets or personal data in them.
+
+### Answer feedback and the review queue
+
+Users can rate a Data Agent answer (DA4.18, `apps/api/src/data-agent/feedback/`). The rating, reason and optional comment (at most 1,000 characters) are stored in `data_agent_answer_feedback`, one row per message and user, deleted with the message, chat, ontology or user.
+
+- **Who writes it.** Only the chat's owner, with `data_agent:write`, through `PUT` and `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback`. Another user's chat answers 404. Benchmark trial chats take no feedback (409).
+- **Who reads it.** The owner sees their own feedback on their messages. The review queue (`GET /api/ontologies/:id/answer-feedback`) and the review status (`PATCH .../:feedbackId`) need `ontologies:write`. **A reviewer sees the question, the final SQL, an evidence summary, the rating, the reason and the comment of answers other people received on that ontology**, and the display name of who left the feedback. They see this because they administer the ontology: they can already read and change its verified queries and business layer, which shape every answer on it. A Viewer cannot open the queue. Benchmark trial chats are never listed.
+- **No automatic change.** Feedback is a signal. Nothing creates a verified query from it: "Save as verified query" opens the existing verified-query dialog prefilled, and the reviewer saves it through `POST /api/ontologies/:id/verified-queries` with the same validation as any other. `apps/api/test/architecture/verified-queries.spec.ts` is unchanged, and `apps/api/test/architecture/answer-feedback.spec.ts` checks that only the feedback service writes the table, that the feedback code never touches verified queries, and that no MCP, OAuth or job code reaches it. No MCP tool reads or writes feedback.
+- **Audited with ids only.** `data_agent.feedback_recorded` (ids, the rating, whether a review was asked), `data_agent.feedback_removed` (ids) and `data_agent.feedback_reviewed` (ids, old and new review status). Never the comment, the question, SQL or a value.
+
+### Answer audit
+
+Every assistant message that ends writes `data_agent.answer_completed` to `audit_events`, from the web chat and from the MCP `ask_question` tool alike (it is written where the message is finalised, `DataAgentService.updateAssistantMessage`). Meta: `chatId`, `messageId`, `ontologyId`, `mode`, `outcome` (`answer`, `clarification`, `cannot_answer`, `error`), routing `tier`, `llmCalls` and `durationMs`. Never the question, the answer, SQL or a value. Benchmark trial chats are not audited, and a failed audit write never fails the answer.
 
 ### Stored warehouse values (the value index)
 

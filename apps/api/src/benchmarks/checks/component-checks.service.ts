@@ -595,9 +595,16 @@ export class ComponentChecksService implements OnApplicationBootstrap {
   }
 }
 
-/** Questions with reference SQL, in suite order. */
-function referenceQuestions(suite: LoadedSuite): Array<[string, string]> {
-  return suite.questions.filter((q) => suite.referenceSql[q.id]).map((q) => [q.id, suite.referenceSql[q.id]]);
+/**
+ * Questions with reference SQL, in suite order. `research` questions (DA4.17)
+ * are left out: a research answer runs several queries over several context
+ * packs and join plans, so one pack or one join set per question says nothing
+ * about it.
+ */
+export function referenceQuestions(suite: Pick<LoadedSuite, 'questions' | 'referenceSql'>): Array<[string, string]> {
+  return suite.questions
+    .filter((q) => q.category !== 'research' && suite.referenceSql[q.id])
+    .map((q) => [q.id, suite.referenceSql[q.id]]);
 }
 
 /** Gold relationships in table-key space. */

@@ -1,4 +1,11 @@
-import { gradeTrial, isWarehouseUnreachable, mismatchKindOf, TrialGradeInput } from '../trial-grade';
+import {
+  answeredFindingCount,
+  gradeTrial,
+  isWarehouseUnreachable,
+  missingUnansweredConcepts,
+  mismatchKindOf,
+  TrialGradeInput,
+} from '../trial-grade';
 
 const base = (over: Partial<TrialGradeInput> = {}): TrialGradeInput => ({
   question: { id: 'q', referenceSql: 'SELECT 1' },
@@ -111,5 +118,70 @@ describe('helpers', () => {
   it('isWarehouseUnreachable recognises connection failures only', () => {
     expect(isWarehouseUnreachable('Connection terminated unexpectedly')).toBe(true);
     expect(isWarehouseUnreachable('syntax error at or near "FROM"')).toBe(false);
+  });
+});
+
+describe('gradeTrial: research reports (DA4.17)', () => {
+  const researchQ = { id: 'r', referenceSql: 'SELECT 1', expectFindings: 2 };
+  const partialQ = { id: 'p', referenceSql: 'SELECT 1', expect: 'partial' as const, expectFindings: 1, unansweredConcepts: ['CustomerSatisfaction'] };
+  const findings = (statuses: string[], primaryAt = 0) => statuses.map((status, i) => ({ status, primary: i === primaryAt }));
+
+  it('passes when the primary finding matches the reference and enough findings were answered', () => {
+    const g = gradeTrial(base({ question: researchQ, research: { findings: findings(['confirmed', 'inconclusive']), unanswered: [] } }));
+    expect(g.verdict).toBe('pass');
+    expect(names(g)).toEqual(['outcome:pass', 'rows:pass', 'findings:pass', 'declared_joins:pass']);
+  });
+
+  it('fails too few answered findings as wrong_result (not_answerable does not count)', () => {
+    const g = gradeTrial(base({ question: researchQ, research: { findings: findings(['confirmed', 'not_answerable']), unanswered: [] } }));
+    expect(g).toMatchObject({ verdict: 'fail', failureReason: 'wrong_result' });
+    expect(names(g)).toContain('findings:fail');
+    expect(answeredFindingCount([{ status: 'confirmed' }, { status: 'not_answerable' }])).toBe(1);
+  });
+
+  it('fails a report without a primary finding on rows (no_primary_finding)', () => {
+    const g = gradeTrial(
+      base({ question: researchQ, finalSql: null, actual: null, research: { findings: findings(['not_answerable'], -1), unanswered: [] } }),
+    );
+    expect(g).toMatchObject({ verdict: 'fail', failureReason: 'wrong_result' });
+    expect(g.resultSummary.mismatchKind).toBe('no_primary_finding');
+    expect(names(g)).toEqual(['outcome:pass', 'rows:fail', 'findings:fail']);
+  });
+
+  it('is an error, never a pass, when the primary finding came from DuckDB', () => {
+    const g = gradeTrial(
+      base({ question: researchQ, research: { findings: findings(['confirmed', 'confirmed']), unanswered: [], primaryRerunnable: false } }),
+    );
+    expect(g).toMatchObject({ verdict: 'error', failureReason: 'grader_error' });
+  });
+
+  it('grades a Standard answer to a research question on rows only (no findings check)', () => {
+    const g = gradeTrial(base({ question: researchQ }));
+    expect(g.verdict).toBe('pass');
+    expect(names(g)).toEqual(['outcome:pass', 'rows:pass', 'declared_joins:pass']);
+  });
+
+  it('passes a partial answer that lists the unmapped concept as unanswered', () => {
+    const g = gradeTrial(
+      base({
+        question: partialQ,
+        research: { findings: findings(['confirmed']), unanswered: [{ what: 'Customer satisfaction scores per store' }] },
+      }),
+    );
+    expect(g.verdict).toBe('pass');
+    expect(names(g)).toEqual(['outcome:pass', 'rows:pass', 'findings:pass', 'unanswered:pass', 'declared_joins:pass']);
+  });
+
+  it('fails a partial question answered as if whole as wrong_outcome', () => {
+    const g = gradeTrial(base({ question: partialQ, research: { findings: findings(['confirmed']), unanswered: [] } }));
+    expect(g).toMatchObject({ verdict: 'fail', failureReason: 'wrong_outcome' });
+    expect(names(g)).toContain('unanswered:fail');
+    // A Standard answer has no report: it cannot list what it could not answer
+    expect(gradeTrial(base({ question: partialQ }))).toMatchObject({ verdict: 'fail', failureReason: 'wrong_outcome' });
+  });
+
+  it('matches unanswered concepts on letters and digits, case-insensitively', () => {
+    expect(missingUnansweredConcepts(['CustomerSatisfaction'], [{ what: 'customer-satisfaction survey' }])).toEqual([]);
+    expect(missingUnansweredConcepts(['CustomerSatisfaction', 'Weather'], [{ what: 'customer satisfaction' }])).toEqual(['Weather']);
   });
 });

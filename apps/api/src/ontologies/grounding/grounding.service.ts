@@ -19,7 +19,7 @@ import {
   osiDialectForDatabaseType,
   pickExpression,
 } from '../utils/graph-v2.util';
-import { FusedHit, reciprocalRankFusion, rollUpToDatasets, selectCandidates } from './fusion';
+import { FusedHit, reciprocalRankFusion, RRF_K, rollUpToDatasets, selectCandidates } from './fusion';
 import { LexicalCandidate, questionTerms, rankLexical } from './lexical';
 import { trimToBudget } from './trim';
 import { BusinessTermsReader } from './business-terms.reader';
@@ -52,6 +52,38 @@ import type {
   RetrievalHit,
   RetrievalMode,
 } from './grounding.types';
+
+/** What a Deep research sub-question adds to the normal retrieval (#343). */
+export interface SubQuestionPackInput {
+  ontologyId: string;
+  /** The sub-question text: embedded once, matched lexically. Never logged. */
+  text: string;
+  /** Concepts whose mapped datasets the pack must hold (`concept:<name>`), beyond every cap. */
+  concepts: string[];
+  /**
+   * Concepts that only add their definitions to the Business terms block
+   * (brief concepts no sub-question names). Their datasets are added like a
+   * matched concept's in BO.13 (at most `MAX_CONCEPT_DATASETS`).
+   */
+  contextConcepts?: string[];
+  /** Datasets of the findings the sub-question depends on (`dependency`), kept whatever the budget. */
+  carryDatasets: string[];
+  /** Grounding overrides (dialect, budget, caps); `businessOntology` is ignored: research always uses the layer. */
+  settings?: GroundingOptions;
+  /** The business catalog, when the caller already read it (one read per run). */
+  businessCatalog?: BusinessTermsCatalog;
+  /** Fields each concept's mapping reads, per dataset; kept when a dataset is trimmed. */
+  mappingFields?: ReadonlyMap<string, Array<{ dataset: string; fields: string[] }>>;
+}
+
+/** The research part of `assemblePack`: absent for Standard mode. */
+interface ResearchPackExtras {
+  concepts: string[];
+  contextConcepts: string[];
+  carryDatasets: string[];
+  businessCatalog?: BusinessTermsCatalog;
+  mappingFields?: ReadonlyMap<string, Array<{ dataset: string; fields: string[] }>>;
+}
 
 /** Nodes asked from each scoped vector search. */
 export const VECTOR_TOP_K = { Dataset: 20, Field: 50, Metric: 10 } as const;
@@ -150,6 +182,58 @@ export class GroundingService {
     preferences: GroundingPreference[] = [],
     options: GroundingOptions = {},
   ): Promise<ContextPack> {
+    return this.assemblePack(ontologyId, question, conversation, preferences, options, null);
+  }
+
+  /**
+   * The context pack of one Deep research sub-question (#343, Locate). The
+   * normal retrieval for `text` (one embedding call, no chat model), plus the
+   * datasets each of `concepts` maps to (`MAPS_TO`, reason `concept:<name>`)
+   * whatever `dataAgent.businessOntology.enabled` says, plus `carryDatasets`
+   * (reason `dependency`). Both are added beyond the caps and stay in the pack
+   * when the schemas are trimmed. Bridges, value matches, verified examples,
+   * trimming and the budget are the Standard code; the Business terms block
+   * holds the sub-question's concepts first. Standard `buildContextPack` is
+   * not changed by this method.
+   */
+  async buildContextPackForSubQuestion(input: SubQuestionPackInput): Promise<ContextPack> {
+    return this.assemblePack(input.ontologyId, input.text, [], [], input.settings ?? {}, {
+      concepts: [...new Set(input.concepts)],
+      contextConcepts: [...new Set(input.contextConcepts ?? [])].filter((c) => !input.concepts.includes(c)),
+      carryDatasets: [...new Set(input.carryDatasets)],
+      businessCatalog: input.businessCatalog,
+      mappingFields: input.mappingFields,
+    });
+  }
+
+  /**
+   * The business catalog of an ontology (concepts with their `MAPS_TO`
+   * datasets and relationships), read through `BusinessTermsReader`. Throws
+   * when the reader is not wired or the read fails (Deep research Locate
+   * cannot run without it).
+   */
+  async loadBusinessCatalog(ontologyId: string): Promise<BusinessTermsCatalog> {
+    if (!this.businessTermsReader) throw new Error('business_terms_unavailable');
+    return this.businessTermsReader.loadCatalog(ontologyId);
+  }
+
+  /** Fields the named concepts' mappings read, per dataset (empty map without the reader). */
+  async loadConceptMappingFields(
+    ontologyId: string,
+    names: string[],
+  ): Promise<Map<string, Array<{ dataset: string; fields: string[] }>>> {
+    if (!this.businessTermsReader || names.length === 0) return new Map();
+    return this.businessTermsReader.loadMappingFields(ontologyId, names);
+  }
+
+  private async assemblePack(
+    ontologyId: string,
+    question: string,
+    conversation: GroundingConversationMessage[],
+    preferences: GroundingPreference[],
+    options: GroundingOptions,
+    research: ResearchPackExtras | null,
+  ): Promise<ContextPack> {
     const started = Date.now();
     const warnings: string[] = [];
     const settings = await this.resolveSettings(options);
@@ -194,10 +278,14 @@ export class GroundingService {
       options.excludeVerifiedQueryIds,
     );
 
-    // ── Business concepts (BO.13): only with dataAgent.businessOntology.enabled ──
-    const business = settings.businessOntology
-      ? await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings)
-      : null;
+    // ── Business concepts (BO.13): only with dataAgent.businessOntology.enabled, always in research ──
+    const business = research
+      ? await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings, research)
+      : settings.businessOntology
+        ? await this.retrieveBusinessTerms(ontologyId, question, queryEmbedding, warnings)
+        : null;
+    // The research sub-question's own concepts: their datasets are required, the others' capped (BO.13)
+    const requiredConcepts = new Set(research?.concepts ?? []);
 
     const q = questionTerms(question);
     const lexDatasets = rankLexical(
@@ -279,8 +367,26 @@ export class GroundingService {
       verifiedDatasets: [...new Set(verifiedExamples.flatMap((e) => e.datasets))],
       ...(business
         ? {
-            conceptDatasets: conceptDatasets(business.matches.concepts, business.catalog, known),
+            conceptDatasets: conceptDatasets(
+              business.matches.concepts.filter((h) => !requiredConcepts.has(h.key)),
+              business.catalog,
+              known,
+            ),
             maxConceptDatasets: MAX_CONCEPT_DATASETS,
+          }
+        : {}),
+      ...(research
+        ? {
+            requiredDatasets: [
+              ...(business
+                ? conceptDatasets(
+                    business.matches.concepts.filter((h) => requiredConcepts.has(h.key)),
+                    business.catalog,
+                    known,
+                  )
+                : []),
+              ...research.carryDatasets.map((dataset) => ({ dataset, reasons: ['dependency' as const] })),
+            ],
           }
         : {}),
       known,
@@ -357,7 +463,11 @@ export class GroundingService {
         yaml: d.yaml,
         score: d.score,
         role: d.role,
-        keepFields: [...d.matchedFields, ...joinColumns(relationships, d.name)],
+        keepFields: [
+          ...d.matchedFields,
+          ...joinColumns(relationships, d.name),
+          ...(research ? mappedFieldsOf(research.mappingFields, d.name) : []),
+        ],
       })),
       // Business terms take their share of the same budget (BO.13; 0 when off)
       settings.schemaTokenBudget - (terms?.estimatedTokens ?? 0),
@@ -505,15 +615,16 @@ export class GroundingService {
     question: string,
     embedding: number[] | null,
     warnings: string[],
+    research?: ResearchPackExtras,
   ): Promise<{ catalog: BusinessTermsCatalog; matches: BusinessTermMatches; ms: number } | null> {
-    if (!this.businessTermsReader) {
+    if (!this.businessTermsReader && !research?.businessCatalog) {
       warnings.push('business_terms_unavailable');
       return null;
     }
     const started = Date.now();
     let catalog: BusinessTermsCatalog;
     try {
-      catalog = await this.businessTermsReader.loadCatalog(ontologyId);
+      catalog = research?.businessCatalog ?? (await this.businessTermsReader!.loadCatalog(ontologyId));
     } catch (error) {
       warnings.push('business_terms_failed');
       this.logger.warn(`Business concept retrieval failed for ontology ${ontologyId}: ${errorText(error)}`);
@@ -523,7 +634,7 @@ export class GroundingService {
       return { catalog, matches: { concepts: [], relationships: [] }, ms: Date.now() - started };
     }
     let vector: BusinessVectorHits = { concepts: [], relationships: [] };
-    if (embedding) {
+    if (embedding && this.businessTermsReader) {
       try {
         vector = await this.businessTermsReader.searchVector(ontologyId, embedding, CONCEPT_VECTOR_TOP_K);
       } catch (error) {
@@ -531,7 +642,19 @@ export class GroundingService {
         this.logger.warn(`Business concept vector search failed for ontology ${ontologyId}: ${errorText(error)}`);
       }
     }
-    return { catalog, matches: matchBusinessTerms(question, catalog, vector), ms: Date.now() - started };
+    const matches = matchBusinessTerms(question, catalog, vector);
+    if (research) {
+      // The sub-question's concepts, then the brief's context concepts, lead the matches whatever the text says
+      const forced = [...research.concepts, ...research.contextConcepts].filter((name) =>
+        catalog.concepts.some((c) => c.name === name),
+      );
+      const textHit = new Map(matches.concepts.map((h) => [h.key, h]));
+      const lead: FusedHit[] = forced.map(
+        (key) => textHit.get(key) ?? { key, score: 1 / (RRF_K + 1), source: 'lexical' as const },
+      );
+      matches.concepts = [...lead, ...matches.concepts.filter((h) => !forced.includes(h.key))];
+    }
+    return { catalog, matches, ms: Date.now() - started };
   }
 
   /** The pack's business terms within their share of the schema budget, with the matched concepts' rules. */
@@ -733,6 +856,18 @@ export function connectedGroups(candidates: string[], disconnected: Array<[strin
 /** Every declared edge whose two datasets are in the pack. */
 function relationshipsAmong(topology: OntologyTopology, names: Set<string>) {
   return topology.edges.filter((e) => names.has(e.fromDataset) && names.has(e.toDataset));
+}
+
+/** Fields the research concepts' mappings read in `dataset` (case-insensitive dataset name). */
+function mappedFieldsOf(
+  mappingFields: ResearchPackExtras['mappingFields'],
+  dataset: string,
+): string[] {
+  if (!mappingFields) return [];
+  const lower = dataset.toLowerCase();
+  return [...mappingFields.values()].flatMap((entries) =>
+    entries.filter((e) => e.dataset.toLowerCase() === lower).flatMap((e) => e.fields),
+  );
 }
 
 function joinColumns(relationships: OntologyTopology['edges'], dataset: string): string[] {

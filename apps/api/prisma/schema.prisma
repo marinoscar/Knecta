@@ -64,6 +64,8 @@ model User {
   conceptRelationshipsUpdated OntologyConceptRelationship[] @relation("UserConceptRelationshipsUpdated")
   conceptMappingsCreated      OntologyConceptMapping[]      @relation("UserConceptMappingsCreated")
   conceptMappingsUpdated      OntologyConceptMapping[]      @relation("UserConceptMappingsUpdated")
+  answerFeedback              DataAgentAnswerFeedback[]     @relation("UserAnswerFeedback")
+  answerFeedbackResolved      DataAgentAnswerFeedback[]     @relation("UserAnswerFeedbackResolved")
   credential                  UserCredential?               @relation("UserCredentialOwner")
   credentialsSet              UserCredential[]              @relation("UserCredentialSetBy")
 
@@ -767,6 +769,7 @@ model Ontology {
   concepts             OntologyConcept[]             @relation("OntologyConcepts")
   conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
   conceptMappings      OntologyConceptMapping[]      @relation("OntologyConceptMappings")
+  answerFeedback       DataAgentAnswerFeedback[]     @relation("OntologyAnswerFeedback")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -990,6 +993,7 @@ model DataChat {
   messages DataChatMessage[]
   shares   DataChatShare[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
+  answerFeedback  DataAgentAnswerFeedback[] @relation("ChatAnswerFeedback")
 
   @@index([ownerId])
   @@index([ontologyId])
@@ -1010,9 +1014,72 @@ model DataChatMessage {
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
   llmTraces LlmTrace[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialMessage")
+  answerFeedback  DataAgentAnswerFeedback[] @relation("MessageAnswerFeedback")
 
   @@index([chatId])
   @@map("data_chat_messages")
+}
+
+// =============================================================================
+// Answer feedback (DA4.18, #351)
+// =============================================================================
+// A user's rating of one assistant message, and the review queue of the
+// ontology. Written only by the chat owner through the feedback endpoints;
+// the review status only by a user with ontologies:write. Never turned into a
+// verified query automatically. The comment is user text: never logged or
+// audited. Deleted with the message, chat, ontology or user (cascade).
+
+enum AnswerFeedbackRating {
+  up
+  down
+}
+
+enum AnswerFeedbackReason {
+  wrong_number
+  wrong_data
+  misunderstood
+  incomplete
+  other
+}
+
+enum AnswerFeedbackReviewStatus {
+  none
+  open
+  resolved
+  dismissed
+}
+
+model DataAgentAnswerFeedback {
+  id              String                     @id @default(uuid()) @db.Uuid
+  messageId       String                     @map("message_id") @db.Uuid
+  chatId          String                     @map("chat_id") @db.Uuid
+  ontologyId      String                     @map("ontology_id") @db.Uuid
+  userId          String                     @map("user_id") @db.Uuid
+  rating          AnswerFeedbackRating
+  /// Null for `up`
+  reason          AnswerFeedbackReason?
+  /// At most 1,000 characters (validated by the API)
+  comment         String?                    @db.VarChar(1000)
+  reviewRequested Boolean                    @default(false) @map("review_requested")
+  reviewStatus    AnswerFeedbackReviewStatus @default(none) @map("review_status")
+  resolvedById    String?                    @map("resolved_by") @db.Uuid
+  resolvedAt      DateTime?                  @map("resolved_at") @db.Timestamptz
+  createdAt       DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                   @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  message    DataChatMessage @relation("MessageAnswerFeedback", fields: [messageId], references: [id], onDelete: Cascade)
+  chat       DataChat        @relation("ChatAnswerFeedback", fields: [chatId], references: [id], onDelete: Cascade)
+  ontology   Ontology        @relation("OntologyAnswerFeedback", fields: [ontologyId], references: [id], onDelete: Cascade)
+  user       User            @relation("UserAnswerFeedback", fields: [userId], references: [id], onDelete: Cascade)
+  resolvedBy User?           @relation("UserAnswerFeedbackResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@unique([messageId, userId])
+  @@index([ontologyId, reviewStatus])
+  @@index([ontologyId, rating])
+  @@index([chatId])
+  @@index([userId])
+  @@map("data_agent_answer_feedback")
 }
 
 model LlmTrace {

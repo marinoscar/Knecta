@@ -9,9 +9,14 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
+import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';
+import type { ExecutedQuery } from '../executed-queries/types';
+import { adaptedMetrics } from '../evidence/build-evidence';
+import { Logger } from '@nestjs/common';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
+import { buildColumnLabelIndex, describeResultColumns, storedRows } from '../utils/result-columns';
 import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
 import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
 import { z } from 'zod';
@@ -58,6 +63,20 @@ export const ChartSpecSchema = z.object({
     .describe('Chart orientation (bar charts only, default: vertical)'),
 });
 
+const logger = new Logger('DataAgentExecutor');
+
+/**
+ * The repair message of the metric conformance guard (DA4.4): the metrics the
+ * query names but computes differently, with their definitions.
+ */
+export function metricConformanceRepairMessage(metrics: Array<{ name: string; expression: string }>): string {
+  return (
+    'The query runs, but it does not apply these governed metrics as the ontology defines them. ' +
+    'Rewrite the query so that each metric is computed exactly as its definition below, and change nothing else:\n' +
+    metrics.map((m) => `- ${m.name} = ${m.expression}`).join('\n')
+  );
+}
+
 /** Removes markdown code fences the model may wrap around SQL */
 export function stripSqlFences(text: string): string {
   return text
@@ -101,11 +120,16 @@ export function createExecutorNode(
   webSearchTool: Record<string, unknown> | null = null,
   repairLlm: any = llm, // DA2.9: the `repair` phase's model
   emptyResultProbe: ExecutorEmptyResultProbeConfig | null = null, // DA3.2
+  metricConformanceRepair: boolean = false, // DA4.4: dataAgent.guards.metricConformance.enabled && .repair
+  rowCap: number = FULL_QUERY_ROW_CAP, // DA4.11: a research sub-run raises it to research.intermediateRowCap for a result others depend on
+  sharedQueryIds: { next: number } | null = null, // DA4.15: a research run shares one id counter across its sub-runs
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
   const repairInvoker = repairLlm === llm ? invoker : (webSearchTool ? repairLlm.bindTools([webSearchTool]) : repairLlm);
+  // DA4.20: one id counter per answer, so a revision's statements get new ids
+  const queryIds = sharedQueryIds ?? { next: 1 };
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' });
@@ -119,6 +143,12 @@ export function createExecutorNode(
     const structuredResults = new Map<number, StepResultData>();
     const groundedById = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
     const resultDataOf = (): Record<number, StepResultData> => Object.fromEntries(structuredResults);
+    // Business labels of result columns (DA4.21): field labels of the pack's dataset YAML
+    let columnLabels: Map<string, string> | null = null;
+    const labelsOf = () =>
+      (columnLabels ??= buildColumnLabelIndex(state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? []));
+    // DA4.20: every statement this attempt sends to the warehouse, in run order (never logged)
+    const recorder = new ExecutedQueryRecorder(dialectOf(state.databaseType), queryIds);
 
     // Build schema reference string from joinPlan YAML for repair/python prompts
     const joinPlan = state.joinPlan;
@@ -127,7 +157,11 @@ export function createExecutorNode(
       .join('\n\n') || '';
 
     // One extra query, no repair: a failure only makes the fan-out check not applicable.
-    const runReconcileQuery = async (sql: string): Promise<NonNullable<StepResult['reconcile']>> => {
+    const runReconcileQuery = async (
+      sql: string,
+      stepId: number,
+      origin: 'model' | 'repaired',
+    ): Promise<NonNullable<StepResult['reconcile']>> => {
       const outcome = await runValidatedQuery({
         discoveryService,
         connectionId,
@@ -135,6 +169,7 @@ export function createExecutorNode(
         sql,
         maxRows: 2,
         repair: async () => null,
+        onExecuted: recorder.hook({ kind: 'reconcile', origin, repairedOrigin: false, stepId }),
       });
       if (!outcome.ok) return { sql, columns: [], row: null, error: outcome.error };
       // Stored in message metadata: plain JSON values only
@@ -178,16 +213,34 @@ export function createExecutorNode(
           } else {
             // Validate then full (DA2.11): dry run, one repair on failure (DA2.2 rules), then execute once.
             emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: querySpec.fullSql } });
+            // Metric conformance repair (DA4.4): a pack metric named but not applied as defined is sent back once
+            let conformanceMetrics: string[] = [];
+            const packMetrics = state.contextPack?.metrics ?? [];
+            const conformance =
+              metricConformanceRepair && packMetrics.length > 0
+                ? (sql: string): string | null => {
+                    const adapted = adaptedMetrics(sql, packMetrics);
+                    if (adapted.length === 0) return null;
+                    conformanceMetrics = adapted.map((m) => m.name);
+                    return metricConformanceRepairMessage(adapted);
+                  }
+                : undefined;
+            let answerQuery: ExecutedQuery | null = null;
             const outcome = await runValidatedQuery({
               discoveryService,
               connectionId,
               databaseName,
               sql: querySpec.fullSql,
-              maxRows: FULL_QUERY_ROW_CAP,
+              maxRows: rowCap,
               // Simple tier (DA2.13): the validate phase already dry-ran this SQL
               skipDryRun: querySpec.dryRunPassed === true,
+              ...(conformance ? { conformance } : {}),
               onValidationError: (errMsg) =>
                 emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: errMsg }),
+              // DA4.20: the text that ran, `repaired` after a dry-run or conformance repair
+              onExecuted: recorder.hook({ kind: 'answer', origin: 'model', stepId: step.id }, (q) => {
+                answerQuery = q;
+              }),
               repair: async (failedSql, errMsg) => {
                 const dialectType = (state.databaseType === 's3' || state.databaseType === 'azure_blob') ? 'DuckDB' : state.databaseType;
                 // DA3.5: closest real names for an unknown table or column, from the context pack in state only
@@ -226,8 +279,15 @@ export function createExecutorNode(
               },
             });
 
+            const conformanceRepair = outcome.ok ? outcome.conformanceRepair : undefined;
+            if (conformanceRepair) {
+              // Names and counts only: never the SQL or the definition
+              stepResult.metricRepair = { metrics: conformanceMetrics, outcome: conformanceRepair };
+              logger.log(`metric_conformance_repair step=${step.id} metrics=${conformanceMetrics.join(',')} outcome=${conformanceRepair}`);
+            }
             if (outcome.repaired) {
-              stepResult.repaired = true;
+              // A conformance repair is not a failed query: it has its own caveat (metricRepair)
+              if (conformanceRepair !== 'repaired') stepResult.repaired = true;
               stepResult.originalSql = querySpec.fullSql;
               stepResult.repairedSql = outcome.sql;
             }
@@ -246,6 +306,7 @@ export function createExecutorNode(
                 isEmptyResult(outcome.sql, data.rows, querySpec.groupByColumns ?? [])
               ) {
                 emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'empty_result_probe', args: {} });
+                let probeRepairQuery: ExecutedQuery | null = null;
                 const probe = await runEmptyResultProbe({
                   discoveryService,
                   connectionId,
@@ -258,7 +319,15 @@ export function createExecutorNode(
                   fieldValues: state.contextPack?.fieldValues,
                   valueMatches: state.contextPack?.valueMatches,
                   groupByColumns: querySpec.groupByColumns ?? [],
-                  maxRows: FULL_QUERY_ROW_CAP,
+                  maxRows: rowCap,
+                  // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
+                  onExecuted: (role, record) => {
+                    const q = recorder.record(
+                      { kind: 'probe', origin: role === 'repair' ? 'repaired' : 'code', repairedOrigin: false, stepId: step.id },
+                      record,
+                    );
+                    if (role === 'repair') probeRepairQuery = q;
+                  },
                   repair: async (prompt) => {
                     const messages = [
                       new SystemMessage('You are a SQL repair expert. Change only the literal values you are told to change and return ONLY the SQL.'),
@@ -281,6 +350,14 @@ export function createExecutorNode(
                     data = probe.repaired.result;
                     ranSql = probe.repaired.sql;
                     ranMetrics = probe.repaired.metrics;
+                    // The repaired statement answers the step; the empty one becomes a supporting probe
+                    const kept = probeRepairQuery as ExecutedQuery | null;
+                    if (kept) {
+                      recorder.relabel(kept.id, 'answer');
+                      const original = answerQuery as ExecutedQuery | null;
+                      if (original) recorder.relabel(original.id, 'probe');
+                      answerQuery = kept;
+                    }
                     if (reconcileSql) reconcileSql = applyLiteralChanges(reconcileSql, probe.info.changes ?? []);
                   }
                   ranMetrics = { ...ranMetrics, probeMs: probe.info.probeMs };
@@ -310,14 +387,18 @@ export function createExecutorNode(
                 .map((row: any[]) => row.map((v) => (v === null ? 'NULL' : String(v))).join(' | '))
                 .join('\n');
 
+              stepResult.executedAt = new Date().toISOString();
               stepResult.sqlResult = {
                 rowCount: data.rowCount,
                 columns: data.columns,
                 data: `${header}\n${separator}\n${rows}`,
-                rowCap: FULL_QUERY_ROW_CAP,
+                rowCap,
                 // Reported by the driver: it reads maxRows + 1 rows at the warehouse
                 truncated: data.truncated,
+                // The rows the answer card's table shows (DA4.21); same cap as `data`
+                rows: storedRows(data.rows, STATE_ROW_LIMIT),
               };
+              stepResult.columns = describeResultColumns(data.columns, data.rows.slice(0, STATE_ROW_LIMIT), labelsOf());
               structuredResults.set(step.id, {
                 columns: data.columns,
                 rows: data.rows,
@@ -325,7 +406,18 @@ export function createExecutorNode(
                 truncated: Boolean(data.truncated),
               });
 
-              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: ranMetrics });
+              const ranQuery = answerQuery as ExecutedQuery | null;
+              if (ranQuery) stepResult.queryId = ranQuery.id;
+              emit({
+                type: 'tool_end',
+                phase: 'executor',
+                stepId: step.id,
+                name: 'query_database',
+                result: `${data.rowCount} rows returned`,
+                warehouse: ranMetrics,
+                // DA4.20: the statement that ran, so the Insights panel fills live
+                ...(ranQuery ? { queryId: ranQuery.id, executedQuery: ranQuery } : {}),
+              });
               // Early result: the client can render the table before the narrative starts
               emit(buildStepResultEvent(step.id, data));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: ranSql }, result: `${data.rowCount} rows` });
@@ -333,7 +425,11 @@ export function createExecutorNode(
               // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──
               const fanOut = groundedById.get(step.id)?.fanOut;
               if (fanOut && fanOut.classification !== 'safe' && reconcileSql) {
-                stepResult.reconcile = await runReconcileQuery(reconcileSql);
+                stepResult.reconcile = await runReconcileQuery(
+                  reconcileSql,
+                  step.id,
+                  reconcileSql === querySpec.reconcileSql ? 'model' : 'repaired',
+                );
                 trackedToolCalls.push({
                   phase: 'executor',
                   stepId: step.id,
@@ -344,7 +440,19 @@ export function createExecutorNode(
               }
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
-              emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: outcome.error, warehouse: outcome.metrics });
+              stepResult.failedStage = outcome.stage;
+              // A statement that reached the warehouse and failed is still listed (DA4.20)
+              const failedQuery = answerQuery as ExecutedQuery | null;
+              if (failedQuery) stepResult.queryId = failedQuery.id;
+              emit({
+                type: 'tool_error',
+                phase: 'executor',
+                stepId: step.id,
+                name: 'query_database',
+                error: outcome.error,
+                warehouse: outcome.metrics,
+                ...(failedQuery ? { queryId: failedQuery.id, executedQuery: failedQuery } : {}),
+              });
             }
           }
         }
@@ -467,6 +575,7 @@ export function createExecutorNode(
       return {
         stepResults,
         resultData: resultDataOf(),
+        executedQueries: recorder.list(),
         currentPhase: 'executor',
         toolCalls: trackedToolCalls,
         tokensUsed: nodeTokens,
@@ -477,6 +586,7 @@ export function createExecutorNode(
       return {
         stepResults,
         resultData: resultDataOf(),
+        executedQueries: recorder.list(),
         currentPhase: 'executor',
         error: `Executor error: ${msg}`,
         tokensUsed: nodeTokens,

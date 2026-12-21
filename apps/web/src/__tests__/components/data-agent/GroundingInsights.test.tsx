@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { render } from '../../utils/test-utils';
 import { AgentInsightsPanel } from '../../../components/data-agent/AgentInsightsPanel';
-import { PhaseIndicator } from '../../../components/data-agent/PhaseIndicator';
+import { AgentProgressFeed } from '../../../components/data-agent/AgentProgressFeed';
 import {
   extractJoinPlan,
   extractPhaseDetails,
@@ -99,32 +99,35 @@ const liveEvents: DataAgentStreamEvent[] = [
 ];
 
 describe('Grounding phase in the web (DA2.7)', () => {
-  it('PhaseIndicator labels grounding "Ground" and still renders an old navigator run', () => {
+  it('the progress feed names grounding "Finding the data" and still renders an old navigator run', () => {
     const { unmount } = render(
-      <PhaseIndicator
+      <AgentProgressFeed
         events={[
           { type: 'phase_start', phase: 'planner' },
           { type: 'phase_complete', phase: 'planner' },
           { type: 'phase_start', phase: 'grounding' },
         ]}
         isStreaming={true}
+        messageStatus="generating"
       />,
     );
-    expect(screen.getByText('Ground')).toBeInTheDocument();
-    expect(screen.queryByText('Navigate')).not.toBeInTheDocument();
+    expect(screen.getByText('Finding the data')).toBeInTheDocument();
+    expect(screen.queryByText(/navigat/i)).not.toBeInTheDocument();
     unmount();
 
     render(
-      <PhaseIndicator
+      <AgentProgressFeed
         events={[
           { type: 'phase_start', phase: 'planner' },
           { type: 'phase_complete', phase: 'planner' },
           { type: 'phase_start', phase: 'navigator' },
         ]}
         isStreaming={false}
+        messageStatus="generating"
       />,
     );
-    expect(screen.getByText('Navigate')).toBeInTheDocument();
+    expect(screen.getByText('Finding the data')).toBeInTheDocument();
+    expect(screen.queryByText(/navigat/i)).not.toBeInTheDocument();
   });
 
   it('extractJoinPlan reads the grounding artifact live and the navigator artifact of old runs', () => {

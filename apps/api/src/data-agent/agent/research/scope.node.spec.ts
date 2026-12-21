@@ -1,0 +1,476 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { NotFoundException } from '@nestjs/common';
+import { AIMessage, type BaseMessage } from '@langchain/core/messages';
+import { parseBusinessLayer } from '../../../benchmarks/suites/business-layer';
+import { buildOsiModel } from '../../../benchmarks/packs/knecta-fixture/osi-model';
+import {
+  describeConcept,
+  findConcept,
+  type BusinessLayer,
+  type StoredConcept,
+} from '../../../ontologies/business/business-ontology-read.service';
+import { deriveStatus } from '../../../ontologies/business/mapping-status';
+import { OVERVIEW_NO_STATUS, OVERVIEW_STATUS_CODES } from '../../../ontologies/business/business-slices';
+import type { ConceptDocument, ConceptMapping } from '../../../ontologies/business/business.types';
+import { DataAgentTracer } from '../utils/data-agent-tracer';
+import {
+  CLARIFICATION_QUESTION,
+  MAX_SCOPE_MODEL_TURNS,
+  createResearchScopeNode,
+  type ResearchBriefOutput,
+  type ResearchScopeDeps,
+} from './scope.node';
+import { CONCEPT_TOOL_LIMIT_TEXT } from './tools';
+
+/**
+ * Graph tests of the research scope stage (DA4.9, #342) with a stub model and
+ * the curated business layer of the Knecta fixture (business-ontology.yaml and
+ * business-mapping.yaml over the gold semantic model). The read services are
+ * in-memory stand-ins computed from that layer with the real `describeConcept`
+ * and `deriveStatus`.
+ */
+
+const ONTOLOGY = 'ont-fixture';
+const PACK = join(__dirname, '..', '..', '..', 'benchmarks', 'packs', 'knecta-fixture');
+const SEMANTIC_MODEL = buildOsiModel();
+
+function fixtureLayer(): BusinessLayer {
+  const parsed = parseBusinessLayer(
+    readFileSync(join(PACK, 'business-ontology.yaml'), 'utf8'),
+    readFileSync(join(PACK, 'business-mapping.yaml'), 'utf8'),
+  );
+  const mappings = parsed.mapping.concept_mappings as ConceptMapping[];
+  const concepts: StoredConcept[] = (parsed.ontology.concepts as ConceptDocument[]).map((doc, position) => ({
+    id: `c-${position}`,
+    name: doc.name,
+    version: 1,
+    origin: 'import',
+    reviewStatus: 'reviewed',
+    position,
+    updatedAt: new Date(0),
+    document: doc,
+    mapping: mappings.find((m) => m.concept === doc.name) ?? null,
+  }));
+  return {
+    ontology: { id: ONTOLOGY, name: 'fixture', description: null, semanticModelName: 'knecta_benchmark_retail', semanticModel: SEMANTIC_MODEL },
+    model: null,
+    document: { ...parsed.ontology, concepts: concepts.map((c) => c.document) },
+    concepts,
+    mappings: concepts.filter((c) => c.mapping).map((c) => c.mapping as ConceptMapping),
+  };
+}
+
+const LAYER = fixtureLayer();
+const domainOf = (doc: ConceptDocument) => (doc.annotations?.['knecta:domain'] as string | undefined) ?? 'Unassigned';
+
+function makeServices(startingNames: string[]) {
+  const entities = LAYER.concepts.filter((c) => c.document.type === 'EntityType');
+  const domains = [...new Set(entities.map((c) => domainOf(c.document)))];
+  const readService = {
+    loadLayer: jest.fn(async () => LAYER),
+    getConcept: jest.fn(async (_ontologyId: string, name: string) => describeConcept(LAYER, findConcept(LAYER, name))),
+  };
+  const slices = {
+    summary: jest.fn(async () => ({
+      concepts: entities.length,
+      valueTypes: LAYER.concepts.length - entities.length,
+      attributes: 0,
+      links: 0,
+      domains: domains.map((d) => ({
+        name: d,
+        concepts: entities.filter((c) => domainOf(c.document) === d).length,
+        attention: { none: 0, partial: 0, conflicting: 0 },
+      })),
+      domainLinks: [],
+      status: { mapped: 0, partial: 0, conflicting: 0, none: 0 },
+      notConnected: 0,
+      calculated: 0,
+    })),
+    overview: jest.fn(async () => ({
+      names: entities.map((c) => c.name),
+      domain: entities.map((c) => domains.indexOf(domainOf(c.document))),
+      degree: entities.map(() => 1),
+      status: entities.map((c) => {
+        const s = deriveStatus(c.document, c.mapping, SEMANTIC_MODEL, LAYER.document.concepts).status;
+        return s ? OVERVIEW_STATUS_CODES[s] : OVERVIEW_NO_STATUS;
+      }),
+      domains,
+      links: [],
+    })),
+    neighbourhood: jest.fn(async (_o: string, name: string) => {
+      if (!LAYER.concepts.some((c) => c.name === name)) throw new NotFoundException('not found');
+      return { center: name, concepts: [{ name, displayName: null, status: 'mapped' }], relationships: [], groups: [], truncated: false, total: 1 };
+    }),
+    hierarchy: jest.fn(async () => ({ rows: [], total: 0 })),
+  };
+  let searches = 0;
+  const search = {
+    search: jest.fn(async (_o: string, query: { q: string; limit: number }) => ({
+      mode: 'hybrid' as const,
+      tookMs: 1,
+      // The first (starting) search returns the names the test chooses; a tool search finds by name.
+      results: (++searches === 1
+        ? startingNames
+        : LAYER.concepts.filter((c) => c.name.toLowerCase() === query.q.toLowerCase()).map((c) => c.name)
+      )
+        .slice(0, query.limit)
+        .map((key) => ({ type: 'concept' as const, key, title: key, subtitle: 'Entity · Sales', snippet: 'x', score: 1, matchedBy: 'meaning' as const, concept: key })),
+    })),
+  };
+  return { readService, slices, search };
+}
+
+interface StubModel {
+  llm: any;
+  loopInvoke: jest.Mock;
+  briefInvoke: jest.Mock;
+  bindTools: jest.Mock;
+}
+
+/** A stub chat model: `turns` are the tool-loop replies in order, `brief` the structured output. */
+function stubModel(turns: AIMessage[], brief: ResearchBriefOutput | (() => ResearchBriefOutput)): StubModel {
+  const queue = [...turns];
+  const loopInvoke = jest.fn(async (_messages: BaseMessage[]) => queue.shift() ?? new AIMessage('ready'));
+  const briefInvoke = jest.fn(async (_messages: BaseMessage[]) => ({
+    parsed: typeof brief === 'function' ? brief() : brief,
+    raw: new AIMessage({ content: '', usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }),
+  }));
+  const bindTools = jest.fn(() => ({ invoke: loopInvoke }));
+  return { llm: { bindTools, withStructuredOutput: jest.fn(() => ({ invoke: briefInvoke })) }, loopInvoke, briefInvoke, bindTools };
+}
+
+function toolCall(name: string, args: Record<string, unknown>, id: string) {
+  return { name, args, id, type: 'tool_call' as const };
+}
+
+function callsTurn(...calls: Array<ReturnType<typeof toolCall>>): AIMessage {
+  return new AIMessage({ content: '', tool_calls: calls });
+}
+
+function brief(overrides: Partial<ResearchBriefOutput> = {}): ResearchBriefOutput {
+  return {
+    interpretation: 'Net revenue by region in 2023 and 2024, and the change.',
+    concepts: [],
+    population: null,
+    timeScope: null,
+    subQuestions: [],
+    noData: [],
+    assumptions: [],
+    alternatives: [],
+    ...overrides,
+  };
+}
+
+function setup(options: {
+  starting: string[];
+  turns?: AIMessage[];
+  brief: ResearchBriefOutput;
+  maxConceptToolCalls?: number;
+  maxSubQuestions?: number;
+}) {
+  const services = makeServices(options.starting);
+  const model = stubModel(options.turns ?? [], options.brief);
+  const events: Array<{ type: string; [key: string]: any }> = [];
+  const emit = (e: { type: string; [key: string]: any }) => events.push(e);
+  const tracer = new DataAgentTracer('msg-1', 'openai', 'test-model', 0, emit);
+  const deps: ResearchScopeDeps = {
+    llm: model.llm,
+    emit,
+    tracer,
+    ontologyId: ONTOLOGY,
+    readService: services.readService as never,
+    slices: services.slices as never,
+    search: services.search as never,
+    limits: { maxConceptToolCalls: options.maxConceptToolCalls ?? 15, maxSubQuestions: options.maxSubQuestions ?? 8 },
+  };
+  return { node: createResearchScopeNode(deps), model, events, tracer, services };
+}
+
+const REVENUE_QUESTION = 'How did net revenue change from 2023 to 2024 in each region of our stores, by order date?';
+
+describe('research scope node (DA4.9)', () => {
+  it('writes a brief with three sub-questions, statuses and definitions from the read service', async () => {
+    const { node, model, events } = setup({
+      starting: ['Region', 'Order', 'OrderLine', 'LineAmount', 'OrderDate', 'OrderStatus'],
+      turns: [callsTurn(toolCall('get_concept', { name: 'Store' }, 'c1')), new AIMessage('ready')],
+      brief: brief({
+        concepts: [
+          { name: 'LineAmount', role: 'measure' },
+          { name: 'Region', role: 'entity' },
+          { name: 'Store', role: 'entity' },
+          { name: 'OrderDate', role: 'filter' },
+          { name: 'OrderStatus', role: 'filter' },
+        ],
+        timeScope: '2023 and 2024, by order date',
+        subQuestions: [
+          { id: 'sq1', text: 'Net revenue per region in 2023', purpose: 'Baseline', dependsOn: [], concepts: ['LineAmount', 'Region', 'OrderDate'] },
+          { id: 'sq2', text: 'Net revenue per region in 2024', purpose: 'Current', dependsOn: [], concepts: ['LineAmount', 'Region', 'OrderDate'] },
+          { id: 'sq3', text: 'Change and growth per region', purpose: 'Compare', dependsOn: ['sq1', 'sq2'], concepts: ['Region'] },
+        ],
+        assumptions: ['Net revenue leaves out cancelled orders.'],
+      }),
+    });
+
+    const result = await node({ question: REVENUE_QUESTION });
+
+    expect(result.outcome).toBe('brief');
+    const b = result.brief!;
+    expect(b.subQuestions.map((s) => s.id)).toEqual(['sq1', 'sq2', 'sq3']);
+    expect(b.subQuestions[2].dependsOn).toEqual(['sq1', 'sq2']);
+    expect(b.dropped).toEqual({ concepts: 0, subQuestions: 0 });
+    expect(b.toolCalls).toBe(1);
+    expect(b.noData).toEqual([]);
+    const store = b.concepts.find((c) => c.name === 'Store')!;
+    expect(store).toMatchObject({ role: 'entity', status: 'full', source: 'business_model', displayName: 'Store' });
+    expect(store.definition).toEqual(expect.any(String));
+    // A value type takes the status of the attribute that uses it
+    expect(b.concepts.find((c) => c.name === 'LineAmount')!.status).toBe('full');
+    expect(model.loopInvoke).toHaveBeenCalledTimes(2);
+    expect(model.briefInvoke).toHaveBeenCalledTimes(1);
+    expect(result.llmCalls).toBe(3);
+    expect(events.filter((e) => e.type === 'research_brief')).toEqual([{ type: 'research_brief', brief: b }]);
+    expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(['phase_start', 'tool_start', 'tool_end', 'phase_complete']));
+  });
+
+  it('drops a concept and a sub-question that name a concept no tool returned', async () => {
+    const { node } = setup({
+      starting: ['Order', 'OrderLine', 'LineAmount'],
+      brief: brief({
+        concepts: [
+          { name: 'LineAmount', role: 'measure' },
+          { name: 'NetProfitMargin', role: 'measure' }, // invented
+          { name: 'Promotion', role: 'entity' }, // exists, but nothing returned it
+        ],
+        subQuestions: [
+          { id: 'sq1', text: 'Revenue', purpose: 'p', dependsOn: [], concepts: ['LineAmount'] },
+          { id: 'sq2', text: 'Margin by promotion', purpose: 'p', dependsOn: ['sq1'], concepts: ['NetProfitMargin', 'Promotion'] },
+          { id: 'sq3', text: 'Share', purpose: 'p', dependsOn: ['sq2', 'sq1'], concepts: ['LineAmount'] },
+        ],
+      }),
+    });
+
+    const result = await node({ question: 'What is the net profit margin of promoted orders?' });
+
+    expect(result.outcome).toBe('brief');
+    expect(result.brief!.dropped).toEqual({ concepts: 2, subQuestions: 1 });
+    expect(result.brief!.concepts.map((c) => c.name)).toEqual(['LineAmount']);
+    expect(result.brief!.subQuestions.map((s) => [s.id, s.dependsOn])).toEqual([
+      ['sq1', []],
+      ['sq2', ['sq1']],
+    ]);
+  });
+
+  it('ends with no_data_yet when every measure and entity concept has no data', async () => {
+    const { node } = setup({
+      starting: ['CustomerSatisfaction', 'SatisfactionScore', 'Store'],
+      brief: brief({
+        concepts: [
+          { name: 'SatisfactionScore', role: 'measure' },
+          { name: 'CustomerSatisfaction', role: 'entity' },
+          { name: 'Store', role: 'attribute' },
+        ],
+        subQuestions: [
+          { id: 'sq1', text: 'Average satisfaction per store', purpose: 'p', dependsOn: [], concepts: ['SatisfactionScore', 'Store'] },
+        ],
+        noData: ['CustomerSatisfaction'],
+      }),
+    });
+
+    const result = await node({ question: 'What is the average customer satisfaction per store?' });
+
+    expect(result.outcome).toBe('cannot_answer');
+    expect(result.cannotAnswer!.reason).toBe('no_data_yet');
+    expect(result.cannotAnswer!.concepts!.map((c) => c.name).sort()).toEqual(['CustomerSatisfaction', 'SatisfactionScore']);
+    expect(result.cannotAnswer!.concepts![0].definition).toEqual(expect.any(String));
+    expect(result.brief!.noData.sort()).toEqual(['CustomerSatisfaction', 'SatisfactionScore']);
+    // A none concept is never a sub-question's data
+    for (const sq of result.brief!.subQuestions) expect(sq.concepts).not.toContain('SatisfactionScore');
+  });
+
+  it('ends with no_matching_data when the measure is not in the business model', async () => {
+    const { node } = setup({
+      starting: [],
+      brief: brief({ concepts: [{ name: 'WebsiteVisits', role: 'measure' }] }),
+    });
+    const result = await node({ question: 'How many website visits did we have?' });
+    expect(result.outcome).toBe('cannot_answer');
+    expect(result.cannotAnswer).toMatchObject({ reason: 'no_matching_data', missingConcepts: ['WebsiteVisits'] });
+  });
+
+  it('respects the concept tool cap', async () => {
+    const { node, model, tracer } = setup({
+        starting: ['Order'],
+        maxConceptToolCalls: 2,
+        turns: [
+          callsTurn(
+            toolCall('get_concept', { name: 'Store' }, 'a'),
+            toolCall('get_concept', { name: 'Region' }, 'b'),
+            toolCall('get_concept', { name: 'Customer' }, 'c'),
+          ),
+          callsTurn(toolCall('get_concept', { name: 'Product' }, 'd')),
+        ],
+        brief: brief({ concepts: [{ name: 'Order', role: 'entity' }, { name: 'Customer', role: 'entity' }] }),
+      });
+
+    const result = await node({ question: 'How many orders per customer?' });
+
+    expect(result.brief!.toolCalls).toBe(2);
+    expect(result.toolCalls.map((r) => r.outcome)).toEqual(['ok', 'ok', 'limit_reached']);
+    // The loop stops once the cap is used: one model turn, then the brief
+    expect(model.loopInvoke).toHaveBeenCalledTimes(1);
+    expect(result.caveats).toContain('Concept exploration was cut at the cap (maxConceptToolCalls = 2).');
+    // Customer came back only over the cap: dropped
+    expect(result.brief!.dropped.concepts).toBe(1);
+    const toolMessages = (model.briefInvoke.mock.calls[0][0] as BaseMessage[])[1].content as string;
+    expect(toolMessages).not.toContain(CONCEPT_TOOL_LIMIT_TEXT);
+    expect(tracer.getTraces().filter((t) => t.purpose === 'research_scope')).toHaveLength(1);
+  });
+
+  it(`stops the loop after ${MAX_SCOPE_MODEL_TURNS} model turns`, async () => {
+    const turns = Array.from({ length: 10 }, (_, i) => callsTurn(toolCall('get_concept', { name: 'Store' }, `t${i}`)));
+    const { node, model } = setup({ starting: ['Store'], maxConceptToolCalls: 50, turns, brief: brief({ concepts: [{ name: 'Store', role: 'entity' }] }) });
+    const result = await node({ question: 'How many stores?' });
+    expect(model.loopInvoke).toHaveBeenCalledTimes(MAX_SCOPE_MODEL_TURNS);
+    expect(result.brief!.toolCalls).toBe(MAX_SCOPE_MODEL_TURNS);
+    expect(result.caveats).toContain(`Concept exploration was cut at ${MAX_SCOPE_MODEL_TURNS} model turns.`);
+  });
+
+  it('pauses as a clarification when the question has several readings', async () => {
+    const alternatives = [
+      { label: 'Net revenue', interpretation: 'Revenue without cancelled orders' },
+      { label: 'Gross revenue', interpretation: 'Revenue including cancelled orders' },
+    ];
+    const b = brief({
+      concepts: [{ name: 'LineAmount', role: 'measure' }, { name: 'Region', role: 'entity' }],
+      alternatives,
+      assumptions: ['Most likely: net revenue.'],
+    });
+    const { node } = setup({ starting: ['LineAmount', 'Region'], brief: b });
+    const result = await node({ question: 'What was revenue per region?' });
+
+    expect(result.outcome).toBe('clarification');
+    expect(result.brief!.alternatives).toEqual(alternatives);
+    expect(result.clarificationQuestions).toEqual([
+      { question: CLARIFICATION_QUESTION, assumption: alternatives[0].interpretation, options: alternatives },
+    ]);
+
+    // After the round limit, the run continues on the most likely reading
+    const again = await setup({ starting: ['LineAmount', 'Region'], brief: b }).node({ question: 'What was revenue per region?', clarificationRound: 3 });
+    expect(again.outcome).toBe('brief');
+    expect(again.brief!.alternatives).toBeUndefined();
+    expect(again.brief!.assumptions).toContain(`Read as: ${alternatives[0].interpretation}`);
+  });
+
+  it('makes no tool call when the starting concepts cover the question, and puts them in the prompt', async () => {
+    const { node, model } = setup({
+      starting: ['Store'],
+      turns: [new AIMessage('ready')],
+      brief: brief({ concepts: [{ name: 'Store', role: 'entity' }] }),
+    });
+    const result = await node({ question: 'How many stores do we have?' });
+
+    expect(result.outcome).toBe('brief');
+    expect(result.brief!.toolCalls).toBe(0);
+    expect(result.toolCalls).toEqual([]);
+    expect(result.brief!.subQuestions).toEqual([
+      { id: 'sq1', text: 'How many stores do we have?', purpose: 'Answer the question as asked', dependsOn: [], concepts: ['Store'] },
+    ]);
+    const systemPrompt = (model.loopInvoke.mock.calls[0][0] as BaseMessage[])[0].content as string;
+    expect(systemPrompt).toContain('"name":"Store"');
+    expect(systemPrompt).toContain('A retail store.');
+
+    // With maxConceptToolCalls 0 the loop does not run at all
+    const zero = setup({ starting: ['Store'], maxConceptToolCalls: 0, brief: brief({ concepts: [{ name: 'Store', role: 'entity' }] }) });
+    const r0 = await zero.node({ question: 'How many stores do we have?' });
+    expect(zero.model.bindTools).not.toHaveBeenCalled();
+    expect(r0.brief!.toolCalls).toBe(0);
+    expect(r0.llmCalls).toBe(1);
+  });
+
+  it('puts no table, column or SQL in the scope prompts', async () => {
+    const { node, model } = setup({
+      starting: ['Region', 'Store', 'Order', 'OrderLine', 'LineAmount', 'OrderDate', 'OrderStatus', 'Customer', 'Product', 'Category'],
+      turns: [
+        callsTurn(toolCall('get_concept', { name: 'OrderLine' }, 'a'), toolCall('concept_neighbourhood', { name: 'Order' }, 'b')),
+        new AIMessage('ready'),
+      ],
+      brief: brief({ concepts: [{ name: 'LineAmount', role: 'measure' }, { name: 'Region', role: 'entity' }] }),
+    });
+    const conversationContext = [
+      '### Previous data turns (oldest first; the last one is the most recent answer)',
+      '#### Turn 1 (most recent)',
+      'Question: What was revenue last year?',
+      'Datasets: order_items, orders',
+      'Metric definition: total_revenue = SUM(order_items.line_total)',
+      'Result: columns total_revenue; 1 rows',
+      'SQL:\n```sql\nSELECT SUM(oi.line_total) FROM knecta_bench.order_items oi\n```',
+    ].join('\n');
+
+    await node({ question: REVENUE_QUESTION, conversationContext, userPreferences: [{ key: 'currency', value: 'USD' }] });
+
+    const prompts = [
+      ...(model.loopInvoke.mock.calls as Array<[BaseMessage[]]>).flatMap(([m]) => m),
+      ...(model.briefInvoke.mock.calls as Array<[BaseMessage[]]>).flatMap(([m]) => m),
+    ].map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)));
+    const text = prompts.join('\n');
+
+    expect(text).toContain('What was revenue last year?'); // the conversation stays, without structure
+    expect(text).not.toMatch(/\bSELECT\b|\bFROM\s+\w+\.\w+/);
+    const datasets = SEMANTIC_MODEL.semantic_model[0].datasets as Array<{ name: string; source: string; fields?: Array<{ name: string }> }>;
+    for (const ds of datasets) {
+      expect(text).not.toContain(ds.source);
+      // Plain-word dataset names (orders, stores) are business words too; names with an underscore are structure.
+      if (ds.name.includes('_')) expect(text).not.toContain(ds.name);
+      for (const f of ds.fields ?? []) expect(text).not.toContain(`${ds.name}.${f.name}`);
+    }
+    expect(text).not.toContain('knecta_bench');
+  });
+
+  it('records tool calls on the trace by name, never with their arguments', async () => {
+    const searchText = 'zz unique search text';
+    const { node, tracer, events } = setup({
+      starting: ['Order'],
+      turns: [
+        callsTurn(toolCall('search_concepts', { query: searchText, limit: 5 }, 'a'), toolCall('get_concept', { name: 'Store' }, 'b')),
+        new AIMessage('ready'),
+      ],
+      brief: brief({ concepts: [{ name: 'Order', role: 'entity' }, { name: 'Store', role: 'entity' }] }),
+    });
+
+    const result = await node({ question: 'Orders per store?' });
+
+    const traces = tracer.getTraces();
+    expect(traces.map((t) => t.purpose)).toEqual(['research_scope', 'research_scope', 'research_brief']);
+    expect(traces.every((t) => t.phase === 'research_scope')).toBe(true);
+    expect(traces[0].toolCalls!.map((c) => c.name)).toEqual(['search_concepts', 'get_concept']);
+    expect(traces[0].toolCalls![1].args).toMatchObject({ outcome: 'ok', concepts: ['Store'] });
+    expect(traces[0].toolCalls![0].args).not.toHaveProperty('query');
+    expect(JSON.stringify(traces)).not.toContain(searchText);
+    expect(JSON.stringify(events)).not.toContain(searchText);
+    expect(result.toolCalls.map((r) => r.tool)).toEqual(['search_concepts', 'get_concept']);
+  });
+
+  it('caps sub-questions at maxSubQuestions', async () => {
+    const subQuestions = Array.from({ length: 5 }, (_, i) => ({
+      id: `sq${i + 1}`,
+      text: `Part ${i + 1}`,
+      purpose: 'p',
+      dependsOn: [],
+      concepts: ['Store'],
+    }));
+    const { node } = setup({ starting: ['Store'], maxSubQuestions: 3, brief: brief({ concepts: [{ name: 'Store', role: 'entity' }], subQuestions }) });
+    const result = await node({ question: 'Stores?' });
+    expect(result.brief!.subQuestions).toHaveLength(3);
+    expect(result.caveats).toContain('The plan had 5 sub-questions; only the first 3 are kept (maxSubQuestions).');
+  });
+
+  it('fails without an invented brief when the brief call fails twice', async () => {
+    const { node, model } = setup({ starting: ['Store'], brief: brief() });
+    model.briefInvoke.mockResolvedValue({ parsed: null, raw: new AIMessage('') });
+    const result = await node({ question: 'Stores?' });
+    expect(result.outcome).toBe('failed');
+    expect(result.brief).toBeNull();
+    expect(model.briefInvoke).toHaveBeenCalledTimes(2);
+  });
+});

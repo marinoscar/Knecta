@@ -263,6 +263,37 @@ describe('SystemSettingsService', () => {
       expect(result.dataAgent.grounding).toEqual({ maxDatasets: 12, schemaTokenBudget: 30000 });
     });
 
+    it('should patch one research cap and keep the other research keys (DA4.8)', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.patchSettings({ dataAgent: { research: { maxConceptToolCalls: 5 } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent.research).toMatchObject({ enabled: false, maxConceptToolCalls: 5, maxQueries: 20, budgetUsd: 2 });
+      expect(result.dataAgent.research.maxConceptToolCalls).toBe(5);
+      expect(result.dataAgent.research.maxSubQuestions).toBe(8);
+    });
+
+    it('should patch the suggestions switch and keep the other blocks (DA4.22)', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.patchSettings({ dataAgent: { suggestions: { enabled: false } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent.suggestions).toEqual({ enabled: false });
+      expect(result.dataAgent.evidence).toEqual({ inPrompt: false });
+    });
+
     describe('auth.password block (AUTH.8)', () => {
       const passwordDefaults = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
 

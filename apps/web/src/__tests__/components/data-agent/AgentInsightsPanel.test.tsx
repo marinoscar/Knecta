@@ -194,7 +194,7 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.getByText('Execution Plan')).toBeInTheDocument();
+      expect(screen.getByText('Execution plan')).toBeInTheDocument();
       expect(screen.getByText('Get data')).toBeInTheDocument();
       expect(screen.getByText('Analyze data')).toBeInTheDocument();
       expect(screen.getByText('SQL')).toBeInTheDocument();
@@ -277,7 +277,7 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.getByText('Data Lineage')).toBeInTheDocument();
+      expect(screen.getByText('Data used')).toBeInTheDocument();
       expect(screen.getByText('orders')).toBeInTheDocument();
       expect(screen.getByText('products')).toBeInTheDocument();
       expect(screen.getByText('customers')).toBeInTheDocument();
@@ -302,7 +302,8 @@ describe('AgentInsightsPanel', () => {
       );
 
       expect(screen.getByText('Duration')).toBeInTheDocument();
-      expect(screen.getByText('--')).toBeInTheDocument();
+      // Duration and Queries run both have no value yet
+      expect(screen.getAllByText('--').length).toBeGreaterThan(0);
     });
 
     it('shows "--" for token counts when no metadata.tokensUsed', () => {
@@ -396,12 +397,12 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.queryByText('Data Lineage')).not.toBeInTheDocument();
+      expect(screen.queryByText('Data used')).not.toBeInTheDocument();
     });
   });
 
   describe('Live Mode - Streaming', () => {
-    it('shows "Waiting for plan..." before planner artifact', () => {
+    it('shows no plan section (and no placeholder) before the planner artifact', () => {
       const message = makeAssistantMessage({
         status: 'generating',
         metadata: {
@@ -422,8 +423,10 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.getByText('Execution Plan')).toBeInTheDocument();
-      expect(screen.getByText('Waiting for plan...')).toBeInTheDocument();
+      // #357: the plan group holds the live phase details; the plan itself is hidden until it exists
+      expect(screen.queryByTestId('execution-plan')).not.toBeInTheDocument();
+      expect(screen.queryByText('Waiting for plan...')).not.toBeInTheDocument();
+      expect(screen.getByText('Phase Details')).toBeInTheDocument();
     });
 
     it('shows plan steps after planner artifact event', () => {
@@ -600,7 +603,7 @@ describe('AgentInsightsPanel', () => {
       );
 
       expect(screen.queryByText('Verification')).not.toBeInTheDocument();
-      expect(screen.queryByText('Data Lineage')).not.toBeInTheDocument();
+      expect(screen.queryByText('Data used')).not.toBeInTheDocument();
     });
 
     it('should read startedAt from message_start stream event for live timer', async () => {
@@ -814,7 +817,8 @@ describe('AgentInsightsPanel', () => {
       );
 
       expect(screen.getByText('Join Graph')).toBeInTheDocument();
-      expect(screen.getByText('2 datasets')).toBeInTheDocument();
+      // The Data used header repeats the count
+      expect(screen.getAllByText('2 datasets').length).toBeGreaterThan(0);
       expect(screen.getByText('1 join paths')).toBeInTheDocument();
       expect(screen.getByText('View')).toBeInTheDocument();
     });
@@ -864,7 +868,8 @@ describe('AgentInsightsPanel', () => {
       );
 
       expect(screen.getByText('Join Graph')).toBeInTheDocument();
-      expect(screen.getByText('2 datasets')).toBeInTheDocument();
+      // The Data used header repeats the count
+      expect(screen.getAllByText('2 datasets').length).toBeGreaterThan(0);
       expect(screen.getByText('1 join paths')).toBeInTheDocument();
     });
 

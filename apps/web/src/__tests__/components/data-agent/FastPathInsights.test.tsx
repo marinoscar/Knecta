@@ -103,7 +103,7 @@ describe('Fast path insights (DA2.13)', () => {
     render(<AgentInsightsPanel messages={[old]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
 
     expect(screen.getByText('Get data')).toBeInTheDocument();
-    expect(screen.getByText('Data Lineage')).toBeInTheDocument();
+    expect(screen.getByText('Data used')).toBeInTheDocument();
     expect(screen.queryByTestId('routing-section')).not.toBeInTheDocument();
   });
 
@@ -113,7 +113,7 @@ describe('Fast path insights (DA2.13)', () => {
     );
 
     expect(screen.getAllByText('Revenue by customer state').length).toBeGreaterThan(0);
-    expect(screen.getByText('Data Lineage')).toBeInTheDocument();
+    expect(screen.getByText('Data used')).toBeInTheDocument();
     expect(screen.getByTestId('routing-section')).toHaveTextContent('Simple (one query)');
     expect(screen.getAllByText(/orders/).length).toBeGreaterThan(0);
   });
@@ -207,7 +207,7 @@ describe('Information answers (DA3.6)', () => {
 
     expect(screen.getByTestId('routing-section')).toHaveTextContent('Information (no query)');
     expect(screen.getByTestId('plan-no-steps')).toHaveTextContent("No query: answered from the ontology's definitions.");
-    expect(screen.getByText('Data Lineage')).toBeInTheDocument();
+    expect(screen.getByText('Data used')).toBeInTheDocument();
     expect(screen.getAllByText('orders').length).toBeGreaterThan(0);
     expect(screen.queryByText('Grain:')).not.toBeInTheDocument();
     expect(screen.queryByText('Row Count:')).not.toBeInTheDocument();

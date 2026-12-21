@@ -629,6 +629,39 @@ export interface ChartSpec {
   slices?: ChartSlice[] | null;
   points?: ChartPoint[] | null;
   layout?: 'vertical' | 'horizontal' | null;
+  /** Chart types the same spec can be drawn as in the browser (DA4.21); absent on older messages. */
+  alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
+}
+
+/** A step's result column with its business label (DA4.21, #355). */
+export interface ResultColumn {
+  name: string;
+  /** Field label from the semantic model; the name when none matched. */
+  label: string;
+  type: 'number' | 'date' | 'boolean' | 'string';
+}
+
+export type ResultCell = string | number | boolean | null;
+
+/** One step of `metadata.stepResults`. */
+export interface StepResultMetadata {
+  stepId: number;
+  description: string;
+  strategy: string;
+  sqlResult?: {
+    rowCount: number;
+    columns: string[];
+    data: string;
+    truncated?: boolean;
+    rowCap?: number;
+    /** The first 100 rows (DA4.21); absent on older messages. */
+    rows?: ResultCell[][];
+  };
+  /** Result columns with labels and types (DA4.21); absent on older messages. */
+  columns?: ResultColumn[];
+  pythonResult?: { stdout: string; charts: string[] };
+  chartSpec?: ChartSpec;
+  error?: string;
 }
 
 // ==========================================
@@ -706,6 +739,323 @@ export interface RequirementsCheck {
   sentBack: boolean;
 }
 
+// ─── Evidence receipt (DA4.4, #337): mirrors apps/api/src/data-agent/agent/evidence/types.ts ───
+
+export type EvidenceMetricUsage = 'verbatim' | 'adapted';
+export type EvidenceCheckOutcome = 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable';
+
+export interface EvidenceQuery {
+  queryId: string;
+  sql: string;
+  engine: 'warehouse' | 'duckdb';
+  rowCount: number;
+  truncated: boolean;
+  executedAt: string;
+}
+
+/** Built in code from the SQL that ran, never by a model. Data answers only. */
+export interface Evidence {
+  concepts: Array<{ name: string; definition: string | null; rulesApplied: string[] }>;
+  path: string[];
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
+  metrics: Array<{ name: string; expression: string; fingerprint: string; usage: EvidenceMetricUsage }>;
+  datasets: string[];
+  columns: string[];
+  joins: Array<{ relationship: string; from: string; to: string; on: string }>;
+  filters: Array<{ column: string; operator: string; value: string; resolvedFrom?: 'value_index' | 'empty_result_repair' }>;
+  timeWindow: string | null;
+  grain: string | null;
+  queries: EvidenceQuery[];
+  verifiedQuery?: { id: string; question: string; verifiedBy: string | null; verifiedAt: string | null };
+  checks: Array<{ name: string; outcome: EvidenceCheckOutcome; detail?: string }>;
+  caveats: string[];
+  source: 'parsed_sql' | 'declared';
+}
+
+/** The evidence of a shared message: no ids, timings or names of who verified a query. */
+export type SharedEvidence = Omit<Evidence, 'queries' | 'verifiedQuery'> & {
+  queries?: Array<Omit<EvidenceQuery, 'queryId' | 'executedAt'>>;
+  verifiedQuery?: { question: string | null; verifiedAt: string | null };
+};
+
+// ─── Executed queries (DA4.20, #353): mirrors apps/api/src/data-agent/agent/executed-queries/types.ts ───
+
+export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+export type ExecutedQueryOrigin = 'model' | 'compiled' | 'repaired' | 'code';
+
+/** One statement that ran for an answer, in run order (`metadata.executedQueries`). */
+export interface ExecutedQuery {
+  id: string;
+  stepId: number | null;
+  subQuestionId: string | null;
+  findingId: string | null;
+  kind: ExecutedQueryKind;
+  origin: ExecutedQueryOrigin;
+  engine: 'warehouse' | 'duckdb';
+  dialect: string;
+  /** Exactly the text sent to the engine, after any repair. */
+  sql: string;
+  /** False for a DuckDB combine over finding tables. */
+  runnableOnSource: boolean;
+  /** One statement that runs on the warehouse, for a combine query; absent when that is not possible. */
+  standaloneSql?: string;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+}
+
+/** An executed query of a shared message: no ids or timings. */
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount'> & {
+  standaloneSql?: string;
+  runnableOnSource?: boolean;
+};
+
+/** `metadata.guards.metricConformance` (DA4.4): `checked: false` is never a pass. */
+export interface MetricConformanceOutcome {
+  checked: boolean;
+  verbatim: number;
+  adapted: string[];
+  reason?: string;
+  repairRequested?: string[];
+}
+
+// ─── Suggested questions (DA4.22, #356): built in code, never by a model ───
+
+/** A starter question of an ontology: `GET /api/data-agent/ontologies/:id/starter-questions`. */
+export interface StarterQuestion {
+  text: string;
+  /** `verified_query`: an active verified query's question; `template`: "{metric} by {dimension}" from the semantic model. */
+  source: 'verified_query' | 'template';
+}
+
+export interface StarterQuestionsResponse {
+  ontologyId: string;
+  questions: StarterQuestion[];
+}
+
+/** A next question offered under a data answer (`metadata.followUps`, at most 3). */
+export interface FollowUp {
+  text: string;
+  /** `drill`: same measure by another dimension; `compare`: previous period; `detail`: the top row on its own. */
+  kind: 'drill' | 'compare' | 'detail';
+}
+
+// ─── Deep research (DA4.15, #348): mirrors apps/api/src/data-agent/agent/research/types.ts ───
+
+/** Data Agent mode of a message: absent on a message means `standard`. */
+export type AgentMode = 'standard' | 'deep_research';
+
+/** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
+export interface DataAgentFeatures {
+  webSearch: { enabled: boolean };
+  /** `dataAgent.research.enabled`: hide the Deep research toggle when false. */
+  research: { enabled: boolean };
+  suggestions: { enabled: boolean };
+}
+
+/** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
+export type ResearchPhase =
+  | 'research_scope'
+  | 'research_reflect'
+  | 'research_combine'
+  | 'research_corroborate'
+  | 'research_report'
+  | 'research_outside_context';
+
+export type ResearchConceptStatus = 'full' | 'partial' | 'none';
+
+export interface ResearchBriefConcept {
+  name: string;
+  displayName: string;
+  role: 'measure' | 'entity' | 'attribute' | 'filter';
+  status: ResearchConceptStatus;
+  definition: string | null;
+  source: 'business_model' | 'semantic_model';
+}
+
+export interface ResearchSubQuestion {
+  id: string;
+  text: string;
+  purpose: string;
+  dependsOn: string[];
+  concepts: string[];
+}
+
+/** One reading of an ambiguous question (research clarification). */
+export interface ResearchAlternative {
+  label: string;
+  interpretation: string;
+}
+
+export interface ResearchBrief {
+  interpretation: string;
+  concepts: ResearchBriefConcept[];
+  population: string | null;
+  timeScope: string | null;
+  subQuestions: ResearchSubQuestion[];
+  /** Concepts with no data mapped yet. */
+  noData: string[];
+  assumptions: string[];
+  alternatives?: ResearchAlternative[];
+  dropped: { concepts: number; subQuestions: number };
+  toolCalls: number;
+}
+
+export interface ResearchLocatedSubQuestion {
+  subQuestionId: string;
+  concepts: string[];
+  contextConcepts?: string[];
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
+  datasets: string[];
+  metrics: string[];
+  joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';
+  warnings: string[];
+  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
+}
+
+export type FindingStatus = 'confirmed' | 'inconclusive' | 'not_answerable';
+
+export type ResearchStopReason =
+  | 'enough_evidence'
+  | 'maxSubQuestions'
+  | 'maxQueries'
+  | 'maxLlmCalls'
+  | 'maxConceptToolCalls'
+  | 'maxDurationSeconds'
+  | 'budgetUsd'
+  | 'user'
+  | 'refused';
+
+export type ResearchCap = 'maxSubQuestions' | 'maxQueries' | 'maxLlmCalls' | 'maxDurationSeconds' | 'budgetUsd' | 'user';
+
+export interface ResearchBudgetSnapshot {
+  subQuestions: number;
+  maxSubQuestions: number;
+  queries: number;
+  maxQueries: number;
+  llmCalls: number;
+  maxLlmCalls: number;
+  elapsedSeconds: number;
+  costUsd: number | null;
+  costKnown: boolean;
+}
+
+/** One finding of a research report; every figure in `statement` was placed by code. */
+export interface ResearchFinding {
+  id: string;
+  subQuestionId: string;
+  statement: string;
+  status: FindingStatus;
+  reason?: string;
+  /** The finding whose result answers the question. */
+  primary: boolean;
+  columns: string[];
+  rowCount: number | null;
+  truncated: boolean;
+  chart?: ChartSpec;
+  evidence: Evidence;
+}
+
+export interface ResearchUnanswered {
+  what: string;
+  reason: string;
+}
+
+export interface ResearchReport {
+  /** Markdown: stopped-by line, direct answer, "What we found", "What we could not answer", "Assumptions", "Outside context". */
+  answer: string;
+  findings: ResearchFinding[];
+  unanswered: ResearchUnanswered[];
+  assumptions: string[];
+  /** Null when the run ended on its own. */
+  stoppedBy: ResearchStopReason | null;
+  totals: {
+    subQuestions: number;
+    plannedSubQuestions: number;
+    queries: number;
+    llmCalls: number;
+    durationMs: number;
+    costUsd: number | null;
+    costKnown: boolean;
+  };
+  writer: 'model' | 'rewritten' | 'rows' | 'code';
+  answerCheck?: Record<string, unknown>;
+  slots: { placed: number; unknown: number };
+  outsideContext: string | null;
+}
+
+export interface ResearchCorroborationCheck {
+  name: 'total_check' | 'second_route';
+  outcome: EvidenceCheckOutcome;
+  detail: string;
+  ratio: number | null;
+}
+
+export interface ResearchReflection {
+  afterSubQuestionIds: string[];
+  decision: 'continue' | 'add' | 'drop' | 'stop';
+  reason: string;
+  added?: string[];
+  dropped?: string[];
+  refused?: string[];
+  fallback?: boolean;
+}
+
+/** `metadata.research` of a Deep research message. */
+export interface MessageResearchMetadata {
+  brief: ResearchBrief | null;
+  located: ResearchLocatedSubQuestion[];
+  report?: ResearchReport;
+  reflections: ResearchReflection[];
+  limits: {
+    maxSubQuestions: number;
+    maxQueries: number;
+    maxLlmCalls: number;
+    maxConceptToolCalls: number;
+    maxDurationSeconds: number;
+    budgetUsd: number;
+    intermediateRowCap: number;
+  };
+  corroboration?: Array<{
+    findingId: string;
+    subQuestionId: string;
+    status: FindingStatus;
+    reason?: string;
+    totalCheck: ResearchCorroborationCheck;
+    secondRoute: ResearchCorroborationCheck;
+  }>;
+  droppedSubQuestions?: Array<{ subQuestionId: string; reason: string }>;
+  scopeOutcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  budget?: ResearchBudgetSnapshot;
+}
+
+/** `metadata.research` of a shared Deep research message: no ids, no corroboration detail. */
+export interface SharedMessageResearch {
+  brief?: {
+    interpretation: string;
+    concepts: Array<Pick<ResearchBriefConcept, 'name' | 'displayName' | 'role' | 'status' | 'definition' | 'source'>>;
+    subQuestions: Array<{ text: string; purpose: string }>;
+    noData: string[];
+  };
+  report?: {
+    answer: string;
+    findings: Array<Omit<ResearchFinding, 'id' | 'subQuestionId' | 'evidence'> & { evidence?: SharedEvidence }>;
+    unanswered: ResearchUnanswered[];
+    assumptions: string[];
+    stoppedBy: ResearchStopReason | null;
+    writer?: ResearchReport['writer'];
+    outsideContext?: string | null;
+  };
+}
+
+/** `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (202). */
+export interface AnswerNowResponse {
+  messageId: string;
+  status: 'stopping';
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -738,9 +1088,14 @@ export interface DataChatMessage {
     revisionsUsed?: number;
     durationMs?: number;
     startedAt?: number;
-    stepResults?: Array<{ stepId: number; description: string; strategy: string; sqlResult?: { rowCount: number; columns: string[]; data: string }; pythonResult?: { stdout: string; charts: string[] }; chartSpec?: ChartSpec; error?: string }>;
+    stepResults?: StepResultMetadata[];
     joinPlan?: { relevantDatasets: Array<{ name: string; description: string; source: string; yaml?: string }>; joinPaths: Array<{ datasets: string[]; edges: Array<{ fromDataset: string; toDataset: string; fromColumns: string[]; toColumns: string[]; relationshipName: string }> }>; notes: string; version?: 2; steps?: Array<Record<string, any>>; warnings?: string[]; timings?: { resolveMs: number; totalMs: number } };
-    clarificationQuestions?: Array<{ question: string; assumption: string }>;
+    /** `options`: the readings of the question a Deep research clarification offers (DA4.15). */
+    clarificationQuestions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
+    /** Data Agent mode (DA4.15): `deep_research`; absent means standard. */
+    mode?: AgentMode;
+    /** Deep research run (DA4.15): brief, located sub-questions, reflections, report, limits, budget. */
+    research?: MessageResearchMetadata;
     /** The answer's SQL matched this verified query of the ontology (DA2.15). */
     verifiedQueryUsed?: { id: string; question: string };
     /** How the fast path routed the question (DA2.13); absent on older messages. */
@@ -758,6 +1113,16 @@ export interface DataChatMessage {
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;
+    /** Limitations of the answer, built in code (`utils/result-caveats.ts`); shown under the answer (DA4.5). */
+    caveats?: string[];
+    /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */
+    evidence?: Evidence;
+    /** Every statement that ran for the answer, in run order (DA4.20); absent on older messages. */
+    executedQueries?: ExecutedQuery[];
+    /** Guard outcomes (DA4.4); absent when no such guard ran. */
+    guards?: { metricConformance?: MetricConformanceOutcome };
+    /** Next questions built in code from the evidence and the context pack (DA4.22); absent when none or the setting is off. */
+    followUps?: FollowUp[];
     cannotAnswer?: {
       reason: string;
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
@@ -780,7 +1145,99 @@ export interface DataChatMessage {
   status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
   /** Client only: the person pressed Stop while the answer was being written. */
   interrupted?: boolean;
+  /**
+   * The signed-in user's own feedback on this assistant message (DA4.18),
+   * set by GET /api/data-agent/chats/:id; null when none, absent on user
+   * messages and benchmark chats.
+   */
+  feedback?: MessageAnswerFeedback | null;
   createdAt: string;
+}
+
+// ─── Answer feedback (DA4.18, #351): mirrors apps/api/src/data-agent/feedback/answer-feedback.types.ts ───
+
+export type AnswerFeedbackRating = 'up' | 'down';
+export type AnswerFeedbackReason = 'wrong_number' | 'wrong_data' | 'misunderstood' | 'incomplete' | 'other';
+export type AnswerFeedbackReviewStatus = 'none' | 'open' | 'resolved' | 'dismissed';
+
+/** Body of PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback. */
+export interface AnswerFeedbackPayload {
+  rating: AnswerFeedbackRating;
+  /** Required for `down`; must be absent or null for `up`. */
+  reason?: AnswerFeedbackReason | null;
+  /** At most 1,000 characters; `down` only. */
+  comment?: string | null;
+  /** Ask a reviewer to look at it (review status `open`). */
+  reviewRequested?: boolean;
+}
+
+/** The user's own feedback on a message (`message.feedback`). */
+export interface MessageAnswerFeedback {
+  rating: AnswerFeedbackRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  updatedAt: string;
+}
+
+/** Response of PUT .../feedback. */
+export interface AnswerFeedback extends MessageAnswerFeedback {
+  id: string;
+  messageId: string;
+  chatId: string;
+  ontologyId: string;
+  createdAt: string;
+}
+
+/** Built in code from the message's evidence receipt; null when the answer has none. */
+export interface AnswerEvidenceSummary {
+  datasets: string[];
+  concepts: string[];
+  metrics: string[];
+  queryCount: number;
+  /** Rows of the last query, null when unknown. */
+  rowCount: number | null;
+  timeWindow: string | null;
+  grain: string | null;
+  /** Verification status of the answer (`passed`, `failed`, `inconclusive`, `skipped`), null when none ran. */
+  verification: string | null;
+  /** Evidence checks that were not ok, by name. */
+  findings: string[];
+}
+
+/** One item of GET /api/ontologies/:id/answer-feedback. */
+export interface AnswerFeedbackQueueItem {
+  id: string;
+  chatId: string;
+  messageId: string;
+  ontologyId: string;
+  rating: AnswerFeedbackRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  /** The user question the answer replied to; null when it cannot be found. */
+  question: string | null;
+  /** The final SQL that ran (the last query), null for an answer without SQL. */
+  sql: string | null;
+  evidenceSummary: AnswerEvidenceSummary | null;
+  /** The assistant message's outcome. */
+  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error';
+  user: { id: string; displayName: string | null } | null;
+  resolvedBy: { id: string; displayName: string | null } | null;
+  resolvedAt: string | null;
+  messageCreatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnswerFeedbackQueueResponse {
+  items: AnswerFeedbackQueueItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }
 
 export interface DataChatsResponse {
@@ -888,6 +1345,16 @@ export interface SharedChatMessage {
       missingDatasets?: string[];
       availableDatasets?: string[];
     };
+    /** Limitations of the answer (DA4.5). */
+    caveats?: string[];
+    /** Evidence receipt (DA4.4), without ids, timings or names. */
+    evidence?: SharedEvidence;
+    /** Executed queries (DA4.20): sql, kind, origin and row count only. */
+    executedQueries?: SharedExecutedQuery[];
+    /** DA4.15: `deep_research`, absent for standard. */
+    mode?: AgentMode;
+    /** DA4.15: the shared research brief and report. */
+    research?: SharedMessageResearch;
     durationMs?: number;
     revisionsUsed?: number;
   };
@@ -919,7 +1386,14 @@ export interface DataAgentStreamEvent {
     | 'preference_suggested'
     | 'preference_auto_saved'
     | 'discovery_start'
-    | 'discovery_complete';
+    | 'discovery_complete'
+    // Deep research (DA4.15; docs/specs/DATA_AGENT_RESEARCH.md §9)
+    | 'research_brief'
+    | 'sub_question_start'
+    | 'finding'
+    | 'sub_question_complete'
+    | 'research_stopped'
+    | 'report';
   name?: string;
   args?: Record<string, unknown>;
   result?: string;
@@ -949,8 +1423,25 @@ export interface DataAgentStreamEvent {
   completionTokens?: number;
   totalTokens?: number;
   durationMs?: number;
+  // Deep research fields (DA4.15). Events of a sub-question's own run carry `subQuestionId`;
+  // scope, reflect, corroborate and report do not.
+  subQuestionId?: string | null;
+  brief?: ResearchBrief;
+  text?: string;
+  dependsOn?: string[];
+  index?: number;
+  total?: number;
+  /** `sub_question_complete`: the provisional finding status is in `status`. */
+  findingId?: string | null;
+  queries?: number;
+  budget?: ResearchBudgetSnapshot;
+  finding?: ResearchFinding;
+  report?: ResearchReport;
+  cap?: ResearchCap;
+  limit?: number | null;
+  used?: number | null;
   // Clarification / preference fields
-  questions?: Array<{ question: string; assumption: string }>;
+  questions?: Array<{ question: string; assumption: string; options?: ResearchAlternative[] }>;
   suggestions?: Array<{
     key: string;
     value: string;
@@ -959,6 +1450,9 @@ export interface DataAgentStreamEvent {
   }>;
   preferences?: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
   status?: string;
+  // Executed query (DA4.20): tool_end of query_database carries the id and the record of the statement that ran
+  queryId?: string;
+  executedQuery?: ExecutedQuery;
   // Early result fields (step_result): first rows of a SQL step, max 50
   columns?: string[];
   rows?: Array<Array<string | number | boolean | null>>;
@@ -977,6 +1471,10 @@ export interface DataAgentStreamEvent {
   // Context pack fields (DA2.6)
   timings?: { embeddingMs: number; retrievalMs: number; resolveMs: number; yamlFetchMs: number; totalMs: number };
   retrieval?: Array<{ node: string; type: 'dataset' | 'field' | 'metric'; score: number; source: string }>;
+  // Set by the web client when the event arrives (not sent by the API): the
+  // progress feed times each step from them
+  receivedAt?: number;
+  clientMessageId?: string;
 }
 
 // ==========================================

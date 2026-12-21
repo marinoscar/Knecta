@@ -12,8 +12,12 @@ import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceS
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
+import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
+import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
+import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
+import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
@@ -59,6 +63,9 @@ export default function DataAgentPage() {
   } = useLlmProviders(userSettings?.defaultProvider);
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
+  // Deep research (DA4.16): the mode control and "Investigate further" only while it is on
+  const features = useDataAgentFeatures();
+  const researchEnabled = features?.research?.enabled === true;
 
   const {
     chats,
@@ -82,6 +89,8 @@ export default function DataAgentPage() {
     ontologyUnavailable,
     loadChat,
     sendMessage,
+    answerNow,
+    answerNowState,
     toggleWebSearch,
     cancelStream,
     clearError,
@@ -148,7 +157,7 @@ export default function DataAgentPage() {
   }, []);
 
   const handleOntologySelect = useCallback(
-    async (ontologyId: string, ontologyName: string) => {
+    async (ontologyId: string, ontologyName: string, initialQuestion?: string) => {
       try {
         const timestamp = new Date().toLocaleString('en-US', {
           month: 'short',
@@ -165,7 +174,9 @@ export default function DataAgentPage() {
           llmProvider: defaultProvider,
         });
 
-        navigate(`/agent/${newChat.id}`);
+        // A starter question (DA4.22) is sent by the initial-question effect above,
+        // through the normal send path, once the new chat has loaded.
+        navigate(`/agent/${newChat.id}`, initialQuestion ? { state: { initialQuestion } } : undefined);
 
         if (isMobile) {
           setSidebarOpen(false);
@@ -234,16 +245,18 @@ export default function DataAgentPage() {
   }, [chatId, deleteChat, navigate]);
 
   const handleClarificationAnswer = useCallback(
-    (originalQuestion: string, clarification: string) => {
-      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`);
+    (originalQuestion: string, clarification: string, mode?: AgentMode) => {
+      // A Deep research clarification is answered in Deep research again (DA4.15)
+      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`, mode);
     },
     [sendMessage],
   );
 
   const handleProceedWithAssumptions = useCallback(
-    (originalQuestion: string, assumptions: string) => {
+    (originalQuestion: string, assumptions: string, mode?: AgentMode) => {
       sendMessage(
         `${originalQuestion}\n\nProceed with these assumptions: ${assumptions}`,
+        mode,
       );
     },
     [sendMessage],
@@ -270,12 +283,64 @@ export default function DataAgentPage() {
     }
   }, [insightsPanelOpen]);
 
-  // Auto-open insights panel when streaming starts (large screens only)
+  // "View SQL" on an answer card (DA4.21): the panel for that message, at its SQL section
+  const [sqlFocusRequest, setSqlFocusRequest] = useState(0);
+  const handleViewSql = useCallback((messageId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setSqlFocusRequest((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (sqlFocusRequest === 0) return undefined;
+    return focusInsightsSql();
+  }, [sqlFocusRequest]);
+
+  // "View queries" of a research finding (DA4.16): the panel at that finding's group of queries
+  const [findingFocus, setFindingFocus] = useState<{ findingId: string; n: number } | null>(null);
+  const handleViewFindingQueries = useCallback((messageId: string, findingId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setFindingFocus((prev) => ({ findingId, n: (prev?.n ?? 0) + 1 }));
+  }, []);
+  useEffect(() => {
+    if (!findingFocus) return undefined;
+    return focusInsightsFinding(findingFocus.findingId);
+  }, [findingFocus]);
+
+  const handleInvestigateFurther = useCallback(
+    (question: string) => {
+      sendMessage(question, 'deep_research');
+    },
+    [sendMessage],
+  );
+
+  // The panel opens as the user last left it (#357), on large screens only: on
+  // a smaller screen it is a sheet over the chat, so it starts closed.
+  const insightsUserId = useInsightsUserId();
+  const savedPanelOpen = readInsightsPrefs(insightsUserId).panelOpen;
+  useEffect(() => {
+    if (isLargeScreen && savedPanelOpen !== undefined) setInsightsPanelOpen(savedPanelOpen);
+    // Read once per user and screen size; later changes are the user's own clicks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLargeScreen, insightsUserId]);
+
+  /** Opens or closes the panel at the user's request, and remembers it. */
+  const setInsightsOpenByUser = useCallback(
+    (open: boolean) => {
+      setInsightsPanelOpen(open);
+      writeInsightsPrefs(insightsUserId, { panelOpen: open });
+    },
+    [insightsUserId],
+  );
+
+  // Auto-open insights panel when streaming starts (large screens only), unless
+  // the user chose to keep it closed
   useEffect(() => {
     if (isStreaming && isLargeScreen) {
-      setInsightsPanelOpen(true);
+      if (savedPanelOpen !== false) setInsightsPanelOpen(true);
       setSelectedMessageId(null); // Reset to latest during streaming
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStreaming, isLargeScreen]);
 
   // Auto-close sidebar on mobile
@@ -346,13 +411,19 @@ export default function DataAgentPage() {
               onRename={handleRenameCurrentChat}
               onDelete={handleDeleteCurrentChat}
               insightsPanelOpen={insightsPanelOpen}
-              onToggleInsightsPanel={() => setInsightsPanelOpen((prev) => !prev)}
+              onToggleInsightsPanel={() => setInsightsOpenByUser(!insightsPanelOpen)}
               selectedMessageId={selectedMessageId ?? undefined}
               onMessageSelect={handleMessageSelect}
+              onViewSql={handleViewSql}
               onClarificationAnswer={handleClarificationAnswer}
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
+              onFollowUp={ontologyUnavailable ? undefined : (question) => sendMessage(question)}
+              onInvestigateFurther={researchEnabled && !ontologyUnavailable ? handleInvestigateFurther : undefined}
+              onAnswerNow={answerNow}
+              answerNowState={answerNowState}
+              onViewFindingQueries={handleViewFindingQueries}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
             />
@@ -374,6 +445,7 @@ export default function DataAgentPage() {
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
                 onStop={cancelStream}
+                researchAvailable={researchEnabled}
               />
             </Box>
           </>
@@ -383,6 +455,7 @@ export default function DataAgentPage() {
       {/* Right Pane - Agent Insights */}
       {!showWelcome && isLargeScreen && insightsPanelOpen && (
         <Box
+          data-insights-panel
           sx={{
             width: 360,
             flexShrink: 0,
@@ -398,7 +471,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
-            onClose={() => setInsightsPanelOpen(false)}
+            onClose={() => setInsightsOpenByUser(false)}
           />
         </Box>
       )}
@@ -406,9 +479,15 @@ export default function DataAgentPage() {
         <Drawer
           anchor="right"
           open={insightsPanelOpen}
-          onClose={() => setInsightsPanelOpen(false)}
+          onClose={() => setInsightsOpenByUser(false)}
           PaperProps={{
-            sx: { width: isMediumScreen ? 360 : '100vw' },
+            // A phone gets a full-height sheet over the whole screen, with its own close button
+            sx: { width: isMediumScreen ? 360 : '100vw', maxWidth: '100vw', height: '100%' },
+            role: 'dialog',
+            'aria-modal': true,
+            'aria-label': 'Insights',
+            // Found by "View SQL" (DA4.21, insightsFocus.ts)
+            ...({ 'data-insights-panel': true } as object),
           }}
         >
           <AgentInsightsPanel
@@ -417,7 +496,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
-            onClose={() => setInsightsPanelOpen(false)}
+            onClose={() => setInsightsOpenByUser(false)}
           />
         </Drawer>
       )}

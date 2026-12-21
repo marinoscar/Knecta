@@ -336,19 +336,30 @@ DuckDB is an in-process analytical SQL engine. It requires no external server an
 
 ```
 1. Open DuckDB in-memory instance        db = new duckdb.Database(':memory:')
-2. Install and load extension            INSTALL httpfs; LOAD httpfs;    (or azure)
-3. Configure cloud credentials           SET s3_access_key_id = '...';
-4. Register parquet file as view         CREATE VIEW <table> AS SELECT * FROM read_parquet('...')
-5. Execute SQL query                     SELECT * FROM <table> LIMIT 50
-6. Return results                        rows: unknown[][], columns: string[]
-7. Close instance                        db.close()
+2. Set memory and thread limits          SET memory_limit = '1GB'; SET threads = 2;   (DUCKDB_MEMORY_LIMIT, DUCKDB_THREADS)
+3. Install and load extension            INSTALL httpfs; LOAD httpfs;    (or azure)
+4. Configure cloud credentials           SET s3_access_key_id = '...';   (every value through sqlString)
+5. Lock down (agent SQL only)            local files off, extension loading off, lock_configuration
+6. Register parquet file as view         CREATE VIEW <table> AS SELECT * FROM read_parquet('...')
+7. Execute SQL query                     SELECT * FROM <table> LIMIT 50
+8. Return results                        rows: unknown[][], columns: string[]
+9. Close instance                        db.close()
 ```
 
 Each `DuckDBSession` instance is single-use and closed in a `finally` block regardless of success or error.
 
+### Limits and quoting (epic #333, #345)
+
+- **Memory and threads (finding D1).** Every DuckDB session, data lake and research combine, sets `memory_limit` and `threads` right after it opens, before any credential, view or statement, and so before `lock_configuration` freezes them. The values come from the API environment: `DUCKDB_MEMORY_LIMIT` (default `1GB`; a size such as `512MB` or `2GiB`) and `DUCKDB_THREADS` (default `2`; a whole number from 1 to 64). A value that is not a size or a thread count falls back to the default (`duckdbLimits()` in `duckdb.util.ts`), so a typo cannot lift the limit. `base.compose.yml` passes both to the API container. A statement cannot raise them: after `lockDown()` a `SET` fails with "the configuration has been locked".
+- **Credential quoting (finding D2).** Every value interpolated into a DuckDB statement goes through one helper, `sqlString()`, which wraps it in single quotes and doubles each single quote inside: the S3 region, access key id, secret key and endpoint host; the Azure account name, SAS token and connection string; the Parquet URI of a view. A credential that contains a single quote configures the session as typed and cannot end the literal early.
+
+### Research combine sessions (#345)
+
+The Data Agent's Deep research mode (`docs/specs/DATA_AGENT_RESEARCH.md`, stage 3a) keeps DuckDB's ability to aggregate several datasets as a core capability: when a sub-question needs the results of earlier ones and one warehouse statement cannot do it, `DuckDBSession.createInMemory()` opens a session with the same limits and no cloud extension or credentials. The complete results of the earlier findings are registered as typed tables `finding_<id>`, the session is locked down, and one model-written statement runs over those tables only (`validateReadOnly`, a table check, a dry run, at most one repair). Nothing is read from storage or the local file system in such a session.
+
 ### DuckDBSession Utility
 
-File: `apps/api/src/connections/drivers/duckdb-session.ts`
+File: `apps/api/src/connections/drivers/duckdb.util.ts` (simplified below; the file also has `lockDown`, `queryCapped`, `createInMemory` and the limits)
 
 ```typescript
 import * as duckdb from 'duckdb';
@@ -393,11 +404,12 @@ export class DuckDBSession {
     if (options.storageType === 's3') {
       const creds = options.credentials as S3Credentials;
       await this.exec(`INSTALL httpfs; LOAD httpfs;`);
-      await this.exec(`SET s3_access_key_id='${creds.accessKeyId}';`);
-      await this.exec(`SET s3_secret_access_key='${creds.secretAccessKey}';`);
-      await this.exec(`SET s3_region='${creds.region}';`);
+      // sqlString(v) = `'${v.replace(/'/g, "''")}'` (finding D2)
+      await this.exec(`SET s3_access_key_id=${sqlString(creds.accessKeyId)};`);
+      await this.exec(`SET s3_secret_access_key=${sqlString(creds.secretAccessKey)};`);
+      await this.exec(`SET s3_region=${sqlString(creds.region)};`);
       if (creds.endpointUrl) {
-        await this.exec(`SET s3_endpoint='${new URL(creds.endpointUrl).host}';`);
+        await this.exec(`SET s3_endpoint=${sqlString(new URL(creds.endpointUrl).host)};`);
         await this.exec(`SET s3_use_ssl=true;`);
         await this.exec(`SET s3_url_style='path';`);
       }
@@ -407,14 +419,13 @@ export class DuckDBSession {
       if (creds.sasToken) {
         await this.exec(
           `CREATE SECRET azure_secret (TYPE AZURE, PROVIDER SERVICE_PRINCIPAL,` +
-          ` ACCOUNT_NAME '${creds.accountName}', SAS_TOKEN '${creds.sasToken}');`
+          ` ACCOUNT_NAME ${sqlString(creds.accountName)}, SAS_TOKEN ${sqlString(creds.sasToken)});`
         );
       } else {
-        await this.exec(
-          `CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING` +
-          ` 'DefaultEndpointsProtocol=https;AccountName=${creds.accountName};` +
-          `AccountKey=${creds.accountKey};EndpointSuffix=core.windows.net');`
-        );
+        const connStr =
+          `DefaultEndpointsProtocol=https;AccountName=${creds.accountName};` +
+          `AccountKey=${creds.accountKey};EndpointSuffix=core.windows.net`;
+        await this.exec(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
       }
     }
   }
@@ -438,8 +449,8 @@ export class DuckDBSession {
 
   async registerView(viewName: string, parquetUri: string, hive: boolean): Promise<void> {
     const readExpr = hive
-      ? `read_parquet('${parquetUri}', hive_partitioning=true)`
-      : `read_parquet('${parquetUri}')`;
+      ? `read_parquet(${sqlString(parquetUri)}, hive_partitioning=true)`
+      : `read_parquet(${sqlString(parquetUri)})`;
     await this.exec(`CREATE VIEW "${viewName}" AS SELECT * FROM ${readExpr};`);
   }
 

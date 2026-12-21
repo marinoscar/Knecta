@@ -467,6 +467,20 @@ describe('OntologyDetailPage - RDF Export', () => {
     expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
   });
 
+  it('shows no Review tab without ontologies:write, even from the URL (?section=review)', async () => {
+    vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    render(
+      <MemoryRouter initialEntries={['/?section=review']}>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('tab', { name: 'Graph' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: 'Review' })).not.toBeInTheDocument();
+  });
+
   it('draws the dataset graph in the Physical view (?view=physical)', async () => {
     vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
     vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);

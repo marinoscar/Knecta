@@ -7,6 +7,7 @@ import type { BenchmarkQuestion, Category } from './questions';
 import type { BenchmarkVerifiedQuery } from './verified-queries';
 import type { BenchmarkValuePhrase } from './value-phrases';
 import type { GradingRuleName } from '../grading/pack-rules';
+import type { SuiteBusinessLayer } from './business-layer';
 
 /** One table of a pack's seeded data: rows in the column order of `schema.sql`. */
 export interface PackTableData {
@@ -78,6 +79,13 @@ export interface BenchmarkPackManifest {
    */
   buildFiles?(): Record<keyof BenchmarkPackManifest['files'], string>;
   /**
+   * DA4.17 (#350): a curated business layer (Ossie ontology and mapping
+   * documents beside `pack.ts`). The suite install and restore import it in
+   * place of the deterministic seed (`business-layer.ts`). Part of the
+   * fingerprint. Absent: the suite keeps the seed.
+   */
+  businessLayer?: { ontology: string; mapping: string };
+  /**
    * The suite database is `<BENCHMARK_DB_NAME>_<databaseSuffix>` (and its login
    * `<that>_ro`), so two installed suites never share a database or a login.
    * Absent: the database is `BENCHMARK_DB_NAME` itself (the fixture).
@@ -137,4 +145,6 @@ export interface LoadedSuite {
   schemaSql: string;
   /** The stored schema dump the control arm is given (`files.schemaDump`). */
   schemaDump: string;
+  /** DA4.17: the pack's curated business layer, parsed; absent when the pack has none. */
+  businessLayer?: SuiteBusinessLayer;
 }

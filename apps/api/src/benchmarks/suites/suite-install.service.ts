@@ -36,6 +36,7 @@ import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { ValueIndexService } from '../../ontologies/value-index/value-index.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
+import { BusinessOntologyController } from '../../ontologies/business/business-ontology.controller';
 import { syncElements } from '../../semantic-models/elements/element-sync';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
@@ -50,6 +51,7 @@ import { SuiteRegistry } from './suite-registry';
 import { SuiteDatabase, SuitePrivilegeError } from './suite-database';
 import { diffSemanticModels, diffVerifiedExamples, type SuiteChange } from './suite-changes';
 import { syncVerifiedQueries, type VerifiedQueriesWriter } from './verified-queries';
+import { importSuiteBusinessLayer, type BusinessLayerImporter } from './business-layer';
 import type { BenchmarkPackManifest, LoadedSuite } from './suite.types';
 
 /** System user that owns benchmark chats (same as the command-line runner). */
@@ -229,6 +231,10 @@ export class SuiteInstallService implements OnApplicationBootstrap {
         followUpOf: q.followUpOf ?? null,
         orderMatters: q.orderMatters ?? false,
         tolerance: q.tolerance ?? null,
+        // DA4.17: research questions only
+        ...(q.category === 'research'
+          ? { expectFindings: q.expectFindings ?? null, concepts: q.concepts ?? [], unansweredConcepts: q.unansweredConcepts ?? [] }
+          : {}),
       })),
     };
   }
@@ -394,6 +400,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const ontologyId = await this.ensureOntology(suite, rowId, semanticModelId, userId);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { ontologyId } });
     await this.assertOntologyEmbedded(ontologyId);
+    // 4b. The pack's curated business layer (DA4.17), through the business import
+    await this.importBusinessLayer(suite, ontologyId, userId);
 
     // 5. Value index, then the verified examples (dry run on the read-only login)
     const since = await this.lastValueIndexRefresh(ontologyId);
@@ -488,6 +496,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const rebuilt: { status: string; errorMessage?: string | null } = await this.ontologies.rebuild(ontologyId, userId);
     if (rebuilt.status !== 'ready') throw new Error(`Ontology rebuild failed: ${rebuilt.errorMessage ?? rebuilt.status}`);
     await this.assertOntologyEmbedded(ontologyId);
+    await this.importBusinessLayer(suite, ontologyId, userId);
     await this.waitForValueIndex(ontologyId, since);
     await this.syncExamples(suite, ontologyId, userId);
 
@@ -679,6 +688,21 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       if (Date.now() - started > VALUE_INDEX_TIMEOUT_MS) throw new Error('The value index build did not finish in time; press Retry');
       await new Promise((r) => setTimeout(r, this.pollMs));
     }
+  }
+
+  /**
+   * DA4.17: a pack with a curated business layer replaces the seeded draft
+   * with it, through `BusinessOntologyController.import` (the code of
+   * `POST /api/ontologies/:id/business/import`, same validation, audit and
+   * projection refresh), as the admin who started the operation. A pack
+   * without one keeps the seed.
+   */
+  private async importBusinessLayer(suite: LoadedSuite, ontologyId: string, userId: string): Promise<void> {
+    if (!suite.businessLayer) return;
+    const importer = this.moduleRef.get(BusinessOntologyController, { strict: false }) as unknown as BusinessLayerImporter;
+    await importSuiteBusinessLayer(importer, ontologyId, userId, suite.businessLayer, (m) =>
+      this.logger.log(`Benchmark suite ${suite.manifest.key}: ${m}`),
+    );
   }
 
   private async syncExamples(suite: LoadedSuite, ontologyId: string, userId: string): Promise<void> {

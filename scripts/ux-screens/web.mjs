@@ -15,6 +15,7 @@
 //
 // Output: docs/ux/screenshots/web-*.png
 import { execSync, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -417,7 +418,15 @@ const chatDetail = {
     {
       id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(29),
       content: 'Your top five customers brought in **$4.82M** last quarter, 31% of revenue.\n\n| Customer | Q3 revenue | Change vs Q2 |\n|---|---:|---:|\n| Northwind Energy | $1.42M | +12% |\n| Contoso Drilling | $1.10M | +4% |\n| Fabrikam Midstream | $0.91M | −6% |\n| Tailspin Logistics | $0.74M | +21% |\n| Adatum Services | $0.65M | +2% |\n\nTailspin grew fastest, driven by two new contracts in the Permian territory. Fabrikam is the only one that shrank.',
-      metadata: { datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 } },
+      metadata: {
+        datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
+        // DA4.22: next questions built in code from the answer's receipt.
+        followUps: [
+          { text: 'Top 5 customers by revenue by sales territory', kind: 'drill' },
+          { text: 'Same question for the quarter before', kind: 'compare' },
+          { text: 'Northwind Energy revenue last quarter', kind: 'detail' },
+        ],
+      },
     },
   ],
 };
@@ -438,11 +447,269 @@ const verifiedChatDetail = {
     },
   ],
 };
+// DA4.20 (#353): the Insights panel's SQL queries, read from metadata.executedQueries.
+// ch-6 is a Standard answer (repaired query plus a supporting reconcile query); ch-7 a
+// research message grouped by finding, with a DuckDB combine step. Not in the chat list.
+const xq = (o) => ({ stepId: 1, subQuestionId: null, findingId: null, kind: 'answer', origin: 'model', engine: 'warehouse', dialect: 'postgresql', runnableOnSource: true, truncated: false, executedAt: ago(5), ...o });
+const insightsOverdueSql = "SELECT a.region,\n  COUNT(*) AS overdue_orders,\n  AVG(CURRENT_DATE - w.due_date) AS avg_days\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const insightsChatDetail = {
+  id: 'ch-6', name: 'Overdue work orders by region', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(12), updatedAt: ago(5),
+  messages: [
+    { id: 'msg-41', chatId: 'ch-6', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(6) },
+    {
+      id: 'msg-42', chatId: 'ch-6', role: 'assistant', status: 'complete', createdAt: ago(5),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n| Permian | 128 | 9.4 |\n| Eagle Ford | 97 | 7.1 |\n| Bakken | 64 | 12.8 |\n| Marcellus | 41 | 5.2 |\n| Haynesville | 33 | 6.0 |\n| Gulf Coast | 18 | 3.7 |',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
+        plan: { complexity: 'analytical', intent: 'Overdue work orders by region', steps: [{ id: 1, description: 'Overdue work orders by region', strategy: 'sql' }] },
+        executedQueries: [
+          xq({ id: 'step-1', origin: 'repaired', sql: insightsOverdueSql, rowCount: 6, durationMs: 412 }),
+          xq({ id: 'step-1-reconcile', kind: 'reconcile', origin: 'code', sql: "SELECT COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE", rowCount: 1, durationMs: 96 }),
+        ],
+        // DA4.23 (#357): the panel's Data used, Checks and limitations and Requirements and grounding groups
+        routing: { fastPath: true, route: 'simple', tier: 'simple', escalated: false, repairs: 1, violations: ['The first draft compared due_date with a text value.'] },
+        joinPlan: {
+          version: 2, notes: '',
+          relevantDatasets: [
+            { name: 'work_orders', description: 'Maintenance work orders', source: 'maintenance.work_orders' },
+            { name: 'assets', description: 'Field assets', source: 'maintenance.assets' },
+          ],
+          joinPaths: [{ datasets: ['work_orders', 'assets'], edges: [{ fromDataset: 'work_orders', toDataset: 'assets', fromColumns: ['asset_id'], toColumns: ['id'], relationshipName: 'work order belongs to asset' }] }],
+        },
+        dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'asset_id = id' }], grain: 'one row per region', rowCount: 6 },
+        verificationReport: { status: 'passed', passed: true, checks: [{ name: 'Row count', passed: true, message: '6 rows, as expected for 6 regions' }, { name: 'Total matches', passed: true, message: 'The regions add up to 381, the reconcile total' }] },
+        caveats: ['December is not complete. Figures cover 1 to 21 December.'],
+      },
+    },
+  ],
+};
+const researchChatDetail = {
+  id: 'ch-7', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(40), updatedAt: ago(36),
+  messages: [
+    { id: 'msg-51', chatId: 'ch-7', role: 'user', content: 'Why did maintenance cost rise in Q3?', status: 'complete', createdAt: ago(40) },
+    {
+      id: 'msg-52', chatId: 'ch-7', role: 'assistant', status: 'complete', createdAt: ago(36),
+      content: 'Maintenance cost rose **18%** in Q3. Permian drove **61%** of the rise, from more emergency work orders on compressors, not from a higher cost per order.',
+      metadata: {
+        mode: 'deep_research', datasetsUsed: ['work_orders', 'assets'], durationMs: 220000, tokensUsed: { prompt: 41200, completion: 6900, total: 48100 },
+        research: {
+          brief: { subQuestions: [
+            { id: 'sq1', text: 'How much did maintenance cost rise from Q2 to Q3?' },
+            { id: 'sq2', text: 'Which regions account for the rise?' },
+            { id: 'sq3', text: 'Is the rise in volume or in cost per order?' },
+          ] },
+          report: { findings: [{ id: 'f1', subQuestionId: 'sq1' }, { id: 'f2', subQuestionId: 'sq2' }, { id: 'f3', subQuestionId: 'sq3' }] },
+        },
+        executedQueries: [
+          xq({ id: 'sq1-step-1', subQuestionId: 'sq1', findingId: 'f1', sql: "SELECT date_trunc('quarter', w.completed_at) AS quarter,\n  SUM(w.labour_cost + w.parts_cost) AS maintenance_cost\nFROM maintenance.work_orders w\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY 1\nORDER BY 1", rowCount: 2, durationMs: 380 }),
+          xq({ id: 'sq1-corroborate', subQuestionId: 'sq1', findingId: 'f1', kind: 'corroboration', origin: 'code', sql: "SELECT SUM(l.amount) AS maintenance_cost\nFROM maintenance.work_order_lines l\nWHERE l.posted_at >= DATE '2026-07-01'\n  AND l.posted_at < DATE '2026-10-01'", rowCount: 1, durationMs: 210 }),
+          xq({ id: 'sq2-step-1', subQuestionId: 'sq2', findingId: 'f2', sql: "SELECT a.region,\n  SUM(w.labour_cost + w.parts_cost) FILTER (WHERE w.completed_at >= DATE '2026-07-01') AS q3_cost,\n  SUM(w.labour_cost + w.parts_cost) FILTER (WHERE w.completed_at < DATE '2026-07-01') AS q2_cost\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY a.region", rowCount: 4, durationMs: 520 }),
+          xq({ id: 'sq2-probe', subQuestionId: 'sq2', findingId: 'f2', kind: 'probe', origin: 'code', sql: "SELECT 1 FROM maintenance.assets WHERE region = 'Permian' LIMIT 1", rowCount: 1, durationMs: 35 }),
+          xq({ id: 'sq3-step-1', subQuestionId: 'sq3', findingId: 'f3', sql: "SELECT a.region, COUNT(*) AS orders,\n  AVG(w.labour_cost + w.parts_cost) AS cost_per_order\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-07-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY a.region", rowCount: 4, durationMs: 460 }),
+          xq({ id: 'sq3-combine', subQuestionId: 'sq3', findingId: 'f3', stepId: 2, kind: 'combine', engine: 'duckdb', dialect: 'duckdb', runnableOnSource: false, origin: 'model', sql: 'SELECT f2.region, f2.q3_cost - f2.q2_cost AS rise, f3.orders, f3.cost_per_order\nFROM finding_f2 f2\nJOIN finding_f3 f3 ON f3.region = f2.region\nORDER BY rise DESC', rowCount: 4, durationMs: 12 }),
+        ],
+      },
+    },
+  ],
+};
+// DA4.16 (#349): Deep research in the chat. ch-8 is an empty chat where a research
+// question is asked and streams (the `research` stream below); ch-9 a finished
+// research report with its findings, evidence and queries (content invented).
+const RESEARCH_QUESTION = 'Why did maintenance cost rise in Q3, and where should we act first?';
+const researchBrief = {
+  interpretation: 'Explain the Q3 rise in maintenance cost and rank where to act first',
+  concepts: [
+    { name: 'maintenance_cost', displayName: 'Maintenance cost', role: 'measure', status: 'full', definition: 'Approved labour and parts cost of a work order', source: 'business_model' },
+    { name: 'work_order', displayName: 'Work order', role: 'entity', status: 'full', definition: null, source: 'business_model' },
+    { name: 'asset', displayName: 'Asset', role: 'entity', status: 'full', definition: null, source: 'business_model' },
+    { name: 'contract_rate', displayName: 'Contract rate', role: 'attribute', status: 'none', definition: null, source: 'business_model' },
+  ],
+  population: null,
+  timeScope: 'Q3 2026 against Q2 2026',
+  subQuestions: [
+    { id: 'sq1', text: 'How much did maintenance cost rise from Q2 to Q3?', purpose: 'Size of the rise', dependsOn: [], concepts: ['maintenance_cost'] },
+    { id: 'sq2', text: 'Which regions account for the rise?', purpose: 'Where', dependsOn: ['sq1'], concepts: ['maintenance_cost', 'asset'] },
+    { id: 'sq3', text: 'Is the rise in more orders or a higher cost per order?', purpose: 'Volume or price', dependsOn: ['sq2'], concepts: ['work_order'] },
+    { id: 'sq4', text: 'Which contractors charged more per order?', purpose: 'Who', dependsOn: [], concepts: ['contract_rate'] },
+  ],
+  noData: ['Contract rate'],
+  assumptions: ['Cost means approved work order cost: labour and parts'],
+  dropped: { concepts: 0, subQuestions: 0 },
+  toolCalls: 6,
+};
+const researchEvidence = (over) => ({
+  concepts: [{ name: 'Maintenance cost', definition: 'Approved labour and parts cost of a work order.', rulesApplied: ['Approved work orders only'] }],
+  path: ['Work order is performed on Asset', 'Asset is located in Region'],
+  mappings: [{ concept: 'Maintenance cost', dataset: 'work_orders', fields: ['labour_cost', 'parts_cost'] }],
+  metrics: [], datasets: ['work_orders', 'assets'], columns: ['work_orders.labour_cost', 'work_orders.parts_cost', 'assets.region'],
+  joins: [{ relationship: 'work order is performed on asset', from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }],
+  filters: [{ column: 'work_orders.status', operator: '=', value: 'approved' }],
+  timeWindow: 'Q2 and Q3 2026', grain: 'region', queries: [], checks: [{ name: 'total_check', outcome: 'ok', detail: 'The regions add up to the total rise' }, { name: 'declared_joins', outcome: 'ok' }],
+  caveats: [], source: 'parsed_sql', ...over,
+});
+const researchFindings = [
+  { id: 'f1', subQuestionId: 'sq1', statement: 'Maintenance cost rose 18% from Q2 to Q3, from $5.1M to $6.0M.', status: 'confirmed', primary: true, columns: ['quarter', 'maintenance_cost'], rowCount: 2, truncated: false,
+    evidence: researchEvidence({ grain: 'quarter', joins: [], path: [] }) },
+  { id: 'f2', subQuestionId: 'sq2', statement: 'Permian accounts for 61% of the rise ($0.56M of $0.92M).', status: 'confirmed', primary: false, columns: ['region', 'rise'], rowCount: 4, truncated: false,
+    chart: { type: 'bar', title: 'Rise in maintenance cost by region, Q2 to Q3', xAxisLabel: 'Region', yAxisLabel: 'Rise ($M)', categories: ['Permian', 'Eagle Ford', 'Bakken', 'Other'], series: [{ label: 'Rise ($M)', data: [0.56, 0.18, 0.12, 0.06] }], layout: 'horizontal', alternatives: ['bar', 'pie'] },
+    evidence: researchEvidence() },
+  { id: 'f3', subQuestionId: 'sq3', statement: 'In Permian, emergency work orders on compressors rose by 42; the cost per order barely moved.', status: 'inconclusive', reason: 'The order counts come from one route only; the second route could not run on the same period', primary: false, columns: ['region', 'orders', 'cost_per_order'], rowCount: 4, truncated: false,
+    evidence: researchEvidence({ checks: [{ name: 'second_route', outcome: 'inconclusive', detail: 'The second route could not run on the same period' }] }) },
+];
+const researchReportText = [
+  'Maintenance cost rose 18% in Q3. Permian drove 61% of the rise, from more emergency work orders on compressors rather than a higher cost per order. Act first on Permian compressor maintenance.',
+  '', '## What we found', '', '[f1] Rose 18%.', '', '## What we could not answer', '', '- Which contractors charged more per order?', '', '## Assumptions', '', '- Cost means approved work order cost: labour and parts',
+].join('\n');
+const researchMetadata = {
+  mode: 'deep_research', datasetsUsed: ['work_orders', 'assets'], durationMs: 158000, tokensUsed: { prompt: 52400, completion: 8100, total: 60500 },
+  caveats: ['Contract rates have no data mapped yet, so price changes by contractor were not analysed.'],
+  research: {
+    brief: researchBrief, located: [], reflections: [], scopeOutcome: 'brief',
+    limits: { maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, budgetUsd: 2, intermediateRowCap: 10000 },
+    report: {
+      answer: researchReportText, findings: researchFindings,
+      unanswered: [{ what: 'Which contractors charged more per order?', reason: 'The concept "Contract rate" has no data mapped yet' }],
+      assumptions: ['Cost means approved work order cost: labour and parts'],
+      stoppedBy: null, writer: 'model', slots: { placed: 9, unknown: 0 }, outsideContext: null,
+      totals: { subQuestions: 3, plannedSubQuestions: 4, queries: 7, llmCalls: 22, durationMs: 158000, costUsd: 0.72, costKnown: true },
+    },
+  },
+  evidence: researchFindings[0].evidence,
+  executedQueries: researchChatDetail.messages[1].metadata.executedQueries.map((q) => ({ ...q, id: q.id.replace('sq', 'q-sq') })),
+};
+const researchRunChatDetail = {
+  id: 'ch-8', name: 'Maintenance cost in Q3', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(2), updatedAt: ago(2), messages: [],
+};
+const researchReportChatDetail = {
+  id: 'ch-9', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
+  messages: [
+    { id: 'msg-61', chatId: 'ch-9', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
+    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: researchMetadata, feedback: null },
+  ],
+};
+// DA4.18: answer feedback. ch-2 is an answer the owner can rate; the Review tab lists
+// what people said about answers over the asset maintenance ontology (content invented).
+const overdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM work_orders w\nJOIN assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed' AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const feedbackChatDetail = {
+  ...chats[1],
+  messages: [
+    { id: 'msg-5', chatId: 'ch-2', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(60 * 3) },
+    {
+      id: 'msg-6', chatId: 'ch-2', role: 'assistant', status: 'complete', createdAt: ago(60 * 3 - 1),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays.',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3800, completion: 410, total: 4210 },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueSql }, result: '6 rows' }],
+      },
+      feedback: null,
+    },
+  ],
+};
+const answerFeedback = [
+  { id: 'fb-1', messageId: 'msg-6', chatId: 'ch-2', ontologyId: 'o-2', question: 'Which regions have the most overdue work orders this month?', sql: overdueSql, evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: '1 to 21 December 2026', grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 3), rating: 'down', reason: 'wrong_number', comment: 'Permian should exclude the 7 orders on hold for permits.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 2), updatedAt: ago(60 * 2) },
+  { id: 'fb-2', messageId: 'msg-7', chatId: 'ch-9', ontologyId: 'o-2', question: 'Average time to close a work order per crew last quarter', sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name", evidenceSummary: { datasets: ['Work orders', 'Crews'], concepts: [], metrics: [], queryCount: 1, rowCount: 14, timeWindow: null, grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-7', displayName: 'Javier Castillo' }, resolvedBy: null, messageCreatedAt: ago(60 * 10), rating: 'down', reason: 'misunderstood', comment: 'I meant business days, not calendar days.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 9), updatedAt: ago(60 * 9) },
+  { id: 'fb-3', messageId: 'msg-8', chatId: 'ch-10', ontologyId: 'o-2', question: 'Wells with more than three failures this year', sql: null, evidenceSummary: null, outcome: 'cannot_answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 27), rating: 'down', reason: 'incomplete', comment: null, reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
+];
+// DA4.5 (#338): an answer with limitations and its evidence receipt (built in code by the API).
+const evidenceOverdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const evidenceChatDetail = {
+  id: 'ch-4', name: 'Overdue work orders by region', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(40), updatedAt: ago(39),
+  messages: [
+    { id: 'msg-5', chatId: 'ch-4', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(40) },
+    {
+      id: 'msg-6', chatId: 'ch-4', role: 'assistant', status: 'complete', createdAt: ago(39),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97.',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: evidenceOverdueSql }, result: '6 rows' }],
+        verificationReport: { status: 'passed', passed: true, checks: [{ name: 'row_count', passed: true, message: '6 rows' }] },
+        dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }], grain: 'region', rowCount: 6, timeWindow: '1 to 21 December 2026' },
+        caveats: ['December is not complete. Figures cover 21 days.'],
+        evidence: {
+          concepts: [{ name: 'Work order', definition: 'A request to inspect or repair an asset.', rulesApplied: [] }],
+          path: ['A work order belongs to an asset.'],
+          mappings: [{ concept: 'Work order', dataset: 'work_orders', fields: ['status', 'due_date', 'asset_id'] }],
+          metrics: [{ name: 'overdue_work_orders', expression: "COUNT(*) FILTER (WHERE status <> 'completed' AND due_date < CURRENT_DATE)", fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['work_orders', 'assets'],
+          columns: ['work_orders.status', 'work_orders.due_date', 'work_orders.asset_id', 'assets.id', 'assets.region'],
+          joins: [{ relationship: 'work_order_asset', from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }],
+          filters: [
+            { column: 'work_orders.status', operator: '<>', value: "'completed'", resolvedFrom: 'value_index' },
+            { column: 'work_orders.due_date', operator: '>=', value: "DATE '2026-12-01'" },
+          ],
+          timeWindow: '1 to 21 December 2026', grain: 'region',
+          queries: [{ queryId: 'step-1', sql: evidenceOverdueSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+          verifiedQuery: { id: 'vq-9', question: 'Overdue work orders by region for a month', verifiedBy: 'Javier Castillo', verifiedAt: ago(60 * 24 * 12) },
+          checks: [
+            { name: 'row_count', outcome: 'ok', detail: '6 rows' },
+            { name: 'join_check (step 1)', outcome: 'ok', detail: 'Every join of the statement is a declared relationship of the step.' },
+            { name: 'metric_conformance', outcome: 'ok', detail: 'overdue_work_orders applied as defined.' },
+          ],
+          caveats: ['December is not complete. Figures cover 21 days.'], source: 'parsed_sql',
+        },
+      },
+    },
+  ],
+};
+// DA4.21 (#355): the same answer as a card. Result rows and labelled columns
+// are stored per step, the chart says which types it can switch to.
+const overdueRows = [
+  ['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8],
+  ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7],
+];
+const overdueCardSql = "SELECT a.region, COUNT(*) AS overdue_orders,\n  ROUND(AVG(CURRENT_DATE - w.due_date), 1) AS avg_days_overdue\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const answerCardChatDetail = {
+  ...evidenceChatDetail, id: 'ch-5',
+  messages: [
+    { ...evidenceChatDetail.messages[0], id: 'msg-7', chatId: 'ch-5' },
+    {
+      ...evidenceChatDetail.messages[1], id: 'msg-8', chatId: 'ch-5',
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays (12.8 days on average).\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n' + overdueRows.map((r) => `| ${r.join(' | ')} |`).join('\n'),
+      metadata: {
+        ...evidenceChatDetail.messages[1].metadata,
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueCardSql }, result: '6 rows' }],
+        verifiedQueryUsed: { id: 'vq-9', question: 'Overdue work orders by region for a month' },
+        evidence: {
+          ...evidenceChatDetail.messages[1].metadata.evidence,
+          queries: [{ queryId: 'step-1', sql: overdueCardSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+        },
+        stepResults: [{
+          stepId: 1, description: 'Overdue work orders by region', strategy: 'sql',
+          sqlResult: { rowCount: 6, columns: ['region', 'overdue_orders', 'avg_days_overdue'], data: '', truncated: false, rows: overdueRows },
+          columns: [
+            { name: 'region', label: 'Region', type: 'string' },
+            { name: 'overdue_orders', label: 'overdue_orders', type: 'number' },
+            { name: 'avg_days_overdue', label: 'avg_days_overdue', type: 'number' },
+          ],
+          chartSpec: {
+            type: 'bar', title: 'Overdue work orders by region', xAxisLabel: 'Region', yAxisLabel: 'Overdue orders', layout: 'horizontal',
+            categories: overdueRows.map((r) => r[0]), series: [{ label: 'Overdue orders', data: overdueRows.map((r) => r[1]) }],
+            alternatives: ['bar', 'line', 'pie'],
+          },
+        }],
+      },
+    },
+  ],
+};
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
   { id: 'vq-3', ontologyId: 'o-1', question: 'Open returns by product line', sql: 'SELECT p.line, COUNT(*) AS open_returns\nFROM sales.returns r\nJOIN sales.products p ON p.id = r.product_id\nWHERE r.status = \'open\'\nGROUP BY p.line', notes: null, status: 'disabled', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: 'relation "sales.returns" does not exist', createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 9), updatedAt: ago(80) },
 ];
+// DA4.22: starter questions per ontology (verified query questions first, then templates).
+const STARTER_QUESTIONS = {
+  'o-1': [
+    { text: 'Net revenue by region for a quarter', source: 'verified_query' },
+    { text: 'Average order value per customer segment', source: 'verified_query' },
+    { text: 'Total revenue by sales territory', source: 'template' },
+    { text: 'Return rate by product line', source: 'template' },
+  ],
+  'o-2': [
+    { text: 'Overdue work orders by region', source: 'template' },
+    { text: 'Mean time to repair by equipment type', source: 'template' },
+    { text: 'Work order count by crew', source: 'template' },
+  ],
+};
 const llmProviders = [
   { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK' },
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
@@ -522,33 +789,156 @@ const ABOUT = {
 
 // A Data Agent answer caught while it is being written (DA2.10): the early
 // result table is up and the first sentences of the narrative have streamed in.
-// The stream ends here (no message_complete), so the page stays in that state.
+// The events are sent with the pauses after them (`wait`, ms), from a small
+// streaming server (#357), so the progress feed times its steps as it would
+// live. The `live` stream stays open after its last event; the `done` stream
+// ends the answer, so the feed folds to one line.
 const STREAMING_QUESTION = 'Which regions had the most overdue work orders this month?';
-const STREAMING_EVENTS = [
-  { type: 'message_start', startedAt: now },
-  { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' },
-  { type: 'phase_complete', phase: 'planner' },
-  { type: 'phase_start', phase: 'navigator', description: 'Finding datasets and joins' },
-  { type: 'phase_complete', phase: 'navigator' },
-  { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' },
-  { type: 'phase_complete', phase: 'sql_builder' },
-  { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' },
+const STREAM_HEAD = [
+  // startedAt is set when the stream is sent, so the panel's live duration starts at zero
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 900, e: { type: 'phase_complete', phase: 'router' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' } },
+  { wait: 1400, e: { type: 'phase_complete', phase: 'planner' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'grounding', description: 'Finding datasets and joins' } },
+  { wait: 600, e: { type: 'phase_complete', phase: 'grounding' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' } },
+  { wait: 1800, e: { type: 'phase_complete', phase: 'sql_builder' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' } },
+  // DA4.20: the tool_end of query_database carries queryId; the panel's SQL list fills from it.
+  { wait: 0, e: { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: overdueSql } } },
+  { wait: 500, e: { type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', queryId: 'step-1', result: '6 rows returned', warehouse: { validateMs: 40, connectMs: 0, executeMs: 412, rows: 6, truncated: false, reused: true, validateSkipped: false, repaired: false } } },
   {
-    type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
-    rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+    wait: 0,
+    e: {
+      type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
+      rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+    },
   },
-  { type: 'phase_complete', phase: 'executor' },
-  { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' },
-  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ type: 'message_chunk', content })),
+  { wait: 0, e: { type: 'phase_complete', phase: 'executor' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'verifier', description: 'Checking the result' } },
+  { wait: 400, e: { type: 'phase_complete', phase: 'verifier' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' } },
+  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ wait: 150, e: { type: 'message_chunk', content } })),
 ];
+const ANSWERED_TEXT = [
+  'The **Permian** region has the most overdue work orders this month: 128, about a third of the total. Eagle Ford follows with 97, while Bakken has fewer orders but the longest delays (12.8 days on average).',
+  '',
+  '| Region | Overdue orders | Avg days overdue |',
+  '|---|---:|---:|',
+  '| Permian | 128 | 9.4 |',
+  '| Eagle Ford | 97 | 7.1 |',
+  '| Bakken | 64 | 12.8 |',
+  '| Marcellus | 41 | 5.2 |',
+  '| Haynesville | 33 | 6.0 |',
+  '| Gulf Coast | 18 | 3.7 |',
+].join('\n');
+// DA4.16: a Deep research run caught while it investigates: the brief is up, two
+// sub-questions are done, the third runs and the fourth waits. Stays open.
+const rb = (sq, used) => ({ subQuestions: sq, maxSubQuestions: 8, queries: used, maxQueries: 20, llmCalls: sq * 5 + 3, maxLlmCalls: 40, elapsedSeconds: 0, costUsd: null, costKnown: false });
+const RESEARCH_STREAM = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'discovery_start' } },
+  { wait: 300, e: { type: 'discovery_complete' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'research_scope' } },
+  { wait: 1500, e: { type: 'phase_complete', phase: 'research_scope' } },
+  { wait: 0, e: { type: 'research_brief', brief: researchBrief } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq1', text: researchBrief.subQuestions[0].text, purpose: 'Size of the rise', dependsOn: [], index: 1, total: 4 } },
+  { wait: 900, e: { type: 'tool_end', subQuestionId: 'sq1', stepId: 1, name: 'query_database', queryId: 'q1', result: '2 rows returned' } },
+  { wait: 300, e: { type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed', durationMs: 21000, queries: 1, budget: rb(1, 1) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq2', text: researchBrief.subQuestions[1].text, purpose: 'Where', dependsOn: ['sq1'], index: 2, total: 4 } },
+  { wait: 700, e: { type: 'tool_end', subQuestionId: 'sq2', stepId: 1, name: 'query_database', queryId: 'q2', result: '4 rows returned' } },
+  { wait: 300, e: { type: 'tool_end', subQuestionId: 'sq2', stepId: 2, name: 'query_database', queryId: 'q3', result: '1 row returned' } },
+  { wait: 300, e: { type: 'sub_question_complete', subQuestionId: 'sq2', findingId: 'f2', status: 'confirmed', durationMs: 34000, queries: 2, budget: rb(2, 3) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq3', text: researchBrief.subQuestions[2].text, purpose: 'Volume or price', dependsOn: ['sq2'], index: 3, total: 4 } },
+  { wait: 0, e: { type: 'phase_start', subQuestionId: 'sq3', phase: 'sql_builder' } },
+];
+
+const STREAMS = {
+  live: STREAM_HEAD,
+  research: RESEARCH_STREAM,
+  done: [
+    ...STREAM_HEAD,
+    { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
+    { wait: 0, e: { type: 'phase_complete', phase: 'explainer' } },
+    { wait: 0, e: { type: 'message_complete', content: ANSWERED_TEXT, status: 'complete', metadata: { ...insightsChatDetail.messages[1].metadata, durationMs: 7350 } } },
+  ],
+};
+
+// Serves STREAMS with real pauses; the browser's stream request is sent here.
+const streamServer = createServer(async (req, res) => {
+  const name = (req.url ?? '').split('/').pop();
+  const stream = STREAMS[name] ?? STREAMS.live;
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*' });
+  for (const { wait, e } of stream) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (res.destroyed) return;
+    const event = e.type === 'message_start' ? { ...e, startedAt: Date.now() } : e;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+  if (name === 'done') res.end();
+  // `live` stays open: the page shows a running step until the shot is taken
+});
+const STREAM_PORT = PORT + 1;
 
 // Sends the question from the composer and waits for the early table.
 const askStreamingQuestion = async (p) => {
   const input = p.getByPlaceholder('Ask a question about your data...');
   await input.fill(STREAMING_QUESTION);
   await input.press('Enter');
-  await p.getByTestId('step-result-preview').waitFor();
+  await p.getByTestId('step-result-preview').waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(1600);
+  // The feed is the subject: bring it to the top of the thread (a phone would show only the table)
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+};
+
+// Asks the question and waits for the answer to end: the feed folds to one line.
+const askAndWaitForAnswer = async (p) => {
+  const input = p.getByPlaceholder('Ask a question about your data...');
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByRole('button', { name: /^Answered in/ }).waitFor({ timeout: 20_000 });
   await p.waitForTimeout(600);
+};
+
+// DA4.16: the mode control set to Deep research, with its hint, under a Standard answer.
+const chooseDeepResearch = async (p) => {
+  await p.getByRole('button', { name: 'Deep research' }).click();
+  await p.getByTestId('deep-research-hint').waitFor();
+  await p.getByPlaceholder('Ask a question to investigate...').fill(RESEARCH_QUESTION);
+  await p.getByTestId('investigate-further').scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+};
+// DA4.16: a Deep research question sent and caught while it investigates.
+const askResearchQuestion = async (p) => {
+  await p.getByRole('button', { name: 'Deep research' }).click();
+  const input = p.getByPlaceholder('Ask a question to investigate...');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.locator('[data-testid="research-finding-row"][data-state="running"]').waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(1500);
+  // The findings and "Answer now" are the subject: bring the foot of the run into view
+  await p.getByTestId('research-findings-card').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await p.waitForTimeout(400);
+};
+// DA4.16: a finding's "View queries" opens the Insights panel at its group.
+const viewFindingQueries = async (p) => {
+  const finding = p.getByTestId('report-finding').nth(1);
+  await finding.getByText(/^Permian accounts for/).click();
+  await finding.getByTestId('report-finding-queries').click();
+  await p.locator('[data-insights-finding="f2"] [data-testid="sql-query-entry"]').first().waitFor({ timeout: 10_000 });
+  await p.waitForTimeout(800);
+  await finding.scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+};
+
+// Opens the Insights panel (a drawer on a phone) from the chat header.
+const openInsights = async (p) => {
+  await p.getByRole('button', { name: 'Show insights' }).click();
+  await p.getByTestId('sql-queries-section').waitFor();
+  await p.waitForTimeout(500);
 };
 
 // Benchmarks (epic #237): sample figures, computed from seeded sample trials.
@@ -608,6 +998,20 @@ const UNCONNECTED = [
   concept('WeatherReading', 'Weather Reading', 'A measurement of wind and temperature at a store', 'none', [], { linkCount: 0, domain: 'Stores' }),
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
+
+/** Open "How this was answered" and bring the limitations note to the top of the chat (DA4.5 shot). */
+async function openEvidenceReceipt(p) {
+  await p.getByRole('button', { name: /how this was answered/i }).click();
+  await p.waitForTimeout(600);
+  await p.getByTestId('answer-limitations').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+}
+
+/** Bring a part of the answer card to the top of the thread (DA4.21 shots). */
+async function scrollAnswerTo(p, testId) {
+  await p.getByTestId(testId).first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(600);
+}
 
 // BO.11: the problem the YAML editor shows in the edit shot.
 const YAML_PROBLEM = {
@@ -797,7 +1201,8 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
     [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
     [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
-    [/^\/ontologies$/, () => page(ontologies)],
+    // The Data Agent welcome screen asks for ready ontologies only (status=ready).
+    [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
@@ -818,15 +1223,17 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
+    [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
     [/^\/data-imports\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
+    [/^\/data-agent\/ontologies\/([^/]+)\/starter-questions$/, (m) => ({ ontologyId: m[1], questions: STARTER_QUESTIONS[m[1]] ?? [] })],
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : chatDetail)],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -859,6 +1266,21 @@ async function signInAttempt(p) {
 }
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
+// DA4.18: the feedback row sits at the foot of the answer card.
+async function scrollToFeedback(p) {
+  await p.getByRole('group', { name: 'Feedback on this answer' }).first().scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+}
+async function fillFeedbackForm(p) {
+  await p.getByRole('button', { name: 'Not right' }).first().click();
+  await p.waitForTimeout(400);
+  await p.getByLabel('A number is wrong').check();
+  await p.getByLabel('Comment (optional)').fill('Permian should exclude the 7 orders on hold for permits.');
+  await p.getByLabel('Ask for a review').check();
+  await p.getByRole('button', { name: 'Send feedback' }).scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+}
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
@@ -934,12 +1356,35 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  { name: 'agent-welcome', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
+  { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
+  // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
+  { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
+  { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
+  // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.
+  { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
+  { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  // DA4.18: the feedback row on an answer, the "Not right" form and the ontology's Review tab.
+  // DA4.16 (#349): Deep research switched on (`research` answers the features route with it on).
+  { name: 'agent-research-toggle', path: '/agent/ch-6', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
+  { name: 'agent-research-running', path: '/agent/ch-8', research: true, stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
+  { name: 'agent-research-report', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
+  { name: 'agent-research-findings', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  { name: 'agent-research-queries', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
+  { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
+  { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
+  { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
-  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: askStreamingQuestion },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
+  // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
+  { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
+  // The Insights panel as a full-height sheet on a phone.
+  { name: 'agent-insights-sheet', path: '/agent/ch-6', settle: 1500, viewports: ['w360'], modes: ['light', 'dark'], action: openInsights },
   { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
@@ -1014,6 +1459,7 @@ try {
 }
 // Its own process group, so the stop below also ends vite (killing npx alone leaves vite serving).
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore', detached: true });
+await new Promise((ok, fail) => streamServer.once('error', fail).listen(STREAM_PORT, 'localhost', ok));
 try {
   await waitForServer(BASE);
   const browser = await chromium.launch({ headless: false });
@@ -1029,13 +1475,18 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          // Deep research (DA4.16) is off unless the shot turns it on, as in the product
+          if (/\/data-agent\/features$/.test(path)) {
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true } } } });
+          }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
           if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
-            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+            // Streamed with real pauses by streamServer (#357)
+            return route.continue({ url: `http://localhost:${STREAM_PORT}/stream/${shot.stream ?? 'live'}` });
           }
           let body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
@@ -1098,6 +1549,8 @@ try {
     process.exitCode = 1;
   }
 } finally {
+  streamServer.closeAllConnections();
+  streamServer.close();
   try {
     process.kill(-server.pid);
   } catch {

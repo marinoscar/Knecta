@@ -135,3 +135,102 @@ export function joinViolationsOf(events: readonly TimedEvent[], metadata: unknow
   if (!querySpecs || querySpecs.length === 0 || !joinPlan?.steps?.length) return null;
   return checkAllQueryJoins(querySpecs, joinPlan);
 }
+
+// ─── Deep research (DA4.17, #350) ───────────────────────────────────────────
+
+/**
+ * The parts of a research report (`metadata.research.report`,
+ * docs/specs/DATA_AGENT_RESEARCH.md §3) the benchmark reads. Never a row.
+ */
+export interface TrialResearchReport {
+  findings: Array<{
+    id: string;
+    subQuestionId: string | null;
+    status: string;
+    primary: boolean;
+    /** The finding's statements in run order (`evidence.queries`): SQL and engine only. */
+    queries: Array<{ sql: string; engine: string }>;
+  }>;
+  unanswered: Array<{ what: string; reason: string }>;
+  stoppedBy: string | null;
+  totals: { subQuestions: number | null; queries: number | null };
+}
+
+/** Per-trial research metrics (stored in `result_summary.research`; figures only). */
+export interface TrialResearchMetrics {
+  subQuestions: number | null;
+  queries: number | null;
+  stoppedBy: string | null;
+  findings: number;
+  answeredFindings: number;
+  unanswered: number;
+}
+
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const int = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * The research report of a Deep research answer, or null for a Standard
+ * answer (a Standard message has no `metadata.research`). A report whose
+ * `findings` is not a list is treated as absent.
+ */
+export function researchReportOf(metadata: unknown): TrialResearchReport | null {
+  if (!isObject(metadata) || !isObject(metadata.research) || !isObject(metadata.research.report)) return null;
+  const report = metadata.research.report;
+  if (!Array.isArray(report.findings)) return null;
+  const findings = report.findings.filter(isObject).map((f: Record<string, any>, i: number) => ({
+    id: str(f.id) ?? `f${i + 1}`,
+    subQuestionId: str(f.subQuestionId),
+    status: str(f.status) ?? 'not_answerable',
+    primary: f.primary === true,
+    queries: (isObject(f.evidence) && Array.isArray(f.evidence.queries) ? f.evidence.queries : [])
+      .filter(isObject)
+      .map((q: Record<string, any>) => ({ sql: str(q.sql) ?? '', engine: str(q.engine) ?? 'warehouse' }))
+      .filter((q: { sql: string }) => q.sql.trim().length > 0),
+  }));
+  const unanswered = (Array.isArray(report.unanswered) ? report.unanswered : [])
+    .filter(isObject)
+    .map((u: Record<string, any>) => ({ what: str(u.what) ?? '', reason: str(u.reason) ?? '' }));
+  const totals = isObject(report.totals) ? report.totals : {};
+  return {
+    findings,
+    unanswered,
+    stoppedBy: str(report.stoppedBy),
+    totals: { subQuestions: int(totals.subQuestions), queries: int(totals.queries) },
+  };
+}
+
+/** The finding marked primary (at most one by the spec; the first if a report has several). */
+export function primaryFinding(report: TrialResearchReport): TrialResearchReport['findings'][number] | null {
+  return report.findings.find((f) => f.primary) ?? null;
+}
+
+/**
+ * The SQL the benchmark re-runs for the primary finding: its last statement.
+ * `rerunnable` is false when that statement ran in DuckDB (over earlier
+ * findings), which the suite database cannot run.
+ */
+export function primaryFindingSql(report: TrialResearchReport): { sql: string | null; rerunnable: boolean } {
+  const primary = primaryFinding(report);
+  const last = primary?.queries[primary.queries.length - 1];
+  if (!last) return { sql: null, rerunnable: true };
+  return { sql: last.sql, rerunnable: last.engine !== 'duckdb' };
+}
+
+/** The events of one sub-question (`subQuestionId`), for `declared_joins` of the primary finding. */
+export function eventsOfSubQuestion(events: readonly TimedEvent[], subQuestionId: string | null): TimedEvent[] {
+  if (!subQuestionId) return [];
+  return events.filter((e) => e.event.subQuestionId === subQuestionId);
+}
+
+/** Figures of a research trial: sub-questions, queries, the stop reason, findings. */
+export function researchMetricsOf(report: TrialResearchReport): TrialResearchMetrics {
+  return {
+    subQuestions: report.totals.subQuestions,
+    queries: report.totals.queries,
+    stoppedBy: report.stoppedBy,
+    findings: report.findings.length,
+    answeredFindings: report.findings.filter((f) => f.status !== 'not_answerable').length,
+    unanswered: report.unanswered.length,
+  };
+}

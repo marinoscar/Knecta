@@ -48,12 +48,13 @@ import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { BenchmarkQuestion } from '../suites/questions';
 import { TrialExecutor, type TrialExecutionResult } from '../trials/trial-executor.service';
 import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
-import { benchmarkConfigSchema, type BenchmarkArm, type BenchmarkConfig } from '../benchmarks.schemas';
+import { benchmarkConfigSchema, benchmarkResultSummarySchema, type BenchmarkArm, type BenchmarkConfig } from '../benchmarks.schemas';
 import {
   computeScorecard,
   isScorecardCurrent,
   type Scorecard,
   type ScorecardGuardOutcome,
+  type ScorecardTrialResearch,
   type ScorecardTrialInput,
   type TrialVerdict,
 } from '../scorecard';
@@ -180,6 +181,19 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     const bs = settings.benchmarks;
     if (!bs.enabled) {
       throw new ForbiddenException({ code: 'BENCHMARKS_DISABLED', message: 'Benchmarks are switched off in the system settings' });
+    }
+    // DA4.15: a deep_research arm needs an agent (not schema_only) and the research switch on
+    for (const a of input.arms) {
+      if (a.agentMode !== 'deep_research') continue;
+      if (a.mode === 'schema_only') {
+        throw this.invalid(`Arm "${a.label}" is schema_only: it has no agent, so it cannot use "deep_research"`);
+      }
+      if (settings.dataAgent?.research?.enabled !== true) {
+        throw new ConflictException({
+          code: 'RESEARCH_DISABLED',
+          message: 'Deep research is switched off (dataAgent.research.enabled)',
+        });
+      }
     }
 
     // Suite: a built-in suite installed, ready, same version, ontology built
@@ -728,7 +742,15 @@ export function toScorecardTrial(r: BenchmarkTrial, armMode: 'ontology' | 'schem
     costKnown: r.costKnown,
     retrievalRecall: r.retrievalRecall,
     guards: isObject(r.guards) ? (r.guards as Record<string, ScorecardGuardOutcome>) : null,
+    research: researchOfSummary(r.resultSummary),
   };
+}
+
+/** DA4.17: the research figures stored in `result_summary.research`, or null. */
+function researchOfSummary(summary: unknown): ScorecardTrialResearch | null {
+  const parsed = benchmarkResultSummarySchema.safeParse(summary ?? {});
+  const research = parsed.success ? parsed.data.research : undefined;
+  return research ? { subQuestions: research.subQuestions, queries: research.queries, stoppedBy: research.stoppedBy } : null;
 }
 
 function sleep(ms: number): Promise<void> {

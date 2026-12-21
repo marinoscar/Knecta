@@ -2,6 +2,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
 import { DataAgentController } from './data-agent.controller';
 import { DataAgentService } from './data-agent.service';
+import { StarterQuestionsService } from '../ontologies/suggestions/starter-questions.service';
+import { OntologyNotAvailableException } from './ontology-availability';
 
 describe('DataAgentController', () => {
   let controller: DataAgentController;
@@ -13,7 +15,11 @@ describe('DataAgentController', () => {
 
   const mockService = {
     getMessageTraces: jest.fn(),
+    assertOntologyAvailableForAgent: jest.fn(),
+    createMessagePair: jest.fn(),
+    getFeatures: jest.fn(),
   };
+  const mockStarter = { getStarterQuestions: jest.fn() };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -23,6 +29,7 @@ describe('DataAgentController', () => {
           provide: DataAgentService,
           useValue: mockService,
         },
+        { provide: StarterQuestionsService, useValue: mockStarter },
       ],
     }).compile();
 
@@ -32,6 +39,46 @@ describe('DataAgentController', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('Deep research mode (DA4.15)', () => {
+    it('sends a standard message with the same call as before', async () => {
+      await controller.sendMessage(mockChatId, { content: 'Q', mode: 'standard' } as any, mockUserId);
+      expect(mockService.createMessagePair).toHaveBeenCalledWith(mockChatId, 'Q', mockUserId);
+      expect(mockService.createMessagePair.mock.calls[0]).toHaveLength(3);
+    });
+
+    it('passes deep_research to the service', async () => {
+      await controller.sendMessage(mockChatId, { content: 'Q', mode: 'deep_research' } as any, mockUserId);
+      expect(mockService.createMessagePair).toHaveBeenCalledWith(mockChatId, 'Q', mockUserId, { mode: 'deep_research' });
+    });
+
+    it('returns the features of the Data Agent', async () => {
+      const features = { webSearch: { enabled: false }, research: { enabled: true }, suggestions: { enabled: true } };
+      mockService.getFeatures.mockResolvedValue(features);
+      await expect(controller.getFeatures()).resolves.toEqual(features);
+    });
+  });
+
+  describe('getStarterQuestions (DA4.22)', () => {
+    const ontologyId = '11111111-1111-4111-8111-111111111111';
+
+    it('checks availability, then returns the questions', async () => {
+      mockService.assertOntologyAvailableForAgent.mockResolvedValue({ id: ontologyId });
+      const questions = [{ text: 'Gross revenue by product name', source: 'template' }];
+      mockStarter.getStarterQuestions.mockResolvedValue(questions);
+
+      await expect(controller.getStarterQuestions(ontologyId)).resolves.toEqual({ ontologyId, questions });
+      expect(mockService.assertOntologyAvailableForAgent).toHaveBeenCalledWith(ontologyId);
+      expect(mockStarter.getStarterQuestions).toHaveBeenCalledWith(ontologyId);
+    });
+
+    it('answers 409 ONTOLOGY_NOT_AVAILABLE for a switched-off ontology and builds nothing', async () => {
+      mockService.assertOntologyAvailableForAgent.mockRejectedValue(new OntologyNotAvailableException());
+
+      await expect(controller.getStarterQuestions(ontologyId)).rejects.toBeInstanceOf(OntologyNotAvailableException);
+      expect(mockStarter.getStarterQuestions).not.toHaveBeenCalled();
+    });
   });
 
   describe('getMessageTraces', () => {

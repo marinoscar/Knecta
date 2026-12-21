@@ -39,8 +39,17 @@ describe('verified queries: only a user action writes them (architecture)', () =
         'ontologies/grounding/grounding.service.ts',
         'ontologies/ontologies.module.ts',
         'ontologies/ontologies.service.ts',
+        // Starter questions (DA4.22): reads the active questions only
+        'ontologies/suggestions/starter-questions.service.ts',
       ].sort(),
     );
+  });
+
+  it('the starter questions service only reads (listActiveQuestions)', () => {
+    const text = files.find((f) => f.path === 'ontologies/suggestions/starter-questions.service.ts')!.text;
+    const calls = [...text.matchAll(/verifiedQueriesService\??\.(\w+)/g)].map((m) => m[1]);
+    expect(calls.length).toBeGreaterThan(0);
+    expect([...new Set(calls)]).toEqual(['listActiveQuestions']);
   });
 
   it('the grounding service only reads (findSimilar)', () => {

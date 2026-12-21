@@ -1,0 +1,119 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Put,
+  Query,
+} from '@nestjs/common';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../auth/decorators/auth.decorator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import { AnswerFeedbackService } from './answer-feedback.service';
+import {
+  AnswerFeedbackQueueQueryDto,
+  PutAnswerFeedbackDto,
+  UpdateAnswerFeedbackReviewDto,
+} from './answer-feedback.dto';
+
+/**
+ * Feedback on an answer (DA4.18): the chat owner's own rating of one
+ * assistant message.
+ */
+@ApiTags('Data Agent')
+@Controller('data-agent/chats/:chatId/messages/:messageId/feedback')
+export class AnswerFeedbackController {
+  constructor(private readonly service: AnswerFeedbackService) {}
+
+  @Put()
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
+  @ApiOperation({
+    summary: 'Rate an answer (chat owner, data_agent:write)',
+    description:
+      'Creates or replaces your feedback on one finished assistant message of your own chat. `down` needs a reason; `up` takes no reason or comment; the comment is at most 1,000 characters. `reviewRequested: true` puts it in the review queue (status `open`). Benchmark trial chats answer 409 BENCHMARK_CHAT_NO_FEEDBACK. Audited as data_agent.feedback_recorded (ids and the rating).',
+  })
+  @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Feedback saved' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or the message is not an answer' })
+  @ApiResponse({ status: 404, description: 'Chat or message not found (or not your chat)' })
+  @ApiResponse({ status: 409, description: 'Benchmark chat, or the answer is still being written (MESSAGE_NOT_FINISHED)' })
+  async put(
+    @Param('chatId', ParseUUIDPipe) chatId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: PutAnswerFeedbackDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.upsert(chatId, messageId, userId, dto);
+  }
+
+  @Delete()
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Remove your feedback on an answer (chat owner, data_agent:write). Audited as data_agent.feedback_removed.' })
+  @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 204, description: 'Removed' })
+  @ApiResponse({ status: 404, description: 'Chat, message or feedback not found' })
+  async remove(
+    @Param('chatId', ParseUUIDPipe) chatId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    await this.service.remove(chatId, messageId, userId);
+  }
+}
+
+/**
+ * The review queue of an ontology (DA4.18). Reviewers administer the
+ * ontology (`ontologies:write`) and so see the question, the final SQL, an
+ * evidence summary, the rating, reason and comment of each item. Benchmark
+ * trial chats are excluded. Nothing here creates a verified query.
+ */
+@ApiTags('Ontologies')
+@Controller('ontologies/:id/answer-feedback')
+export class AnswerFeedbackReviewController {
+  constructor(private readonly service: AnswerFeedbackService) {}
+
+  @Get()
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({ summary: 'Review queue of answer feedback (ontologies:write)' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number })
+  @ApiQuery({ name: 'reviewStatus', required: false, enum: ['none', 'open', 'resolved', 'dismissed'] })
+  @ApiQuery({ name: 'rating', required: false, enum: ['up', 'down'] })
+  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize, totalPages }' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: AnswerFeedbackQueueQueryDto) {
+    return this.service.listQueue(id, query as any);
+  }
+
+  @Patch(':feedbackId')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Set the review status of answer feedback (ontologies:write)',
+    description:
+      '`resolved` and `dismissed` record who and when; `open` and `none` clear it. Audited as data_agent.feedback_reviewed (ids and statuses).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'feedbackId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The updated queue item' })
+  @ApiResponse({ status: 403, description: 'Missing ontologies:write' })
+  @ApiResponse({ status: 404, description: 'Feedback not found on this ontology' })
+  async update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('feedbackId', ParseUUIDPipe) feedbackId: string,
+    @Body() dto: UpdateAnswerFeedbackReviewDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.updateReview(id, feedbackId, dto.reviewStatus, userId);
+  }
+}

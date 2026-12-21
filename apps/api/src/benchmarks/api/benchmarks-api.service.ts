@@ -86,6 +86,8 @@ export interface BenchmarkArmView {
   mode: 'ontology' | 'schema_only';
   /** Semantics of an ontology arm (BM.19): gold unless set; null for schema-only. */
   semantics: 'gold' | 'generated' | null;
+  /** DA4.15: present only for a deep_research arm; absent means standard. */
+  agentMode?: 'deep_research';
 }
 
 export interface BenchmarkListItemView {
@@ -411,6 +413,9 @@ export class BenchmarksApiService {
             expect: question.expect ?? 'answer',
             followUpOf: question.followUpOf ?? null,
             orderMatters: question.orderMatters ?? false,
+            ...(question.category === 'research'
+              ? { expectFindings: question.expectFindings ?? null, unansweredConcepts: question.unansweredConcepts ?? [] }
+              : {}),
           }
         : null,
       /** The same question across arms and attempts (ids and outcomes only). */
@@ -564,6 +569,7 @@ export class BenchmarksApiService {
           mode: arm.mode,
           ...(arm.phases ? { phases: arm.phases } : {}),
           ...(arm.semantics ? { semantics: arm.semantics } : {}),
+          ...(arm.agentMode ? { agentMode: arm.agentMode } : {}),
         };
       }),
       ...(body.trialsPerQuestion !== undefined ? { trialsPerQuestion: body.trialsPerQuestion } : {}),
@@ -630,6 +636,7 @@ export class BenchmarksApiService {
       model: arm.model ?? providerModel ?? null,
       mode: arm.mode,
       semantics: armSemantics(arm),
+      ...(arm.agentMode === 'deep_research' ? { agentMode: 'deep_research' as const } : {}),
     };
   }
 

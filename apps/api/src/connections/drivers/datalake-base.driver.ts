@@ -16,6 +16,7 @@ import {
 } from './driver.interface';
 import { errorMessage, isDryRunnable, stripTrailingSemicolons } from './query-helpers';
 import { DuckDBSession, DuckDBSessionOptions, validateReadOnly, mapDuckDBType } from './duckdb.util';
+import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
 
 // ==========================================
 // Table manifest entry (stored in params.options.tableManifest)
@@ -481,8 +482,8 @@ export abstract class DataLakeBaseDriver implements DiscoveryDriver {
       return options['tableManifest'] as Record<string, { uri: string; partitioned: boolean }>;
     }
 
-    // Fall back to parsing table names from SQL and building URIs by convention
-    const tableNames = extractTableNamesFromSql(sql);
+    // Fall back to the table names the SQL reads and building URIs by convention
+    const tableNames = tableNamesForDuckDb(sql);
     const defaultSchema = (options?.['defaultSchema'] as string | undefined) ?? 'default';
 
     const manifest: Record<string, { uri: string; partitioned: boolean }> = {};
@@ -559,7 +560,7 @@ export class DataLakeSession implements WarehouseSession {
   }
 
   private async registerViews(sql: string): Promise<void> {
-    for (const [tableName, entry] of Object.entries(this.manifestFor(sql))) {
+    for (const [tableName, entry] of Object.entries(viewsToRegister(this.manifestFor(sql), sql))) {
       const key = `${entry.partitioned ? 'p' : 's'}:${entry.uri}`;
       if (this.registered.get(tableName) === key) continue;
       if (entry.partitioned) {
@@ -573,8 +574,36 @@ export class DataLakeSession implements WarehouseSession {
 }
 
 // ==========================================
-// SQL table name extractor
+// SQL table names
 // ==========================================
+
+/**
+ * The base tables a DuckDB statement reads (DA4.3): from the SQL analysis
+ * (CTE names and subquery aliases excluded), else from the regular
+ * expression below when the statement cannot be parsed.
+ */
+export function tableNamesForDuckDb(sql: string): string[] {
+  const analysis = analyzeSql(sql, 'duckdb');
+  if (!analysis.parsed) return extractTableNamesFromSql(sql);
+  return [...new Set(analysis.tables.map((t) => t.name))];
+}
+
+/**
+ * The manifest entries a statement needs: when the statement parses and
+ * every table it reads is in the manifest (DuckDB names are case-insensitive),
+ * only those; otherwise the whole manifest, as before.
+ */
+export function viewsToRegister(
+  manifest: Record<string, TableManifestEntry>,
+  sql: string,
+): Record<string, TableManifestEntry> {
+  const analysis = analyzeSql(sql, 'duckdb');
+  if (!analysis.parsed) return manifest;
+  const keyByLower = new Map(Object.keys(manifest).map((k) => [k.toLowerCase(), k]));
+  const keys = [...new Set(analysis.tables.map((t) => keyByLower.get(t.name.toLowerCase())))];
+  if (keys.some((k) => k === undefined)) return manifest;
+  return Object.fromEntries(keys.map((k) => [k!, manifest[k!]]));
+}
 
 /**
  * Extracts simple table names referenced in a SQL query.

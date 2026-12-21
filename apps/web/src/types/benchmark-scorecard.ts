@@ -67,6 +67,13 @@ export interface BenchmarkGroupMetrics {
   guards: BenchmarkGuardStats[];
   failureReasons: BenchmarkCountedReason[];
   errorReasons: BenchmarkCountedReason[];
+  /** Deep research figures; absent when no judged trial carries a research report. */
+  research?: {
+    trials: number;
+    medianSubQuestions: number | null;
+    medianQueries: number | null;
+    stoppedBy: BenchmarkCountedReason[];
+  };
 }
 
 export interface BenchmarkRanking {
