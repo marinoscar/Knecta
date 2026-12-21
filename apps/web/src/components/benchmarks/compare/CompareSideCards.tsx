@@ -5,7 +5,7 @@ import { Alert, Box, Link, Paper, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 
 import type { BenchmarkCompareArm, BenchmarkCompareSide, BenchmarkSemanticsState } from '../../../types/benchmarks';
-import { formatDay } from '../format';
+import { formatDay, suiteName, type SuiteTitle } from '../format';
 import { benchmarkPath } from '../paths';
 import { SemanticsChip } from '../suite/SuiteBenchmarksList';
 
@@ -17,9 +17,9 @@ export function armsText(arms: readonly BenchmarkCompareArm[]): string {
   return `${arms.length} arms`;
 }
 
-function SideCard({ heading, side, arms }: { heading: string; side: BenchmarkCompareSide; arms: readonly BenchmarkCompareArm[] }) {
+function SideCard({ heading, side, arms, suites }: { heading: string; side: BenchmarkCompareSide; arms: readonly BenchmarkCompareArm[]; suites?: readonly SuiteTitle[] }) {
   const facts = [
-    `Suite ${side.suiteKey} v${side.suiteVersion}`,
+    `Suite ${suiteName(suites, side.suiteKey, side.suiteVersion)}`,
     arms.length > 0 ? armsText(arms) : null,
     side.commit ? `commit ${side.commit.slice(0, 7)}` : 'commit not recorded',
     formatDay(side.startedAt ?? side.completedAt),
@@ -55,13 +55,15 @@ export interface CompareSideCardsProps {
   current: BenchmarkCompareSide;
   baselineArms: readonly BenchmarkCompareArm[];
   currentArms: readonly BenchmarkCompareArm[];
+  /** Suite titles (an ontology suite's is its ontology's name); the key is shown without them. */
+  suites?: readonly SuiteTitle[];
 }
 
-export function CompareSideCards({ baseline, current, baselineArms, currentArms }: CompareSideCardsProps) {
+export function CompareSideCards({ baseline, current, baselineArms, currentArms, suites }: CompareSideCardsProps) {
   return (
-    <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' } }}>
-      <SideCard heading="Baseline" side={baseline} arms={baselineArms} />
-      <SideCard heading="This benchmark" side={current} arms={currentArms} />
+    <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' } }}>
+      <SideCard heading="Baseline" side={baseline} arms={baselineArms} suites={suites} />
+      <SideCard heading="This benchmark" side={current} arms={currentArms} suites={suites} />
     </Box>
   );
 }

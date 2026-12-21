@@ -29,7 +29,8 @@ function LayerCard({ title, chip, children, actions }: { title: string; chip: Re
       sx={{ p: 2, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}
     >
       <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+        {/* h2: the cards are the first sections under the page title (h1), so an h3 would skip a level. */}
+        <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>
           {title}
         </Typography>
         {chip}

@@ -5,9 +5,9 @@
 import { Box, LinearProgress, Link, Paper, Stack, Tooltip, Typography } from '@mui/material';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
-import type { BenchmarkListItem, BenchmarkSuite } from '../../types/benchmarks';
+import type { BenchmarkListItem } from '../../types/benchmarks';
 import { ResponsiveList, StatusChip, type Column } from '../../ui';
-import { formatInterval, formatLift, formatShare, formatSpend, formatStarted, suiteName } from './format';
+import { formatInterval, formatLift, formatShare, formatSpend, formatStarted, suiteName, type SuiteTitle } from './format';
 import { benchmarkPath } from './paths';
 
 /** The status in words and colour: "Running · 212 of 498", "Headline withheld", "Completed". */
@@ -66,7 +66,7 @@ function AccuracyCell({ b }: { b: BenchmarkListItem }) {
       <Typography variant="body2" sx={{ fontWeight: 600 }}>
         {live ? `${accuracy} so far` : interval ? `${accuracy} (${interval})` : accuracy}
       </Typography>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word', maxWidth: 200 }}>
         {top.label}
         {top.provisional ? ' · provisional' : ''}
       </Typography>
@@ -96,10 +96,10 @@ function ArmsCell({ b }: { b: BenchmarkListItem }) {
   );
 }
 
-function SuiteText({ b, suites }: { b: BenchmarkListItem; suites: readonly BenchmarkSuite[] | undefined }) {
+function SuiteText({ b, suites }: { b: BenchmarkListItem; suites: readonly SuiteTitle[] | undefined }) {
   return (
-    <Box sx={{ minWidth: 0 }}>
-      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+    <Box sx={{ minWidth: { xs: 0, md: 130 }, maxWidth: { md: 180 }, whiteSpace: 'normal' }}>
+      <Typography variant="body2" sx={{ overflowWrap: 'break-word' }}>
         {suiteName(suites, b.suiteKey, b.suiteVersion)}
       </Typography>
       {b.semanticsState === 'modified' && (
@@ -117,7 +117,8 @@ function started(b: BenchmarkListItem): string {
 
 export interface BenchmarksTableProps {
   items: readonly BenchmarkListItem[];
-  suites: readonly BenchmarkSuite[] | undefined;
+  /** Built-in suites, public packs and ontology suites (an ontology suite's title is its ontology's name). */
+  suites: readonly SuiteTitle[] | undefined;
 }
 
 export function BenchmarksTable({ items, suites }: BenchmarksTableProps) {
@@ -127,16 +128,25 @@ export function BenchmarksTable({ items, suites }: BenchmarksTableProps) {
       key: 'name',
       header: 'Name',
       render: (b) => (
-        <Link component={RouterLink} to={benchmarkPath(b.id)} variant="body2" underline="hover" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+        // A minimum width, and words broken only when one is longer than the
+        // column: the name never wraps letter by letter.
+        <Link
+          component={RouterLink}
+          to={benchmarkPath(b.id)}
+          variant="body2"
+          underline="hover"
+          sx={{ display: 'inline-block', minWidth: 140, fontWeight: 500, overflowWrap: 'break-word', wordBreak: 'normal' }}
+        >
           {b.name}
         </Link>
       ),
     },
-    { key: 'status', header: 'Status', render: (b) => <StatusCell b={b} />, width: 190 },
+    { key: 'status', header: 'Status', render: (b) => <StatusCell b={b} /> },
     { key: 'suite', header: 'Suite', render: (b) => <SuiteText b={b} suites={suites} /> },
     { key: 'arms', header: 'Arms', render: (b) => <ArmsCell b={b} />, align: 'right', width: 64 },
     { key: 'accuracy', header: 'Top accuracy', render: (b) => <AccuracyCell b={b} /> },
-    { key: 'lift', header: 'Ontology lift', render: (b) => <LiftCell b={b} />, hideBelow: 'lg' },
+    // The lift is on each benchmark's page and in its cards; the table shows it from `xl`, so Started fits from `lg`.
+    { key: 'lift', header: 'Ontology lift', render: (b) => <LiftCell b={b} />, hideBelow: 'xl' },
     { key: 'spend', header: 'Spend', render: (b) => <Typography variant="body2">{formatSpend(b)}</Typography>, align: 'right' },
     { key: 'started', header: 'Started', render: (b) => <Typography variant="body2">{started(b)}</Typography>, hideBelow: 'lg' },
   ];

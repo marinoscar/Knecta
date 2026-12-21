@@ -12,9 +12,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { trialChip } from '../../components/benchmarks/detail/BenchmarkTrialsList';
-import { armLetter, formatLatency, formatUsdSmall } from '../../components/benchmarks/format';
+import { armLetter, formatLatency, formatUsdSmall, reasonText } from '../../components/benchmarks/format';
 import { benchmarkPath } from '../../components/benchmarks/paths';
-import { words } from '../../components/benchmarks/trial/trialFormat';
 import { ChecksSection, GroundingSection, ModelCallsSection, SiblingsSection, SqlSection } from '../../components/benchmarks/trial/TrialSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { getBenchmark, getBenchmarkTrial } from '../../services/benchmarks';
@@ -75,7 +74,7 @@ export default function BenchmarkTrialPage() {
 
   const back = { to: benchmarkPath(id), label: benchmark?.name ?? 'Benchmark' };
   const chip = trial ? trialChip(trial) : null;
-  const reason = trial?.failureReason ? words(trial.failureReason) : null;
+  const reason = reasonText(trial?.failureReason);
   // A finished trial with no chat: it was deleted ("Also delete the chats its trials ran in").
   const chatRemoved = !!trial && trial.status === 'completed' && !trial.traceAvailable;
   const armIndex = trial && benchmark ? benchmark.arms.findIndex((a) => a.ref === trial.armRef) : -1;

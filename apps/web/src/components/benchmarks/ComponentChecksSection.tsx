@@ -51,7 +51,8 @@ export function checkTiles(results: BenchmarkCheckRunResults | null): Tile[] {
   if (notDerivable) joinNotes.push(`${notDerivable} not derivable`);
   const precision = formatShare(metric(vi, 'precision'));
   const meanDatasets = metric(cp, 'meanPackDatasets');
-  const f1 = metric(sm, 'relationshipF1');
+  // The API sends `relationshipsF1` (checks/component-checks.service.ts).
+  const f1 = metric(sm, 'relationshipsF1');
 
   return [
     {

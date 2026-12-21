@@ -21,11 +21,12 @@ import { BenchmarkTrialsList, NO_TRIAL_FILTERS, type TrialFilters } from '../../
 import { NotAlwaysPassedList } from '../../components/benchmarks/detail/NotAlwaysPassedList';
 import { QuestionGrid } from '../../components/benchmarks/detail/QuestionGrid';
 import { useArms } from '../../components/benchmarks/detail/arms';
-import { formatElapsed, formatStarted } from '../../components/benchmarks/format';
+import { formatElapsed, formatStarted, suiteName, type SuiteTitle } from '../../components/benchmarks/format';
 import { benchmarkComparePath, runAgainPath } from '../../components/benchmarks/paths';
 import { SemanticsChip } from '../../components/benchmarks/suite/SuiteBenchmarksList';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkDetail } from '../../hooks/useBenchmarkDetail';
+import { useBenchmarkSuiteTitles } from '../../hooks/useBenchmarkSuiteTitles';
 import { usePermissions } from '../../hooks/usePermissions';
 import { cancelBenchmark, deleteBenchmark, exportBenchmark } from '../../services/benchmarks';
 import type { BenchmarkDetail, BenchmarkExportFormat } from '../../types/benchmarks';
@@ -60,11 +61,11 @@ function DeleteChatsOption({ choice }: { choice: MutableRefObject<boolean> }) {
 }
 
 /**
- * "Suite knecta-fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min";
+ * "Suite Knecta fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min";
  * a public pack adds "hints given to every arm" or "no hints" after the trials.
  */
-function factsLine(b: BenchmarkDetail, questions: number | null): string {
-  const parts = [`Suite ${b.suiteKey} v${b.suiteVersion}`];
+function factsLine(b: BenchmarkDetail, questions: number | null, suites: readonly SuiteTitle[] | undefined): string {
+  const parts = [`Suite ${suiteName(suites, b.suiteKey, b.suiteVersion)}`];
   if (questions !== null) parts.push(`${questions} ${questions === 1 ? 'question' : 'questions'}`);
   parts.push(`${b.arms.length} ${b.arms.length === 1 ? 'arm' : 'arms'}`);
   if (b.trialsPerQuestion) parts.push(`${b.trialsPerQuestion} ${b.trialsPerQuestion === 1 ? 'trial' : 'trials'} each`);
@@ -101,6 +102,7 @@ export default function BenchmarkDetailPage() {
   const { isPhone } = useBreakpoint();
   const { hasPermission } = usePermissions();
   const { benchmark, scorecard, questionText, compareCandidates, live, reload } = useBenchmarkDetail(id);
+  const suiteTitles = useBenchmarkSuiteTitles();
   const { succeed, fail, feedback } = useSaveFeedback();
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -211,7 +213,7 @@ export default function BenchmarkDetailPage() {
               {card?.arms.some((a) => a.ranking.provisional) && <Chip size="small" variant="outlined" label="Provisional: fewer than 30 judged trials" />}
             </Stack>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
-              {factsLine(b, questions)}
+              {factsLine(b, questions, suiteTitles)}
             </Typography>
             {live && (
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>

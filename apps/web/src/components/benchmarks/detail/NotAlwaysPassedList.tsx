@@ -8,6 +8,7 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import type { BenchmarkMatrixState, BenchmarkNotAlwaysPassed, BenchmarkScorecard } from '../../../types/benchmark-scorecard';
 import { EmptyState, ResponsiveList, type Column } from '../../../ui';
+import { reasonText } from '../format';
 import { benchmarkTrialPath } from '../paths';
 import type { ArmInfo } from './arms';
 
@@ -88,7 +89,7 @@ export function NotAlwaysPassedList({ benchmarkId, scorecard, arms, questionText
       header: 'Most common reason',
       render: (r) => (
         <Typography variant="body2" sx={{ whiteSpace: 'normal', maxWidth: 320, overflowWrap: 'anywhere' }}>
-          {r.mostCommonReason ?? '—'}
+          {reasonText(r.mostCommonReason) ?? '—'}
         </Typography>
       ),
     },
@@ -112,7 +113,7 @@ export function NotAlwaysPassedList({ benchmarkId, scorecard, arms, questionText
       </Stack>
       {r.mostCommonReason && (
         <Typography variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>
-          {r.mostCommonReason}
+          {reasonText(r.mostCommonReason)}
         </Typography>
       )}
       <Box sx={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>{trialLink(r)}</Box>

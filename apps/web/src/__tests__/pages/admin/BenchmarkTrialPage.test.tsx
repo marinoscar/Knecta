@@ -166,7 +166,9 @@ describe('BenchmarkTrialPage', () => {
 
     const siblings = screen.getByRole('list', { name: 'Trials of this question' });
     expect(within(siblings).getByText('Trial 2 (this trial)')).toBeInTheDocument();
-    expect(within(siblings).getByRole('link', { name: 'Ontology · gpt-5.5, Trial 1: Pass' })).toHaveAttribute('href', '/admin/settings/benchmarks/b1/trials/t1');
+    // The name starts with the visible words ("Trial 1", "Pass"); the arm follows for screen readers (#303).
+    const sibling = within(siblings).getByRole('link', { name: /^Trial 1\s*Pass\s?, Ontology · gpt-5\.5$/ });
+    expect(sibling).toHaveAttribute('href', '/admin/settings/benchmarks/b1/trials/t1');
     expect(within(siblings).getByText('1 of 3 passed')).toBeInTheDocument();
     expect(within(siblings).getByText('0 of 1 passed')).toBeInTheDocument();
   });

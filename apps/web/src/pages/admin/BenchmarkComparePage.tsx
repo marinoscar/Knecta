@@ -20,6 +20,7 @@ import { CompareDifferences, UnmatchedArms } from '../../components/benchmarks/c
 import { CompareSideCards } from '../../components/benchmarks/compare/CompareSideCards';
 import { benchmarkPath } from '../../components/benchmarks/paths';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
+import { useBenchmarkSuiteTitles } from '../../hooks/useBenchmarkSuiteTitles';
 import { usePermissions } from '../../hooks/usePermissions';
 import { ApiError } from '../../services/api';
 import { getBenchmark, getBenchmarkComparison, getBenchmarkSuiteQuestions, setBenchmarkBaseline } from '../../services/benchmarks';
@@ -38,6 +39,7 @@ function message(err: unknown, fallback: string): string {
 
 export default function BenchmarkComparePage() {
   const { id = '', baseline = '' } = useParams<{ id: string; baseline: string }>();
+  const suiteTitles = useBenchmarkSuiteTitles();
   const { isPhone } = useBreakpoint();
   const { hasPermission } = usePermissions();
   const canRun = hasPermission('benchmarks:run');
@@ -152,6 +154,7 @@ export default function BenchmarkComparePage() {
             current={comparison.current}
             baselineArms={[...matchedBaseline, ...comparison.unmatchedArms.baseline]}
             currentArms={[...matchedCurrent, ...comparison.unmatchedArms.current]}
+            suites={suiteTitles}
           />
 
           {comparison.arms.length === 0 ? (
