@@ -31,7 +31,7 @@ import {
 import { ChatMessage } from '../components/data-agent/ChatMessage';
 import { LlmTraceDialog } from '../components/data-agent/LlmTraceDialog';
 import { getSharedChat } from '../services/api';
-import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, LlmTraceRecord } from '../types';
+import type { SharedChatData, DataChatMessage, ChartSpec, SharedLlmTrace, LlmTraceRecord, MessageResearchMetadata } from '../types';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from '../components/data-agent/verificationStatus';
 
 // Helper to format duration in ms
@@ -177,6 +177,10 @@ export default function SharedChatPage() {
             evidence: msg.metadata.evidence,
             durationMs: msg.metadata.durationMs,
             revisionsUsed: msg.metadata.revisionsUsed,
+            // Deep research (DA4.16): the shared brief and report, read-only. The share shape has no
+            // ids or corroboration detail; the report view reads either shape (researchView.ts).
+            mode: msg.metadata.mode,
+            research: msg.metadata.research as unknown as MessageResearchMetadata | undefined,
           }
         : undefined,
     })) as DataChatMessage[];
