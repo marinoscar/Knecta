@@ -137,7 +137,6 @@ describe('generate_relationships node', () => {
 
     expect(result).toEqual({
       relationships: [],
-      modelMetrics: [],
       modelAiContext: null,
     });
 
@@ -182,8 +181,8 @@ describe('generate_relationships node', () => {
       to: 'public.customers',
     });
 
-    // Model-level artifacts
-    expect(result.modelMetrics).toEqual([]);
+    // Model-level artifacts; metrics come only from propose_metrics (SMQ.8)
+    expect(result).not.toHaveProperty('modelMetrics');
     expect(result.modelAiContext).toBeNull();
 
     // Token accounting: initial (10/5/15) + call (100/50/150) = 110/55/165

@@ -48,7 +48,10 @@ function describeAnswer(table: string) {
   };
 }
 
-export function stubLlm(relationshipAiContext: Record<string, unknown>) {
+/** SMQ.8: what `propose_metrics` answers; an Error makes the call fail. */
+export type MetricsAnswer = unknown | Error;
+
+export function stubLlm(relationshipAiContext: Record<string, unknown>, metricsAnswer: MetricsAnswer = { metrics: [] }) {
   const usage = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
   const relationships = {
     relationships: [
@@ -73,6 +76,11 @@ export function stubLlm(relationshipAiContext: Record<string, unknown>) {
           const table = /Table: (?:public\.)?(\w+)/.exec(prompt)?.[1];
           if (!table || !COLUMNS[table]) throw new Error('unexpected describe prompt');
           return { parsed: describeAnswer(table), raw: { content: '', ...usage } };
+        }
+        // SMQ.8: no metrics proposed by default (a valid answer)
+        if (opts?.name === 'propose_metrics') {
+          if (metricsAnswer instanceof Error) throw metricsAnswer;
+          return { parsed: metricsAnswer, raw: { content: '', ...usage } };
         }
         return { parsed: relationships, raw: { content: '', ...usage } };
       }),
@@ -116,6 +124,12 @@ export function stubDiscovery() {
         },
       ],
     })),
+    // SMQ.8: the metric dry run (read-only validated path); answers one value
+    validateQuery: jest.fn(async () => ({ data: { ok: true }, timings: { elapsedMs: 1, connectMs: 0, reused: true } })),
+    executeQuery: jest.fn(async () => ({
+      data: { columns: [{ name: 'metric_value', type: 'numeric' }], rows: [[12.5]], rowCount: 1, truncated: false },
+      timings: { elapsedMs: 1, connectMs: 0, reused: true },
+    })),
     getColumnValueOverlap: jest.fn(async () => ({
       data: {
         childDistinctCount: 10,
@@ -149,11 +163,15 @@ export function stubPrisma() {
 
 export const service = { updateRunProgress: jest.fn().mockResolvedValue(undefined) };
 
-export async function runGeneration(relationshipAiContext: Record<string, unknown>) {
+export async function runGeneration(
+  relationshipAiContext: Record<string, unknown>,
+  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown> } = {},
+) {
   const prisma = stubPrisma();
+  const discovery = stubDiscovery();
   const graph = buildAgentGraph(
-    stubLlm(relationshipAiContext) as any,
-    stubDiscovery() as any,
+    stubLlm(relationshipAiContext, opts.metrics) as any,
+    discovery as any,
     prisma as any,
     service as any,
     'conn-1',
@@ -163,6 +181,7 @@ export async function runGeneration(relationshipAiContext: Record<string, unknow
     ['public.orders', 'public.customers'],
     'run-1',
     jest.fn(),
+    opts.generationSettings as any,
   );
   const final = await graph.invoke({
     connectionId: 'conn-1',
@@ -173,5 +192,5 @@ export async function runGeneration(relationshipAiContext: Record<string, unknow
     runId: 'run-1',
     modelName: 'Shop',
   });
-  return { prisma, final };
+  return { prisma, final, discovery };
 }

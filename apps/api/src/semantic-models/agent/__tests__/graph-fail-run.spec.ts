@@ -180,6 +180,7 @@ function responder(opts: { badRelationship?: boolean; failOrders?: boolean }): R
       if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ relationships: [], model_metrics: [] });
       return relationshipsAnswer(opts.badRelationship ? 'clients' : 'customers');
     }
+    if (prompt.startsWith('You propose business metrics')) return JSON.stringify({ metrics: [] });
     if (prompt.startsWith('You describe one database table')) {
       if (prompt.includes('Table: public.orders')) return opts.failOrders ? 'I cannot do that' : describeAnswer(prompt, 'orders');
       if (prompt.includes('Table: public.customers')) return describeAnswer(prompt, 'customers');
@@ -205,7 +206,10 @@ async function runGraph(opts: { badRelationship?: boolean; failOrders?: boolean 
   return { final, prisma, llm, discovery, semanticModelsService, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
 }
 
-const PHASES = ['profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships', 'assemble_model', 'validate_model'];
+const PHASES = [
+  'profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships',
+  'propose_metrics', 'check_metrics', 'assemble_model', 'validate_model',
+];
 
 describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
   const env = process.env.SEMANTIC_MODEL_CONCURRENCY;
@@ -278,7 +282,10 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(report.datasets.failed).toEqual([]);
     expect(report.relationships.kept).toBe(1);
     expect(report.phases.map((p) => p.name)).toEqual(PHASES);
-    expect(report.phases.every((p) => p.status === 'done')).toBe(true);
+    // SMQ.8: no metric was proposed, so there was nothing to check
+    expect(report.phases.filter((p) => p.name !== 'check_metrics').every((p) => p.status === 'done')).toBe(true);
+    expect(report.phases.find((p) => p.name === 'check_metrics')?.status).toBe('skipped');
+    expect(report.metrics).toMatchObject({ kept: 0, rejected: 0, answer: 'empty', proposed: 0 });
 
     // SMQ.5: one element row per dataset, field, relationship and metric
     const els = prisma.elements as any[];

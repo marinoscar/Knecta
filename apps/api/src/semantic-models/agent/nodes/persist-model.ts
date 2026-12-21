@@ -4,6 +4,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
 import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
+import { withMetricOutcomes } from '../../elements/metric-elements';
 
 const logger = new Logger('PersistModel');
 
@@ -32,7 +33,11 @@ export function createPersistNode(prisma: PrismaService) {
     // The model, its spec columns (SMQ.4), one element row per dataset, field,
     // relationship and metric (SMQ.5) and the run with its report (SMQ.2) are
     // written in one transaction: either all of them are stored or none.
-    const elementRows = buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? []);
+    // SMQ.8: kept metrics carry their checks; rejected ones become rejected proposals
+    const elementRows = withMetricOutcomes(
+      buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? []),
+      state.metricOutcomes ?? [],
+    );
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
