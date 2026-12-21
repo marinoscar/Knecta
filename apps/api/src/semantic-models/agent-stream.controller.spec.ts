@@ -8,6 +8,7 @@ function setup(fail = false) {
   const semanticModelsService = {
     getRun: jest.fn().mockResolvedValue({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n', semanticModelId: 'm' }),
     claimRun: jest.fn().mockResolvedValue(true),
+    getRunStatus: jest.fn().mockResolvedValue('executing'),
     updateRunProgress: jest.fn().mockResolvedValue(undefined),
     updateRunStatus: jest.fn().mockResolvedValue(undefined),
     recordRunUsage: jest.fn().mockResolvedValue(undefined),
@@ -31,7 +32,7 @@ function setup(fail = false) {
   };
   const raw = { writableEnded: false, writeHead: jest.fn(), write: jest.fn(), end: jest.fn(function (this: any) { this.writableEnded = true; }) };
   const res = { hijack: jest.fn(), raw } as any;
-  const controller = new AgentStreamController(agentService as any, semanticModelsService as any);
+  const controller = new AgentStreamController(agentService as any, semanticModelsService as any, { loadContext: jest.fn().mockResolvedValue(null) } as any);
   return { controller, semanticModelsService, res };
 }
 
@@ -54,5 +55,91 @@ describe('AgentStreamController token usage', () => {
     await controller.streamAgentRun('run-1', 'u1', {} as any, res);
     expect(semanticModelsService.updateRunStatus).toHaveBeenCalledWith('run-1', 'failed', 'model refused');
     expect(semanticModelsService.recordRunUsage).toHaveBeenCalledWith('run-1', expect.objectContaining({ promptTokens: 150, llmCalls: 2 }));
+  });
+});
+
+describe('AgentStreamController run end (SMQ.2)', () => {
+  const events = (res: any) =>
+    res.raw.write.mock.calls
+      .map((c: any[]) => String(c[0]))
+      .filter((s: string) => s.startsWith('data: '))
+      .map((s: string) => JSON.parse(s.slice(6)));
+
+  it('emits run_error with the report when the graph failed the run', async () => {
+    const { controller, semanticModelsService, res } = setup();
+    const report = { version: 1, outcome: 'failed', validation: { fatal: ['x'] } };
+    semanticModelsService.getRun
+      .mockResolvedValueOnce({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n' })
+      .mockResolvedValueOnce({ id: 'run-1', status: 'failed', errorMessage: 'Structural validation found 1 fatal issue(s): x', semanticModelId: null, report });
+    await controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    const sent = events(res);
+    expect(sent.find((e: any) => e.type === 'run_complete')).toBeUndefined();
+    expect(sent.find((e: any) => e.type === 'run_error')).toEqual({
+      type: 'run_error',
+      message: 'Structural validation found 1 fatal issue(s): x',
+      report,
+    });
+  });
+
+  it('emits run_complete with the failed tables of the report', async () => {
+    const { controller, semanticModelsService, res } = setup();
+    const report = { version: 1, outcome: 'completed_with_warnings', datasets: { failed: [{ table: 's.t2', reasonCode: 'llm_error', message: 'm' }] } };
+    semanticModelsService.getRun
+      .mockResolvedValueOnce({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n' })
+      .mockResolvedValueOnce({ id: 'run-1', status: 'completed', semanticModelId: 'm', report });
+    await controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    const done = events(res).find((e: any) => e.type === 'run_complete');
+    expect(done).toMatchObject({ semanticModelId: 'm', failedTables: ['s.t2'], report });
+  });
+});
+
+describe('AgentStreamController cancel (SMQ.14)', () => {
+  const events = (res: any) =>
+    res.raw.write.mock.calls
+      .map((c: any[]) => String(c[0]))
+      .filter((s: string) => s.startsWith('data: '))
+      .map((s: string) => JSON.parse(s.slice(6)));
+
+  afterEach(() => jest.useRealTimers());
+
+  it('emits run_cancelled, not run_complete, when the run was cancelled before it ended', async () => {
+    const { controller, semanticModelsService, res } = setup();
+    semanticModelsService.getRun
+      .mockResolvedValueOnce({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n' })
+      .mockResolvedValueOnce({ id: 'run-1', status: 'cancelled', semanticModelId: null, report: null });
+    await controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    const sent = events(res);
+    expect(sent.find((e: any) => e.type === 'run_complete')).toBeUndefined();
+    expect(sent.find((e: any) => e.type === 'run_cancelled')).toBeDefined();
+  });
+
+  it('aborts the graph when the status turns cancelled and never marks the run failed', async () => {
+    jest.useFakeTimers();
+    const { controller, semanticModelsService, res } = setup();
+    let seenSignal: AbortSignal | undefined;
+    const agentService = (controller as any).agentService;
+    agentService.createAgentGraph.mockResolvedValue({
+      initialState: {},
+      graph: {
+        stream: jest.fn(async (_s: unknown, opts: { signal: AbortSignal }) => {
+          seenSignal = opts.signal;
+          return (async function* () {
+            await new Promise((_resolve, reject) =>
+              opts.signal.addEventListener('abort', () => reject(new Error('Aborted'))),
+            );
+            yield {};
+          })();
+        }),
+      },
+    });
+    semanticModelsService.getRunStatus.mockResolvedValue('cancelled');
+    const done = controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    await jest.advanceTimersByTimeAsync(2500);
+    await done;
+    expect(seenSignal?.aborted).toBe(true);
+    expect(semanticModelsService.updateRunStatus).not.toHaveBeenCalled();
+    expect(semanticModelsService.recordRunUsage).toHaveBeenCalled();
+    expect(events(res).map((e: any) => e.type)).toContain('run_cancelled');
+    expect(res.raw.end).toHaveBeenCalled();
   });
 });

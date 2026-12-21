@@ -1,0 +1,381 @@
+/**
+ * SMQ.15 (#323): the pure parts of importing an Ossie 0.1.1 document into a
+ * semantic model and of validating one: parse (YAML or JSON text, or an
+ * object), locate structural problems as JSON Pointers, merge by name, the
+ * diff per element kind, the element a pointer falls in, and the dataset
+ * sources to check on the connection. No database, no logging.
+ */
+import * as jsYaml from 'js-yaml';
+import { validateAndFixModel } from '../agent/validation/structural-validator';
+import { CheckedOssieDocument, checkOssieDocument } from '../agent/osi/ossie-document';
+import { OSSIE_SPEC_VERSION } from '../agent/osi/ossie-schema-validator';
+import {
+  ELEMENT_KINDS,
+  ElementKind,
+  definitionOf,
+  elementId,
+  extractElements,
+  metricKey,
+  stableJson,
+} from '../elements/element-document';
+
+type Obj = Record<string, any>;
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+
+/** Longest document text accepted (characters). The request body limit (1 MiB) applies first. */
+export const MAX_IMPORT_DOCUMENT_CHARS = 1_000_000;
+/** Most JSON nodes a parsed document may expand to (guards against YAML alias expansion). */
+export const MAX_IMPORT_DOCUMENT_NODES = 200_000;
+
+export type ImportFormat = 'yaml' | 'json';
+export type ImportMode = 'replace' | 'merge';
+
+/** One located problem. Messages name elements and keys, never document text. */
+export interface LocatedProblem {
+  /** `ossie`: the Ossie 0.1.1 JSON Schema; `knecta`: Knecta's structural and reference checks; `parse`: the text did not parse. */
+  source: 'ossie' | 'knecta' | 'parse';
+  severity: 'error' | 'warning';
+  /** JSON Pointer (RFC 6901) into the document; '' for the root or when unknown. */
+  pointer: string;
+  message: string;
+  /** Machine-readable reason, where there is one. */
+  code?: string;
+  /** The element the pointer falls in, so a screen can jump to it. */
+  element?: { kind: ElementKind; key: string } | null;
+  /** Merge only: whether the pointer is into the imported document or the merged result. */
+  document?: 'imported' | 'result';
+  /** 1-based line and column, for a parse error of YAML or JSON text. */
+  line?: number;
+  column?: number;
+}
+
+export class ImportDocumentError extends Error {
+  constructor(
+    readonly code: 'IMPORT_UNREADABLE' | 'IMPORT_TOO_LARGE' | 'OSSIE_VERSION_UNSUPPORTED',
+    message: string,
+    readonly problems: LocatedProblem[],
+  ) {
+    super(message);
+  }
+}
+
+/** Count JSON nodes, stopping at `max` (shared YAML aliases count every time they are reached). */
+function countNodes(value: unknown, max: number): number {
+  let count = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    count += 1;
+    if (count > max) return count;
+    if (Array.isArray(v)) for (const x of v) stack.push(x);
+    else if (isObj(v)) for (const k of Object.keys(v)) stack.push(v[k]);
+  }
+  return count;
+}
+
+/**
+ * Parse an import document: an object, or YAML or JSON text. `format: json`
+ * reads the text as strict JSON; otherwise YAML (which reads JSON too), with
+ * the core schema so that a date-like string stays a string. Error messages
+ * carry the line and column, never a snippet of the text.
+ */
+export function parseImportDocument(input: unknown, format?: ImportFormat): Obj {
+  let parsed: unknown = input;
+  if (typeof input === 'string') {
+    if (input.length > MAX_IMPORT_DOCUMENT_CHARS) {
+      throw new ImportDocumentError('IMPORT_TOO_LARGE', `The document is longer than ${MAX_IMPORT_DOCUMENT_CHARS} characters`, []);
+    }
+    if (format === 'json') {
+      try {
+        parsed = JSON.parse(input);
+      } catch (err) {
+        const position = /position (\d+)/.exec(err instanceof Error ? err.message : '');
+        const problem: LocatedProblem = { source: 'parse', severity: 'error', pointer: '', message: 'The document is not valid JSON' };
+        if (position) {
+          const before = input.slice(0, Number(position[1]));
+          const lines = before.split('\n');
+          problem.line = lines.length;
+          problem.column = lines[lines.length - 1].length + 1;
+        }
+        throw new ImportDocumentError('IMPORT_UNREADABLE', 'The document is not valid JSON', [problem]);
+      }
+    } else {
+      try {
+        parsed = jsYaml.load(input, { schema: jsYaml.CORE_SCHEMA });
+      } catch (err) {
+        const y = err as { reason?: string; mark?: { line?: number; column?: number } };
+        const problem: LocatedProblem = {
+          source: 'parse',
+          severity: 'error',
+          pointer: '',
+          message: `The document is not valid YAML${y.reason ? `: ${y.reason}` : ''}`,
+        };
+        if (typeof y.mark?.line === 'number') problem.line = y.mark.line + 1;
+        if (typeof y.mark?.column === 'number') problem.column = y.mark.column + 1;
+        throw new ImportDocumentError('IMPORT_UNREADABLE', 'The document is not valid YAML', [problem]);
+      }
+    }
+  }
+  if (!isObj(parsed)) {
+    throw new ImportDocumentError('IMPORT_UNREADABLE', 'The document must be a YAML or JSON object', [
+      { source: 'parse', severity: 'error', pointer: '', message: 'The document must be a YAML or JSON object' },
+    ]);
+  }
+  if (countNodes(parsed, MAX_IMPORT_DOCUMENT_NODES) > MAX_IMPORT_DOCUMENT_NODES) {
+    throw new ImportDocumentError('IMPORT_TOO_LARGE', `The document expands to more than ${MAX_IMPORT_DOCUMENT_NODES} values`, []);
+  }
+  if (parsed.version !== undefined && parsed.version !== OSSIE_SPEC_VERSION) {
+    const message =
+      `Import reads Ossie ${OSSIE_SPEC_VERSION} documents` +
+      (typeof parsed.version === 'string' && parsed.version.startsWith('0.3')
+        ? '; importing the Ossie 0.3 shape is not supported yet'
+        : '');
+    throw new ImportDocumentError('OSSIE_VERSION_UNSUPPORTED', message, [
+      { source: 'ossie', severity: 'error', pointer: '/version', message, code: 'OSSIE_VERSION_UNSUPPORTED' },
+    ]);
+  }
+  // A plain JSON copy: no shared references, nothing the caller's object can change later
+  return clone(parsed);
+}
+
+/** The JSON Pointer of a structural validator message (`Dataset[2] "orders".fields[1] ...`). */
+export function structuralPointer(message: string): string {
+  let m = /^Dataset\[(\d+)\](?: "[^"]*")?\.fields\[(\d+)\]/.exec(message);
+  if (m) return `/semantic_model/0/datasets/${m[1]}/fields/${m[2]}`;
+  m = /^Dataset\[(\d+)\]/.exec(message);
+  if (m) return `/semantic_model/0/datasets/${m[1]}`;
+  m = /^Relationship\[(\d+)\]/.exec(message);
+  if (m) return `/semantic_model/0/relationships/${m[1]}`;
+  m = /^Metric\[(\d+)\]/.exec(message);
+  if (m) return `/semantic_model/0/metrics/${m[1]}`;
+  if (message.startsWith('Model definition')) return '/semantic_model/0';
+  return '';
+}
+
+function unescapeToken(t: string): string {
+  return t.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+/** The element a JSON Pointer falls in, or null (root, model definition, unknown index). */
+export function elementAtPointer(doc: unknown, pointer: string): { kind: ElementKind; key: string } | null {
+  const def = definitionOf(doc);
+  if (!def || !pointer.startsWith('/semantic_model/0/')) return null;
+  const parts = pointer.split('/').slice(3).map(unescapeToken);
+  const at = (list: unknown, i: string): Obj | null => {
+    if (!Array.isArray(list) || !/^\d+$/.test(i)) return null;
+    const v = list[Number(i)];
+    return isObj(v) && typeof v.name === 'string' && v.name !== '' ? v : null;
+  };
+  if (parts[0] === 'datasets') {
+    const ds = at(def.datasets, parts[1]);
+    if (!ds) return null;
+    if (parts[2] === 'fields') {
+      const f = at(ds.fields, parts[3]);
+      if (f) return { kind: 'field', key: `${ds.name}.${f.name}` };
+    }
+    if (parts[2] === 'metrics') {
+      const m = at(ds.metrics, parts[3]);
+      if (m) return { kind: 'metric', key: metricKey(m.name, ds.name) };
+    }
+    return { kind: 'dataset', key: ds.name };
+  }
+  if (parts[0] === 'relationships') {
+    const r = at(def.relationships, parts[1]);
+    return r ? { kind: 'relationship', key: r.name } : null;
+  }
+  if (parts[0] === 'metrics') {
+    const m = at(def.metrics, parts[1]);
+    return m ? { kind: 'metric', key: m.name } : null;
+  }
+  return null;
+}
+
+/** The result of the structural validator and the Ossie schema on one document. */
+export interface DocumentCheck {
+  /** The structurally fixed, normalized document (what a save would store). */
+  checked: CheckedOssieDocument;
+  /** Structural errors (`knecta`) and schema problems (`ossie`), located. */
+  errors: LocatedProblem[];
+  /** Structural warnings, located. */
+  warnings: LocatedProblem[];
+  fixedIssues: string[];
+  structuralValid: boolean;
+}
+
+/**
+ * Run the structural validator (it fixes what it can on a copy) and then the
+ * Ossie schema on the fixed, normalized copy: the same steps as PATCH.
+ * Pointers of structural problems refer to the input; schema pointers to the
+ * normalized copy (the same indexes: normalization never reorders).
+ */
+export function checkDocument(input: Obj): DocumentCheck {
+  const copy = clone(input);
+  const structural = validateAndFixModel(copy);
+  const checked = checkOssieDocument(copy);
+  const errors: LocatedProblem[] = [];
+  const located = (message: string, severity: 'error' | 'warning'): LocatedProblem => {
+    const pointer = structuralPointer(message);
+    return { source: 'knecta', severity, pointer, message, element: elementAtPointer(copy, pointer) };
+  };
+  for (const issue of structural.fatalIssues) errors.push(located(issue, 'error'));
+  for (const p of checked.schema.problems) {
+    errors.push({ source: 'ossie', severity: 'error', pointer: p.pointer, message: p.message, element: elementAtPointer(checked.document, p.pointer) });
+  }
+  return {
+    checked,
+    errors,
+    warnings: structural.warnings.map((w) => located(w, 'warning')),
+    fixedIssues: structural.fixedIssues,
+    structuralValid: structural.isValid,
+  };
+}
+
+/** Merge a list by `name`: an entry of `incoming` replaces the entry of the same name, new names are appended. */
+function mergeByName(base: unknown, incoming: unknown, mergeEntry?: (old: Obj, next: Obj) => Obj): Obj[] | undefined {
+  const out: Obj[] = Array.isArray(base) ? clone(base) : [];
+  if (!Array.isArray(incoming)) return Array.isArray(base) ? out : undefined;
+  for (const entry of incoming) {
+    if (!isObj(entry)) continue;
+    const i = typeof entry.name === 'string' ? out.findIndex((o) => isObj(o) && o.name === entry.name) : -1;
+    if (i >= 0) out[i] = mergeEntry ? mergeEntry(out[i], entry) : clone(entry);
+    else out.push(clone(entry));
+  }
+  return out;
+}
+
+/**
+ * `merge`: the imported document adds and updates by name and never deletes.
+ * Model-level properties and a dataset's own properties given by the import
+ * replace the stored ones, and those it leaves out are kept (a dataset listed
+ * only to carry new fields keeps its primary key and description); fields,
+ * dataset metrics, relationships and model metrics are replaced whole by name,
+ * new names are added. Both documents should
+ * be normalized (Knecta values in their extensions) before the merge.
+ */
+export function mergeDocuments(base: unknown, incoming: Obj): Obj {
+  const baseDef = definitionOf(base);
+  const incDef = definitionOf(incoming);
+  if (!baseDef) return clone(incoming);
+  const result = clone(base) as Obj;
+  if (!incDef) return result;
+  const def = definitionOf(result)!;
+  for (const [k, v] of Object.entries(incDef)) {
+    if (k === 'datasets' || k === 'relationships' || k === 'metrics') continue;
+    def[k] = clone(v);
+  }
+  const datasets = mergeByName(def.datasets, incDef.datasets, (old, next) => {
+    const { fields: _f, metrics: _m, ...own } = next;
+    const { fields: _of, metrics: _om, ...oldOwn } = old;
+    const merged: Obj = { ...oldOwn, ...clone(own) };
+    const fields = mergeByName(old.fields, next.fields);
+    const metrics = mergeByName(old.metrics, next.metrics);
+    if (fields !== undefined) merged.fields = fields;
+    if (metrics !== undefined) merged.metrics = metrics;
+    return merged;
+  });
+  if (datasets !== undefined) def.datasets = datasets;
+  const relationships = mergeByName(def.relationships, incDef.relationships);
+  if (relationships !== undefined) def.relationships = relationships;
+  const metrics = mergeByName(def.metrics, incDef.metrics);
+  if (metrics !== undefined) def.metrics = metrics;
+  // Root keys other than the definitions (version, custom_extensions)
+  for (const [k, v] of Object.entries(incoming)) {
+    if (k !== 'semantic_model') result[k] = clone(v);
+  }
+  return result;
+}
+
+export interface KindDiff {
+  added: string[];
+  changed: string[];
+  removed: string[];
+}
+
+export type ElementDiff = Record<ElementKind, KindDiff>;
+
+export interface DocumentDiff {
+  /** Element keys per kind. A rename reads as a removed key and an added key. */
+  diff: ElementDiff;
+  /** Counts per kind and in total. */
+  counts: Record<ElementKind | 'total', { added: number; changed: number; removed: number }>;
+  /** Model-level properties (name, description, ai_context, extensions) changed. */
+  modelChanged: boolean;
+  /** Anything at all differs (key order aside). False: the import is a no-op on the document. */
+  documentChanged: boolean;
+}
+
+/** What turns `previous` into `next`, per element kind, by element key. */
+export function diffDocuments(previous: unknown, next: unknown): DocumentDiff {
+  const prev = new Map(extractElements(previous).map((e) => [elementId(e.kind, e.key), e]));
+  const nextEls = extractElements(next);
+  const nextIds = new Set(nextEls.map((e) => elementId(e.kind, e.key)));
+  const diff = Object.fromEntries(ELEMENT_KINDS.map((k) => [k, { added: [], changed: [], removed: [] }])) as unknown as ElementDiff;
+  for (const e of nextEls) {
+    const before = prev.get(elementId(e.kind, e.key));
+    if (!before) diff[e.kind].added.push(e.key);
+    else if (before.content !== e.content) diff[e.kind].changed.push(e.key);
+  }
+  for (const [id, e] of prev) if (!nextIds.has(id)) diff[e.kind].removed.push(e.key);
+
+  const counts = {} as DocumentDiff['counts'];
+  const total = { added: 0, changed: 0, removed: 0 };
+  for (const k of ELEMENT_KINDS) {
+    counts[k] = { added: diff[k].added.length, changed: diff[k].changed.length, removed: diff[k].removed.length };
+    total.added += counts[k].added;
+    total.changed += counts[k].changed;
+    total.removed += counts[k].removed;
+  }
+  counts.total = total;
+
+  const own = (doc: unknown) => {
+    const def = definitionOf(doc);
+    if (!def) return 'null';
+    const { datasets: _d, relationships: _r, metrics: _m, ...rest } = def;
+    const root = isObj(doc) ? Object.fromEntries(Object.entries(doc).filter(([k]) => k !== 'semantic_model')) : {};
+    return stableJson({ rest, root });
+  };
+  return {
+    diff,
+    counts,
+    modelChanged: own(previous) !== own(next),
+    documentChanged: stableJson(previous ?? null) !== stableJson(next),
+  };
+}
+
+/** A dataset `source` split into database, schema and table (quotes removed). */
+export function parseSource(source: string, defaultDatabase: string): { database: string; schema: string; table: string } | null {
+  const parts: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  for (const ch of source.trim()) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+    } else if (ch === '"' || ch === '`') quote = ch;
+    else if (ch === '[') quote = ']';
+    else if (ch === '.') {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  parts.push(cur);
+  if (parts.some((p) => p.trim() === '')) return null;
+  if (parts.length === 3) return { database: parts[0], schema: parts[1], table: parts[2] };
+  if (parts.length === 2) return { database: defaultDatabase, schema: parts[0], table: parts[1] };
+  return null;
+}
+
+/** Dataset sources of a document with their pointers. */
+export function datasetSources(doc: unknown): { dataset: string; source: string; pointer: string }[] {
+  const def = definitionOf(doc);
+  if (!def || !Array.isArray(def.datasets)) return [];
+  const out: { dataset: string; source: string; pointer: string }[] = [];
+  def.datasets.forEach((ds: unknown, i: number) => {
+    if (isObj(ds) && typeof ds.name === 'string' && typeof ds.source === 'string' && ds.source.trim() !== '') {
+      out.push({ dataset: ds.name, source: ds.source, pointer: `/semantic_model/0/datasets/${i}/source` });
+    }
+  });
+  return out;
+}

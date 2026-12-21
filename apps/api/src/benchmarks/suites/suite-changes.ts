@@ -6,6 +6,7 @@
  * question, ignoring case and punctuation) and compared by canonical JSON, so
  * key order and the order of unordered lists never count as a change.
  */
+import { inlineKnectaDocument } from '../../semantic-models/agent/osi/knecta-extensions';
 import { canonicalJson, normalizeVerifiedExample, type HashableVerifiedExample } from '../../semantic-models/utils/semantic-model-hash';
 import { normalizeQuestion } from './verified-queries';
 
@@ -67,8 +68,10 @@ function diffMaps(
 
 /** Per-element differences between two OSI semantic models. */
 export function diffSemanticModels(factoryModel: unknown, currentModel: unknown): SuiteChange[] {
-  const f = definition(factoryModel);
-  const c = definition(currentModel);
+  // Compared in the pre-SMQ.4 shape: moving Knecta values into the extension
+  // (and adding the root version) is not a change.
+  const f = definition(inlineKnectaDocument(factoryModel));
+  const c = definition(inlineKnectaDocument(currentModel));
   const changes: SuiteChange[] = [];
 
   // Model-level properties (name, description, AI context, extensions)

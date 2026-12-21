@@ -9,7 +9,10 @@ import {
   benchmarksSettingsPatchSchema,
   authSettingsSchema,
   authSettingsPatchSchema,
+  semanticModelSettingsSchema,
+  semanticModelSettingsPatchSchema,
   agentPhasesSchema,
+  semanticModelAgentConfigSchema,
 } from '../../common/schemas/settings.schema';
 
 const notificationChannelConfigSchema = z.object({
@@ -35,7 +38,7 @@ export const updateSystemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
@@ -48,6 +51,7 @@ export const updateSystemSettingsSchema = z.object({
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
   auth: authSettingsSchema.optional(),
+  semanticModel: semanticModelSettingsSchema.optional(),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -65,7 +69,7 @@ export const patchSystemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
@@ -78,6 +82,7 @@ export const patchSystemSettingsSchema = z.object({
   dataAgent: dataAgentSettingsPatchSchema.optional(),
   benchmarks: benchmarksSettingsPatchSchema.optional(),
   auth: authSettingsPatchSchema.optional(),
+  semanticModel: semanticModelSettingsPatchSchema.optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(

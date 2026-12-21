@@ -142,6 +142,16 @@ export interface DiscoveryDriver extends DatabaseDriver {
     parentColumn: string,
     sampleSize?: number,
   ): Promise<ColumnValueOverlapResult>;
+  /**
+   * The catalog comment of a table or view, or null when it has none or the
+   * engine does not expose one (SMQ.6). Read-only catalog query.
+   */
+  getTableComment(params: ConnectionParams, database: string, schema: string, table: string): Promise<string | null>;
+  /**
+   * Declared unique constraints of a table (not the primary key), one column
+   * list each, or none when the engine does not expose them (SMQ.6).
+   */
+  listUniqueConstraints(params: ConnectionParams, database: string, schema: string, table: string): Promise<string[][]>;
   /** Opens a session, runs one read-only statement with the row cap, closes the session. */
   executeReadOnlyQuery(params: ConnectionParams, sql: string, maxRows?: number): Promise<QueryResult>;
   /** Opens a session, dry-runs the statement, closes the session. */

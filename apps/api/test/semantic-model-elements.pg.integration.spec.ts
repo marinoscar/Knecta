@@ -1,0 +1,127 @@
+/**
+ * SMQ.5 against a real PostgreSQL: element rows, the review flow and the
+ * reconcile on PATCH through Prisma (jsonb, the unique key, transactions,
+ * the JSON path filter, cascade).
+ *
+ * Opt-in: runs only when ELEMENTS_IT_DATABASE names a database with all
+ * migrations applied, on the server given by POSTGRES_HOST / POSTGRES_PORT /
+ * POSTGRES_USER / POSTGRES_PASSWORD. It creates its own user, connection and
+ * semantic model and deletes them (cascade) at the end.
+ *   ELEMENTS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
+ *     npx jest --config ./test/jest.config.js semantic-model-elements.pg
+ */
+import { randomUUID } from 'crypto';
+import { PrismaClient } from '@prisma/client';
+import { HttpException } from '@nestjs/common';
+import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
+import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
+import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
+import { shopModel, expr } from '../src/semantic-models/elements/__tests__/fixtures';
+import type { PrismaService } from '../src/prisma/prisma.service';
+
+const database = process.env.ELEMENTS_IT_DATABASE;
+const describeIfDb = database ? describe : describe.skip;
+
+describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
+  let prisma: PrismaClient;
+  let service: SemanticModelElementsService;
+  let models: SemanticModelsService;
+  let connectionId: string;
+  let userId: string;
+  let modelId: string;
+
+  const row = (kind: string, key: string) =>
+    prisma.semanticModelElement.findUnique({ where: { semanticModelId_kind_key: { semanticModelId: modelId, kind: kind as any, key } } });
+  const doc = async () => (await prisma.semanticModel.findUnique({ where: { id: modelId } }))!;
+
+  beforeAll(async () => {
+    const user = encodeURIComponent(process.env.POSTGRES_USER || 'postgres');
+    const password = encodeURIComponent(process.env.POSTGRES_PASSWORD || '');
+    const url = `postgresql://${user}:${password}@${process.env.POSTGRES_HOST || '127.0.0.1'}:${process.env.POSTGRES_PORT || '5432'}/${database}`;
+    prisma = new PrismaClient({ datasourceUrl: url });
+    service = new SemanticModelElementsService(prisma as unknown as PrismaService);
+    models = new SemanticModelsService(prisma as unknown as PrismaService);
+    userId = randomUUID();
+    connectionId = randomUUID();
+    modelId = randomUUID();
+    await prisma.user.create({ data: { id: userId, email: `smq5-${userId}@example.test` } as any });
+    await prisma.dataConnection.create({ data: { id: connectionId, name: 'smq5-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
+    // Stored as every model is since SMQ.4: structurally fixed, then normalized
+    // (Knecta values in custom_extensions) and valid against the Ossie schema
+    const raw = shopModel();
+    validateAndFixModel(raw);
+    const checked = checkOssieDocument(raw);
+    expect(checked.schema.valid).toBe(true);
+    const model = checked.document as any;
+    await prisma.semanticModel.create({ data: { id: modelId, name: 'smq5', connectionId, databaseName: 'db', model } });
+  });
+
+  afterAll(async () => {
+    if (connectionId) await prisma.dataConnection.delete({ where: { id: connectionId } }).catch(() => undefined);
+    if (userId) await prisma.user.delete({ where: { id: userId } }).catch(() => undefined);
+    await prisma?.$disconnect();
+  });
+
+  it('creates rows lazily, lists and counts them', async () => {
+    const summary = await service.summary(modelId);
+    expect(summary).toMatchObject({ total: 16, needs_review: 16, modelVersion: 1 });
+    const page = await service.list(modelId, { dataset: 'orders', page: 1, pageSize: 50 } as any);
+    expect(page.items.map((i) => i.key).sort()).toEqual(
+      ['orders', 'orders.amount', 'orders.customer_id', 'orders.order_date', 'orders.order_id', 'orders_to_customers'].sort(),
+    );
+  });
+
+  it('rejects then accepts a metric; the stored document round-trips', async () => {
+    const before = JSON.stringify((await doc()).model);
+    const metric = (await row('metric', 'order_count'))!;
+    await service.review(modelId, metric.id, 'rejected', 1, userId);
+    expect(await row('metric', 'order_count')).toMatchObject({ reviewStatus: 'rejected', inModel: false, decidedByUserId: userId });
+    expect(((await doc()).model as any).semantic_model[0].metrics).toHaveLength(2);
+    expect((await doc()).metricCount).toBe(2);
+
+    // A rejected relationship proposal is still found by the dataset filter (JSON path)
+    const rel = (await row('relationship', 'orders_to_customers'))!;
+    await service.review(modelId, rel.id, 'rejected', 2, userId);
+    const page = await service.list(modelId, { dataset: 'customers', kind: 'relationship', page: 1, pageSize: 50 } as any);
+    expect(page.items.map((i) => i.key)).toEqual(['orders_to_customers']);
+    await service.review(modelId, rel.id, 'accepted', 3, userId);
+
+    await service.review(modelId, metric.id, 'accepted', 4, userId);
+    expect(JSON.stringify((await doc()).model)).toBe(before);
+    expect((await doc()).modelVersion).toBe(5);
+    // The review edits re-ran the Ossie schema check and stored its result
+    expect((await doc()).specValid).toBe(true);
+    expect((await doc()).specVersion).toBe('0.1.1');
+  });
+
+  it('refuses a stale version and a dangling reference', async () => {
+    const field = (await row('field', 'orders.amount'))!;
+    await expect(service.review(modelId, field.id, 'rejected', 1, userId)).rejects.toMatchObject({ status: 409 });
+    const refused = await service.review(modelId, field.id, 'rejected', 5, userId).catch((e: HttpException) => e.getResponse() as any);
+    expect(refused.code).toBe('ELEMENT_REFERENCED');
+    expect(refused.details.conflicts[0].keys).toEqual(['total_revenue']);
+  });
+
+  it('reconciles rows on PATCH and deletes rejected rows only', async () => {
+    const revenue = (await row('metric', 'total_revenue'))!;
+    await service.review(modelId, revenue.id, 'accepted', 5, userId);
+    const next = JSON.parse(JSON.stringify((await doc()).model));
+    next.semantic_model[0].metrics[0].name = 'revenue';
+    next.semantic_model[0].metrics.push({ name: 'avg_amount', expression: expr('AVG(orders.amount)') });
+    await models.update(modelId, { model: next }, userId, 6);
+    expect(await row('metric', 'revenue')).toMatchObject({ id: revenue.id, reviewStatus: 'accepted', editedByUser: true });
+    expect(await row('metric', 'avg_amount')).toMatchObject({ origin: 'user' });
+
+    const cc = (await row('metric', 'customer_count'))!;
+    await service.review(modelId, cc.id, 'rejected', 7, userId);
+    const before = JSON.stringify((await doc()).model);
+    const result = await service.bulk(modelId, { action: 'delete_rejected' }, 8, userId);
+    expect(result).toMatchObject({ deleted: 1, modelVersion: 9 });
+    expect(await row('metric', 'customer_count')).toBeNull();
+    expect(JSON.stringify((await doc()).model)).toBe(before);
+    expect(await row('metric', 'revenue')).toMatchObject({ reviewStatus: 'accepted' });
+    const audits = await prisma.auditEvent.count({ where: { targetId: modelId, action: 'semantic_model.element_reviewed' } });
+    expect(audits).toBe(7);
+  });
+});

@@ -15,6 +15,34 @@ import {
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
 import { WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
+import {
+  ProfileColumnSpec,
+  buildColumnStatsSql,
+  buildTopValuesSql,
+  parseColumnStatsRow,
+  ParsedColumnStats,
+  profileDialectFor,
+  profileTableRef,
+} from './table-profile-sql';
+import {
+  RelationshipProofRequest,
+  RelationshipProofResult,
+  buildContainmentSql,
+  buildIntegerRangeSql,
+  buildJoinProbeSql,
+  buildUniquenessSql,
+  parseContainmentRow,
+  parseIntegerRangeRow,
+  parseUniquenessRow,
+} from './relationship-proof-sql';
+
+/** The connection's engine has no dialect for SQL built in code (profiling, relationship proof). */
+export class ProofNotSupportedError extends Error {
+  constructor(dbType: string) {
+    super(`Relationship proof is not supported for ${dbType}`);
+    this.name = 'ProofNotSupportedError';
+  }
+}
 
 /**
  * Warehouse timings of one agent statement (DA2.11). `connectMs` is 0 when a
@@ -447,6 +475,143 @@ LIMIT ${limit}`;
     );
 
     return values;
+  }
+
+  /**
+   * The catalog comment of a table (SMQ.6), or null. Only PostgreSQL reads
+   * one today; other drivers return null.
+   */
+  async getTableComment(connectionId: string, database: string, schema: string, table: string) {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    const comment = await driver.getTableComment(params, database, schema, table);
+    return { data: comment };
+  }
+
+  /** Declared unique constraints of a table (SMQ.6); none for engines that do not expose them. */
+  async listUniqueConstraints(connectionId: string, database: string, schema: string, table: string) {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    const constraints = await driver.listUniqueConstraints(params, database, schema, table);
+    return { data: constraints };
+  }
+
+  /**
+   * Profile statistics of some columns of one table over a sample of its
+   * first `sampleRows` rows (SMQ.6): sampled row count, and per column the
+   * distinct count, empty count and, for numeric and date columns, min and
+   * max as text. One read-only statement built in code, sent through the
+   * read-only validator. Throws when the engine has no profiling dialect or
+   * the statement fails; the caller decides what is inconclusive. Values are
+   * never logged.
+   */
+  async profileColumnStats(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    columns: ProfileColumnSpec[],
+    sampleRows: number,
+  ): Promise<{ data: { sampledRows: number | null; columns: ParsedColumnStats[] } }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) {
+      throw new Error(`Profiling is not supported for ${dbType}`);
+    }
+    const sql = buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows);
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, 1);
+    const row = result.rows[0] ?? [];
+    const parsed = parseColumnStatsRow(row, columns.length);
+    this.logger.log(
+      `Profiled ${columns.length} columns of table ${table} for connection ${connectionId} (${parsed.sampledRows ?? '-'} sampled rows)`,
+    );
+    return { data: parsed };
+  }
+
+  /**
+   * The `limit` most frequent non-blank values of one column in a sample of
+   * the first `sampleRows` rows, as text (SMQ.6). Values are never logged,
+   * only their count.
+   */
+  async getTopColumnValues(
+    connectionId: string,
+    database: string,
+    schema: string,
+    table: string,
+    column: string,
+    sampleRows: number,
+    limit: number,
+  ): Promise<{ data: string[] }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) {
+      throw new Error(`Profiling is not supported for ${dbType}`);
+    }
+    const sql = buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit);
+    const result = await this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, limit);
+    const values = result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '');
+    this.logger.log(`Retrieved ${values.length} top values for column ${column} in table ${table} for connection ${connectionId}`);
+    return { data: values };
+  }
+
+  /**
+   * One statement of the relationship proof (SMQ.7, #315), built in code from
+   * table and column names (`relationship-proof-sql.ts`), sent through the
+   * read-only validator and the driver's read-only path. Returns counts only;
+   * never a warehouse value. Throws `ProofNotSupportedError` for an engine
+   * without a dialect, and the driver's error when the statement fails: the
+   * caller makes the relationship `inconclusive`. Nothing here is logged but
+   * the statement kind and the table names.
+   */
+  async runRelationshipProof(
+    connectionId: string,
+    database: string,
+    request: RelationshipProofRequest,
+  ): Promise<{ data: RelationshipProofResult }> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const dialect = profileDialectFor(dbType);
+    if (!dialect) throw new ProofNotSupportedError(dbType);
+    const ref = (schema: string, table: string) => profileTableRef(dialect, database, schema, table);
+    const run = (sql: string, maxRows: number) => this.runProfileQuery(dbType, { ...params, databaseName: database }, sql, maxRows);
+    let data: RelationshipProofResult;
+    switch (request.kind) {
+      case 'uniqueness': {
+        const r = await run(buildUniquenessSql({ tableRef: ref(request.schema, request.table), columns: request.columns }), 1);
+        data = parseUniquenessRow(r.rows[0]);
+        break;
+      }
+      case 'containment': {
+        const sql = buildContainmentSql(
+          { tableRef: ref(request.from.schema, request.from.table), columns: request.from.columns },
+          { tableRef: ref(request.to.schema, request.to.table), columns: request.to.columns },
+          request.castToText,
+        );
+        data = parseContainmentRow((await run(sql, 1)).rows[0]);
+        break;
+      }
+      case 'probe': {
+        const sql = buildJoinProbeSql(
+          { tableRef: ref(request.from.schema, request.from.table), columns: request.from.columns },
+          { tableRef: ref(request.to.schema, request.to.table), columns: request.to.columns },
+          request.castToText,
+        );
+        data = { hit: (await run(sql, 1)).rows.length > 0 };
+        break;
+      }
+      case 'integer_range': {
+        const r = await run(buildIntegerRangeSql({ tableRef: ref(request.schema, request.table), columns: [request.column] }), 1);
+        data = parseIntegerRangeRow(r.rows[0]);
+        break;
+      }
+    }
+    this.logger.debug?.(`Relationship proof statement ${request.kind} ran for connection ${connectionId}`);
+    return { data };
+  }
+
+  /** Profiling SQL built in code: the read-only validator, then the driver's read-only path. */
+  private async runProfileQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number): Promise<QueryResult> {
+    validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
+    return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows);
   }
 
   /**

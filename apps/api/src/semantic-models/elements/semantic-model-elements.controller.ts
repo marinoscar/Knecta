@@ -1,0 +1,153 @@
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../auth/decorators/auth.decorator';
+import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { PERMISSIONS } from '../../common/constants/roles.constants';
+import {
+  BulkElementsDto,
+  CHECK_STATUS_VALUES,
+  ELEMENT_KIND_VALUES,
+  ElementQueryDto,
+  REVIEW_STATUS_VALUES,
+  ResolveProposalDto,
+  ReviewElementDto,
+} from '../dto/elements.dto';
+import { SemanticModelElementsService, parseModelVersion } from './semantic-model-elements.service';
+
+const IF_MATCH = {
+  name: 'If-Match',
+  required: true,
+  description: 'The model version (`modelVersion`) the change is based on. 409 MODEL_VERSION_STALE when it is no longer current, 428 when absent.',
+};
+
+/**
+ * SMQ.5: review state of the elements (datasets, fields, relationships,
+ * metrics) of a semantic model.
+ */
+@ApiTags('Semantic Models')
+@Controller('semantic-models/:id/elements')
+export class SemanticModelElementsController {
+  constructor(private readonly service: SemanticModelElementsService) {}
+
+  @Get()
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'List the elements of a semantic model with their review state',
+    description: 'Paged (50, at most 100). Each row has the element summary a list needs (name, expression or columns, first line of the description), review and check status, origin and evidence (counts and ratios only). Requires `semantic_models:read`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'kind', required: false, enum: ELEMENT_KIND_VALUES })
+  @ApiQuery({ name: 'status', required: false, enum: REVIEW_STATUS_VALUES })
+  @ApiQuery({ name: 'check', required: false, enum: CHECK_STATUS_VALUES })
+  @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the element key' })
+  @ApiQuery({ name: 'dataset', required: false, type: String, description: 'Elements of one dataset (its fields, metrics and relationships)' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number })
+  @ApiResponse({ status: 200, description: 'Paged elements and the model version' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: ElementQueryDto) {
+    return this.service.list(id, query as any);
+  }
+
+  @Get('summary')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({ summary: 'Element counts per kind, review status and check status', description: 'Requires `semantic_models:read`.' })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'Counts' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  async summary(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.summary(id);
+  }
+
+  @Post('bulk')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Accept, reject or delete rejected elements in bulk',
+    description:
+      '`accept` with a filter and no ids accepts only elements whose checks passed. `reject` removes elements from the document and keeps them as proposals. `delete_rejected` deletes rejected proposals and never touches the document. All or nothing: 409 ELEMENT_REFERENCED lists the keys that use an element. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader(IF_MATCH)
+  @ApiResponse({ status: 200, description: 'Changed count, keys and the new model version' })
+  @ApiResponse({ status: 409, description: 'Stale model version, or a reference or parent conflict' })
+  @ApiResponse({ status: 422, description: 'The document would not be valid' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async bulk(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: BulkElementsDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.bulk(id, body as any, parseModelVersion(ifMatch), userId);
+  }
+
+  @Patch(':elementId')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Accept or reject one element',
+    description:
+      'Rejecting an element in the model removes it from the document and keeps its fragment; accepting a rejected proposal puts it back. 409 ELEMENT_REFERENCED with the referencing keys when a rejection would leave a dangling reference. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
+  @ApiHeader(IF_MATCH)
+  @ApiResponse({ status: 200, description: 'The element and the new model version' })
+  @ApiResponse({ status: 404, description: 'Model or element not found' })
+  @ApiResponse({ status: 409, description: 'Stale model version, or a reference or parent conflict' })
+  @ApiResponse({ status: 422, description: 'The document would not be valid' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async review(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('elementId', ParseUUIDPipe) elementId: string,
+    @Body() body: ReviewElementDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.review(id, elementId, body.reviewStatus, parseModelVersion(ifMatch), userId);
+  }
+  @Get(':elementId')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'One element with its whole Ossie fragment and any regenerated version',
+    description:
+      '`fragment` is the element as it is in the model (or the fragment of a rejected proposal); `regeneratedProposal` ' +
+      '(`{ runId, fragment }` or null) is the version a regeneration produced for an accepted or edited element (SMQ.16). ' +
+      'Requires `semantic_models:read`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The element' })
+  @ApiResponse({ status: 404, description: 'Model or element not found' })
+  async get(@Param('id', ParseUUIDPipe) id: string, @Param('elementId', ParseUUIDPipe) elementId: string) {
+    return this.service.get(id, elementId);
+  }
+
+  @Post(':elementId/proposal')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Apply or dismiss the regenerated version of an element',
+    description:
+      '`{ action: apply | dismiss }`. Apply puts the version a regeneration produced in place of the element (a dataset keeps ' +
+      'its fields and metrics) and marks it accepted by you; dismiss keeps the element as it is. 409 NO_PROPOSAL when the ' +
+      'element holds none. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
+  @ApiHeader(IF_MATCH)
+  @ApiResponse({ status: 200, description: '{ action, modelVersion, element }' })
+  @ApiResponse({ status: 404, description: 'Model or element not found' })
+  @ApiResponse({ status: 409, description: 'Stale model version, NO_PROPOSAL or ELEMENT_CONFLICT' })
+  @ApiResponse({ status: 422, description: 'The document would not be valid' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async resolveProposal(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('elementId', ParseUUIDPipe) elementId: string,
+    @Body() body: ResolveProposalDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.resolveProposal(id, elementId, body.action, parseModelVersion(ifMatch), userId);
+  }
+}

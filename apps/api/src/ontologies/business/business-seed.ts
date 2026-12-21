@@ -15,6 +15,7 @@
  */
 import { expressionFieldRefs } from './business-expressions';
 import { buildMappingDocument } from './business-rows';
+import { datasetLabel, knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
 import {
   BUILT_IN_CONCEPTS,
   KNECTA_ANNOTATION,
@@ -38,6 +39,7 @@ interface SmField {
   label?: unknown;
   description?: unknown;
   ai_context?: unknown;
+  custom_extensions?: unknown;
 }
 
 interface SmDataset {
@@ -47,6 +49,7 @@ interface SmDataset {
   primary_key?: unknown;
   ai_context?: unknown;
   fields?: unknown;
+  custom_extensions?: unknown;
 }
 
 interface SmRelationship {
@@ -248,12 +251,13 @@ function readModel(model: unknown): { datasets: Dataset[]; relationships: Relati
           label: str(f.label),
           description: str(f.description),
           synonyms: synonymsOf(f.ai_context),
-          dataType: isObject(f.ai_context) ? str(f.ai_context.data_type) : undefined,
+          // The Knecta extension (SMQ.4), else ai_context (models stored before)
+          dataType: str(knectaValue(f, 'data_type')),
         });
       }
       datasets.push({
         name,
-        label: str(raw.label),
+        label: str(datasetLabel(raw)),
         description: str(raw.description),
         synonyms: synonymsOf(raw.ai_context),
         primaryKey: strings(raw.primary_key),

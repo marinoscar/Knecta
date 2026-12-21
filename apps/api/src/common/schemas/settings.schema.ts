@@ -3,6 +3,8 @@ import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
+  SEMANTIC_MODEL_PHASES,
+  SemanticModelPhase,
 } from '../types/agent-phases';
 
 // =============================================================================
@@ -53,6 +55,18 @@ export const agentPhasesSchema = z.object(
   ) as Record<DataAgentModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
 );
 
+/**
+ * Semantic model generation phases (SMQ.3, #311). Strict: a phase name of
+ * another agent (for example the Data Agent's `router`) is refused, not dropped.
+ */
+export const semanticModelPhasesSchema = z
+  .object(
+    Object.fromEntries(
+      SEMANTIC_MODEL_PHASES.map((phase) => [phase, agentPhaseConfigSchema.optional()]),
+    ) as Record<SemanticModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
+  )
+  .strict();
+
 export const agentProviderConfigSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
@@ -60,7 +74,18 @@ export const agentProviderConfigSchema = z.object({
   phases: agentPhasesSchema.optional(),
 });
 
+/** Provider-level values plus the semantic model phases (SMQ.3). */
+export const semanticModelProviderConfigSchema = agentProviderConfigSchema.extend({
+  phases: semanticModelPhasesSchema.optional(),
+});
+
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());
+
+/** `agentConfigs.semanticModel`: provider type → config with semantic model phases. */
+export const semanticModelAgentConfigSchema = z.record(
+  z.string(),
+  semanticModelProviderConfigSchema.optional(),
+);
 
 /**
  * MCP hosted-clients settings (epic #92). Optional block with defaults so that
@@ -186,6 +211,99 @@ export function resolvePasswordSettings(systemSettings: unknown): PasswordSettin
       ? (systemSettings as { auth?: unknown }).auth
       : undefined;
   return resolveAuthSettings(auth).password;
+}
+
+/**
+ * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
+ * section 5.4). Optional block with defaults so settings rows written before
+ * it existed still parse. Later SMQ issues add their own sub-blocks.
+ * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
+ *   the most sample values a low-cardinality text column passes to the model.
+ * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
+ * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
+ *   it enters the model; off, every relationship is kept `not_checked`.
+ * - `metrics` (SMQ.8, #316): the most metrics `propose_metrics` may propose
+ *   per model, and whether `check_metrics` dry-runs each metric on the
+ *   warehouse (off: every kept metric is `inconclusive`).
+ * - `verifier` (SMQ.9, #317): `verify_model` runs deterministic consistency
+ *   checks and one reviewer call, and may trigger one repair pass. Off, only
+ *   the structural and Ossie schema checks run (the review is recorded as
+ *   skipped). `tokenBudget`: the estimated prompt size above which the
+ *   reviewer sees one connected group of datasets per call.
+ */
+export const semanticModelProfilingSettingsSchema = z.object({
+  sampleRows: z.number().int().min(10).max(100000).default(1000),
+  maxSampleValues: z.number().int().min(0).max(20).default(5),
+});
+
+export const semanticModelDescribeSettingsSchema = z.object({
+  columnsPerCall: z.number().int().min(5).max(200).default(40),
+});
+
+/** SMQ.7 (#315): prove every relationship against the data before it enters the model. */
+export const semanticModelProveRelationshipsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+export const semanticModelMetricsSettingsSchema = z.object({
+  maxPerModel: z.number().int().min(0).max(50).default(15),
+  dryRun: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
+/** SMQ.9 (#317): verifier with one repair pass. */
+export const semanticModelVerifierSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  tokenBudget: z.number().int().min(1000).max(500000).default(30000),
+});
+
+export const semanticModelSettingsSchema = z.object({
+  profiling: semanticModelProfilingSettingsSchema.default({}),
+  describe: semanticModelDescribeSettingsSchema.default({}),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
+  metrics: semanticModelMetricsSettingsSchema.default({}),
+  verifier: semanticModelVerifierSettingsSchema.default({}),
+});
+
+export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings (merged per sub-block). */
+export const semanticModelSettingsPatchSchema = z.object({
+  profiling: semanticModelProfilingSettingsSchema.partial().optional(),
+  describe: semanticModelDescribeSettingsSchema.partial().optional(),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.partial().optional(),
+  metrics: z
+    .object({
+      maxPerModel: semanticModelMetricsSettingsSchema.shape.maxPerModel.removeDefault().optional(),
+      dryRun: z.object({ enabled: z.boolean() }).optional(),
+    })
+    .optional(),
+  verifier: z
+    .object({
+      enabled: z.boolean().optional(),
+      tokenBudget: semanticModelVerifierSettingsSchema.shape.tokenBudget.removeDefault().optional(),
+    })
+    .optional(),
+});
+
+export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
+
+/** Resolve a stored (possibly missing or partial) `semanticModel` block to full settings. */
+export function resolveSemanticModelSettings(raw: unknown): SemanticModelSettings {
+  const parsed = semanticModelSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : semanticModelSettingsSchema.parse({});
+}
+
+/** Merge a `semanticModel` patch over the current block, one sub-block at a time. */
+export function mergeSemanticModelSettings(
+  current: SemanticModelSettings,
+  patch?: SemanticModelSettingsPatch | null,
+): SemanticModelSettings {
+  const merged = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === undefined) continue;
+    merged[key] = { ...(current as Record<string, object>)[key], ...value };
+  }
+  return merged as SemanticModelSettings;
 }
 
 /**
@@ -370,7 +488,7 @@ export const systemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
@@ -383,6 +501,7 @@ export const systemSettingsSchema = z.object({
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
   auth: authSettingsSchema.optional(),
+  semanticModel: semanticModelSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

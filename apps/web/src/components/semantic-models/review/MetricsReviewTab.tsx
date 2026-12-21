@@ -1,0 +1,505 @@
+/**
+ * The Metrics tab of a semantic model (SMQ.11, mock 1): every metric of every
+ * scope (model and dataset) with the question it answers, its evidence and a
+ * status. Filters with live counts (All, Needs review, Rejected by checks,
+ * Accepted) and a search by name or question; one page of 50 at a time from
+ * `GET /elements?kind=metric`. Selecting a metric opens its panel beside the
+ * list (from `md` up) or in a drawer (full screen on a phone).
+ *
+ * Writes (`semantic_models:write` only) send `If-Match` with the model
+ * version: Accept and Reject one metric, "Accept all that passed" and
+ * "Delete rejected" (each behind `useConfirm` with the count), and Edit.
+ * A 409 for a stale version says so and offers Reload.
+ */
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import * as jsYaml from 'js-yaml';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardActionArea,
+  CardContent,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Drawer,
+  InputAdornment,
+  Pagination,
+  Paper,
+  Snackbar,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material';
+import { Search as SearchIcon, Functions as MetricIcon } from '@mui/icons-material';
+import {
+  bulkElements,
+  isStaleVersion,
+  listElements,
+  reviewElement,
+  writeErrorMessage,
+  STALE_VERSION_MESSAGE,
+  type ElementCounts,
+  type ElementPage,
+  type ElementQuery,
+  type ModelElement,
+  type ReviewStatus,
+} from '../../../services/semanticModelElements';
+import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, YamlCodeEditor, useBreakpoint, useConfirm, type Column } from '../../../ui';
+import { CodeText, ReviewStatusChip } from './ReviewParts';
+import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
+import { MetricPanel, metricScope } from './MetricPanel';
+import { MetricEditDialog } from './MetricEditDialog';
+import { metricEvidenceText } from './metricEvidence';
+import { findMetric } from './metricDocument';
+
+export type MetricFilter = 'all' | 'needs_review' | 'rejected_by_checks' | 'accepted';
+
+const FILTERS: { value: MetricFilter; label: string; query: Partial<ElementQuery>; count: (c: ElementCounts) => number }[] = [
+  { value: 'all', label: 'All', query: {}, count: (c) => c.total },
+  { value: 'needs_review', label: 'Needs review', query: { status: 'needs_review' }, count: (c) => c.needs_review },
+  { value: 'rejected_by_checks', label: 'Rejected by checks', query: { check: 'failed' }, count: (c) => c.checks.failed },
+  { value: 'accepted', label: 'Accepted', query: { status: 'accepted' }, count: (c) => c.accepted },
+];
+
+/** Search waits this long after the last keystroke. */
+const SEARCH_DELAY_MS = 300;
+/** Width of the panel beside the list (from `md`) and of the drawer (`sm` to `md`). */
+const PANEL_WIDTH = 420;
+
+export interface MetricsReviewTabProps {
+  modelId: string;
+  /** The stored Ossie document (Edit and View YAML read the metric from it). */
+  document: Record<string, unknown> | null;
+  /** The version every write sends as `If-Match`. */
+  modelVersion: number;
+  /** Metric counts of `GET /elements/summary`; null while loading. */
+  counts: ElementCounts | null;
+  canWrite: boolean;
+  /** After a write: reload the model and the summary. */
+  onChanged: () => void;
+  /** Load the latest model (after a stale-version answer). */
+  onReload: () => void;
+}
+
+const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+export function MetricsReviewTab({ modelId, document, modelVersion, counts, canWrite, onChanged, onReload }: MetricsReviewTabProps) {
+  const { isPhone, isDesktop } = useBreakpoint();
+  const confirm = useConfirm();
+  const panelHeadingId = useId();
+  const [filter, setFilter] = useState<MetricFilter>('all');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<ElementPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [selected, setSelected] = useState<ModelElement | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [writeError, setWriteError] = useState<{ message: string; stale: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' } | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [yamlOpen, setYamlOpen] = useState(false);
+  const request = useRef(0);
+
+  // Search after a pause; a new search starts at page 1
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQ(search.trim());
+      setPage(1);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  const query = useMemo<ElementQuery>(
+    () => ({ kind: 'metric', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), page }),
+    [filter, q, page],
+  );
+
+  useEffect(() => {
+    const id = ++request.current;
+    setLoading(true);
+    setLoadError(null);
+    listElements(modelId, query)
+      .then((result) => {
+        if (id !== request.current) return; // a newer request answers instead
+        setData(result);
+        // Keep the open panel on the fresh copy of its metric
+        setSelected((s) => (s ? result.items.find((i) => i.id === s.id) ?? s : s));
+      })
+      .catch((err) => {
+        if (id === request.current) setLoadError(err instanceof Error ? err.message : 'The metrics could not be loaded');
+      })
+      .finally(() => {
+        if (id === request.current) setLoading(false);
+      });
+  }, [modelId, query, reloadKey, modelVersion]);
+
+  const afterWrite = useCallback(
+    (message: string) => {
+      setToast({ text: message, severity: 'success' });
+      setWriteError(null);
+      setReloadKey((k) => k + 1);
+      onChanged();
+    },
+    [onChanged],
+  );
+
+  const failWrite = (err: unknown) => setWriteError({ message: writeErrorMessage(err), stale: isStaleVersion(err) });
+
+  const decide = async (metric: ModelElement, status: ReviewStatus) => {
+    setBusy(true);
+    try {
+      await reviewElement(modelId, metric.id, status, modelVersion);
+      setSelected((s) => (s && s.id === metric.id ? { ...s, reviewStatus: status, inModel: status === 'rejected' ? false : true } : s));
+      afterWrite(status === 'accepted' ? `${metric.name} accepted` : `${metric.name} rejected and kept as a proposal`);
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const acceptAllPassed = async () => {
+    setBusy(true);
+    try {
+      // The count comes from the API: metrics waiting for review whose checks passed
+      const waiting = await listElements(modelId, { kind: 'metric', status: 'needs_review', check: 'passed', pageSize: 1 });
+      if (waiting.total === 0) {
+        setToast({ text: 'No metric that passed its checks is waiting for review', severity: 'info' });
+        return;
+      }
+      const ok = await confirm({
+        title: 'Accept all that passed',
+        body: `Accept ${plural(waiting.total, 'metric', 'metrics')} that passed every check and wait for review? Metrics that failed a check are not touched.`,
+        confirmLabel: `Accept ${waiting.total.toLocaleString('en-US')}`,
+      });
+      if (!ok) return;
+      const result = await bulkElements(modelId, { action: 'accept', kind: 'metric', filter: { status: 'needs_review' } }, modelVersion);
+      afterWrite(`${plural(result.changed ?? 0, 'metric', 'metrics')} accepted`);
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteRejected = async () => {
+    const n = counts?.rejected ?? 0;
+    if (n === 0) return;
+    const ok = await confirm({
+      title: 'Delete rejected metrics',
+      body: `Delete ${plural(n, 'rejected metric', 'rejected metrics')} for good? They are not in the model, so the model does not change; you can no longer restore them.`,
+      confirmLabel: `Delete ${n.toLocaleString('en-US')}`,
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const result = await bulkElements(modelId, { action: 'delete_rejected', kind: 'metric' }, modelVersion);
+      if (selected && selected.reviewStatus === 'rejected') setSelected(null);
+      afterWrite(`${plural(result.deleted ?? 0, 'rejected metric', 'rejected metrics')} deleted`);
+    } catch (err) {
+      failWrite(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const columns: Column<ModelElement>[] = [
+    {
+      key: 'metric',
+      header: 'Metric',
+      width: '24%',
+      render: (m) => (
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
+            {m.name}
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            {metricScope(m)}
+          </Typography>
+        </Box>
+      ),
+    },
+    {
+      key: 'question',
+      header: 'Question it answers',
+      grow: true,
+      render: (m) => (
+        <Typography variant="body2" color={m.summary.question ? 'text.primary' : 'text.secondary'}>
+          {m.summary.question ?? 'No business question given'}
+        </Typography>
+      ),
+    },
+    {
+      key: 'evidence',
+      header: 'Evidence',
+      width: '28%',
+      render: (m) => (
+        <Typography variant="body2" sx={{ whiteSpace: 'normal', color: m.checkStatus === 'failed' ? 'error.main' : 'text.secondary' }}>
+          {metricEvidenceText(m)}
+        </Typography>
+      ),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      width: 170,
+      render: (m) => (
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
+          <ReviewStatusChip reviewStatus={m.reviewStatus} checkStatus={m.checkStatus} />
+          {m.regeneratedProposal && <ProposalChip />}
+        </Box>
+      ),
+    },
+  ];
+
+  const renderCard = (m: ModelElement) => (
+    <Card variant="outlined" sx={{ borderColor: selected?.id === m.id ? 'primary.main' : undefined }}>
+      <CardActionArea onClick={() => setSelected(m)} aria-label={`Open ${m.name}`} sx={{ minHeight: 44 }}>
+        <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
+            <Box sx={{ minWidth: 0 }}>
+              <CodeText>{m.name}</CodeText>
+              <Typography variant="caption" color="text.secondary" component="p">
+                {metricScope(m)}
+              </Typography>
+            </Box>
+            <ReviewStatusChip reviewStatus={m.reviewStatus} checkStatus={m.checkStatus} />
+          </Box>
+          {m.regeneratedProposal && (
+            <Box>
+              <ProposalChip />
+            </Box>
+          )}
+          <Typography variant="body2" color={m.summary.question ? 'text.primary' : 'text.secondary'}>
+            {m.summary.question ?? 'No business question given'}
+          </Typography>
+          <Typography variant="body2" sx={{ color: m.checkStatus === 'failed' ? 'error.main' : 'text.secondary' }}>
+            {metricEvidenceText(m)}
+          </Typography>
+        </CardContent>
+      </CardActionArea>
+    </Card>
+  );
+
+  const panel = selected ? (
+    <MetricPanel
+      metric={selected}
+      canWrite={canWrite}
+      busy={busy}
+      headingId={panelHeadingId}
+      onAccept={() => void decide(selected, 'accepted')}
+      onReject={() => void decide(selected, 'rejected')}
+      onEdit={() => setEditing(true)}
+      onViewYaml={() => setYamlOpen(true)}
+      onClose={() => setSelected(null)}
+      proposalSlot={
+        <ProposalNotice modelId={modelId} element={selected} modelVersion={modelVersion} canWrite={canWrite} onResolved={afterWrite} onReload={onReload} />
+      }
+    />
+  ) : null;
+
+  const items = data?.items ?? [];
+  const searching = q.length > 0 || filter !== 'all';
+  const selectedYaml = useMemo(() => {
+    if (!yamlOpen || !selected) return '';
+    const fragment = findMetric(document, selected.key);
+    return fragment ? jsYaml.dump(fragment, { indent: 2, lineWidth: 120, noRefs: true }) : '';
+  }, [yamlOpen, selected, document]);
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          color="primary"
+          value={filter}
+          aria-label="Filter metrics"
+          onChange={(_e, v: MetricFilter | null) => {
+            if (v) {
+              setFilter(v);
+              setPage(1);
+            }
+          }}
+          sx={{
+            flexWrap: 'wrap',
+            gap: 1,
+            // Separate outlined buttons (mock 1), not one joined group: override the grouped borders and margins
+            '& .MuiToggleButtonGroup-grouped, & .MuiToggleButtonGroup-grouped:not(:first-of-type), & .MuiToggleButtonGroup-grouped:not(:last-of-type)': {
+              minHeight: 44,
+              px: 2,
+              textTransform: 'none',
+              border: 1,
+              borderColor: 'divider',
+              borderRadius: 1,
+              ml: 0,
+            },
+            '& .MuiToggleButtonGroup-grouped.Mui-selected': { borderColor: 'primary.main' },
+          }}
+        >
+          {FILTERS.map((f) => (
+            <ToggleButton key={f.value} value={f.value}>
+              {counts ? `${f.label} · ${f.count(counts).toLocaleString('en-US')}` : f.label}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        {canWrite && (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
+            <Button variant="contained" onClick={() => void acceptAllPassed()} disabled={busy}>
+              Accept all that passed
+            </Button>
+            <Button variant="outlined" color="error" onClick={() => void deleteRejected()} disabled={busy || (counts?.rejected ?? 0) === 0}>
+              Delete rejected
+            </Button>
+          </Box>
+        )}
+      </Box>
+
+      <TextField
+        type="search"
+        size="small"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search by name or question"
+        inputProps={{ 'aria-label': 'Search metrics by name or question' }}
+        InputProps={{
+          startAdornment: (
+            <InputAdornment position="start">
+              <SearchIcon fontSize="small" aria-hidden />
+            </InputAdornment>
+          ),
+        }}
+        sx={{ mb: 2, width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
+      />
+
+      {writeError && (
+        <Alert
+          severity={writeError.stale ? 'warning' : 'error'}
+          role="alert"
+          sx={{ mb: 2 }}
+          onClose={() => setWriteError(null)}
+          action={
+            writeError.stale ? (
+              <Button color="inherit" size="small" onClick={() => { setWriteError(null); onReload(); setReloadKey((k) => k + 1); }}>
+                Reload
+              </Button>
+            ) : undefined
+          }
+        >
+          {writeError.stale ? STALE_VERSION_MESSAGE : writeError.message}
+        </Alert>
+      )}
+
+      <Box sx={{ display: 'flex', gap: 2.5, alignItems: 'flex-start' }}>
+        <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
+          {loadError ? (
+            <ErrorBanner error={loadError} onRetry={() => setReloadKey((k) => k + 1)} />
+          ) : loading && !data ? (
+            <ListSkeleton rows={5} />
+          ) : items.length === 0 ? (
+            <EmptyState
+              Icon={MetricIcon}
+              title={searching ? 'No metrics match' : 'This model has no metrics'}
+              body={searching ? 'Try another filter or search.' : 'Metrics appear here when the model is generated or a person adds them.'}
+            />
+          ) : (
+            <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+              <ResponsiveList
+                aria-label="Metrics"
+                items={items}
+                columns={columns}
+                renderCard={renderCard}
+                getKey={(m) => m.id}
+                onRowClick={(m) => setSelected(m)}
+                footer={
+                  data && data.totalPages > 1 ? (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 1, py: 1.5 }}>
+                      <Typography variant="body2" color="text.secondary">
+                        {`${((data.page - 1) * data.pageSize + 1).toLocaleString('en-US')}–${Math.min(data.page * data.pageSize, data.total).toLocaleString('en-US')} of ${data.total.toLocaleString('en-US')}`}
+                      </Typography>
+                      <Pagination
+                        count={data.totalPages}
+                        page={data.page}
+                        onChange={(_e, p) => setPage(p)}
+                        size={isPhone ? 'large' : 'medium'}
+                        aria-label="Pages of metrics"
+                      />
+                    </Box>
+                  ) : undefined
+                }
+              />
+            </Paper>
+          )}
+        </Box>
+        {isDesktop && panel && (
+          <Paper variant="outlined" component="aside" aria-labelledby={panelHeadingId} sx={{ flex: `0 0 ${PANEL_WIDTH}px`, maxWidth: PANEL_WIDTH, position: 'sticky', top: 16 }}>
+            {panel}
+          </Paper>
+        )}
+      </Box>
+
+      {!isDesktop && (
+        <Drawer
+          anchor="right"
+          open={panel !== null}
+          onClose={() => setSelected(null)}
+          PaperProps={{ sx: { width: { xs: '100%', sm: PANEL_WIDTH } }, 'aria-labelledby': panelHeadingId } as object}
+        >
+          {panel}
+        </Drawer>
+      )}
+
+      {editing && selected && (
+        <MetricEditDialog
+          open={editing}
+          modelId={modelId}
+          document={document}
+          modelVersion={modelVersion}
+          metricKey={selected.key}
+          metricName={selected.name}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            afterWrite(`${selected.name} saved`);
+          }}
+          onReload={() => {
+            setEditing(false);
+            onReload();
+          }}
+        />
+      )}
+
+      <Dialog open={yamlOpen && selected !== null} onClose={() => setYamlOpen(false)} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby="metric-yaml-title">
+        <DialogTitle id="metric-yaml-title" sx={{ overflowWrap: 'anywhere' }}>
+          {selected?.name} in YAML
+        </DialogTitle>
+        <DialogContent>
+          {selectedYaml ? (
+            <YamlCodeEditor value={selectedYaml} readOnly height="320px" aria-label={`YAML of ${selected?.name ?? 'the metric'}`} />
+          ) : (
+            <Typography color="text.secondary">This metric is not in the model document.</Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setYamlOpen(false)} sx={{ minHeight: 44 }}>
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar open={toast !== null} autoHideDuration={5000} onClose={() => setToast(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+        <Alert severity={toast?.severity ?? 'success'} onClose={() => setToast(null)} sx={{ width: '100%' }}>
+          {toast?.text}
+        </Alert>
+      </Snackbar>
+    </Box>
+  );
+}
