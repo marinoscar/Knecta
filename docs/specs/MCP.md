@@ -480,7 +480,7 @@ Read-only views of the business layer (epic #202), read through `BusinessOntolog
 Input: `{ ontologyId: uuid, domain?: string, query?: string, limit?: 1..100 (default 50), cursor?: string }`. `domain` matches `knecta:domain` exactly, case-insensitive; `query` matches the name or display name (contains, case-insensitive).
 Output: `{ ontologyId, concepts: [{ name, displayName, domain, summary, status, linkCount, attributeCount }], total, nextCursor, truncated? }`.
 
-- Concepts come in layer order (position, then name). `summary` is the first sentence of the description, at most 200 characters. `linkCount` and `attributeCount` count the concept's own relationships (not inherited ones).
+- Concepts come in layer order (position, then name). `summary` is the first sentence of the description, at most 200 characters. `linkCount` and `attributeCount` count the concept's own relationships (not inherited ones). `status` is the derived mapping status (`none`, `partial`, `conflicting`, `mapped`; null for value types and calculated concepts).
 - `total` counts every concept matching the filters. `nextCursor` is an opaque string, or `null` on the last page; pass it back with the same filters to read the next page. A cursor the server did not issue returns `invalid_cursor`.
 
 `get_concept`
@@ -501,8 +501,8 @@ Output:
   attributes: { name: string, sentence: string, valueType: string | null }[],
   relationships: { key: string, sentences: string[], concepts: string[], multiplicity: 'ManyToOne' | 'OneToOne' | null, calculated: boolean }[],
   rules: string[],                      // the concept's requires
-  status: string | null,                // mapping status (BO.6); null until the read service provides it
-  statusReason: string | null,
+  status: 'none' | 'partial' | 'conflicting' | 'mapped' | null, // mapping status (BO.6, deriveStatus); null for value types and calculated concepts
+  statusReason: string | null,          // why not mapped (e.g. 'no_object_mapping'); null when mapped
   truncated?: boolean
 }
 ```

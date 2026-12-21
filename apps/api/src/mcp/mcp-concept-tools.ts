@@ -20,24 +20,14 @@ export const CONCEPT_SUMMARY_LIMIT = 200;
 export const LIST_CONCEPTS_DEFAULT_LIMIT = 50;
 export const LIST_CONCEPTS_MAX_LIMIT = 100;
 
-// ─── Mapping status (switch to the real field after #208) ───
+// ─── Mapping status ───
 
-/**
- * TEMPORARY until #208 (BO.6) merges: `ConceptDetail` gains `status` and
- * `statusReason` from `deriveStatus` (ontologies/business/mapping-status.ts).
- * Until then the fields are read when present and are null otherwise.
- * After #208, replace the body with
- * `return { status: detail.status ?? null, statusReason: detail.statusReason ?? null };`.
- */
+/** The concept's derived mapping status (BO.6); null for value types and calculated concepts. */
 export function conceptStatusOf(detail: ConceptDetail): {
   status: string | null;
   statusReason: string | null;
 } {
-  const d = detail as ConceptDetail & { status?: unknown; statusReason?: unknown };
-  return {
-    status: typeof d.status === 'string' ? d.status : null,
-    statusReason: typeof d.statusReason === 'string' ? d.statusReason : null,
-  };
+  return { status: detail.status ?? null, statusReason: detail.statusReason ?? null };
 }
 
 // ─── Text helpers ───

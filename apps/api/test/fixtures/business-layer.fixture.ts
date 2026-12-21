@@ -2,12 +2,14 @@ import type {
   BusinessLayer,
   StoredConcept,
 } from '../../src/ontologies/business/business-ontology-read.service';
-import type { ConceptDocument } from '../../src/ontologies/business/business.types';
+import type { ConceptDocument, ConceptMapping } from '../../src/ontologies/business/business.types';
 
 /**
  * A small business layer for MCP concept tool tests (BO.14): Customer and
  * Order (domain Sales), Product (domain Catalog), VipCustomer (a kind of
- * Customer) and the value type EmailAddress.
+ * Customer) and the value type EmailAddress. Product is mapped to the
+ * `products` dataset of SAMPLE_SEMANTIC_MODEL (status `mapped`); the other
+ * entity types have no mapping (status `none`).
  */
 export const SAMPLE_CONCEPTS: ConceptDocument[] = [
   {
@@ -82,7 +84,17 @@ export const SAMPLE_CONCEPTS: ConceptDocument[] = [
   },
 ];
 
-/** A BusinessLayer as BusinessOntologyReadService.loadLayer returns it. */
+/** The semantic model the layer is loaded with (`withSemanticModel: true`). */
+export const SAMPLE_SEMANTIC_MODEL = {
+  semantic_model: [{ datasets: [{ name: 'products', fields: [{ name: 'product_id' }] }] }],
+};
+
+/** Concept mappings of the sample layer, by concept name. */
+export const SAMPLE_MAPPINGS: Record<string, ConceptMapping> = {
+  Product: { concept: 'Product', object_mappings: [{ expression: 'products.product_id' }] },
+};
+
+/** A BusinessLayer as BusinessOntologyReadService.loadLayer returns it (with the semantic model). */
 export function makeBusinessLayer(
   ontologyId: string,
   documents: ConceptDocument[] = SAMPLE_CONCEPTS,
@@ -96,13 +108,13 @@ export function makeBusinessLayer(
     position,
     updatedAt: new Date('2026-12-01T00:00:00Z'),
     document,
-    mapping: null,
+    mapping: SAMPLE_MAPPINGS[document.name] ?? null,
   }));
   return {
-    ontology: { id: ontologyId, name: 'Sales', description: 'Sales data', semanticModelName: 'sales_model' },
+    ontology: { id: ontologyId, name: 'Sales', description: 'Sales data', semanticModelName: 'sales_model', semanticModel: SAMPLE_SEMANTIC_MODEL },
     model: null,
     document: { name: 'Sales', concepts: documents },
     concepts,
-    mappings: [],
+    mappings: concepts.filter((c) => c.mapping).map((c) => c.mapping as ConceptMapping),
   };
 }

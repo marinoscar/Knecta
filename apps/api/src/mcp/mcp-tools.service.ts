@@ -591,7 +591,8 @@ export class McpToolsService {
       args.limit ?? LIST_CONCEPTS_DEFAULT_LIMIT,
       LIST_CONCEPTS_MAX_LIMIT,
     );
-    const layer = await this.businessRead.loadLayer(ontology.id);
+    // The semantic model lets describeConcept derive each concept's mapping status.
+    const layer = await this.businessRead.loadLayer(ontology.id, { withSemanticModel: true });
     const matching = filterConcepts(layer, { domain: args.domain, query: args.query });
     const page = matching.slice(offset, offset + limit).map(conceptListItem);
     const next = offset + limit < matching.length ? encodeCursor(offset + limit) : null;

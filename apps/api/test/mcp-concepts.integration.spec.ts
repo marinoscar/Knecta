@@ -69,13 +69,15 @@ describe('MCP concept tools (integration, BO.14)', () => {
       description: 'Sales data',
       status: 'ready',
     });
-    const read = t.module.get(BusinessOntologyReadService, { strict: false });
+    const read = readService();
     jest.spyOn(read, 'loadLayer').mockResolvedValue(layer);
     jest.spyOn(read, 'getConcept').mockImplementation(async (_id: string, name: string) =>
       describeConcept(layer, findConcept(layer, name)),
     );
     mcpTokens.clear();
   });
+
+  const readService = () => t.module.get(BusinessOntologyReadService, { strict: false });
 
   afterEach(() => {
     jest.restoreAllMocks();
@@ -124,6 +126,7 @@ describe('MCP concept tools (integration, BO.14)', () => {
     );
     const first = page1.message.result.structuredContent;
     expect(first.concepts.map((c: any) => c.name)).toEqual(['Customer', 'Order']);
+    expect(first.concepts.map((c: any) => c.status)).toEqual(['none', 'none']);
     expect(first.total).toBe(3);
     expect(first.nextCursor).toEqual(expect.any(String));
 
@@ -147,9 +150,22 @@ describe('MCP concept tools (integration, BO.14)', () => {
       expect.objectContaining({
         name: 'Order',
         description: SAMPLE_CONCEPTS[1].description,
+        status: 'none',
+        statusReason: 'no_object_mapping',
         relationships: [expect.objectContaining({ key: 'Order.placedBy', sentences: ['Order is placed by Customer', 'Customer places Order'] })],
       }),
     );
+
+    const mapped = await rpc(
+      'tools/call get_concept (a mapped concept)',
+      'all',
+      toolCallRpc('get_concept', { ontologyId: ONTOLOGY_ID, name: 'Product' }, 8),
+      sid,
+    );
+    expect(mapped.message.result.structuredContent).toEqual(
+      expect.objectContaining({ name: 'Product', status: 'mapped', statusReason: null }),
+    );
+    expect(readService().loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID, { withSemanticModel: true });
 
     // One audit entry per call, with no concept text
     const audits = prismaMock.auditEvent.create.mock.calls.map((c: any[]) => c[0].data);
@@ -157,6 +173,7 @@ describe('MCP concept tools (integration, BO.14)', () => {
     expect(toolAudits.map((d: any) => d.meta)).toEqual([
       { tool: 'list_concepts', clientId: 'client-abc', outcome: 'success' },
       { tool: 'list_concepts', clientId: 'client-abc', outcome: 'success' },
+      { tool: 'get_concept', clientId: 'client-abc', outcome: 'success' },
       { tool: 'get_concept', clientId: 'client-abc', outcome: 'success' },
     ]);
     expect(JSON.stringify(toolAudits)).not.toContain(SAMPLE_CONCEPTS[1].description!);

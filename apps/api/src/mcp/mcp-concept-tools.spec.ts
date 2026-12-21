@@ -139,7 +139,7 @@ describe('MCP concept tools (BO.14)', () => {
   describe('list_concepts', () => {
     it('lists every concept with summary, status and counts', async () => {
       const result = await register().list_concepts.cb({ ontologyId: ONTOLOGY_ID }, {});
-      expect(businessRead.loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID);
+      expect(businessRead.loadLayer).toHaveBeenCalledWith(ONTOLOGY_ID, { withSemanticModel: true });
       expect(result.structuredContent.total).toBe(5);
       expect(result.structuredContent.nextCursor).toBeNull();
       expect(result.structuredContent.concepts[0]).toEqual({
@@ -147,13 +147,24 @@ describe('MCP concept tools (BO.14)', () => {
         displayName: 'Customer',
         domain: 'Sales',
         summary: 'A person or company that buys from us.',
-        status: null,
+        status: 'none',
         linkCount: 0,
         attributeCount: 2,
       });
       expect(result.structuredContent.concepts.find((c: any) => c.name === 'Order')).toEqual(
         expect.objectContaining({ displayName: 'Sales order', linkCount: 1, attributeCount: 1 }),
       );
+      // Real statuses from deriveStatus: Product is mapped, a value type has none.
+      const statuses = Object.fromEntries(
+        result.structuredContent.concepts.map((c: any) => [c.name, c.status]),
+      );
+      expect(statuses).toEqual({
+        Customer: 'none',
+        Order: 'none',
+        Product: 'mapped',
+        VipCustomer: 'none',
+        EmailAddress: null,
+      });
     });
 
     it('filters by domain (case-insensitive) and by a name or display name fragment', async () => {
@@ -229,9 +240,15 @@ describe('MCP concept tools (BO.14)', () => {
           },
         ],
         rules: [],
-        status: null,
-        statusReason: null,
+        status: 'none',
+        statusReason: 'no_object_mapping',
       });
+    });
+
+    it('returns status mapped with no reason for a mapped concept', async () => {
+      const result = await register().get_concept.cb({ ontologyId: ONTOLOGY_ID, name: 'Product' }, {});
+      expect(result.structuredContent.status).toBe('mapped');
+      expect(result.structuredContent.statusReason).toBeNull();
     });
 
     it('includes flags with the relationships, and kinds, identifiers, synonyms and rules', async () => {
@@ -261,16 +278,11 @@ describe('MCP concept tools (BO.14)', () => {
       });
     });
 
-    it('reads status and statusReason when the read service provides them (#208)', async () => {
-      businessRead.getConcept.mockImplementationOnce(async () => ({
-        ...describeConcept(layer, findConcept(layer, 'Order')),
-        status: 'unmapped',
-        statusReason: 'No dataset is mapped to this concept.',
-      }));
+    it('passes the derived status and reason through, and names the status in the text', async () => {
       const result = await register().get_concept.cb({ ontologyId: ONTOLOGY_ID, name: 'Order' }, {});
-      expect(result.structuredContent.status).toBe('unmapped');
-      expect(result.structuredContent.statusReason).toBe('No dataset is mapped to this concept.');
-      expect(result.content[0].text).toContain('status unmapped');
+      expect(result.structuredContent.status).toBe('none');
+      expect(result.structuredContent.statusReason).toBe('no_object_mapping');
+      expect(result.content[0].text).toContain('status none');
     });
 
     it('returns not_found for an unknown concept', async () => {
@@ -306,9 +318,19 @@ describe('MCP concept tools (BO.14)', () => {
       expect(decodeCursor(Buffer.from('o:-1').toString('base64url'))).toBeNull();
     });
 
-    it('conceptStatusOf is null until the read service carries a status', () => {
-      const detail = describeConcept(layer, findConcept(layer, 'Customer'));
-      expect(conceptStatusOf(detail)).toEqual({ status: null, statusReason: null });
+    it('conceptStatusOf reads the derived status (null for a value type)', () => {
+      expect(conceptStatusOf(describeConcept(layer, findConcept(layer, 'Customer')))).toEqual({
+        status: 'none',
+        statusReason: 'no_object_mapping',
+      });
+      expect(conceptStatusOf(describeConcept(layer, findConcept(layer, 'Product')))).toEqual({
+        status: 'mapped',
+        statusReason: null,
+      });
+      expect(conceptStatusOf(describeConcept(layer, findConcept(layer, 'EmailAddress')))).toEqual({
+        status: null,
+        statusReason: null,
+      });
     });
   });
 });
