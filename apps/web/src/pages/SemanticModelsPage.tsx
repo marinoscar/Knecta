@@ -30,6 +30,7 @@ import {
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun } from '../services/api';
+import { isRunLive, retryRunState } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
   EmptyState,
@@ -193,17 +194,18 @@ export default function SemanticModelsPage() {
     }
   };
 
+  // SMQ.14: Retry carries the model name and the instructions into the wizard
   const handleRetryRun = (run: SemanticModelRun) => {
-    navigate('/semantic-models/new', {
-      state: {
-        retryRun: {
-          connectionId: run.connectionId,
-          databaseName: run.databaseName,
-          selectedSchemas: run.selectedSchemas,
-          selectedTables: run.selectedTables,
-        },
-      },
-    });
+    navigate('/semantic-models/new', { state: retryRunState(run) });
+  };
+
+  /** A run opens its report: on its model's Run report tab, or on the run page (live progress, or a run that saved no model). */
+  const openRun = (run: SemanticModelRun) => {
+    if (run.status === 'completed' && run.semanticModelId) {
+      navigate(`/semantic-models/${run.semanticModelId}/run-report?run=${run.id}`);
+    } else {
+      navigate(`/semantic-models/runs/${run.id}`);
+    }
   };
 
   const handleDeleteRun = async (run: SemanticModelRun) => {
@@ -307,13 +309,11 @@ export default function SemanticModelsPage() {
 
   const runActions = (run: SemanticModelRun) => (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-      {run.status === 'completed' && run.semanticModelId && (
-        <Tooltip title="View Model">
-          <IconButton size="small" aria-label="View model" onClick={() => navigate(`/semantic-models/${run.semanticModelId}`)}>
-            <VisibilityIcon />
-          </IconButton>
-        </Tooltip>
-      )}
+      <Tooltip title={isRunLive(run.status) ? 'Follow progress' : 'Open the run report'}>
+        <IconButton size="small" aria-label={isRunLive(run.status) ? 'Follow progress' : 'Open the run report'} onClick={() => openRun(run)}>
+          <VisibilityIcon />
+        </IconButton>
+      </Tooltip>
       {isRetryable(run) && canGenerate && (
         <Tooltip title="Retry">
           <IconButton size="small" aria-label="Retry run" onClick={() => handleRetryRun(run)}>
@@ -527,6 +527,7 @@ export default function SemanticModelsPage() {
                 items={runs}
                 columns={runColumns}
                 getKey={(r) => r.id}
+                onRowClick={openRun}
                 renderCard={runCard}
                 footer={
                   <TablePagination

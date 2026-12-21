@@ -17,17 +17,31 @@ import {
   ArrowBack as ArrowBackIcon,
   ArrowForward as ArrowForwardIcon,
   Timer as TimerIcon,
+  StopCircleOutlined as CancelIcon,
+  Block as CancelledIcon,
 } from '@mui/icons-material';
 import Markdown from 'react-markdown';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { api } from '../../services/api';
 import { useNotifications } from '../../contexts/NotificationContext';
+import { useCancelRun } from './runs/useCancelRun';
+
+/** Where a run with a model ends: the model's Run report tab (SMQ.14). */
+export function runReportPathOf(semanticModelId: string): string {
+  return `/semantic-models/${semanticModelId}/run-report`;
+}
 
 interface AgentLogProps {
   runId: string;
   onRetry?: () => void;
   onExit?: () => void;
+  /** Replaces "View Semantic Model" navigation (a regeneration run shown on the model's own page, SMQ.16). */
+  onViewModel?: () => void;
+  /** Label of the button that opens the model. */
+  viewModelLabel?: string;
+  /** Called once when the run ends: `run_complete`, `run_error` or cancelled. */
+  onFinished?: (outcome: 'completed' | 'error' | 'cancelled') => void;
 }
 
 type StreamEvent =
@@ -40,7 +54,8 @@ type StreamEvent =
   | { type: 'text'; content: string }
   | { type: 'token_update'; tokensUsed: { prompt: number; completion: number; total: number } }
   | { type: 'run_complete'; semanticModelId: string | null; tokensUsed?: { prompt: number; completion: number; total: number }; failedTables?: string[]; duration?: number }
-  | { type: 'run_error'; message: string };
+  | { type: 'run_error'; message: string }
+  | { type: 'run_cancelled'; message?: string };
 
 interface TextEntry {
   type: 'text';
@@ -67,13 +82,17 @@ interface StepSection {
   isActive: boolean;
 }
 
-type LogStatus = 'connecting' | 'running' | 'completed' | 'error';
+type LogStatus = 'connecting' | 'running' | 'completed' | 'error' | 'cancelled';
 
-export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
+export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, onFinished }: AgentLogProps) {
   const navigate = useNavigate();
   const { notify } = useNotifications();
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
+  const onFinishedRef = useRef(onFinished);
+  onFinishedRef.current = onFinished;
+  const onViewModelRef = useRef(onViewModel);
+  onViewModelRef.current = onViewModel;
 
   const [status, setStatus] = useState<LogStatus>('connecting');
   const [sections, setSections] = useState<StepSection[]>([]);
@@ -88,6 +107,9 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun();
 
   // Elapsed timer
   useEffect(() => {
@@ -287,6 +309,7 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
 
         case 'run_complete':
           setStatus('completed');
+          onFinishedRef.current?.('completed');
           setSemanticModelId(event.semanticModelId);
           if (event.tokensUsed) {
             setTokensUsed(event.tokensUsed);
@@ -297,6 +320,9 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
           if (event.duration) {
             setDuration(event.duration);
           }
+          // SMQ.14: the run ends on the model's Run report tab, not on a success line
+          // A regeneration shown in a dialog on the model page (SMQ.16) stays there
+          if (event.semanticModelId && !onViewModelRef.current) navigateRef.current(runReportPathOf(event.semanticModelId));
           notifyRef.current({
             title: event.semanticModelId ? 'Semantic Model Ready' : 'Model Generation Complete',
             body: event.failedTables?.length
@@ -304,12 +330,18 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
               : `Generated successfully${event.duration ? ` in ${Math.floor(event.duration / 1000)}s` : ''}.`,
             module: 'semantic-models',
             severity: event.failedTables?.length ? 'warning' : 'success',
-            clickUrl: event.semanticModelId ? `/semantic-models/${event.semanticModelId}` : undefined,
+            clickUrl: event.semanticModelId ? runReportPathOf(event.semanticModelId) : undefined,
           });
+          break;
+
+        case 'run_cancelled':
+          setStatus('cancelled');
+          onFinishedRef.current?.('cancelled');
           break;
 
         case 'run_error':
           setStatus('error');
+          onFinishedRef.current?.('error');
           setErrorMessage(event.message);
           notifyRef.current({
             title: 'Model Generation Failed',
@@ -342,8 +374,20 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
   }, [sections, status]);
 
   const handleViewModel = () => {
+    if (onViewModel) {
+      onViewModel();
+      return;
+    }
     if (semanticModelId) {
-      navigate(`/semantic-models/${semanticModelId}`);
+      navigate(runReportPathOf(semanticModelId));
+    }
+  };
+
+  const handleCancel = async () => {
+    const cancelled = await cancel(runId);
+    if (cancelled) {
+      setStatus('cancelled');
+      onFinishedRef.current?.('cancelled');
     }
   };
 
@@ -370,7 +414,8 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
             <Chip
               size="small"
               variant="outlined"
-              label={`${tokensUsed.total.toLocaleString()} tokens`}
+              label={`${tokensUsed.prompt.toLocaleString('en-US')} in · ${tokensUsed.completion.toLocaleString('en-US')} out`}
+              aria-label={`Tokens: ${tokensUsed.prompt.toLocaleString('en-US')} in, ${tokensUsed.completion.toLocaleString('en-US')} out`}
               sx={{ fontFamily: 'monospace', fontSize: '0.75rem' }}
             />
           )}
@@ -393,6 +438,26 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
             sx={{ height: 8, borderRadius: 4 }}
           />
         </Box>
+      )}
+
+      {status === 'running' && canCancel && (
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 2 }}>
+          <Button
+            variant="outlined"
+            color="error"
+            startIcon={<CancelIcon />}
+            onClick={() => void handleCancel()}
+            disabled={cancelling}
+            sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
+          >
+            {cancelling ? 'Cancelling…' : 'Cancel run'}
+          </Button>
+        </Box>
+      )}
+      {cancelError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {cancelError}
+        </Alert>
       )}
 
       {status === 'connecting' && (
@@ -499,7 +564,18 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
         </Box>
       ))}
 
-      {status === 'completed' && (
+      {status === 'completed' && semanticModelId && !onViewModel && (
+        <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5 }}>
+          <Typography variant="body2" color="text.secondary">
+            The model is saved. Opening its run report…
+          </Typography>
+          <Button variant="contained" onClick={handleViewModel} endIcon={<ArrowForwardIcon />} sx={{ minHeight: 44 }}>
+            Open the run report
+          </Button>
+        </Box>
+      )}
+
+      {status === 'completed' && (!semanticModelId || onViewModel) && (
         <Box sx={{ mt: 2 }}>
           {failedTables.length > 0 && (
             <Alert severity="warning" sx={{ mb: 1 }}>
@@ -512,17 +588,33 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
             Model generated successfully
             {duration > 0 && ` in ${Math.floor(duration / 1000)}s`}
           </Alert>
-          {semanticModelId && (
+          {onViewModel && (
             <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center' }}>
-              <Button
-                variant="contained"
-                onClick={handleViewModel}
-                endIcon={<ArrowForwardIcon />}
-              >
-                View Semantic Model
+              <Button variant="contained" onClick={handleViewModel} endIcon={<ArrowForwardIcon />} sx={{ minHeight: 44 }}>
+                {viewModelLabel ?? 'View Semantic Model'}
               </Button>
             </Box>
           )}
+        </Box>
+      )}
+
+      {status === 'cancelled' && (
+        <Box sx={{ mt: 2 }}>
+          <Alert severity="info" icon={<CancelledIcon />}>
+            {onViewModel ? 'The run was cancelled. The model was not changed.' : 'The run was cancelled. No model was saved.'}
+          </Alert>
+          <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, mt: 2 }}>
+            {onRetry && (
+              <Button variant="contained" startIcon={<ReplayIcon />} onClick={onRetry} sx={{ minHeight: 44 }}>
+                Start again
+              </Button>
+            )}
+            {onExit && (
+              <Button variant="outlined" startIcon={<ArrowBackIcon />} onClick={onExit} sx={{ minHeight: 44 }}>
+                Back to List
+              </Button>
+            )}
+          </Box>
         </Box>
       )}
 

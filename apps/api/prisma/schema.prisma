@@ -41,6 +41,7 @@ model User {
   dataConnections           DataConnection[] @relation("UserDataConnections")
   semanticModels            SemanticModel[]  @relation("UserSemanticModels")
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
+  decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
   benchmarks                Benchmark[]      @relation("UserBenchmarks")
   dataChats                 DataChat[]       @relation("UserDataChats")
@@ -63,8 +64,32 @@ model User {
   conceptRelationshipsUpdated OntologyConceptRelationship[] @relation("UserConceptRelationshipsUpdated")
   conceptMappingsCreated      OntologyConceptMapping[]      @relation("UserConceptMappingsCreated")
   conceptMappingsUpdated      OntologyConceptMapping[]      @relation("UserConceptMappingsUpdated")
+  answerFeedback              DataAgentAnswerFeedback[]     @relation("UserAnswerFeedback")
+  answerFeedbackResolved      DataAgentAnswerFeedback[]     @relation("UserAnswerFeedbackResolved")
+  credential                  UserCredential?               @relation("UserCredentialOwner")
+  credentialsSet              UserCredential[]              @relation("UserCredentialSetBy")
 
   @@map("users")
+}
+
+model UserCredential {
+  userId            String    @id @map("user_id") @db.Uuid
+  passwordHash      String    @map("password_hash")
+  passwordChangedAt DateTime  @map("password_changed_at") @db.Timestamptz
+  mustChange        Boolean   @default(false) @map("must_change")
+  setById           String?   @map("set_by_id") @db.Uuid
+  failedAttempts    Int       @default(0) @map("failed_attempts")
+  lockedUntil       DateTime? @map("locked_until") @db.Timestamptz
+  lastFailedAt      DateTime? @map("last_failed_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  user  User  @relation("UserCredentialOwner", fields: [userId], references: [id], onDelete: Cascade)
+  setBy User? @relation("UserCredentialSetBy", fields: [setById], references: [id], onDelete: SetNull)
+
+  @@index([setById])
+  @@map("user_credentials")
 }
 
 model UserIdentity {
@@ -218,6 +243,7 @@ model AllowedEmail {
   claimedById String?   @unique @map("claimed_by_id") @db.Uuid
   claimedAt   DateTime? @map("claimed_at") @db.Timestamptz
   notes       String?
+  invitedRole String?   @map("invited_role")
 
   // Relations
   addedBy   User? @relation("AllowlistAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
@@ -462,6 +488,35 @@ enum SemanticModelStatus {
   failed
 }
 
+enum SemanticElementKind {
+  dataset
+  field
+  relationship
+  metric
+}
+
+enum SemanticElementOrigin {
+  declared
+  inferred
+  model_suggested
+  generated
+  imported
+  user
+}
+
+enum SemanticElementReviewStatus {
+  needs_review
+  accepted
+  rejected
+}
+
+enum SemanticElementCheckStatus {
+  passed
+  failed
+  inconclusive
+  not_checked
+}
+
 enum RunStatus {
   pending
   planning
@@ -570,6 +625,11 @@ model SemanticModel {
   fieldCount        Int                 @default(0) @map("field_count")
   relationshipCount Int                 @default(0) @map("relationship_count")
   metricCount       Int                 @default(0) @map("metric_count")
+  // Ossie schema result of the stored document (SMQ.4); null until first validated
+  specVersion       String?             @map("spec_version")
+  specValid         Boolean?            @map("spec_valid")
+  specProblems      Json?               @map("spec_problems") // [{ pointer, message }], capped; never values
+  specValidatedAt   DateTime?           @map("spec_validated_at") @db.Timestamptz
   createdByUserId   String?             @map("created_by_user_id") @db.Uuid
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
@@ -578,6 +638,7 @@ model SemanticModel {
   createdByUser User?            @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
   connection    DataConnection   @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Cascade)
   runs          SemanticModelRun[]
+  elements      SemanticModelElement[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -586,6 +647,42 @@ model SemanticModel {
   @@index([connectionId])
   @@index([status])
   @@map("semantic_models")
+}
+
+// SMQ.5: review state and evidence of one dataset, field, relationship or metric.
+// The Ossie document in semantic_models.model stays the source of truth for content.
+model SemanticModelElement {
+  id              String                      @id @default(uuid()) @db.Uuid
+  semanticModelId String                      @map("semantic_model_id") @db.Uuid
+  kind            SemanticElementKind
+  key             String                      @db.VarChar(500)
+  origin          SemanticElementOrigin       @default(generated)
+  reviewStatus    SemanticElementReviewStatus @default(needs_review) @map("review_status")
+  checkStatus     SemanticElementCheckStatus  @default(not_checked) @map("check_status")
+  reasonCode      String?                     @map("reason_code") @db.VarChar(100)
+  // Counts, ratios and check outcomes; never a warehouse value
+  evidence        Json                        @default("{}")
+  // false: a rejected proposal, absent from the Ossie document
+  inModel         Boolean                     @default(true) @map("in_model")
+  // Ossie fragment of a rejected element so that accepting restores it
+  proposal        Json?
+  editedByUser    Boolean                     @default(false) @map("edited_by_user")
+  decidedByUserId String?                     @map("decided_by_user_id") @db.Uuid
+  decidedAt       DateTime?                   @map("decided_at") @db.Timestamptz
+  runId           String?                     @map("run_id") @db.Uuid
+  createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel     @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  decidedByUser User?             @relation("UserDecidedSemanticModelElements", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  run           SemanticModelRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@unique([semanticModelId, kind, key])
+  @@index([semanticModelId, kind, reviewStatus])
+  @@index([semanticModelId, checkStatus])
+  @@index([decidedByUserId])
+  @@index([runId])
+  @@map("semantic_model_elements")
 }
 
 model SemanticModelRun {
@@ -610,6 +707,9 @@ model SemanticModelRun {
   llmCalls         Int?      @map("llm_calls")
   llmProvider      String?   @map("llm_provider") @db.VarChar(50)
   llmModel         String?   @map("llm_model") @db.VarChar(200)
+  // SMQ.2: run report (version 1): outcome, kept and rejected counts, failed tables,
+  // validation, review and per-phase cost. Null on runs recorded before the column existed.
+  report          Json?
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
@@ -621,6 +721,8 @@ model SemanticModelRun {
   semanticModel SemanticModel? @relation(fields: [semanticModelId], references: [id], onDelete: SetNull)
   connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Cascade)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
+  elements      SemanticModelElement[]
+  llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -667,6 +769,7 @@ model Ontology {
   concepts             OntologyConcept[]             @relation("OntologyConcepts")
   conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
   conceptMappings      OntologyConceptMapping[]      @relation("OntologyConceptMappings")
+  answerFeedback       DataAgentAnswerFeedback[]     @relation("OntologyAnswerFeedback")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -890,6 +993,7 @@ model DataChat {
   messages DataChatMessage[]
   shares   DataChatShare[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
+  answerFeedback  DataAgentAnswerFeedback[] @relation("ChatAnswerFeedback")
 
   @@index([ownerId])
   @@index([ontologyId])
@@ -910,14 +1014,80 @@ model DataChatMessage {
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
   llmTraces LlmTrace[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialMessage")
+  answerFeedback  DataAgentAnswerFeedback[] @relation("MessageAnswerFeedback")
 
   @@index([chatId])
   @@map("data_chat_messages")
 }
 
+// =============================================================================
+// Answer feedback (DA4.18, #351)
+// =============================================================================
+// A user's rating of one assistant message, and the review queue of the
+// ontology. Written only by the chat owner through the feedback endpoints;
+// the review status only by a user with ontologies:write. Never turned into a
+// verified query automatically. The comment is user text: never logged or
+// audited. Deleted with the message, chat, ontology or user (cascade).
+
+enum AnswerFeedbackRating {
+  up
+  down
+}
+
+enum AnswerFeedbackReason {
+  wrong_number
+  wrong_data
+  misunderstood
+  incomplete
+  other
+}
+
+enum AnswerFeedbackReviewStatus {
+  none
+  open
+  resolved
+  dismissed
+}
+
+model DataAgentAnswerFeedback {
+  id              String                     @id @default(uuid()) @db.Uuid
+  messageId       String                     @map("message_id") @db.Uuid
+  chatId          String                     @map("chat_id") @db.Uuid
+  ontologyId      String                     @map("ontology_id") @db.Uuid
+  userId          String                     @map("user_id") @db.Uuid
+  rating          AnswerFeedbackRating
+  /// Null for `up`
+  reason          AnswerFeedbackReason?
+  /// At most 1,000 characters (validated by the API)
+  comment         String?                    @db.VarChar(1000)
+  reviewRequested Boolean                    @default(false) @map("review_requested")
+  reviewStatus    AnswerFeedbackReviewStatus @default(none) @map("review_status")
+  resolvedById    String?                    @map("resolved_by") @db.Uuid
+  resolvedAt      DateTime?                  @map("resolved_at") @db.Timestamptz
+  createdAt       DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                   @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  message    DataChatMessage @relation("MessageAnswerFeedback", fields: [messageId], references: [id], onDelete: Cascade)
+  chat       DataChat        @relation("ChatAnswerFeedback", fields: [chatId], references: [id], onDelete: Cascade)
+  ontology   Ontology        @relation("OntologyAnswerFeedback", fields: [ontologyId], references: [id], onDelete: Cascade)
+  user       User            @relation("UserAnswerFeedback", fields: [userId], references: [id], onDelete: Cascade)
+  resolvedBy User?           @relation("UserAnswerFeedbackResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@unique([messageId, userId])
+  @@index([ontologyId, reviewStatus])
+  @@index([ontologyId, rating])
+  @@index([chatId])
+  @@index([userId])
+  @@map("data_agent_answer_feedback")
+}
+
 model LlmTrace {
   id               String   @id @default(uuid()) @db.Uuid
-  messageId        String   @map("message_id") @db.Uuid
+  // SMQ.3: a trace belongs to a Data Agent message OR a semantic model run
+  // (a CHECK constraint enforces exactly one of the two).
+  messageId        String?  @map("message_id") @db.Uuid
+  semanticModelRunId String? @map("semantic_model_run_id") @db.Uuid
   phase            String   @db.VarChar(30)
   callIndex        Int      @map("call_index")
   stepId           Int?     @map("step_id")
@@ -941,10 +1111,13 @@ model LlmTrace {
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   // Relations
-  message DataChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  message          DataChatMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  semanticModelRun SemanticModelRun?  @relation("SemanticModelRunTraces", fields: [semanticModelRunId], references: [id], onDelete: Cascade)
 
   @@index([messageId])
   @@index([messageId, phase])
+  @@index([semanticModelRunId])
+  @@index([semanticModelRunId, phase])
   @@map("llm_traces")
 }
 

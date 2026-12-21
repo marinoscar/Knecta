@@ -232,6 +232,7 @@ import type {
   ConnectionTestResult,
   SemanticModelsResponse,
   SemanticModel,
+  SemanticModelValidation,
   SemanticModelRun,
   CreateRunPayload,
   DatabaseInfo,
@@ -252,9 +253,16 @@ import type {
   VerifiedQueryPayload,
   VerifiedQueryStatus,
   VerifiedQueryValidation,
+  AnswerFeedback,
+  AnswerFeedbackPayload,
+  AnswerFeedbackQueueItem,
+  AnswerFeedbackQueueResponse,
+  AnswerFeedbackRating,
+  AnswerFeedbackReviewStatus,
   OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
+  StarterQuestionsResponse,
   LlmTraceRecord,
   ChatShareInfo,
   SharedChatData,
@@ -265,6 +273,9 @@ import type {
   SheetPreviewResult,
   AboutInfo,
   HomeSummary,
+  AgentMode,
+  AnswerNowResponse,
+  DataAgentFeatures,
 } from '../types';
 
 // About API (which commit is deployed; `system_settings:read`)
@@ -436,21 +447,28 @@ export async function getSemanticModel(id: string): Promise<SemanticModel> {
   return api.get<SemanticModel>(`/semantic-models/${id}`);
 }
 
+/**
+ * Update a semantic model. With `modelVersion` the API checks it (`If-Match`)
+ * and answers 409 `MODEL_VERSION_STALE` when the model changed since.
+ */
 export async function updateSemanticModel(
   id: string,
   data: { name?: string; description?: string; model?: Record<string, unknown> },
+  modelVersion?: number,
 ): Promise<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }> {
-  return api.patch<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }>(`/semantic-models/${id}`, data);
+  return api.patch<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }>(
+    `/semantic-models/${id}`,
+    data,
+    modelVersion !== undefined ? { headers: { 'If-Match': `"${modelVersion}"` } } : undefined,
+  );
 }
 
 export async function deleteSemanticModel(id: string): Promise<void> {
   await api.delete<void>(`/semantic-models/${id}`);
 }
 
-export async function validateSemanticModel(
-  model: Record<string, unknown>,
-): Promise<{ isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] }> {
-  return api.post<{ isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] }>('/semantic-models/validate', { model });
+export async function validateSemanticModel(model: Record<string, unknown>): Promise<SemanticModelValidation> {
+  return api.post<SemanticModelValidation>('/semantic-models/validate', { model });
 }
 
 export async function exportSemanticModelYaml(id: string): Promise<{ yaml: string; name: string }> {
@@ -621,6 +639,42 @@ export async function validateVerifiedQuery(
   );
 }
 
+// Answer feedback (DA4.18): the chat owner rates an answer (data_agent:write);
+// reviewers with ontologies:write see the ontology's queue and set a review status.
+
+export async function putAnswerFeedback(
+  chatId: string,
+  messageId: string,
+  data: AnswerFeedbackPayload,
+): Promise<AnswerFeedback> {
+  return api.put<AnswerFeedback>(`/data-agent/chats/${chatId}/messages/${messageId}/feedback`, data);
+}
+
+export async function deleteAnswerFeedback(chatId: string, messageId: string): Promise<void> {
+  await api.delete<void>(`/data-agent/chats/${chatId}/messages/${messageId}/feedback`);
+}
+
+export async function getAnswerFeedbackQueue(
+  ontologyId: string,
+  params: { page?: number; pageSize?: number; reviewStatus?: AnswerFeedbackReviewStatus; rating?: AnswerFeedbackRating } = {},
+): Promise<AnswerFeedbackQueueResponse> {
+  const query = new URLSearchParams();
+  if (params.page) query.set('page', String(params.page));
+  if (params.pageSize) query.set('pageSize', String(params.pageSize));
+  if (params.reviewStatus) query.set('reviewStatus', params.reviewStatus);
+  if (params.rating) query.set('rating', params.rating);
+  const qs = query.toString();
+  return api.get<AnswerFeedbackQueueResponse>(`/ontologies/${ontologyId}/answer-feedback${qs ? `?${qs}` : ''}`);
+}
+
+export async function updateAnswerFeedbackReview(
+  ontologyId: string,
+  feedbackId: string,
+  reviewStatus: AnswerFeedbackReviewStatus,
+): Promise<AnswerFeedbackQueueItem> {
+  return api.patch<AnswerFeedbackQueueItem>(`/ontologies/${ontologyId}/answer-feedback/${feedbackId}`, { reviewStatus });
+}
+
 export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {
   return api.get<OntologyValueIndexStatus>(`/ontologies/${id}/values`);
 }
@@ -648,6 +702,8 @@ export async function getDataChats(params?: {
   ontologyId?: string;
   sortBy?: string;
   sortOrder?: string;
+  /** `deep_research`: only chats whose last answer is a Deep research run (HOME.10). */
+  mode?: 'deep_research';
 }): Promise<DataChatsResponse> {
   const queryParams = new URLSearchParams();
   if (params?.page) queryParams.set('page', String(params.page));
@@ -656,6 +712,7 @@ export async function getDataChats(params?: {
   if (params?.ontologyId) queryParams.set('ontologyId', params.ontologyId);
   if (params?.sortBy) queryParams.set('sortBy', params.sortBy);
   if (params?.sortOrder) queryParams.set('sortOrder', params.sortOrder);
+  if (params?.mode) queryParams.set('mode', params.mode);
   const qs = queryParams.toString();
   return api.get<DataChatsResponse>(`/data-agent/chats${qs ? `?${qs}` : ''}`);
 }
@@ -686,8 +743,36 @@ export async function deleteDataChat(id: string): Promise<void> {
 export async function sendDataAgentMessage(
   chatId: string,
   content: string,
+  mode?: AgentMode,
 ): Promise<{ userMessage: { id: string }; assistantMessage: { id: string } }> {
-  return api.post(`/data-agent/chats/${chatId}/messages`, { content });
+  // DA4.15: `mode` is sent only for Deep research; a standard request body is unchanged
+  return api.post(`/data-agent/chats/${chatId}/messages`, mode === 'deep_research' ? { content, mode } : { content });
+}
+
+/**
+ * Stop a running Deep research answer and write the report from what it
+ * found (DA4.15). 202 `{ status: 'stopping' }`; 409 `RESEARCH_NOT_RUNNING`
+ * when the message is not a running research run.
+ */
+export async function answerResearchNow(chatId: string, messageId: string): Promise<AnswerNowResponse> {
+  return api.post<AnswerNowResponse>(`/data-agent/chats/${chatId}/messages/${messageId}/answer-now`, {});
+}
+
+/** Data Agent switches for the chat (DA4.15): Deep research, web search, suggestions. */
+export async function getDataAgentFeatures(): Promise<DataAgentFeatures> {
+  return api.get<DataAgentFeatures>('/data-agent/features');
+}
+
+/**
+ * Starter questions for a new chat on an ontology (DA4.22): active verified
+ * queries first, then templates over the model's metrics; at most six, built
+ * in code. Empty when suggestions are switched off; 409 when the ontology is
+ * not available in the Data Agent.
+ */
+export async function getStarterQuestions(ontologyId: string): Promise<StarterQuestionsResponse> {
+  return api.get<StarterQuestionsResponse>(
+    `/data-agent/ontologies/${encodeURIComponent(ontologyId)}/starter-questions`,
+  );
 }
 
 export async function getMessageTraces(

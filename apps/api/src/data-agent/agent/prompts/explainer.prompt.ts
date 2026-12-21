@@ -1,5 +1,27 @@
 import { PlanArtifact, StepResult, VerificationReport } from '../types';
 import { verificationStatusOf } from '../utils/result-caveats';
+import type { EvidenceMetric } from '../evidence/types';
+
+/**
+ * The "Definitions used" block (DA4.4): the metrics the query used, with the
+ * ontology's expressions, and the rule to state a definition only from it.
+ * Empty string when there are none.
+ */
+export function buildDefinitionsUsedSection(
+  metrics: Array<Pick<EvidenceMetric, 'name' | 'expression' | 'usage'>> | null | undefined,
+): string {
+  if (!metrics || metrics.length === 0) return '';
+  const lines = metrics.map(
+    (m) =>
+      `- **${m.name}**: \`${m.expression.replace(/\s+/g, ' ').trim()}\`` +
+      (m.usage === 'adapted' ? ' (the query computed it differently from this definition)' : ''),
+  );
+  return (
+    `\n## Definitions used\nThe metrics this answer used, as the ontology defines them. ` +
+    `When you state how a metric is defined or calculated, state it only from this list; never describe a definition that is not here.\n` +
+    `${lines.join('\n')}\n`
+  );
+}
 
 export function buildExplainerPrompt(
   userQuestion: string,
@@ -10,6 +32,12 @@ export function buildExplainerPrompt(
   userPreferences?: Array<{ key: string; value: string }>,
   webSearchEnabled: boolean = false,
   resultCaveats: string[] = [],
+  /**
+   * `dataAgent.evidence.inPrompt` (DA4.4): the metrics of `evidence.metrics`
+   * for the "Definitions used" block. Absent or empty: the prompt is
+   * byte-identical to before (snapshot test `evidence-in-prompt-off.spec.ts`).
+   */
+  definitionsUsed?: Array<Pick<EvidenceMetric, 'name' | 'expression' | 'usage'>>,
 ): string {
   const resultsSection = stepResults.map((r) => {
     let detail = `### Step ${r.stepId}: ${r.description}`;
@@ -41,6 +69,8 @@ export function buildExplainerPrompt(
     ? `\n## Limitations (you MUST state these in your answer)\n${resultCaveats.map((c) => `- ${c}`).join('\n')}\n\n**IMPORTANT**: Do not claim more than was checked. Do not call the results verified unless verification passed. Mention each limitation above briefly in a caveats note.`
     : '';
 
+  const definitionsSection = buildDefinitionsUsedSection(definitionsUsed);
+
   const preferencesSection = userPreferences && userPreferences.length > 0
     ? `\n## User Preferences\n\nTailor your response considering these user preferences:\n${userPreferences.map((p) => `- **${p.key}**: ${p.value}`).join('\n')}\n`
     : '';
@@ -58,7 +88,7 @@ Grain: ${plan.grain}
 ${resultsSection}
 
 ${verificationSection}
-${caveatsNote}
+${caveatsNote}${definitionsSection}
 ${preferencesSection}
 ## Instructions
 

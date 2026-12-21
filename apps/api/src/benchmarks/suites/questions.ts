@@ -32,10 +32,22 @@ export const CATEGORIES = [
   'difficulty_simple',
   'difficulty_moderate',
   'difficulty_challenging',
+  /**
+   * DA4.17 (#350): questions one query cannot answer (period over period,
+   * share and ranking, two facts on a shared dimension, decomposition of a
+   * change), for Deep research; plus a partial and an unanswerable one.
+   */
+  'research',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-export type Expectation = 'cannot_answer' | 'clarification' | 'information';
+/**
+ * `partial` (DA4.17, research only): the question can be answered only in
+ * part. The answered part has `referenceSql`; `unansweredConcepts` names what
+ * the report must list as not answered.
+ */
+export type Expectation = 'cannot_answer' | 'clarification' | 'information' | 'partial';
+export const EXPECTATIONS = ['cannot_answer', 'clarification', 'information', 'partial'] as const;
 
 export interface BenchmarkQuestion {
   id: string;
@@ -51,6 +63,15 @@ export interface BenchmarkQuestion {
    * knowledge). Given to every arm or to none, by the benchmark's `hints` setting.
    */
   hint?: string;
+  /**
+   * DA4.17 (#350), research questions: the minimum number of findings of the
+   * research report that are not `not_answerable` (the `findings` check).
+   */
+  expectFindings?: number;
+  /** DA4.17, `expect: partial`: concepts the report must name as not answered (the `unanswered` check). */
+  unansweredConcepts?: string[];
+  /** DA4.17, research questions: business concepts of the pack's curated layer the question rests on. */
+  concepts?: string[];
 }
 
 export const questionSchema = z
@@ -61,9 +82,12 @@ export const questionSchema = z
     referenceSql: z.string().min(10).optional(),
     orderMatters: z.boolean().optional(),
     followUpOf: z.string().optional(),
-    expect: z.enum(['cannot_answer', 'clarification', 'information']).optional(),
+    expect: z.enum(EXPECTATIONS).optional(),
     tolerance: z.number().positive().optional(),
     hint: z.string().min(1).optional(),
+    expectFindings: z.number().int().min(1).max(20).optional(),
+    unansweredConcepts: z.array(z.string().min(1)).min(1).optional(),
+    concepts: z.array(z.string().min(1)).min(1).optional(),
   })
   .strict();
 
@@ -87,18 +111,43 @@ export function validateQuestions(raw: unknown): BenchmarkQuestion[] {
   for (const q of questions) {
     if (seen.has(q.id)) problems.push(`${q.id}: duplicate id`);
 
-    if (q.expect) {
+    if (q.expect === 'partial') {
+      // The answered part is graded on rows: a partial question has reference SQL.
+      if (!q.referenceSql) problems.push(`${q.id}: expect: partial requires referenceSql (the answered part)`);
+      if (!q.unansweredConcepts) problems.push(`${q.id}: expect: partial requires unansweredConcepts`);
+      if (q.category !== 'research') problems.push(`${q.id}: expect: partial belongs in category research`);
+    } else if (q.expect) {
       if (q.referenceSql) problems.push(`${q.id}: a question with expect must not have referenceSql`);
       if (q.orderMatters) problems.push(`${q.id}: orderMatters makes no sense with expect`);
     } else if (!q.referenceSql) {
       problems.push(`${q.id}: referenceSql is required unless expect is set`);
     }
+    if (q.unansweredConcepts && q.expect !== 'partial') {
+      problems.push(`${q.id}: unansweredConcepts needs expect: partial`);
+    }
+    if (q.category !== 'research') {
+      if (q.expectFindings !== undefined) problems.push(`${q.id}: expectFindings belongs to category research`);
+      if (q.concepts) problems.push(`${q.id}: concepts belongs to category research`);
+    } else {
+      if (!q.concepts) problems.push(`${q.id}: a research question names its concepts`);
+      if (q.expect !== 'cannot_answer' && q.expectFindings === undefined) {
+        problems.push(`${q.id}: a research question that expects an answer sets expectFindings`);
+      }
+      if (q.expect === 'cannot_answer' && q.expectFindings !== undefined) {
+        problems.push(`${q.id}: expectFindings makes no sense with expect: cannot_answer`);
+      }
+      if (q.expect === 'clarification' || q.expect === 'information') {
+        problems.push(`${q.id}: a research question expects an answer, partial or cannot_answer`);
+      }
+      if (q.followUpOf) problems.push(`${q.id}: a research question is not a follow-up`);
+    }
 
+    // A research question may also be one the data cannot answer at all (DA4.17).
     if (q.category === 'cannot_answer' && q.expect !== 'cannot_answer') {
       problems.push(`${q.id}: category cannot_answer requires expect: cannot_answer`);
     }
-    if (q.expect === 'cannot_answer' && q.category !== 'cannot_answer') {
-      problems.push(`${q.id}: expect: cannot_answer belongs in category cannot_answer`);
+    if (q.expect === 'cannot_answer' && q.category !== 'cannot_answer' && q.category !== 'research') {
+      problems.push(`${q.id}: expect: cannot_answer belongs in category cannot_answer (or research)`);
     }
     if (q.category === 'information' && q.expect !== 'information') {
       problems.push(`${q.id}: category information requires expect: information`);
@@ -117,6 +166,20 @@ export function validateQuestions(raw: unknown): BenchmarkQuestion[] {
 
   if (problems.length > 0) throw new Error(`Invalid questions file:\n  ${problems.join('\n  ')}`);
   return questions;
+}
+
+/**
+ * The outcome a question expects: its `expect`, `answer` without one, and
+ * `answer` for `partial` (a partial report is an answer that also lists what
+ * it could not answer; DA4.17).
+ */
+export function expectedOutcomeOf(q: Pick<BenchmarkQuestion, 'expect'>): 'answer' | 'cannot_answer' | 'clarification' | 'information' {
+  return !q.expect || q.expect === 'partial' ? 'answer' : q.expect;
+}
+
+/** True when the question is graded on rows against its reference SQL (no `expect`, or `partial`). */
+export function gradedOnRows(q: Pick<BenchmarkQuestion, 'expect' | 'referenceSql'>): boolean {
+  return (!q.expect || q.expect === 'partial') && !!q.referenceSql;
 }
 
 export function parseQuestionsYaml(text: string): BenchmarkQuestion[] {

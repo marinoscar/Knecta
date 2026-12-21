@@ -5,7 +5,7 @@
 #   question     what the user types
 #   category     single_table | join_2 | join_3_4 | metric | filter_literal |
 #                time | fan_out | ambiguous_join | follow_up | cannot_answer |
-#                empty_result | information
+#                empty_result | information | research
 #   referenceSql PostgreSQL (and DuckDB) query over the fixture warehouse
 #                (schema knecta_bench). Required unless `expect` is set.
 #   orderMatters optional, true when row order is part of the answer
@@ -14,6 +14,11 @@
 #                outcome type is checked instead of rows (information: routing
 #                tier information and no SQL ran; DA3.6)
 #   tolerance    optional numeric tolerance (default 1e-6)
+#   expect: partial  research only: the answered part has referenceSql, and the
+#                report must name each of unansweredConcepts as not answered
+#   expectFindings  research: minimum findings that are not not_answerable
+#   unansweredConcepts  expect partial: concepts the report lists as unanswered
+#   concepts     research: concepts of the curated business layer the question uses
 #
 # Reference SQL is written to run unchanged on PostgreSQL and on DuckDB, which
 # the unit tests use to check every query against the fixture data.
@@ -777,3 +782,410 @@ questions:
     question: How is average order value calculated?
     category: information
     expect: information
+
+  # ───────────────────────── research (DA4.17, #350) ─────────────────────────
+  # Questions one query cannot answer, for Deep research: four of each kind.
+  # referenceSql returns the final table the answer rests on (graded against
+  # the report's primary finding); expectFindings is the minimum number of
+  # findings that are not not_answerable; concepts name the curated business
+  # layer (business-ontology.yaml) the question rests on. Net revenue leaves
+  # out cancelled orders. Checked by hand on the fixture (docs/TESTING.md).
+  # A Standard arm is graded on rows against the same final table.
+
+  # period over period, by a dimension
+  - id: r_pop_revenue_by_region
+    question: How did net revenue change from 2023 to 2024 in each region of our stores, by order date? Show the 2023 and 2024 net revenue, the change and the growth in percent.
+    category: research
+    expectFindings: 2
+    concepts: [Region, State, Store, Order, OrderLine, OrderStatus, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH by_year AS (
+        SELECT r.region_name,
+               SUM(CASE WHEN o.order_date >= DATE '2023-01-01' AND o.order_date < DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2023,
+               SUM(CASE WHEN o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2024
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.stores s ON s.store_id = o.store_id
+        JOIN knecta_bench.states st ON st.state_code = s.state_code
+        JOIN knecta_bench.regions r ON r.region_id = st.region_id
+        WHERE o.status <> 'Cancelled'
+        GROUP BY r.region_name
+      )
+      SELECT region_name, revenue_2023, revenue_2024, revenue_2024 - revenue_2023 AS change,
+             ROUND(100.0 * (revenue_2024 - revenue_2023) / revenue_2023, 2) AS growth_pct
+      FROM by_year
+
+  - id: r_pop_orders_by_segment
+    question: How did the number of orders (all statuses) change between 2023 and 2024, by order date, for each customer segment, and which segment grew fastest?
+    category: research
+    expectFindings: 2
+    concepts: [Customer, CustomerSegment, Order, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH by_year AS (
+        SELECT c.segment,
+               COUNT(CASE WHEN o.order_date < DATE '2024-01-01' THEN 1 END) AS orders_2023,
+               COUNT(CASE WHEN o.order_date >= DATE '2024-01-01' THEN 1 END) AS orders_2024
+        FROM knecta_bench.orders o
+        JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+        GROUP BY c.segment
+      )
+      SELECT segment, orders_2023, orders_2024, orders_2024 - orders_2023 AS change,
+             ROUND(100.0 * (orders_2024 - orders_2023) / orders_2023, 2) AS growth_pct
+      FROM by_year
+
+  - id: r_pop_units_by_category_h2
+    question: Compare units sold in the second half of 2024 with the second half of 2023 for each product category (by order date), with the change in percent.
+    category: research
+    expectFindings: 2
+    concepts: [Category, Product, OrderLine, UnitsSold, Order, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH halves AS (
+        SELECT c.category_name,
+               SUM(CASE WHEN o.order_date >= DATE '2023-07-01' AND o.order_date < DATE '2024-01-01' THEN oi.quantity ELSE 0 END) AS units_h2_2023,
+               SUM(CASE WHEN o.order_date >= DATE '2024-07-01' AND o.order_date < DATE '2025-01-01' THEN oi.quantity ELSE 0 END) AS units_h2_2024
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        JOIN knecta_bench.categories c ON c.category_id = p.category_id
+        GROUP BY c.category_name
+      )
+      SELECT category_name, units_h2_2023, units_h2_2024,
+             ROUND(100.0 * (units_h2_2024 - units_h2_2023) / units_h2_2023, 2) AS change_pct
+      FROM halves
+
+  - id: r_pop_aov_by_store
+    question: How did the average order value of each store change between 2023 and 2024, by order date? Leave out cancelled orders.
+    category: research
+    expectFindings: 2
+    concepts: [Store, Order, OrderLine, OrderStatus, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH order_totals AS (
+        SELECT o.order_id, o.store_id, o.order_date, SUM(oi.line_total) AS order_total
+        FROM knecta_bench.orders o
+        JOIN knecta_bench.order_items oi ON oi.order_id = o.order_id
+        WHERE o.status <> 'Cancelled'
+        GROUP BY o.order_id, o.store_id, o.order_date
+      )
+      SELECT s.store_name,
+             ROUND(AVG(CASE WHEN ot.order_date < DATE '2024-01-01' THEN ot.order_total END), 2) AS aov_2023,
+             ROUND(AVG(CASE WHEN ot.order_date >= DATE '2024-01-01' THEN ot.order_total END), 2) AS aov_2024,
+             ROUND(AVG(CASE WHEN ot.order_date >= DATE '2024-01-01' THEN ot.order_total END)
+                 - AVG(CASE WHEN ot.order_date < DATE '2024-01-01' THEN ot.order_total END), 2) AS change
+      FROM order_totals ot
+      JOIN knecta_bench.stores s ON s.store_id = ot.store_id
+      GROUP BY s.store_name
+
+
+  # share of total and ranking within groups
+  - id: r_share_category_revenue_2024
+    question: What share of 2024 net revenue (by order date) did each product category bring in, and how do the categories rank? List them from the largest share down.
+    category: research
+    expectFindings: 2
+    concepts: [Category, Product, OrderLine, Order, OrderStatus]
+    orderMatters: true
+    tolerance: 0.005
+    referenceSql: |
+      WITH cat AS (
+        SELECT c.category_name, SUM(oi.line_total) AS revenue
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        JOIN knecta_bench.categories c ON c.category_id = p.category_id
+        WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY c.category_name
+      )
+      SELECT category_name, revenue, ROUND(100.0 * revenue / SUM(revenue) OVER (), 2) AS share_pct,
+             RANK() OVER (ORDER BY revenue DESC) AS revenue_rank
+      FROM cat
+      ORDER BY revenue DESC
+
+  - id: r_rank_top_product_per_category
+    question: Within each product category, which product had the highest net revenue in 2024 (by order date), and what share of its category's net revenue was that?
+    category: research
+    expectFindings: 2
+    concepts: [Category, Product, OrderLine, Order, OrderStatus]
+    tolerance: 0.005
+    referenceSql: |
+      WITH prod AS (
+        SELECT c.category_name, p.product_name, SUM(oi.line_total) AS revenue
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        JOIN knecta_bench.categories c ON c.category_id = p.category_id
+        WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY c.category_name, p.product_name
+      ), ranked AS (
+        SELECT category_name, product_name, revenue,
+               ROUND(100.0 * revenue / SUM(revenue) OVER (PARTITION BY category_name), 2) AS share_of_category_pct,
+               RANK() OVER (PARTITION BY category_name ORDER BY revenue DESC) AS rank_in_category
+        FROM prod
+      )
+      SELECT category_name, product_name, revenue, share_of_category_pct
+      FROM ranked WHERE rank_in_category = 1
+
+  - id: r_share_store_within_region
+    question: For each region, what share of the region's 2024 net revenue (by order date) did each of its stores bring in, and how do the stores rank within their region?
+    category: research
+    expectFindings: 2
+    concepts: [Region, State, Store, Order, OrderLine, OrderStatus]
+    tolerance: 0.005
+    referenceSql: |
+      WITH st_rev AS (
+        SELECT r.region_name, s.store_name, SUM(oi.line_total) AS revenue
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.stores s ON s.store_id = o.store_id
+        JOIN knecta_bench.states st ON st.state_code = s.state_code
+        JOIN knecta_bench.regions r ON r.region_id = st.region_id
+        WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY r.region_name, s.store_name
+      )
+      SELECT region_name, store_name, revenue,
+             ROUND(100.0 * revenue / SUM(revenue) OVER (PARTITION BY region_name), 2) AS share_of_region_pct,
+             RANK() OVER (PARTITION BY region_name ORDER BY revenue DESC) AS rank_in_region
+      FROM st_rev
+
+  - id: r_rank_segment_per_customer_region
+    question: In each region, by where the customer lives, which customer segment brought in the largest share of 2024 net revenue (by order date), and how large was that share?
+    category: research
+    expectFindings: 2
+    concepts: [Region, State, Customer, CustomerSegment, Order, OrderLine, OrderStatus]
+    tolerance: 0.005
+    referenceSql: |
+      WITH seg AS (
+        SELECT r.region_name, c.segment, SUM(oi.line_total) AS revenue
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+        JOIN knecta_bench.states st ON st.state_code = c.state_code
+        JOIN knecta_bench.regions r ON r.region_id = st.region_id
+        WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY r.region_name, c.segment
+      ), ranked AS (
+        SELECT region_name, segment, revenue,
+               ROUND(100.0 * revenue / SUM(revenue) OVER (PARTITION BY region_name), 2) AS share_of_region_pct,
+               RANK() OVER (PARTITION BY region_name ORDER BY revenue DESC) AS rank_in_region
+        FROM seg
+      )
+      SELECT region_name, segment, revenue, share_of_region_pct FROM ranked WHERE rank_in_region = 1
+
+
+  # multi-fact: two measures from different datasets on a shared dimension
+  - id: r_mf_stock_vs_sales_by_category
+    question: For each product category, compare the units on hand at the end of 2024 (the 2024-12-31 stock count) with the units sold in the second half of 2024. How many units of stock are there per unit sold?
+    category: research
+    expectFindings: 2
+    concepts: [Category, Product, StockLevel, SnapshotDate, OrderLine, UnitsSold, Order]
+    tolerance: 0.005
+    referenceSql: |
+      WITH stock AS (
+        SELECT p.category_id, SUM(i.units_on_hand) AS units_on_hand
+        FROM knecta_bench.inventory i
+        JOIN knecta_bench.products p ON p.product_id = i.product_id
+        WHERE i.snapshot_date = DATE '2024-12-31'
+        GROUP BY p.category_id
+      ), sold AS (
+        SELECT p.category_id, SUM(oi.quantity) AS units_sold
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        WHERE o.order_date >= DATE '2024-07-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY p.category_id
+      )
+      SELECT c.category_name, stock.units_on_hand, sold.units_sold,
+             ROUND(1.0 * stock.units_on_hand / sold.units_sold, 2) AS stock_to_sales_ratio
+      FROM knecta_bench.categories c
+      JOIN stock ON stock.category_id = c.category_id
+      JOIN sold ON sold.category_id = c.category_id
+
+  - id: r_mf_stock_vs_sales_by_store
+    question: For each store, compare the stock on hand at the mid-2024 count (2024-06-30) with the units sold in the first half of 2024, and the ratio of the two.
+    category: research
+    expectFindings: 2
+    concepts: [Store, StockLevel, SnapshotDate, OrderLine, UnitsSold, Order]
+    tolerance: 0.005
+    referenceSql: |
+      WITH stock AS (
+        SELECT i.store_id, SUM(i.units_on_hand) AS units_on_hand
+        FROM knecta_bench.inventory i
+        WHERE i.snapshot_date = DATE '2024-06-30'
+        GROUP BY i.store_id
+      ), sold AS (
+        SELECT o.store_id, SUM(oi.quantity) AS units_sold
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        WHERE o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2024-07-01'
+        GROUP BY o.store_id
+      )
+      SELECT s.store_name, stock.units_on_hand, sold.units_sold,
+             ROUND(1.0 * stock.units_on_hand / sold.units_sold, 2) AS stock_to_sales_ratio
+      FROM knecta_bench.stores s
+      JOIN stock ON stock.store_id = s.store_id
+      JOIN sold ON sold.store_id = s.store_id
+
+  - id: r_mf_stock_change_vs_sales_by_category
+    question: For each product category, how did the units in stock change between the 2024-06-30 and the 2024-12-31 stock counts, and how many units were sold in the second half of 2024?
+    category: research
+    expectFindings: 2
+    concepts: [Category, Product, StockLevel, SnapshotDate, OrderLine, UnitsSold, Order]
+    tolerance: 0.005
+    referenceSql: |
+      WITH stock AS (
+        SELECT p.category_id,
+               SUM(CASE WHEN i.snapshot_date = DATE '2024-06-30' THEN i.units_on_hand ELSE 0 END) AS units_mid_year,
+               SUM(CASE WHEN i.snapshot_date = DATE '2024-12-31' THEN i.units_on_hand ELSE 0 END) AS units_year_end
+        FROM knecta_bench.inventory i
+        JOIN knecta_bench.products p ON p.product_id = i.product_id
+        GROUP BY p.category_id
+      ), sold AS (
+        SELECT p.category_id, SUM(oi.quantity) AS units_sold
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        WHERE o.order_date >= DATE '2024-07-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY p.category_id
+      )
+      SELECT c.category_name, stock.units_year_end - stock.units_mid_year AS stock_change, sold.units_sold
+      FROM knecta_bench.categories c
+      JOIN stock ON stock.category_id = c.category_id
+      JOIN sold ON sold.category_id = c.category_id
+
+  - id: r_mf_revenue_per_employee
+    question: "For each store, compare the number of employees who work there with its 2024 net revenue (by order date): what is the net revenue per employee?"
+    category: research
+    expectFindings: 2
+    concepts: [Store, Employee, Order, OrderLine, OrderStatus]
+    tolerance: 0.005
+    referenceSql: |
+      WITH staff AS (
+        SELECT e.store_id, COUNT(*) AS employees
+        FROM knecta_bench.employees e
+        GROUP BY e.store_id
+      ), rev AS (
+        SELECT o.store_id, SUM(oi.line_total) AS revenue
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY o.store_id
+      )
+      SELECT s.store_name, staff.employees, rev.revenue, ROUND(rev.revenue / staff.employees, 2) AS revenue_per_employee
+      FROM knecta_bench.stores s
+      JOIN staff ON staff.store_id = s.store_id
+      JOIN rev ON rev.store_id = s.store_id
+
+
+  # decomposition of a change
+  - id: r_dec_revenue_change_by_category
+    question: Net revenue changed between 2023 and 2024 (by order date). Which product categories account for that change? Show each category's change and its share of the total change in percent.
+    category: research
+    expectFindings: 2
+    concepts: [Category, Product, OrderLine, Order, OrderStatus, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH by_year AS (
+        SELECT c.category_name,
+               SUM(CASE WHEN o.order_date < DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2023,
+               SUM(CASE WHEN o.order_date >= DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2024
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.products p ON p.product_id = oi.product_id
+        JOIN knecta_bench.categories c ON c.category_id = p.category_id
+        WHERE o.status <> 'Cancelled'
+        GROUP BY c.category_name
+      )
+      SELECT category_name, revenue_2024 - revenue_2023 AS change,
+             ROUND(100.0 * (revenue_2024 - revenue_2023) / SUM(revenue_2024 - revenue_2023) OVER (), 2) AS share_of_change_pct
+      FROM by_year
+
+  - id: r_dec_revenue_change_by_store_halves
+    question: Which stores account for the change in net revenue between the first and the second half of 2024, by order date? Show each store's first-half and second-half net revenue, the change and its share of the total change.
+    category: research
+    expectFindings: 2
+    concepts: [Store, Order, OrderLine, OrderStatus, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH halves AS (
+        SELECT s.store_name,
+               SUM(CASE WHEN o.order_date < DATE '2024-07-01' THEN oi.line_total ELSE 0 END) AS revenue_h1,
+               SUM(CASE WHEN o.order_date >= DATE '2024-07-01' THEN oi.line_total ELSE 0 END) AS revenue_h2
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.stores s ON s.store_id = o.store_id
+        WHERE o.status <> 'Cancelled' AND o.order_date >= DATE '2024-01-01' AND o.order_date < DATE '2025-01-01'
+        GROUP BY s.store_name
+      )
+      SELECT store_name, revenue_h1, revenue_h2, revenue_h2 - revenue_h1 AS change,
+             ROUND(100.0 * (revenue_h2 - revenue_h1) / SUM(revenue_h2 - revenue_h1) OVER (), 2) AS share_of_change_pct
+      FROM halves
+
+  - id: r_dec_revenue_change_by_segment
+    question: How much of the change in net revenue from 2023 to 2024 (by order date) came from each customer segment? Show both years, the change and each segment's share of the total change.
+    category: research
+    expectFindings: 2
+    concepts: [Customer, CustomerSegment, Order, OrderLine, OrderStatus, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH by_year AS (
+        SELECT c.segment,
+               SUM(CASE WHEN o.order_date < DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2023,
+               SUM(CASE WHEN o.order_date >= DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2024
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+        WHERE o.status <> 'Cancelled'
+        GROUP BY c.segment
+      )
+      SELECT segment, revenue_2023, revenue_2024, revenue_2024 - revenue_2023 AS change,
+             ROUND(100.0 * (revenue_2024 - revenue_2023) / SUM(revenue_2024 - revenue_2023) OVER (), 2) AS share_of_change_pct
+      FROM by_year
+
+  - id: r_dec_orders_vs_order_value
+    question: Did net revenue change between 2023 and 2024 (by order date) because we had more orders or because orders were larger? Show, for each year, the number of orders that were not cancelled, the average order value and the net revenue.
+    category: research
+    expectFindings: 2
+    concepts: [Order, OrderLine, OrderStatus, OrderDate]
+    tolerance: 0.005
+    referenceSql: |
+      WITH order_totals AS (
+        SELECT o.order_id, CASE WHEN o.order_date < DATE '2024-01-01' THEN 2023 ELSE 2024 END AS order_year, SUM(oi.line_total) AS order_total
+        FROM knecta_bench.orders o
+        JOIN knecta_bench.order_items oi ON oi.order_id = o.order_id
+        WHERE o.status <> 'Cancelled'
+        GROUP BY o.order_id, o.order_date
+      )
+      SELECT order_year, COUNT(*) AS orders, ROUND(AVG(order_total), 2) AS average_order_value, SUM(order_total) AS net_revenue
+      FROM order_totals
+      GROUP BY order_year
+
+  # partial and unanswerable: CustomerSatisfaction is defined but not mapped
+  - id: r_partial_revenue_change_and_satisfaction_by_store
+    question: For each store, how did net revenue change from 2023 to 2024 by order date, and how does that compare with the store's customer satisfaction score?
+    category: research
+    expect: partial
+    expectFindings: 1
+    unansweredConcepts: [CustomerSatisfaction]
+    concepts: [Store, Order, OrderLine, OrderStatus, OrderDate, CustomerSatisfaction]
+    tolerance: 0.005
+    referenceSql: |
+      WITH by_year AS (
+        SELECT s.store_name,
+               SUM(CASE WHEN o.order_date < DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2023,
+               SUM(CASE WHEN o.order_date >= DATE '2024-01-01' THEN oi.line_total ELSE 0 END) AS revenue_2024
+        FROM knecta_bench.order_items oi
+        JOIN knecta_bench.orders o ON o.order_id = oi.order_id
+        JOIN knecta_bench.stores s ON s.store_id = o.store_id
+        WHERE o.status <> 'Cancelled'
+        GROUP BY s.store_name
+      )
+      SELECT store_name, revenue_2023, revenue_2024, revenue_2024 - revenue_2023 AS change
+      FROM by_year
+
+  - id: r_unanswerable_satisfaction_drivers
+    question: Which stores improved their customer satisfaction score the most between 2023 and 2024, and what drove the improvement?
+    category: research
+    expect: cannot_answer
+    concepts: [CustomerSatisfaction, SatisfactionScore, Store]

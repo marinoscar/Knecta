@@ -88,6 +88,19 @@ export const groupMetricsSchema = z.object({
   failureReasons: z.array(countedReasonSchema),
   /** Reasons of `error` verdicts, most frequent first (health, not accuracy). */
   errorReasons: z.array(countedReasonSchema),
+  /**
+   * DA4.17: Deep research figures of the judged trials that carry a research
+   * report; absent when none does (every Standard and schema-only group).
+   */
+  research: z
+    .object({
+      trials: z.number().int().nonnegative(),
+      medianSubQuestions: z.number().nonnegative().nullable(),
+      medianQueries: z.number().nonnegative().nullable(),
+      /** Why the runs stopped (`ResearchReport.stoppedBy`), most frequent first. */
+      stoppedBy: z.array(countedReasonSchema),
+    })
+    .optional(),
 });
 
 export const rankingSchema = z.object({

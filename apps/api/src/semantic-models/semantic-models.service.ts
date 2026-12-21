@@ -4,14 +4,52 @@ import {
   NotFoundException,
   BadRequestException,
   UnprocessableEntityException,
+  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
+import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
+import { syncElements } from './elements/element-sync';
+import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from './agent/osi/ossie-document';
+import {
+  OSSIE_03_IS_DEVELOPMENT_VERSION,
+  Ossie03ExportError,
+  type Ossie03ExportFinding,
+  exportToOssie03,
+  validateOssie03Document,
+} from './agent/osi/ossie-03';
+import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
+import type { ExportModelQuery } from './dto/export-model-query.dto';
+import { outstandingFailedTables } from './regeneration/regeneration-types';
+
+/** One semantic model export (`GET /api/semantic-models/:id/export`). */
+export interface SemanticModelExport {
+  /** The model's name (not a file name). */
+  name: string;
+  body: string;
+  contentType: string;
+  fileName: string;
+  /** The Ossie version of the document: `0.1.1` or `0.3.0.dev0`. */
+  specVersion: string;
+  /** True when the target is an unreleased development version of Ossie (0.3.0.dev0). */
+  developmentVersion: boolean;
+  schemaValid: boolean;
+  problems: OssieSchemaProblem[];
+  /** 0.3 only: mappings that could not carry information portably (reason codes, never values). */
+  findings: Ossie03ExportFinding[];
+  lossyMappings: number;
+}
+
+/** A safe file name stem: letters, digits, dot, dash and underscore. */
+function exportFileStem(name: string): string {
+  const stem = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|_+$/g, '');
+  return stem.length > 0 ? stem.slice(0, 120) : 'semantic_model';
+}
 
 @Injectable()
 export class SemanticModelsService {
@@ -92,13 +130,32 @@ export class SemanticModelsService {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
 
-    return this.mapModel(model);
+    // SMQ.2: outcome and failed tables of the newest run of this model
+    const latestRun = await this.prisma.semanticModelRun.findFirst({
+      where: { semanticModelId: id },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, report: true },
+    });
+    const lastRun = latestRun
+      ? { id: latestRun.id, ...summarizeStoredReport(latestRun.report) }
+      : null;
+
+    // SMQ.16: tables that failed in any completed run and are still not in the model
+    const completedRuns = await this.prisma.semanticModelRun.findMany({
+      where: { semanticModelId: id, status: 'completed' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, report: true },
+      take: 50,
+    });
+    const failedTables = outstandingFailedTables(model.model, completedRuns);
+
+    return { ...this.mapModel(model), lastRun, failedTables };
   }
 
   /**
    * Update a semantic model
    */
-  async update(id: string, dto: UpdateModelDto, userId: string) {
+  async update(id: string, dto: UpdateModelDto, userId: string, expectedVersion?: number) {
     // Verify model exists
     const existing = await this.prisma.semanticModel.findUnique({
       where: { id },
@@ -107,6 +164,13 @@ export class SemanticModelsService {
     if (!existing) {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
+    if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) {
+      throw new ConflictException({
+        code: 'MODEL_VERSION_STALE',
+        message: 'The semantic model changed since you loaded it; reload and try again',
+        details: { modelVersion: existing.modelVersion },
+      });
+    }
 
     // Build update data
     const data: any = {};
@@ -114,6 +178,7 @@ export class SemanticModelsService {
     if (dto.description !== undefined) data.description = dto.description;
 
     let validationResult: { isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] } | undefined;
+    let checked: CheckedOssieDocument | undefined;
 
     if (dto.model !== undefined) {
       // Deep clone for mutation (validator mutates in-place)
@@ -130,31 +195,66 @@ export class SemanticModelsService {
         });
       }
 
-      // Use the auto-fixed model
-      data.model = modelCopy;
+      // Ossie conformance (SMQ.4): normalize, then the vendored official schema
+      checked = checkOssieDocument(modelCopy);
+      if (!checked.schema.valid) {
+        this.logger.warn(
+          `Semantic model ${id} update refused: ${checked.schema.problems.length} Ossie schema problem(s)`,
+        );
+        throw new UnprocessableEntityException({
+          code: 'OSSIE_SCHEMA_INVALID',
+          message: `The model does not match the Ossie ${checked.schema.specVersion} schema`,
+          details: {
+            specVersion: checked.schema.specVersion,
+            problems: checked.schema.problems,
+            truncated: checked.schema.truncated,
+            fatalIssues: [],
+            warnings: validationResult.warnings,
+          },
+        });
+      }
+
+      // Use the auto-fixed, normalized model
+      data.model = checked.document;
       data.modelVersion = (existing.modelVersion || 1) + 1;
+      Object.assign(data, ossieSpecColumns(checked));
 
       // Recompute stats
-      const stats = computeModelStats(modelCopy);
+      const stats = computeModelStats(checked.document);
       data.tableCount = stats.tableCount;
       data.fieldCount = stats.fieldCount;
       data.relationshipCount = stats.relationshipCount;
       data.metricCount = stats.metricCount;
     }
 
-    // Update model
-    const model = await this.prisma.semanticModel.update({
-      where: { id },
-      data,
-      include: {
-        connection: {
-          select: {
-            name: true,
-            dbType: true,
-          },
-        },
-      },
-    });
+    // Update model; a new document reconciles the element rows (SMQ.5):
+    // new elements get rows (origin user), removed ones lose theirs, renames
+    // keep their row, and changed elements are marked edited by a person
+    const include = { connection: { select: { name: true, dbType: true } } };
+    const model =
+      data.model === undefined
+        ? await this.prisma.semanticModel.update({ where: { id }, data, include })
+        : await this.prisma.$transaction(async (tx) => {
+            if (expectedVersion !== undefined) {
+              const bumped = await tx.semanticModel.updateMany({
+                where: { id, modelVersion: existing.modelVersion },
+                data: { modelVersion: { increment: 1 } },
+              });
+              if (bumped.count === 0) {
+                throw new ConflictException({
+                  code: 'MODEL_VERSION_STALE',
+                  message: 'The semantic model changed since you loaded it; reload and try again',
+                });
+              }
+            }
+            const updated = await tx.semanticModel.update({ where: { id }, data, include });
+            // A model with no rows yet first gets rows for what it held before this edit
+            if (existing.model && (await tx.semanticModelElement.count({ where: { semanticModelId: id } })) === 0) {
+              await syncElements(tx, id, null, existing.model, { origin: 'imported' });
+            }
+            await syncElements(tx, id, existing.model, data.model, { origin: 'user', markEdits: true });
+            return updated;
+          });
 
     // Create audit event
     await this.createAuditEvent(
@@ -176,6 +276,7 @@ export class SemanticModelsService {
         validation: {
           fixedIssues: validationResult.fixedIssues,
           warnings: validationResult.warnings,
+          normalization: checked?.normalization,
         },
       };
     }
@@ -189,11 +290,19 @@ export class SemanticModelsService {
   async validateModel(model: Record<string, unknown>) {
     const modelCopy = JSON.parse(JSON.stringify(model));
     const result = validateAndFixModel(modelCopy);
+    // The schema runs on the structurally fixed and normalized copy, the same
+    // document a save would store.
+    const checked = checkOssieDocument(modelCopy);
     return {
-      isValid: result.isValid,
+      isValid: result.isValid && checked.schema.valid,
       fatalIssues: result.fatalIssues,
       fixedIssues: result.fixedIssues,
       warnings: result.warnings,
+      specVersion: checked.schema.specVersion,
+      specValid: checked.schema.valid,
+      problems: checked.schema.problems,
+      truncated: checked.schema.truncated,
+      normalization: checked.normalization,
     };
   }
 
@@ -228,22 +337,102 @@ export class SemanticModelsService {
   }
 
   /**
-   * Export semantic model as YAML
+   * The editor's YAML read (`GET /:id/yaml`): delegates to the export code
+   * (stored Ossie 0.1.1 shape, YAML) and answers JSON. Not refused when the
+   * document does not conform: the web editor loads a model through it to
+   * fix it. Not audited: it is the editor's read, not a download.
    */
   async exportYaml(id: string) {
-    // Get model
-    const model = await this.getById(id);
+    const out = await this.exportDocument(id, { format: 'yaml', spec: '0.1.1' });
+    return {
+      yaml: out.body,
+      name: out.name,
+      specVersion: out.specVersion,
+      specValid: out.schemaValid,
+      problems: out.problems,
+    };
+  }
 
+  /**
+   * Export a semantic model as YAML or JSON, in the stored Ossie 0.1.1 shape
+   * or the Ossie 0.3.0.dev0 development shape (SMQ.17). Not refused when the
+   * document does not pass the target schema: the result says so. Logs ids,
+   * the spec, counts and the validity only. With a user id (the download
+   * route) the export is audited as `semantic_model.exported` (ids, format,
+   * spec, counts; never the document).
+   */
+  async exportDocument(id: string, query: ExportModelQuery, userId?: string): Promise<SemanticModelExport> {
+    const model = await this.getById(id);
     if (!model.model) {
       throw new BadRequestException('Semantic model has no data to export');
     }
 
-    // Convert JSON to YAML
-    const yamlString = toYaml(model.model as any);
+    let document: unknown;
+    let specVersion: string;
+    let schemaValid: boolean;
+    let problems: OssieSchemaProblem[];
+    let findings: Ossie03ExportFinding[] = [];
+    let developmentVersion = false;
 
+    if (query.spec === '0.3') {
+      let exported;
+      try {
+        exported = exportToOssie03(model.model);
+      } catch (err) {
+        if (err instanceof Ossie03ExportError) throw new BadRequestException(err.message);
+        throw err;
+      }
+      const schema = validateOssie03Document(exported.document);
+      document = exported.document;
+      specVersion = schema.specVersion;
+      schemaValid = schema.valid;
+      problems = schema.problems;
+      findings = exported.findings;
+      developmentVersion = OSSIE_03_IS_DEVELOPMENT_VERSION;
+      this.logger.log(
+        `Semantic model ${id} exported as Ossie ${specVersion}: ${exported.summary.lossy} lossy mapping(s), ` +
+          `${exported.summary.expressions.nonportable} non-portable expression(s), schema ${schemaValid ? 'valid' : `invalid (${problems.length} problem(s))`}`,
+      );
+    } else {
+      const checked = checkOssieDocument(model.model);
+      document = checked.document;
+      specVersion = checked.schema.specVersion;
+      schemaValid = checked.schema.valid;
+      problems = checked.schema.problems;
+    }
+    if (!schemaValid) {
+      this.logger.warn(`Semantic model ${id} exported with ${problems.length} Ossie ${specVersion} schema problem(s)`);
+    }
+
+    const json = query.format === 'json';
+    const body = json ? `${JSON.stringify(document, null, 2)}\n` : toYaml(document as any);
+    const suffix = query.spec === '0.3' ? '.ossie-0.3' : '';
+    if (userId) {
+      await this.createAuditEvent(userId, 'semantic_model.exported', 'semantic_model', id, {
+        semanticModelId: id,
+        format: query.format,
+        spec: query.spec,
+        specVersion,
+        schemaValid,
+        problems: problems.length,
+        datasets: model.tableCount ?? null,
+        fields: model.fieldCount ?? null,
+        relationships: model.relationshipCount ?? null,
+        metrics: model.metricCount ?? null,
+        lossyMappings: findings.filter((f) => f.lossy).length,
+      });
+    }
     return {
-      yaml: yamlString,
       name: model.name,
+      body,
+      contentType: json ? 'application/json; charset=utf-8' : 'application/yaml; charset=utf-8',
+      fileName: `${exportFileStem(model.name)}${suffix}.${json ? 'json' : 'yaml'}`,
+      specVersion,
+      developmentVersion,
+      schemaValid,
+      problems,
+      findings,
+      lossyMappings: findings.filter((f) => f.lossy).length,
     };
   }
 
@@ -354,6 +543,24 @@ export class SemanticModelsService {
   }
 
   /**
+   * The LLM traces of one generation run in call order (SMQ.3, #311).
+   * Traces hold prompts with warehouse samples: never log them.
+   */
+  async getRunTraces(runId: string) {
+    const run = await this.prisma.semanticModelRun.findUnique({
+      where: { id: runId },
+      select: { id: true },
+    });
+    if (!run) {
+      throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+    }
+    return this.prisma.llmTrace.findMany({
+      where: { semanticModelRunId: runId },
+      orderBy: { callIndex: 'asc' },
+    });
+  }
+
+  /**
    * Update a semantic model run status
    */
   async updateRunStatus(
@@ -369,6 +576,11 @@ export class SemanticModelsService {
       throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
     }
 
+    // SMQ.14: a cancelled run stays cancelled when the aborted graph reports an error
+    if (run.status === 'cancelled' && status === 'failed') {
+      return this.mapRun(run);
+    }
+
     const data: Record<string, any> = { status };
     if (status === 'executing') {
       data.startedAt = new Date();
@@ -378,6 +590,17 @@ export class SemanticModelsService {
       if (errorMessage) {
         data.errorMessage = errorMessage;
       }
+      // SMQ.2: every ended run has a report. A run that failed before the
+      // graph wrote one (an error in a node) gets a minimal failed report.
+      if (run.report === null || run.report === undefined) {
+        data.report = mergeRunReport(
+          null,
+          buildErrorRunReport({
+            selectedTables: Array.isArray(run.selectedTables) ? run.selectedTables.length : 0,
+            errorMessage,
+          }),
+        );
+      }
     }
 
     const updatedRun = await this.prisma.semanticModelRun.update({
@@ -386,6 +609,12 @@ export class SemanticModelsService {
     });
 
     return this.mapRun(updatedRun);
+  }
+
+  /** The status of a run, or null when it does not exist (SMQ.14: the SSE controller watches for `cancelled`). */
+  async getRunStatus(runId: string): Promise<string | null> {
+    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { status: true } });
+    return run?.status ?? null;
   }
 
   /**
@@ -565,11 +794,17 @@ export class SemanticModelsService {
       fieldCount: model.fieldCount,
       relationshipCount: model.relationshipCount,
       metricCount: model.metricCount,
+      // Ossie schema result of the stored document (SMQ.4); null before the first validation
+      specVersion: model.specVersion ?? null,
+      specValid: model.specValid ?? null,
+      specProblems: model.specProblems ?? null,
+      specValidatedAt: model.specValidatedAt ?? null,
       createdByUserId: model.createdByUserId,
       createdAt: model.createdAt,
       updatedAt: model.updatedAt,
     };
   }
+
 
   /**
    * Map Prisma semantic model run to API response
@@ -594,6 +829,7 @@ export class SemanticModelsService {
       llmCalls: run.llmCalls ?? null,
       llmProvider: run.llmProvider ?? null,
       llmModel: run.llmModel ?? null,
+      report: run.report ?? null,
       startedAt: run.startedAt,
       completedAt: run.completedAt,
       createdByUserId: run.createdByUserId,

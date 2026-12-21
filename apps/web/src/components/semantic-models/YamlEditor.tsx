@@ -19,15 +19,35 @@ import {
   Download as DownloadIcon,
 } from '@mui/icons-material';
 import * as yamlParser from 'js-yaml';
-import { updateSemanticModel, validateSemanticModel } from '../../services/api';
-import { YamlCodeEditor } from '../../ui';
+import { ApiError, updateSemanticModel } from '../../services/api';
+import { STALE_VERSION_MESSAGE, isStaleVersion } from '../../services/semanticModelElements';
+import { elementLink, validateSemanticModelDocument, type LocatedProblem, type ValidateResult } from '../../services/semanticModelInterchange';
+import { YamlCodeEditor, type YamlLineMark } from '../../ui';
+import { lineOfPointer } from '../ontologies/business/yamlPointer';
+import { OssieValidationResult } from './interchange/OssieValidationResult';
+import { ProblemList } from './interchange/ProblemList';
 
 interface YamlEditorProps {
   initialYaml: string;
   fileName: string;
   modelId: string;
   onSaveSuccess: (updatedModel: any, validation?: { fixedIssues: string[]; warnings: string[] }) => void;
+  /** Without `semantic_models:write`: the text cannot change and Save, Validate and Cancel are not shown. */
   readOnly?: boolean;
+  /** The model version the text was loaded at: sent as `If-Match`, so a stale save is refused (409). */
+  modelVersion?: number;
+  /** "Reload" of the stale-version message: load the latest model. */
+  onReload?: () => void;
+}
+
+/** 422 details of `PATCH /semantic-models/:id`: structural issues, or Ossie schema problems. */
+function problemsOf(err: unknown): { fatalIssues: string[]; warnings: string[] } {
+  const d = (err instanceof ApiError ? err.details : undefined) as
+    | { fatalIssues?: string[]; warnings?: string[]; problems?: { pointer: string; message: string }[] }
+    | undefined;
+  const schema = (d?.problems ?? []).map((p) => `${p.pointer || '/'}: ${p.message}`);
+  const fatal = [...(d?.fatalIssues ?? []), ...schema];
+  return { fatalIssues: fatal.length > 0 ? fatal : [err instanceof Error ? err.message : 'Validation failed'], warnings: d?.warnings ?? [] };
 }
 
 interface ValidationResults {
@@ -49,12 +69,18 @@ export function YamlEditor({
   modelId,
   onSaveSuccess,
   readOnly = false,
+  modelVersion,
+  onReload,
 }: YamlEditorProps) {
+  const [stale, setStale] = useState(false);
   const [yamlContent, setYamlContent] = useState(initialYaml);
   const [savedYaml, setSavedYaml] = useState(initialYaml);
   const [saving, setSaving] = useState(false);
   const [validating, setValidating] = useState(false);
   const [validationResults, setValidationResults] = useState<ValidationResults | null>(null);
+  /** "Validate" (SMQ.15): the Ossie and Knecta result for the text in the editor, or the parse problems. */
+  const [ossieResult, setOssieResult] = useState<ValidateResult | null>(null);
+  const [parseProblems, setParseProblems] = useState<LocatedProblem[]>([]);
   const [snackbar, setSnackbar] = useState<SnackbarState>({
     open: false,
     message: '',
@@ -91,53 +117,48 @@ export function YamlEditor({
     URL.revokeObjectURL(url);
   };
 
+  const clearCheck = () => {
+    setOssieResult(null);
+    setParseProblems([]);
+  };
+
   const handleCancel = () => {
     setYamlContent(savedYaml);
     setValidationResults(null);
+    clearCheck();
   };
 
+  /** Checks the unsaved text against Ossie and Knecta's checks (`POST /validate` with a document): nothing is stored. */
   const handleValidate = async () => {
     setValidating(true);
     setValidationResults(null);
-
-    // Client-side YAML parse check first
-    let parsed;
+    clearCheck();
     try {
-      parsed = yamlParser.load(yamlContent);
-    } catch (err: any) {
-      setValidationResults({
-        isValid: false,
-        fatalIssues: [`YAML syntax error: ${err.message}`],
-        fixedIssues: [],
-        warnings: [],
-      });
-      setValidating(false);
-      return;
-    }
-
-    if (!parsed || typeof parsed !== 'object') {
-      setValidationResults({
-        isValid: false,
-        fatalIssues: ['YAML must parse to a valid object'],
-        fixedIssues: [],
-        warnings: [],
-      });
-      setValidating(false);
-      return;
-    }
-
-    try {
-      const result = await validateSemanticModel(parsed as Record<string, unknown>);
-      setValidationResults(result);
-      if (result.isValid) {
+      const result = await validateSemanticModelDocument(modelId, { document: yamlContent, format: 'yaml' });
+      setOssieResult(result);
+      if (result.ossie.valid && result.knecta.valid) {
         setSnackbar({ open: true, message: 'Validation passed', severity: 'success' });
       }
     } catch (err: any) {
-      setSnackbar({ open: true, message: err.message || 'Validation request failed', severity: 'error' });
+      const problems = (err instanceof ApiError ? (err.details as { problems?: LocatedProblem[] } | undefined)?.problems : undefined) ?? [];
+      if (err instanceof ApiError && err.status === 422 && problems.length > 0) {
+        setParseProblems(problems);
+      } else {
+        setSnackbar({ open: true, message: err.message || 'Validation request failed', severity: 'error' });
+      }
     } finally {
       setValidating(false);
     }
   };
+
+  const lineFor = (p: LocatedProblem): number | null => p.line ?? lineOfPointer(yamlContent, p.pointer);
+  const marks: YamlLineMark[] = [
+    ...parseProblems,
+    ...(ossieResult ? [...ossieResult.ossie.problems, ...ossieResult.knecta.problems, ...ossieResult.knecta.warnings] : []),
+  ].flatMap((p) => {
+    const line = lineFor(p);
+    return line === null ? [] : [{ line, severity: p.severity, message: p.message }];
+  });
 
   const handleSave = async () => {
     setSaving(true);
@@ -171,7 +192,7 @@ export function YamlEditor({
 
     // 2. Call PATCH endpoint
     try {
-      const result = await updateSemanticModel(modelId, { model: parsed as Record<string, unknown> });
+      const result = await updateSemanticModel(modelId, { model: parsed as Record<string, unknown> }, modelVersion);
 
       // 3. Handle validation feedback from response
       if (result.validation) {
@@ -186,17 +207,15 @@ export function YamlEditor({
       // 4. Update saved state
       onSaveSuccess(result, result.validation);
       setSavedYaml(yamlContent); // Reset dirty tracking
+      setStale(false);
       setSnackbar({ open: true, message: 'Model saved successfully', severity: 'success' });
     } catch (err: any) {
-      // 5. Handle 422 validation errors
-      if (err.status === 422 || err.response?.status === 422) {
-        const errorData = err.response?.data || err.data || err;
-        setValidationResults({
-          isValid: false,
-          fatalIssues: errorData.fatalIssues || ['Validation failed'],
-          fixedIssues: [],
-          warnings: errorData.warnings || [],
-        });
+      // 5. A stale version (409): someone saved since this text was loaded
+      if (isStaleVersion(err)) {
+        setStale(true);
+      } else if (err?.status === 422) {
+        // 6. Structural issues or Ossie schema problems
+        setValidationResults({ isValid: false, fixedIssues: [], ...problemsOf(err) });
       } else {
         setSnackbar({ open: true, message: err.message || 'Failed to save', severity: 'error' });
       }
@@ -207,33 +226,54 @@ export function YamlEditor({
 
   return (
     <Box>
+      {stale && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            onReload ? (
+              <Button color="inherit" size="small" onClick={() => { setStale(false); onReload(); }}>
+                Reload
+              </Button>
+            ) : undefined
+          }
+          onClose={() => setStale(false)}
+        >
+          {STALE_VERSION_MESSAGE} Your text is kept here until you reload.
+        </Alert>
+      )}
       {/* Toolbar */}
       <Box sx={{ display: 'flex', gap: 1, mb: 2, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Button
-          startIcon={saving ? <CircularProgress size={16} /> : <SaveIcon />}
-          variant="contained"
-          onClick={handleSave}
-          disabled={!isDirty || saving || readOnly}
-        >
-          Save
-        </Button>
-        <Button
-          startIcon={validating ? <CircularProgress size={16} /> : <CheckIcon />}
-          variant="outlined"
-          onClick={handleValidate}
-          disabled={saving || validating || readOnly}
-        >
-          Validate
-        </Button>
-        <Button
-          startIcon={<UndoIcon />}
-          variant="text"
-          onClick={handleCancel}
-          disabled={!isDirty || saving}
-        >
-          Cancel
-        </Button>
+        {!readOnly && (
+          <>
+            <Button
+              startIcon={saving ? <CircularProgress size={16} /> : <SaveIcon />}
+              variant="contained"
+              onClick={handleSave}
+              disabled={!isDirty || saving || readOnly}
+            >
+              Save
+            </Button>
+            <Button
+              startIcon={validating ? <CircularProgress size={16} /> : <CheckIcon />}
+              variant="outlined"
+              onClick={handleValidate}
+              disabled={saving || validating || readOnly}
+            >
+              Validate
+            </Button>
+            <Button
+              startIcon={<UndoIcon />}
+              variant="text"
+              onClick={handleCancel}
+              disabled={!isDirty || saving}
+            >
+              Cancel
+            </Button>
+          </>
+        )}
         <Box sx={{ flex: 1 }} />
+        {readOnly && <Chip label="Read only" size="small" />}
         {isDirty && <Chip label="Unsaved changes" color="warning" size="small" />}
         <Button startIcon={<ContentCopyIcon />} variant="outlined" onClick={handleCopy}>
           Copy
@@ -244,7 +284,34 @@ export function YamlEditor({
       </Box>
 
       {/* CodeMirror Editor (the app's shared YAML editor) */}
-      <YamlCodeEditor value={yamlContent} height="600px" readOnly={readOnly} onChange={(value) => setYamlContent(value)} aria-label="Semantic model YAML" />
+      <YamlCodeEditor
+        value={yamlContent}
+        height="600px"
+        readOnly={readOnly}
+        marks={readOnly ? undefined : marks}
+        onChange={(value) => {
+          setYamlContent(value);
+          clearCheck();
+        }}
+        aria-label="Semantic model YAML"
+      />
+
+      {/* "Validate": the Ossie and Knecta result for this text (SMQ.15) */}
+      {parseProblems.length > 0 && (
+        <Alert severity="error" sx={{ mt: 2 }} onClose={clearCheck}>
+          <AlertTitle>The text cannot be read</AlertTitle>
+          <ProblemList problems={parseProblems} lineFor={lineFor} aria-label="Parse problems" />
+        </Alert>
+      )}
+      {ossieResult && (
+        <Box sx={{ mt: 2 }}>
+          <OssieValidationResult
+            result={ossieResult}
+            lineFor={lineFor}
+            linkFor={(p) => (p.element ? elementLink(modelId, p.element) : null)}
+          />
+        </Box>
+      )}
 
       {/* Validation Panel */}
       {validationResults && (

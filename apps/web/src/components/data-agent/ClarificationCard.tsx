@@ -16,6 +16,8 @@ import {
 interface ClarificationQuestion {
   question: string;
   assumption: string;
+  /** Readings of the question a Deep research clarification offers (DA4.15); choosing one answers with its label. */
+  options?: Array<{ label: string; interpretation: string }>;
 }
 
 interface ClarificationCardProps {
@@ -74,6 +76,23 @@ export function ClarificationCard({
           >
             Default assumption: {q.assumption}
           </Typography>
+          {q.options && q.options.length > 0 && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, mt: 1, ml: 2.5 }}>
+              {q.options.map((o) => (
+                <Button
+                  key={o.label}
+                  size="small"
+                  variant="outlined"
+                  disabled={disabled}
+                  onClick={() => onAnswer(`${o.label}: ${o.interpretation}`)}
+                  sx={{ minHeight: 44, textAlign: 'left', textTransform: 'none', justifyContent: 'flex-start' }}
+                  data-testid="clarification-option"
+                >
+                  {o.label}: {o.interpretation}
+                </Button>
+              ))}
+            </Box>
+          )}
         </Box>
       ))}
 

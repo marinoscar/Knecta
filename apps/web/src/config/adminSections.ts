@@ -9,9 +9,11 @@ import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
+import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
@@ -26,7 +28,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
     cards: [
       {
         title: 'Users',
-        description: 'Roles and activation of everyone who has signed in.',
+        description: 'Add people, see how each one signs in, and help someone who is locked out.',
         Icon: PeopleOutlineIcon,
         path: '/admin/settings/users',
         // `users:read` is what GET /api/users enforces.
@@ -40,6 +42,15 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         path: '/admin/settings/allowlist',
         // `allowlist:read` is what GET /api/allowlist enforces.
         permission: 'allowlist:read',
+      },
+      {
+        title: 'Authentication',
+        description: 'Sign-in methods and password rules.',
+        Icon: LockPersonOutlinedIcon,
+        path: '/admin/settings/authentication',
+        // GET /api/admin/auth-status and GET /api/system-settings need `system_settings:read`;
+        // saving the password rules needs `system_settings:write`.
+        permission: 'system_settings:read',
       },
     ],
   },
@@ -68,6 +79,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Let the Data Agent match filter terms to the values columns store.',
         Icon: ManageSearchOutlinedIcon,
         path: '/admin/settings/value-index',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Deep research',
+        description: 'Let people choose a researched report with evidence, and set its limits.',
+        Icon: TravelExploreOutlinedIcon,
+        path: '/admin/settings/deep-research',
         // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },

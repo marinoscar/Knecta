@@ -1,0 +1,309 @@
+/**
+ * The Deep research branch of `DataAgentAgentService.executeAgent` (DA4.15,
+ * #348): refused while `dataAgent.research.enabled` is off, the research
+ * graph's events streamed in order, `metadata.research` stored, "Answer now"
+ * reaching the run's signal, and Standard untouched.
+ */
+import { Test, TestingModule } from '@nestjs/testing';
+import { DataAgentAgentService } from './agent.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { LlmService } from '../../llm/llm.service';
+import { GroundingService } from '../../ontologies/grounding/grounding.service';
+import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-resolver.service';
+import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
+import { DiscoveryService } from '../../discovery/discovery.service';
+import { SandboxService } from '../../sandbox/sandbox.service';
+import { DataAgentService } from '../data-agent.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
+import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
+import { BusinessSearchService } from '../../ontologies/business/business-search.service';
+import { ResearchRunRegistry } from './research/run-registry';
+import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
+
+jest.mock('./graph', () => ({ buildDataAgentGraph: jest.fn() }));
+jest.mock('./research/graph', () => ({ buildResearchGraph: jest.fn() }));
+
+import { buildDataAgentGraph } from './graph';
+import { buildResearchGraph } from './research/graph';
+
+const chatId = 'chat-1';
+const messageId = 'msg-1';
+const userId = 'user-1';
+
+const chat = {
+  id: chatId,
+  ontologyId: 'ont-1',
+  ownerId: userId,
+  ontology: {
+    id: 'ont-1',
+    name: 'O',
+    status: 'ready',
+    semanticModelId: 'sm-1',
+    semanticModel: { id: 'sm-1', connectionId: 'conn-1', connection: { id: 'conn-1', dbType: 'postgresql' } },
+  },
+};
+
+const pack = {
+  ontologyId: 'ont-1',
+  datasets: [{ name: 'orders', source: 'public.orders', description: '', yaml: 'name: orders', role: 'candidate', matchedFields: [], score: 1, reasons: [], trimmed: false }],
+  joins: { status: 'ok', tree: { datasets: ['orders'], bridgeDatasets: [], edges: [] } },
+  relationships: [],
+  metrics: [],
+  modelContext: null,
+  model: null,
+  graphVersion: 1,
+  valueMatches: [],
+  verifiedExamples: [],
+  preferences: [],
+  timings: { embeddingMs: 1, retrievalMs: 1, resolveMs: 1, yamlFetchMs: 1, totalMs: 4 },
+  retrieval: [],
+  retrievalMode: 'datasets',
+  trimming: { applied: false, budgetTokens: 30000, estimatedTokensBefore: 1, estimatedTokensAfter: 1, trimmedDatasets: [] },
+  ontologyDatasetCount: 1,
+  warnings: [],
+};
+
+const brief = {
+  interpretation: 'Revenue by region',
+  concepts: [],
+  population: null,
+  timeScope: null,
+  subQuestions: [{ id: 'sq1', text: 'Revenue by region', purpose: 'p', dependsOn: [], concepts: [] }],
+  noData: [],
+  assumptions: [],
+  dropped: { concepts: 0, subQuestions: 0 },
+  toolCalls: 1,
+};
+
+const evidence = {
+  concepts: [],
+  path: [],
+  mappings: [],
+  metrics: [],
+  datasets: ['orders'],
+  columns: [],
+  joins: [],
+  filters: [],
+  timeWindow: null,
+  grain: 'region',
+  queries: [{ queryId: 'q1', sql: 'SELECT region, SUM(amount) FROM orders GROUP BY 1', engine: 'warehouse', rowCount: 3, truncated: false, executedAt: 'x' }],
+  checks: [],
+  caveats: [],
+  source: 'parsed_sql',
+};
+
+const report = {
+  answer: 'Revenue is highest in the EU.',
+  findings: [
+    { id: 'f1', subQuestionId: 'sq1', statement: 'EU leads', status: 'confirmed', primary: true, columns: ['region', 'revenue'], rowCount: 3, truncated: false, evidence },
+  ],
+  unanswered: [],
+  assumptions: [],
+  stoppedBy: null,
+  totals: { subQuestions: 1, plannedSubQuestions: 1, queries: 1, llmCalls: 3, durationMs: 10, costUsd: null, costKnown: false },
+  writer: 'model',
+  slots: { placed: 1, unknown: 0 },
+  outsideContext: null,
+};
+
+function runResult(over: Record<string, unknown> = {}) {
+  return {
+    outcome: 'report',
+    scope: { outcome: 'brief', brief, caveats: [], toolCalls: [{ tool: 'search_concepts', outcome: 'ok', concepts: ['Revenue'], truncated: false, used: 1, max: 15, startedAt: 0, completedAt: 1, durationMs: 1 }], llmCalls: 1, tokensUsed: { prompt: 1, completion: 1, total: 2 }, durationMs: 1 },
+    brief,
+    located: [],
+    reflections: [],
+    droppedSubQuestions: [],
+    findingsRaw: [],
+    findings: report.findings,
+    corroboration: [],
+    report: { report, evidence, caveats: ['Corroboration inconclusive'], cannotAnswer: null, tokensUsed: { prompt: 1, completion: 1, total: 2 }, llmCalls: 1, durationMs: 1 },
+    stoppedBy: null,
+    executedQueries: [{ id: 'q1', stepId: 1, kind: 'step', sql: 'SELECT 1', executedAt: 'x' }],
+    budget: { snapshot: () => ({ subQuestions: 1, maxSubQuestions: 8, queries: 1, maxQueries: 20, llmCalls: 3, maxLlmCalls: 40, elapsedSeconds: 1, costUsd: null, costKnown: false }) },
+    tokensUsed: { prompt: 5, completion: 5, total: 10 },
+    durationMs: 10,
+    ...over,
+  };
+}
+
+describe('DataAgentAgentService — Deep research (DA4.15)', () => {
+  let service: DataAgentAgentService;
+  let registry: ResearchRunRegistry;
+  let dataAgentService: { updateAssistantMessage: jest.Mock; getEffectivePreferences: jest.Mock; createPreference: jest.Mock; persistTraces: jest.Mock };
+  let researchEnabled: boolean;
+  let researchDeps: any;
+  let invoke: jest.Mock;
+
+  beforeEach(async () => {
+    researchEnabled = true;
+    const prisma = createMockPrismaService();
+    prisma.dataChat.findFirst.mockResolvedValue(chat as any);
+    prisma.dataChatMessage.findMany.mockResolvedValue([] as any);
+    dataAgentService = {
+      updateAssistantMessage: jest.fn().mockResolvedValue(undefined),
+      getEffectivePreferences: jest.fn().mockResolvedValue([]),
+      createPreference: jest.fn(),
+      persistTraces: jest.fn().mockResolvedValue(undefined),
+    };
+    const llm = {
+      getChatModel: jest.fn().mockReturnValue({}),
+      getPhaseModels: jest.fn().mockResolvedValue({ models: { default: {} }, info: { default: { model: 'm' } } }),
+      getDefaultProvider: jest.fn().mockReturnValue('openai'),
+      resolveModelName: jest.fn().mockResolvedValue('m'),
+    };
+    const settings = {
+      getSettings: jest.fn(async () => ({ dataAgent: { research: { enabled: researchEnabled } } })),
+    };
+    registry = new ResearchRunRegistry();
+    invoke = jest.fn(async () => {
+      // The graph's own events, in stage order, while the run is registered
+      researchDeps.graph.emit({ type: 'phase_start', phase: 'research_scope' });
+      researchDeps.graph.emit({ type: 'research_brief', brief });
+      researchDeps.graph.emit({ type: 'sub_question_start', subQuestionId: 'sq1', index: 0, total: 1 });
+      researchDeps.graph.emit({ type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed' });
+      researchDeps.graph.emit({ type: 'finding', subQuestionId: 'sq1', finding: report.findings[0] });
+      researchDeps.graph.emit({ type: 'report', report });
+      return runResult();
+    });
+    (buildResearchGraph as jest.Mock).mockImplementation((deps) => {
+      researchDeps = deps;
+      return { invoke };
+    });
+    (buildDataAgentGraph as jest.Mock).mockReturnValue({
+      invoke: jest.fn().mockResolvedValue({
+        explainerOutput: { narrative: 'Standard answer', dataLineage: null, caveats: [], charts: [] },
+        toolCalls: [],
+        tokensUsed: { prompt: 1, completion: 1, total: 2 },
+        plan: null,
+        revisionCount: 0,
+      }),
+    });
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        DataAgentAgentService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: LlmService, useValue: llm },
+        { provide: GroundingService, useValue: { buildContextPack: jest.fn().mockResolvedValue(pack) } },
+        { provide: JoinPathResolverService, useValue: { getTopology: jest.fn().mockResolvedValue({ datasets: ['orders'], edges: [] }) } },
+        { provide: NeoOntologyService, useValue: { listDatasets: jest.fn().mockResolvedValue([{ name: 'orders' }]) } },
+        { provide: DiscoveryService, useValue: {} },
+        { provide: SandboxService, useValue: {} },
+        { provide: DataAgentService, useValue: dataAgentService },
+        { provide: SystemSettingsService, useValue: settings },
+        { provide: BusinessOntologyReadService, useValue: {} },
+        { provide: BusinessSlicesService, useValue: {} },
+        { provide: BusinessSearchService, useValue: {} },
+        { provide: ResearchRunRegistry, useValue: registry },
+      ],
+    }).compile();
+    service = module.get(DataAgentAgentService);
+  });
+
+  afterEach(() => jest.clearAllMocks());
+
+  const run = (mode?: 'standard' | 'deep_research', events: any[] = []) =>
+    service.executeAgent(chatId, messageId, 'Why is EU revenue highest?', userId, (e) => events.push(e), undefined, undefined, false, mode ? { mode } : undefined);
+
+  it('streams the research events in order and stores metadata.research, the evidence and the turn summary', async () => {
+    const events: any[] = [];
+    await run('deep_research', events);
+
+    expect(buildDataAgentGraph).not.toHaveBeenCalled();
+    const types = events.map((e) => e.type);
+    expect(types[0]).toBe('message_start');
+    expect(types.slice(types.indexOf('phase_start'))).toEqual([
+      'phase_start',
+      'research_brief',
+      'sub_question_start',
+      'sub_question_complete',
+      'finding',
+      'report',
+      'message_complete',
+    ]);
+    expect(types.indexOf('discovery_complete')).toBeLessThan(types.indexOf('research_brief'));
+
+    const [id, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(id).toBe(messageId);
+    expect(status).toBe('complete');
+    expect(content).toBe(report.answer);
+    expect(metadata.mode).toBe('deep_research');
+    expect(metadata.research).toMatchObject({ brief, report, scopeOutcome: 'brief', reflections: [], located: [] });
+    expect(metadata.research.limits).not.toHaveProperty('maxParallel');
+    expect(metadata.research.budget).toMatchObject({ queries: 1, maxQueries: 20 });
+    expect(metadata.evidence).toBe(evidence);
+    expect(metadata.caveats).toEqual(['Corroboration inconclusive']);
+    expect(metadata.executedQueries).toHaveLength(1);
+    expect(metadata.datasetsUsed).toEqual(['orders']);
+    expect(metadata.turnSummary).toMatchObject({ datasets: ['orders'], grain: 'region' });
+    // Concept tool calls are recorded by name and outcome only
+    expect(metadata.toolCalls).toEqual([{ phase: 'research_scope', name: 'search_concepts', args: {}, result: 'ok: 1 concepts' }]);
+    // The run is unregistered once it ends
+    expect(registry.size).toBe(0);
+  });
+
+  it('registers the run so "Answer now" aborts its signal', async () => {
+    invoke.mockImplementationOnce(async () => {
+      expect(researchDeps.signal.aborted).toBe(false);
+      expect(registry.answerNow(messageId, chatId, userId)).toBe('stopping');
+      expect(researchDeps.signal.aborted).toBe(true);
+      return runResult({ stoppedBy: { cap: 'user', limit: null, used: null, message: 'stopped' }, report: { ...runResult().report, report: { ...report, stoppedBy: 'user' } } });
+    });
+    await run('deep_research');
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata.research.report.stoppedBy).toBe('user');
+    expect(registry.size).toBe(0);
+  });
+
+  it('refuses a deep_research message while dataAgent.research.enabled is off, without building any graph', async () => {
+    researchEnabled = false;
+    const events: any[] = [];
+    await run('deep_research', events);
+
+    expect(buildResearchGraph).not.toHaveBeenCalled();
+    expect(buildDataAgentGraph).not.toHaveBeenCalled();
+    expect(dataAgentService.updateAssistantMessage).toHaveBeenCalledWith(
+      messageId,
+      expect.stringContaining('Deep research is switched off'),
+      { error: 'RESEARCH_DISABLED', mode: 'deep_research' },
+      'failed',
+    );
+    expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'RESEARCH_DISABLED' });
+  });
+
+  it('stores a research clarification with its options and status clarification_needed', async () => {
+    const questions = [{ question: 'Which revenue?', assumption: 'Net revenue', options: [{ label: 'Net', interpretation: 'after refunds' }, { label: 'Gross', interpretation: 'before refunds' }] }];
+    invoke.mockResolvedValueOnce(runResult({ outcome: 'clarification', report: null, clarificationQuestions: questions, executedQueries: [] }));
+    const events: any[] = [];
+    await run('deep_research', events);
+
+    const [, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('clarification_needed');
+    expect(content).toContain('Gross');
+    expect(metadata.clarificationQuestions).toEqual(questions);
+    expect(metadata.research.scopeOutcome).toBe('brief');
+    expect(events.map((e) => e.type)).toContain('clarification_requested');
+  });
+
+  it('marks the message failed when the scope stage fails', async () => {
+    invoke.mockResolvedValueOnce(runResult({ outcome: 'failed', report: null, error: 'scope_failed' }));
+    const events: any[] = [];
+    await run('deep_research', events);
+    const [, , metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('failed');
+    expect(metadata.error).toBe('research_failed');
+    expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'research_failed' });
+    expect(registry.size).toBe(0);
+  });
+
+  it('leaves Standard unchanged: no research graph, no mode in the metadata', async () => {
+    await run();
+    expect(buildResearchGraph).not.toHaveBeenCalled();
+    expect(buildDataAgentGraph).toHaveBeenCalled();
+    const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
+    expect(metadata).not.toHaveProperty('mode');
+    expect(metadata).not.toHaveProperty('research');
+  });
+});

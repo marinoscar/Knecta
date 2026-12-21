@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { render } from '../utils/test-utils';
@@ -13,7 +13,13 @@ vi.mock('../../hooks/useAgentPreferences');
 vi.mock('../../hooks/useLlmProviders');
 vi.mock('../../hooks/useUserSettings');
 vi.mock('../../hooks/useSystemSettings');
-vi.mock('../../services/api', () => ({ getHomeSummary: vi.fn() }));
+vi.mock('../../services/api', () => ({
+  getHomeSummary: vi.fn(),
+  getDataChats: vi.fn(),
+  getDataAgentFeatures: vi.fn(() =>
+    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
+  ),
+}));
 // The thread and the panel are tested on their own; the frame is under test here.
 vi.mock('../../components/data-agent/ChatView', () => ({
   ChatView: ({ chat }: { chat: DataChat | null }) => <div data-testid="chat-view">{chat?.name}</div>,
@@ -26,7 +32,7 @@ import { useAgentPreferences } from '../../hooks/useAgentPreferences';
 import { useLlmProviders } from '../../hooks/useLlmProviders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
-import { getHomeSummary } from '../../services/api';
+import { getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
 
 const chats: DataChat[] = [
   {
@@ -116,6 +122,7 @@ beforeEach(() => {
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
   vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
   vi.mocked(getHomeSummary).mockResolvedValue(summary('ready'));
+  vi.mocked(getDataChats).mockResolvedValue({ items: chats, total: chats.length, page: 1, pageSize: 30, totalPages: 1 });
 });
 
 afterEach(() => {
@@ -124,28 +131,34 @@ afterEach(() => {
 });
 
 describe('DataAgentPage with no chat open', () => {
-  it('shows the chat list and "Pick a chat, or ask a new question"', async () => {
+  it('is the Chats history page, without the chat rail', async () => {
     renderAt('/agent');
-    expect(await screen.findByText('Pick a chat, or ask a new question')).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'Conversations' })).toHaveTextContent('Top customers by revenue');
+    expect(screen.getByRole('heading', { level: 1, name: 'Chats' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Top customers by revenue' })).toHaveAttribute('href', '/agent/chat-1');
+    expect(screen.queryByRole('navigation', { name: 'Conversations' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('chat-view')).not.toBeInTheDocument();
   });
 
   it('offers no ontology picker: "New question" goes to home', async () => {
     const user = userEvent.setup();
     renderAt('/agent');
-    const empty = (await screen.findByText('Pick a chat, or ask a new question')).closest('[role="status"]') as HTMLElement;
+    await screen.findByRole('link', { name: 'Top customers by revenue' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(within(empty).getByRole('link', { name: 'New question' }));
+    await user.click(screen.getByRole('link', { name: 'New question' }));
     expect(await screen.findByTestId('home-page')).toBeInTheDocument();
   });
 
-  it('the list button "New question" also goes to home', async () => {
-    const user = userEvent.setup();
+  it('offers the summary\'s ontologies as filter chips', async () => {
+    vi.mocked(getHomeSummary).mockResolvedValue({
+      ...summary('ready'),
+      ontologies: [
+        { id: 'ont-1', name: 'Sales', description: null, conceptCount: null, datasetCount: 3, verifiedAnswerCount: 0, valuesRefreshedAt: null, outOfDate: false },
+      ],
+    });
     renderAt('/agent');
-    const list = await screen.findByRole('navigation', { name: 'Conversations' });
-    await user.click(within(list).getByRole('link', { name: 'New question' }));
-    expect(await screen.findByTestId('home-page')).toBeInTheDocument();
+    const group = await screen.findByRole('group', { name: 'Filter by ontology' });
+    expect(within(group).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: 'Sales' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('shows home\'s first-run guidance when no ontology is ready', async () => {
@@ -158,20 +171,21 @@ describe('DataAgentPage with no chat open', () => {
     expect(screen.getByRole('list', { name: 'Setup steps' })).toBeInTheDocument();
     // The chat rail stays beside the guidance on desktop.
     expect(screen.getByRole('navigation', { name: 'Conversations' })).toBeInTheDocument();
-    expect(screen.queryByText('Pick a chat, or ask a new question')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Chats' })).not.toBeInTheDocument();
   });
 
-  it('falls back to the plain state when the summary cannot be read', async () => {
+  it('still shows the Chats page when the summary cannot be read', async () => {
     vi.mocked(getHomeSummary).mockRejectedValue(new Error('offline'));
     renderAt('/agent');
-    expect(await screen.findByText('Pick a chat, or ask a new question')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Top customers by revenue' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Chats' })).toBeInTheDocument();
   });
 
-  it('below md the list is the screen itself', async () => {
+  it('below md it is the same Chats page, rows as cards', async () => {
     renderAt('/agent', 360);
-    const list = await screen.findByRole('navigation', { name: 'Conversations' });
-    expect(within(list).getByText('Top customers by revenue')).toBeInTheDocument();
-    expect(screen.queryByText('Pick a chat, or ask a new question')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Chats' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /Top customers by revenue/ })).toHaveAttribute('href', '/agent/chat-1');
+    expect(screen.queryByRole('navigation', { name: 'Conversations' })).not.toBeInTheDocument();
   });
 });
 
@@ -187,5 +201,51 @@ describe('DataAgentPage with a chat open', () => {
     renderAt('/agent/chat-1', 360);
     expect(screen.getByTestId('chat-view')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Conversations' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DataAgentPage, the first question from home (HOME.10)', () => {
+  /** Opens the chat as home does: `navigate('/agent/:id', { state })`. */
+  function renderFromHome(state: { initialQuestion: string; initialMode: 'standard' | 'deep_research' }) {
+    restore = mockViewportWidth(1440);
+    return render(
+      <Routes>
+        <Route path="/agent/:chatId" element={<DataAgentPage />} />
+      </Routes>,
+      // MemoryRouter takes a location object as an entry; the helper's type says string.
+      { wrapperOptions: { route: { pathname: '/agent/chat-1', state } as unknown as string } },
+    );
+  }
+
+  it('sends the question in Deep research when home chose it', async () => {
+    renderFromHome({ initialQuestion: 'Why did returns rise?', initialMode: 'deep_research' });
+    const { sendMessage } = vi.mocked(useDataChat).mock.results[0].value as { sendMessage: ReturnType<typeof vi.fn> };
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('Why did returns rise?', 'deep_research'));
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends it in Standard otherwise', async () => {
+    renderFromHome({ initialQuestion: 'Top customers by revenue', initialMode: 'standard' });
+    const { sendMessage } = vi.mocked(useDataChat).mock.results[0].value as { sendMessage: ReturnType<typeof vi.fn> };
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('Top customers by revenue', undefined));
+  });
+});
+
+describe('DataAgentPage, the composer mode control (HOME.10)', () => {
+  it('is absent while Deep research is off', async () => {
+    renderAt('/agent/chat-1');
+    await waitFor(() => expect(getDataAgentFeatures).toHaveBeenCalled());
+    expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+  });
+
+  it('is in the chat composer while Deep research is on', async () => {
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({
+      webSearch: { enabled: false },
+      research: { enabled: true },
+      suggestions: { enabled: true },
+    });
+    renderAt('/agent/chat-1');
+    const group = await screen.findByRole('group', { name: 'Answer mode' });
+    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
   });
 });

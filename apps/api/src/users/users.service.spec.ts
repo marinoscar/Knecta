@@ -6,10 +6,16 @@ import { createMockPrismaService, MockPrismaService } from '../../test/mocks/pri
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UpdateUserRolesDto } from './dto/update-user-roles.dto';
 import { ROLES } from '../common/constants/roles.constants';
+import { AuthService } from '../auth/auth.service';
+import { AllowlistService } from '../allowlist/allowlist.service';
+import { CredentialService } from '../auth/password/credential.service';
+import { PasswordPolicy } from '../auth/password/password-policy';
+import { PasswordGenerator } from '../auth/password/password-generator';
 
 describe('UsersService', () => {
   let service: UsersService;
   let mockPrisma: MockPrismaService;
+  let credentials: { getStatuses: jest.Mock };
 
   const mockAdminUser = {
     id: 'admin-user-id',
@@ -77,11 +83,17 @@ describe('UsersService', () => {
 
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
+    credentials = { getStatuses: jest.fn().mockResolvedValue(new Map()) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UsersService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: AuthService, useValue: { revokeAllUserTokens: jest.fn() } },
+        { provide: AllowlistService, useValue: {} },
+        { provide: CredentialService, useValue: credentials },
+        { provide: PasswordPolicy, useValue: { assert: jest.fn() } },
+        { provide: PasswordGenerator, useValue: { generate: jest.fn() } },
       ],
     }).compile();
 
@@ -274,6 +286,7 @@ describe('UsersService', () => {
             userRoles: {
               include: { role: true },
             },
+            identities: { select: { provider: true } },
           },
         });
       });

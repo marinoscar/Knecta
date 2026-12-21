@@ -1,6 +1,12 @@
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
-import { McpToolsService, MCP_TOOL_DEFINITIONS } from './mcp-tools.service';
+import {
+  askQuestionWaitSeconds,
+  McpToolsService,
+  MCP_RESEARCH_REPORT_GRACE_SECONDS,
+  MCP_RESEARCH_WAIT_CAP_SECONDS,
+  MCP_TOOL_DEFINITIONS,
+} from './mcp-tools.service';
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../test/fixtures/business-layer.fixture';
 
@@ -74,6 +80,7 @@ describe('McpToolsService', () => {
       createChat: jest.fn().mockResolvedValue({ id: 'chat-1' }),
       createMessagePair: jest.fn().mockResolvedValue({ assistantMessage: { id: 'msg-1' } }),
       claimMessage: jest.fn().mockResolvedValue(true),
+      isResearchEnabled: jest.fn().mockResolvedValue(true),
     };
     agent = { executeAgent: jest.fn() };
     userSettings = { getSettings: jest.fn().mockResolvedValue({ defaultProvider: 'openai' }) };
@@ -409,6 +416,220 @@ describe('McpToolsService', () => {
       expect(notifications.length).toBe(sent);
     });
 
+    describe('wait per mode (DRD.2, #448)', () => {
+      it('askQuestionWaitSeconds: standard keeps the MCP timeout; research gets its budget plus grace, capped under the proxy', () => {
+        expect(MCP_RESEARCH_REPORT_GRACE_SECONDS).toBe(60);
+        expect(MCP_RESEARCH_WAIT_CAP_SECONDS).toBe(230);
+        expect(askQuestionWaitSeconds(undefined, 120, 300)).toBe(120);
+        expect(askQuestionWaitSeconds('standard', 120, 300)).toBe(120);
+        expect(askQuestionWaitSeconds('deep_research', 30, 120)).toBe(180);
+        expect(askQuestionWaitSeconds('deep_research', 120, 300)).toBe(230);
+        expect(askQuestionWaitSeconds('deep_research', 120, 30)).toBe(120);
+        expect(askQuestionWaitSeconds('deep_research', 220, 1800)).toBe(230);
+        expect(askQuestionWaitSeconds('deep_research', 120, 150)).toBe(210);
+      });
+
+      const slowAgent = () => {
+        const finish: { fn?: () => void } = {};
+        agent.executeAgent.mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              finish.fn = resolve;
+            }),
+        );
+        return finish;
+      };
+      const settle = async (p: Promise<any>) => {
+        let done = false;
+        p.then(() => (done = true));
+        await jest.advanceTimersByTimeAsync(0);
+        return () => done;
+      };
+
+      it('a standard question returns partial at askQuestionTimeoutSeconds even with a long research budget', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: {}, dataAgent: { research: { maxDurationSeconds: 600 } } });
+        slowAgent();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q' }, {});
+        const isDone = await settle(pending);
+        await jest.advanceTimersByTimeAsync(29_999);
+        expect(isDone()).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect((await pending).structuredContent).toEqual(expect.objectContaining({ status: 'partial' }));
+      });
+
+      it('a deep_research question waits maxDurationSeconds + 60 and keeps the heartbeat', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+        systemSettings.getSettings.mockResolvedValue({ agentConfigs: {}, dataAgent: { research: { maxDurationSeconds: 120 } } });
+        slowAgent();
+        const { extra, notifications } = progressExtra();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', mode: 'deep_research' }, extra);
+        const isDone = await settle(pending);
+        await jest.advanceTimersByTimeAsync(179_999);
+        expect(isDone()).toBe(false);
+        // the heartbeat ran the whole time (one start notification plus one every 15 s)
+        expect(notifications.length).toBeGreaterThanOrEqual(1 + Math.floor(179_999 / McpToolsService.progressHeartbeatMs));
+        await jest.advanceTimersByTimeAsync(1);
+        const result = await pending;
+        expect(result.structuredContent).toEqual(expect.objectContaining({ chatId: 'chat-1', status: 'partial' }));
+        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'partial');
+      });
+
+      it('a deep_research question with the default 300 s budget is capped at 230 s', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 });
+        slowAgent();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', mode: 'deep_research' }, {});
+        const isDone = await settle(pending);
+        await jest.advanceTimersByTimeAsync(229_999);
+        expect(isDone()).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect((await pending).structuredContent).toEqual(expect.objectContaining({ status: 'partial' }));
+      });
+
+      it('a deep_research answer that finishes in time is returned, not partial', async () => {
+        jest.useFakeTimers();
+        mcpSettings.get.mockResolvedValue({ sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 30 });
+        const finish = slowAgent();
+        const pending = register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', mode: 'deep_research' }, {});
+        await settle(pending);
+        await jest.advanceTimersByTimeAsync(200_000);
+        finish.fn!();
+        const result = await pending;
+        expect((result.structuredContent as any)?.status).not.toBe('partial');
+      });
+    });
+
+    describe('mode deep_research (DA4.15)', () => {
+      const finding = (over: Record<string, unknown> = {}) => ({
+        id: 'f1',
+        subQuestionId: 'sq1',
+        statement: 'EU leads with 40% of revenue',
+        status: 'confirmed',
+        primary: true,
+        columns: ['region', 'revenue'],
+        rowCount: 3,
+        truncated: false,
+        evidence: { datasets: ['orders'], queries: [{ queryId: 'q1', sql: 'SELECT 1' }] },
+        ...over,
+      });
+      const researchMessage = (findings: unknown[]) => ({
+        type: 'message_complete',
+        status: 'complete',
+        content: 'EU leads.',
+        metadata: {
+          mode: 'deep_research',
+          research: {
+            report: {
+              answer: 'EU leads.',
+              findings,
+              unanswered: [{ what: 'Margin by region', reason: 'no data is mapped to margin yet' }],
+              assumptions: ['Calendar year 2025'],
+              stoppedBy: null,
+              totals: { subQuestions: 2 },
+              writer: 'model',
+            },
+          },
+        },
+      });
+
+      it('declares mode in the input and report in the output schema; annotations and scope unchanged', () => {
+        const handlers = register();
+        expect(handlers.ask_question.config.inputSchema).toHaveProperty('mode');
+        expect(handlers.ask_question.config.outputSchema).toHaveProperty('report');
+        expect(handlers.ask_question.config.annotations).toEqual(
+          expect.objectContaining({ readOnlyHint: false, destructiveHint: false }),
+        );
+      });
+
+      it('runs the research mode and returns the report with findings, status, evidence and unanswered parts', async () => {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent(researchMessage([finding()]));
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why does EU lead?', mode: 'deep_research' }, {});
+
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why does EU lead?', 'user-1', { mode: 'deep_research' });
+        const call = agent.executeAgent.mock.calls[0];
+        expect(call[7]).toBe(false);
+        expect(call[8]).toEqual({ mode: 'deep_research' });
+        expect(result.isError).toBeUndefined();
+        expect(result.structuredContent).toEqual(
+          expect.objectContaining({
+            status: 'complete',
+            mode: 'deep_research',
+            report: {
+              answer: 'EU leads.',
+              findings: [
+                {
+                  id: 'f1',
+                  statement: 'EU leads with 40% of revenue',
+                  status: 'confirmed',
+                  primary: true,
+                  columns: ['region', 'revenue'],
+                  rowCount: 3,
+                  evidence: { datasets: ['orders'], queries: [{ queryId: 'q1', sql: 'SELECT 1' }] },
+                },
+              ],
+              unanswered: [{ what: 'Margin by region', reason: 'no data is mapped to margin yet' }],
+              assumptions: ['Calendar year 2025'],
+              stoppedBy: null,
+            },
+          }),
+        );
+        expect(result.content[0].text).toContain('Margin by region');
+        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'success');
+        expect(JSON.stringify(prisma.auditEvent.create.mock.calls)).not.toContain('EU');
+      });
+
+      it('keeps the standard call unchanged when no mode is given', async () => {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', 'user-1');
+        expect(agent.executeAgent.mock.calls[0]).toHaveLength(7);
+        expect(result.structuredContent).not.toHaveProperty('report');
+        expect(result.structuredContent).not.toHaveProperty('mode');
+        expect(dataAgent.isResearchEnabled).not.toHaveBeenCalled();
+      });
+
+      it('answers a tool error RESEARCH_DISABLED while research is switched off, before creating a chat', async () => {
+        dataAgent.isResearchEnabled.mockResolvedValue(false);
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why?', mode: 'deep_research' }, {});
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('RESEARCH_DISABLED');
+        expect(dataAgent.createChat).not.toHaveBeenCalled();
+        expect(agent.executeAgent).not.toHaveBeenCalled();
+        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'error');
+      });
+
+      it('carries the options of a research clarification', async () => {
+        const questions = [{ question: 'Which revenue?', assumption: 'Net', options: [{ label: 'Net', interpretation: 'after refunds' }] }];
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'clarification_needed', metadata: { mode: 'deep_research', clarificationQuestions: questions } });
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?', mode: 'deep_research' }, {});
+        expect(result.structuredContent).toEqual(
+          expect.objectContaining({ status: 'clarification_needed', mode: 'deep_research', clarificationQuestions: questions }),
+        );
+        expect(result.content[0].text).toContain('after refunds');
+      });
+
+      it('drops the findings\' evidence first when the report is over the size cap', async () => {
+        const big = { datasets: ['orders'], queries: [{ queryId: 'q1', sql: 'x'.repeat(120_000) }] };
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent(researchMessage([finding({ evidence: big })]));
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why?', mode: 'deep_research' }, {});
+        const report = (result.structuredContent as any).report;
+        expect((result.structuredContent as any).truncated).toBe(true);
+        expect(report.findings[0]).not.toHaveProperty('evidence');
+        expect(report.findings[0].statement).toBe('EU leads with 40% of revenue');
+      });
+    });
+
     it('reports clarification questions', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({
@@ -470,6 +691,98 @@ describe('McpToolsService', () => {
         expect.objectContaining({ status: 'cannot_answer', reason: 'no_data_yet', missingConcepts: ['suppliers'] }),
       );
       expect(result.content[0].text).toContain('The business model defines Supplier');
+    });
+
+    it('returns the evidence receipt of a data answer next to the lineage (DA4.4)', async () => {
+      const evidence = {
+        concepts: [], path: [], mappings: [],
+        metrics: [{ name: 'net_revenue', expression: 'SUM(x)', fingerprint: 'abc', usage: 'verbatim' }],
+        datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [], timeWindow: null, grain: null,
+        queries: [{ queryId: 'step-1', sql: 'SELECT SUM(amount) FROM orders', engine: 'warehouse', rowCount: 1, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+        checks: [], caveats: [], source: 'parsed_sql',
+      };
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Net revenue is 10.',
+          metadata: {
+            dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 },
+            evidence,
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Net revenue?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ status: 'complete', evidence, lineage: expect.objectContaining({ datasets: ['orders'] }) }),
+      );
+      expect(result.content[0].text).toContain('"evidence"');
+    });
+
+    it('declares evidence in the ask_question output schema and drops it before the lineage when over the cap (DA4.4)', async () => {
+      const handlers = register();
+      expect(handlers.ask_question.config.outputSchema).toHaveProperty('evidence');
+      const huge = { queries: [{ queryId: 'step-1', sql: 'x'.repeat(120_000) }] };
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Ten.',
+          metadata: { dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 }, evidence: huge },
+        });
+      });
+      const result = await handlers.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+      expect(result.structuredContent).not.toHaveProperty('evidence');
+      expect(result.structuredContent).toEqual(expect.objectContaining({ truncated: true, lineage: expect.any(Object) }));
+    });
+
+    it('returns the follow-up questions of a data answer and declares them in the output schema (DA4.22)', async () => {
+      const handlers = register();
+      expect(handlers.ask_question.config.outputSchema).toHaveProperty('followUps');
+      const followUps = [
+        { text: 'Net revenue by segment for 2024', kind: 'drill' },
+        { text: 'Net revenue for 2023', kind: 'compare' },
+      ];
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Net revenue is 10.',
+          metadata: { followUps: [...followUps, { text: 'x', kind: 'invented' }] },
+        });
+      });
+      const result = await handlers.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Net revenue?' }, {});
+      expect(result.structuredContent.followUps).toEqual(followUps);
+      expect(result.content[0].text).toContain('Follow-up questions: Net revenue by segment for 2024 | Net revenue for 2023');
+
+      // None stored (setting off, or nothing to build from): no followUps; never on a cannot-answer
+      for (const metadata of [{}, { cannotAnswer: { reason: 'no_matching_data' }, followUps }]) {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata });
+        });
+        const none = await handlers.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+        expect(none.structuredContent).not.toHaveProperty('followUps');
+      }
+    });
+
+    it('returns no evidence on a cannot-answer or a clarification (DA4.4)', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'Cannot answer.', metadata: { cannotAnswer: { reason: 'no_matching_data' } } });
+      });
+      let result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Suppliers?' }, {});
+      expect(result.structuredContent).not.toHaveProperty('evidence');
+
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'clarification_needed',
+          content: 'Which year?',
+          metadata: { clarificationQuestions: [{ question: 'Which year?', assumption: '2024' }] },
+        });
+      });
+      result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?' }, {});
+      expect(result.structuredContent).not.toHaveProperty('evidence');
     });
 
     it('returns an information answer (DA3.6) as a normal complete answer with no rows', async () => {

@@ -111,6 +111,51 @@ describe('deriveLastAnswer', () => {
     });
   });
 
+  // The metadata a Deep research message carries at each stage (#348, HOME.10)
+  describe('a Deep research run, as #348 records it', () => {
+    it('is a running research while pending ({ mode }) and once claimed by the stream', () => {
+      expect(deriveLastAnswer(msg('generating', { mode: 'deep_research' }))).toEqual({
+        status: 'running',
+        mode: 'deep_research',
+        verified: false,
+        caveatCount: 0,
+      });
+      expect(deriveLastAnswer(msg('generating', { claimed: true, mode: 'deep_research' }))).toEqual({
+        status: 'running',
+        mode: 'deep_research',
+        verified: false,
+        caveatCount: 0,
+      });
+    });
+
+    it('is an answered research with its caveats once the report is written', () => {
+      expect(
+        deriveLastAnswer(
+          msg('complete', { mode: 'deep_research', research: { report: {}, brief: {} }, caveats: [{ kind: 'limits' }] }),
+        ),
+      ).toEqual({ status: 'answered', mode: 'deep_research', verified: false, caveatCount: 1 });
+    });
+
+    it('keeps the research mode on a refusal, a clarification and a failure', () => {
+      expect(
+        deriveLastAnswer(msg('complete', { mode: 'deep_research', cannotAnswer: { reason: 'no_matching_data' } })),
+      ).toMatchObject({ status: 'cannot_answer', mode: 'deep_research' });
+      expect(deriveLastAnswer(msg('clarification_needed', { mode: 'deep_research', clarificationQuestions: [] }))).toMatchObject({
+        status: 'clarification',
+        mode: 'deep_research',
+      });
+      expect(deriveLastAnswer(msg('failed', { error: 'research_unavailable', mode: 'deep_research' }))).toMatchObject({
+        status: 'failed',
+        mode: 'deep_research',
+      });
+    });
+
+    it('is standard for a Standard message, whose metadata has no mode', () => {
+      expect(deriveLastAnswer(msg('generating', {}))).toMatchObject({ status: 'running', mode: 'standard' });
+      expect(deriveLastAnswer(msg('generating', { claimed: true }))).toMatchObject({ status: 'running', mode: 'standard' });
+    });
+  });
+
   it('reads only status and metadata, never the message text', () => {
     const message: any = { status: 'complete', metadata: { caveats: [1] } };
     for (const field of ['content', 'text', 'sql', 'question']) {

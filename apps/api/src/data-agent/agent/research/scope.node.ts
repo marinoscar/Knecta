@@ -1,0 +1,701 @@
+import { Logger } from '@nestjs/common';
+import { AIMessage, HumanMessage, SystemMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import type { StructuredToolInterface } from '@langchain/core/tools';
+import { z } from 'zod';
+// Read services only (types), and the pure status helpers of the read surface. Never the write service.
+import {
+  describeConcept,
+  type BusinessLayer,
+  type BusinessOntologyReadService,
+  type StoredConcept,
+} from '../../../ontologies/business/business-ontology-read.service';
+import type { BusinessSlicesService } from '../../../ontologies/business/business-slices.service';
+import type { BusinessSearchService } from '../../../ontologies/business/business-search.service';
+import { deriveStatus, type MappingStatus } from '../../../ontologies/business/mapping-status';
+import type { EmitFn } from '../graph';
+import type { CannotAnswerArtifact, CannotAnswerConcept } from '../types';
+import type { DataAgentTracer } from '../utils/data-agent-tracer';
+import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
+import { extractTextContent } from '../utils/content-extractor';
+import { MAX_DEFINITION_CHARS, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
+import { noDataYetSentence } from '../utils/result-caveats';
+import { createConceptToolBudget, createConceptTools, type ConceptToolCallRecord } from './tools';
+import { cut } from './tools/concept-tool-format';
+import {
+  STARTING_DEFINITION_MAX_CHARS,
+  buildResearchBriefPrompt,
+  buildResearchBriefUserMessage,
+  buildResearchScopePrompt,
+  scopeConversationContext,
+  type ScopeModelSummary,
+  type ScopePromptInput,
+  type ScopeStartingConcept,
+} from './prompts/scope.prompt';
+import type {
+  ConceptStatus,
+  ResearchAlternative,
+  ResearchBrief,
+  ResearchBriefConcept,
+  ResearchConceptRole,
+  ResearchSubQuestion,
+} from './types';
+
+/**
+ * Research scope stage (DA4.9, #342; docs/specs/DATA_AGENT_RESEARCH.md
+ * sections 2, 4 and 5). Stage 1 of a Deep research run:
+ *
+ * 0. Code proposes: one business search for the question (one embedding call,
+ *    no chat model) gives the starting concepts, with definitions and status.
+ * 1. The model expands: a bounded loop over the concept tools of #341 (at most
+ *    `maxConceptToolCalls` tool calls and `MAX_SCOPE_MODEL_TURNS` model turns,
+ *    purpose `research_scope`). A question the starting concepts cover needs
+ *    no tool call.
+ * 2. One structured call writes the brief (purpose `research_brief`).
+ * 3. Code checks it, with no model: drops concepts and sub-questions naming a
+ *    concept neither the starting search nor a tool returned (`dropped`),
+ *    sets status, definition and source from the read service
+ *    (`deriveStatus`), refuses with `no_data_yet` / `no_matching_data` when no
+ *    measure or entity concept has data, synthesizes a sub-question when there
+ *    is none, caps sub-questions at `maxSubQuestions`.
+ *
+ * The node sees the business layer only: no dataset, table, column, mapping
+ * or SQL reaches its prompts. Logs hold ids, names, counts and timings, never
+ * the question, search text or a description.
+ *
+ * Standard mode never loads this file: the research graph (#348) builds the
+ * node with `createResearchScopeNode` and decides what follows from
+ * `ResearchScopeResult.outcome`.
+ */
+
+const logger = new Logger('ResearchScope');
+
+/** Model turns of the tool loop (the brief call is not one of them). */
+export const MAX_SCOPE_MODEL_TURNS = 6;
+
+/** Starting concepts the business search proposes. */
+export const MAX_STARTING_CONCEPTS = 10;
+
+/** Longest concept definition in the brief (characters). */
+export const BRIEF_DEFINITION_MAX_CHARS = 1200;
+
+/** Structured attempts of the brief call (first call + one retry). */
+const MAX_BRIEF_ATTEMPTS = 2;
+
+/** Search text length limits of the business search. */
+const SEARCH_MIN_CHARS = 2;
+const SEARCH_MAX_CHARS = 200;
+
+/** Clarification rounds after which an ambiguous question is answered on its most likely reading (as Standard mode). */
+export const MAX_CLARIFICATION_ROUNDS = 3;
+
+export const CLARIFICATION_QUESTION = 'Your question can be read in more than one way. Which reading do you mean?';
+
+/** The brief as the model writes it. Status, definition, source, ids and counts are set by code. */
+export const ResearchBriefOutputSchema = z.object({
+  interpretation: z.string().describe('One sentence restating the question'),
+  concepts: z
+    .array(
+      z.object({
+        name: z.string().describe('Exact concept name as the starting concepts or a tool returned it'),
+        role: z.enum(['measure', 'entity', 'attribute', 'filter']),
+      }),
+    )
+    .describe('Every concept the question needs'),
+  population: z.string().nullable().describe('What is counted, with the rules that define it; null when not applicable'),
+  timeScope: z.string().nullable().describe('Period the question covers; null when none'),
+  subQuestions: z
+    .array(
+      z.object({
+        id: z.string().describe('sq1, sq2, ... in order'),
+        text: z.string().describe('Answerable by one query in principle'),
+        purpose: z.string(),
+        dependsOn: z.array(z.string()).describe('Ids of earlier sub-questions whose result this one needs'),
+        concepts: z.array(z.string()).describe('Concept names this sub-question uses'),
+      }),
+    )
+    .describe('Ordered sub-questions'),
+  noData: z.array(z.string()).describe('Concepts the question needs whose status is none'),
+  assumptions: z.array(z.string()),
+  alternatives: z
+    .array(z.object({ label: z.string(), interpretation: z.string() }))
+    .describe('Every reading, most likely first, only when the question is ambiguous; else empty'),
+});
+
+export type ResearchBriefOutput = z.infer<typeof ResearchBriefOutputSchema>;
+
+export interface ResearchScopeDeps {
+  /** The `research_scope` phase model (`resolveGraphModels(...).researchScope`): `bindTools` for the loop, `withStructuredOutput` for the brief. */
+  llm: any;
+  emit: EmitFn;
+  tracer: DataAgentTracer;
+  /** The run's ontology (the chat's). */
+  ontologyId: string;
+  readService: Pick<BusinessOntologyReadService, 'getConcept' | 'loadLayer'>;
+  slices: Pick<BusinessSlicesService, 'neighbourhood' | 'hierarchy' | 'overview' | 'summary'>;
+  search: Pick<BusinessSearchService, 'search'>;
+  /** From `dataAgent.research`, read once at the start of the run. */
+  limits: { maxConceptToolCalls: number; maxSubQuestions: number };
+}
+
+export interface ResearchScopeInput {
+  question: string;
+  /** The run's conversation context; reduced in code to questions, assumptions and message text. */
+  conversationContext?: string;
+  userPreferences?: Array<{ key: string; value: string }>;
+  /** Clarification rounds already asked in this chat (as `DataAgentState.clarificationRound`). */
+  clarificationRound?: number;
+  /** "Answer now" / Stop: ends exploration; the brief is still written. */
+  signal?: AbortSignal;
+}
+
+export interface ResearchClarificationQuestion {
+  question: string;
+  /** What the run would assume: the most likely reading. */
+  assumption: string;
+  /** One option per reading of the question. */
+  options: ResearchAlternative[];
+}
+
+/**
+ * What the scope stage hands to the research graph (#348):
+ * - `brief`: continue to Locate with `brief`.
+ * - `clarification`: `brief.alternatives` is filled; pause as a clarification
+ *   (`clarification_requested` with `clarificationQuestions`, message status
+ *   `clarification_needed`); the user's reply starts a new run.
+ * - `cannot_answer`: no measure or entity concept has data; end with
+ *   `cannotAnswer` (stop reason `refused`).
+ * - `failed`: the business layer could not be read or the brief call failed
+ *   twice; `error` says which. No invented brief.
+ */
+export type ResearchScopeOutcome = 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+
+export interface ResearchScopeResult {
+  outcome: ResearchScopeOutcome;
+  /** Stored at `metadata.research.brief`; null only when `failed`. */
+  brief: ResearchBrief | null;
+  cannotAnswer?: CannotAnswerArtifact;
+  clarificationQuestions?: ResearchClarificationQuestion[];
+  /** Caveats of the stage (exploration cut at a cap, search failed, sub-questions cut): the report lists them. */
+  caveats: string[];
+  error?: string;
+  /** Every concept tool call, names and outcomes only (no search text, no description). */
+  toolCalls: ConceptToolCallRecord[];
+  /** Model calls the stage made (loop turns and brief attempts); count against `maxLlmCalls`. */
+  llmCalls: number;
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+}
+
+/** One concept of the layer as the brief needs it, from the read service. */
+interface ConceptFacts {
+  name: string;
+  displayName: string;
+  type: 'entity' | 'value';
+  domain: string | null;
+  status: ConceptStatus;
+  definition: string | null;
+  source: 'business_model' | 'semantic_model';
+}
+
+const STATUS_RANK: Record<ConceptStatus, number> = { none: 0, partial: 1, full: 2 };
+
+function toConceptStatus(status: MappingStatus | null): ConceptStatus | null {
+  switch (status) {
+    case 'mapped':
+      return 'full';
+    case 'partial':
+    case 'conflicting':
+      return 'partial';
+    case 'none':
+      return 'none';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Facts of the layer's concepts, computed once per name with `describeConcept`
+ * (status from `deriveStatus`). A value type has no status of its own: it
+ * takes the best status of the attribute relationships that use it (none
+ * when no mapped attribute uses it). A calculated concept counts as `partial`.
+ */
+export function createConceptFacts(layer: BusinessLayer): (name: string) => ConceptFacts | null {
+  const byName = new Map<string, StoredConcept>(layer.concepts.map((c) => [c.name, c]));
+  const cache = new Map<string, ConceptFacts | null>();
+  const docs = layer.document.concepts;
+  const semanticModel = layer.ontology.semanticModel ?? null;
+
+  const valueTypeStatus = (name: string): ConceptStatus => {
+    let best: ConceptStatus = 'none';
+    for (const owner of layer.concepts) {
+      const rels = (owner.document.relationships ?? []).filter((r) => (r.roles ?? []).some((role) => role.concept === name));
+      if (rels.length === 0 || owner.document.type === 'ValueType') continue;
+      const derived = deriveStatus(owner.document, owner.mapping, semanticModel, docs);
+      for (const rel of rels) {
+        const s = toConceptStatus(derived.relationships.find((r) => r.name === rel.name)?.status ?? null);
+        if (s && STATUS_RANK[s] > STATUS_RANK[best]) best = s;
+      }
+    }
+    return best;
+  };
+
+  return (name: string) => {
+    if (cache.has(name)) return cache.get(name) ?? null;
+    const stored = byName.get(name);
+    let facts: ConceptFacts | null = null;
+    if (stored) {
+      const detail = describeConcept(layer, stored);
+      const isValue = stored.document.type === 'ValueType';
+      const status = toConceptStatus(detail.status) ?? (isValue ? valueTypeStatus(name) : 'partial');
+      facts = {
+        name: detail.name,
+        displayName: detail.displayName ?? detail.name,
+        type: isValue ? 'value' : 'entity',
+        domain: detail.domain,
+        status,
+        definition: cut(detail.document.description ?? null, BRIEF_DEFINITION_MAX_CHARS),
+        source: stored.origin === 'seeded' ? 'semantic_model' : 'business_model',
+      };
+    }
+    cache.set(name, facts);
+    return facts;
+  };
+}
+
+export interface FinalizeBriefContext {
+  question: string;
+  /** Names the starting search or a tool returned. */
+  returned: ReadonlySet<string>;
+  facts: (name: string) => ConceptFacts | null;
+  maxSubQuestions: number;
+  toolCalls: number;
+  clarificationRound: number;
+}
+
+export interface FinalizedBrief {
+  brief: ResearchBrief;
+  outcome: Exclude<ResearchScopeOutcome, 'failed'>;
+  cannotAnswer?: CannotAnswerArtifact;
+  clarificationQuestions?: ResearchClarificationQuestion[];
+  caveats: string[];
+}
+
+const uniq = <T>(values: T[]): T[] => [...new Set(values)];
+
+/** The checks of the brief, in code, no model call (section 2, stage 1). Pure. */
+export function finalizeBrief(raw: ResearchBriefOutput, ctx: FinalizeBriefContext): FinalizedBrief {
+  const caveats: string[] = [];
+  const dropped = { concepts: 0, subQuestions: 0 };
+  const known = (name: string) => ctx.returned.has(name) && ctx.facts(name) !== null;
+  const droppedNames = new Set<string>();
+
+  // Concepts: keep only those the starting search or a tool returned; facts from the read service.
+  const concepts: ResearchBriefConcept[] = [];
+  const blockingRaw: string[] = [];
+  for (const c of raw.concepts ?? []) {
+    const name = (c.name ?? '').trim();
+    if (!name || concepts.some((k) => k.name === name) || droppedNames.has(name)) continue;
+    if (c.role === 'measure' || c.role === 'entity') blockingRaw.push(name);
+    if (!known(name)) {
+      dropped.concepts += 1;
+      droppedNames.add(name);
+      continue;
+    }
+    const f = ctx.facts(name)!;
+    concepts.push({ name, displayName: f.displayName, role: c.role, status: f.status, definition: f.definition, source: f.source });
+  }
+  const addConcept = (name: string, role: ResearchConceptRole) => {
+    if (concepts.some((k) => k.name === name)) return;
+    const f = ctx.facts(name)!;
+    concepts.push({ name, displayName: f.displayName, role, status: f.status, definition: f.definition, source: f.source });
+  };
+
+  // noData: model names that exist and have status none, plus every kept concept with status none.
+  const noData: string[] = [];
+  for (const n of raw.noData ?? []) {
+    const name = (n ?? '').trim();
+    if (!name || noData.includes(name)) continue;
+    if (!known(name)) {
+      if (!droppedNames.has(name)) {
+        dropped.concepts += 1;
+        droppedNames.add(name);
+      }
+      continue;
+    }
+    if (ctx.facts(name)!.status === 'none') {
+      noData.push(name);
+      addConcept(name, ctx.facts(name)!.type === 'value' ? 'attribute' : 'entity');
+    }
+  }
+  for (const c of concepts) if (c.status === 'none' && !noData.includes(c.name)) noData.push(c.name);
+
+  // Sub-questions: drop those naming an unreturned concept; a none concept is never a sub-question's data.
+  const idMap = new Map<string, string>();
+  let subQuestions: ResearchSubQuestion[] = [];
+  for (const sq of raw.subQuestions ?? []) {
+    const names = uniq((sq.concepts ?? []).map((n) => (n ?? '').trim()).filter(Boolean));
+    if (names.some((n) => !known(n))) {
+      dropped.subQuestions += 1;
+      continue;
+    }
+    const withData = names.filter((n) => ctx.facts(n)!.status !== 'none');
+    if (names.length > 0 && withData.length === 0) continue; // only noData concepts: listed in noData, not run
+    for (const n of withData) addConcept(n, ctx.facts(n)!.type === 'value' ? 'attribute' : 'entity');
+    const id = `sq${subQuestions.length + 1}`;
+    const dependsOn = uniq((sq.dependsOn ?? []).map((d) => idMap.get(d)).filter((d): d is string => !!d));
+    if (sq.id) idMap.set(sq.id, id);
+    subQuestions.push({ id, text: sq.text, purpose: sq.purpose, dependsOn, concepts: withData });
+  }
+  if (subQuestions.length > ctx.maxSubQuestions) {
+    caveats.push(
+      `The plan had ${subQuestions.length} sub-questions; only the first ${ctx.maxSubQuestions} are kept (maxSubQuestions).`,
+    );
+    subQuestions = subQuestions.slice(0, ctx.maxSubQuestions);
+  }
+
+  const assumptions = (raw.assumptions ?? []).filter((a) => typeof a === 'string' && a.trim());
+  const brief: ResearchBrief = {
+    interpretation: raw.interpretation?.trim() || ctx.question,
+    concepts,
+    population: raw.population ?? null,
+    timeScope: raw.timeScope ?? null,
+    subQuestions,
+    noData,
+    assumptions,
+    dropped,
+    toolCalls: ctx.toolCalls,
+  };
+
+  // Refusal: every measure or entity concept is none or missing (as concept coverage does).
+  const blockingKept = concepts.filter((c) => c.role === 'measure' || c.role === 'entity');
+  const blockingWithData = blockingKept.filter((c) => c.status !== 'none');
+  const anyWithData = concepts.some((c) => c.status !== 'none');
+  const refuse = blockingWithData.length === 0 && (blockingRaw.length > 0 || !anyWithData);
+  if (refuse) {
+    const none = (blockingRaw.length > 0 ? blockingKept : concepts).filter((c) => c.status === 'none');
+    const missing = blockingRaw.filter((n) => droppedNames.has(n));
+    const refusalConcepts: CannotAnswerConcept[] = none.map((c) => ({
+      name: c.name,
+      displayName: c.displayName,
+      definition: c.definition ? cut(c.definition.replace(/\s+/g, ' '), MAX_DEFINITION_CHARS) : null,
+    }));
+    const allNoData = missing.length === 0 && none.length > 0;
+    const missingConcepts = [...none.map((c) => c.displayName), ...missing];
+    const cannotAnswer: CannotAnswerArtifact = {
+      reason: allNoData ? NO_DATA_YET : NO_MATCHING_DATA,
+      detail: allNoData
+        ? refusalConcepts.map(noDataYetSentence).join(' ')
+        : missingConcepts.length
+          ? `The ontology has no data for: ${missingConcepts.join(', ')}`
+          : 'No concept of the business model matches the question.',
+      missingConcepts,
+      ...(refusalConcepts.length ? { concepts: refusalConcepts } : {}),
+    };
+    return { brief, outcome: 'cannot_answer', cannotAnswer, caveats };
+  }
+
+  if (brief.subQuestions.length === 0) {
+    brief.subQuestions = [
+      {
+        id: 'sq1',
+        text: ctx.question,
+        purpose: 'Answer the question as asked',
+        dependsOn: [],
+        concepts: concepts.filter((c) => c.status !== 'none').map((c) => c.name),
+      },
+    ];
+  }
+
+  // Alternatives: two or more readings pause the run as a clarification.
+  const alternatives = (raw.alternatives ?? []).filter((a) => a?.label?.trim() && a?.interpretation?.trim());
+  if (alternatives.length >= 2) {
+    if (ctx.clarificationRound >= MAX_CLARIFICATION_ROUNDS) {
+      // Round-limit backstop (as Standard mode): continue on the most likely reading.
+      brief.assumptions = [...brief.assumptions, `Read as: ${alternatives[0].interpretation}`];
+    } else {
+      brief.alternatives = alternatives.map((a) => ({ label: a.label.trim(), interpretation: a.interpretation.trim() }));
+      return {
+        brief,
+        outcome: 'clarification',
+        clarificationQuestions: [
+          { question: CLARIFICATION_QUESTION, assumption: brief.alternatives[0].interpretation, options: brief.alternatives },
+        ],
+        caveats,
+      };
+    }
+  }
+
+  return { brief, outcome: 'brief', caveats };
+}
+
+/** A trace's tool calls without their arguments (search text never reaches the trace). */
+function namesOnly(response: any): { content: string; toolCalls?: any[]; raw?: any } {
+  return {
+    content: extractTextContent(response?.content),
+    toolCalls: (response?.tool_calls ?? []).map((tc: any) => ({ name: tc.name, args: {} })),
+    raw: response,
+  };
+}
+
+function toolCallTraceEntry(record: ConceptToolCallRecord): { name: string; args: Record<string, unknown> } {
+  return {
+    name: record.tool,
+    args: {
+      outcome: record.outcome,
+      concepts: record.concepts,
+      truncated: record.truncated,
+      used: record.used,
+      max: record.max,
+      durationMs: record.durationMs,
+    },
+  };
+}
+
+/** Build the scope stage of one research run. */
+export function createResearchScopeNode(deps: ResearchScopeDeps) {
+  const { llm, emit, tracer, ontologyId, readService, slices, search, limits } = deps;
+
+  return async (input: ResearchScopeInput): Promise<ResearchScopeResult> => {
+    const startedAt = Date.now();
+    let tokensUsed = { prompt: 0, completion: 0, total: 0 };
+    let llmCalls = 0;
+    const caveats: string[] = [];
+    const records: ConceptToolCallRecord[] = [];
+    const budget = createConceptToolBudget(limits.maxConceptToolCalls);
+
+    emit({ type: 'phase_start', phase: 'research_scope', description: 'Scoping the question on the business ontology' });
+
+    const finish = (result: Omit<ResearchScopeResult, 'toolCalls' | 'llmCalls' | 'tokensUsed' | 'durationMs' | 'caveats'> & { caveats?: string[] }): ResearchScopeResult => {
+      const full: ResearchScopeResult = {
+        ...result,
+        caveats: [...caveats, ...(result.caveats ?? [])],
+        toolCalls: records,
+        llmCalls,
+        tokensUsed,
+        durationMs: Date.now() - startedAt,
+      };
+      if (full.brief) emit({ type: 'research_brief', brief: full.brief });
+      emit({ type: 'token_update', phase: 'research_scope', tokensUsed });
+      emit({ type: 'phase_complete', phase: 'research_scope' });
+      logger.log(
+        `Research scope ontology=${ontologyId} outcome=${full.outcome} toolCalls=${budget.used}/${budget.max} ` +
+          `llmCalls=${llmCalls} concepts=${full.brief?.concepts.length ?? 0} subQuestions=${full.brief?.subQuestions.length ?? 0} ` +
+          `dropped=${full.brief?.dropped.concepts ?? 0}/${full.brief?.dropped.subQuestions ?? 0} durationMs=${full.durationMs}`,
+      );
+      return full;
+    };
+
+    // The business layer, read once: statuses, definitions and the existence check.
+    let layer: BusinessLayer;
+    try {
+      layer = await readService.loadLayer(ontologyId, { withSemanticModel: true });
+    } catch (error) {
+      logger.warn(`Research scope could not read the business layer of ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
+      return finish({ outcome: 'failed', brief: null, error: 'business_layer_unavailable' });
+    }
+    if (layer.concepts.length === 0) {
+      return finish({
+        outcome: 'cannot_answer',
+        brief: null,
+        cannotAnswer: { reason: NO_MATCHING_DATA, detail: 'The business model of this ontology has no concepts yet.', missingConcepts: [] },
+      });
+    }
+    const facts = createConceptFacts(layer);
+    const returned = new Set<string>();
+
+    // Business model summary: domains with counts, no concept list.
+    let summary: ScopeModelSummary | null = null;
+    try {
+      const s = await slices.summary(ontologyId);
+      summary = { concepts: s.concepts, valueTypes: s.valueTypes, domains: s.domains.map((d) => ({ name: d.name, concepts: d.concepts })) };
+    } catch {
+      caveats.push('The business model summary could not be read for scoping.');
+    }
+
+    // 0. Code proposes: starting concepts from one business search.
+    const startingConcepts: ScopeStartingConcept[] = [];
+    const q = input.question.trim().slice(0, SEARCH_MAX_CHARS);
+    if (q.length >= SEARCH_MIN_CHARS) {
+      try {
+        const response = await search.search(ontologyId, { q, types: ['concept'], limit: MAX_STARTING_CONCEPTS });
+        for (const hit of response.results) {
+          if (hit.type !== 'concept' || startingConcepts.length >= MAX_STARTING_CONCEPTS) continue;
+          const f = facts(hit.key);
+          if (!f || startingConcepts.some((s) => s.name === f.name)) continue;
+          returned.add(f.name);
+          startingConcepts.push({
+            name: f.name,
+            displayName: f.displayName !== f.name ? f.displayName : null,
+            type: f.type,
+            domain: f.domain,
+            status: f.status,
+            definition: cut(f.definition, STARTING_DEFINITION_MAX_CHARS),
+          });
+        }
+      } catch (error) {
+        caveats.push('The business search for starting concepts failed; scope relied on the concept tools.');
+        logger.warn(`Research scope starting search failed for ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
+      }
+    }
+
+    const promptInput: ScopePromptInput = {
+      summary,
+      startingConcepts,
+      conversation: scopeConversationContext(input.conversationContext),
+      preferences: (input.userPreferences ?? []).map((p) => ({ key: p.key, value: p.value })),
+      maxConceptToolCalls: budget.max,
+      maxSubQuestions: limits.maxSubQuestions,
+    };
+
+    // 1. The model expands: bounded tool loop.
+    const toolResults: string[] = [];
+    let pending: ConceptToolCallRecord[] = [];
+    const tools: StructuredToolInterface[] = createConceptTools({
+      ontologyId,
+      readService,
+      slices,
+      search,
+      budget,
+      onToolCall: (record) => {
+        records.push(record);
+        pending.push(record);
+        for (const name of record.concepts) returned.add(name);
+      },
+    });
+    const toolsByName = new Map(tools.map((t) => [t.name, t]));
+
+    if (budget.max > 0 && typeof llm?.bindTools === 'function') {
+      const bound = llm.bindTools(tools);
+      const messages: BaseMessage[] = [
+        new SystemMessage(buildResearchScopePrompt(promptInput)),
+        new HumanMessage(input.question),
+      ];
+      let turns = 0;
+      let explorationCut = false;
+      while (turns < MAX_SCOPE_MODEL_TURNS) {
+        if (input.signal?.aborted) break;
+        if (budget.used >= budget.max) {
+          explorationCut = true;
+          break;
+        }
+        turns += 1;
+        let response: AIMessage;
+        let turnTrace: { toolCalls?: Array<{ name: string; args: Record<string, unknown> }> };
+        try {
+          const traced = await tracer.trace<AIMessage>(
+            { phase: 'research_scope', purpose: 'research_scope', structuredOutput: false },
+            messages,
+            () => bound.invoke(messages),
+            namesOnly,
+          );
+          response = traced.response;
+          turnTrace = traced.trace;
+        } catch (error) {
+          llmCalls += 1;
+          caveats.push('Concept exploration stopped after a model error; the brief was written with what was found.');
+          logger.warn(`Research scope tool loop call failed for ontology ${ontologyId} (${error instanceof Error ? error.constructor.name : 'error'})`);
+          break;
+        }
+        llmCalls += 1;
+        tokensUsed = mergeTokenUsage(tokensUsed, extractTokenUsage(response));
+        const calls = response.tool_calls ?? [];
+        if (calls.length === 0) break;
+        messages.push(response);
+
+        const traceEntries: Array<{ name: string; args: Record<string, unknown> }> = [];
+        for (const [i, call] of calls.entries()) {
+          const callId = call.id ?? `scope_call_${turns}_${i}`;
+          emit({ type: 'tool_start', phase: 'research_scope', name: call.name, args: {} });
+          const tool = toolsByName.get(call.name);
+          let text: string;
+          pending = [];
+          if (!tool) {
+            text = `unknown tool ${call.name}; use search_concepts, get_concept, concept_neighbourhood or concept_hierarchy`;
+            traceEntries.push({ name: call.name, args: { outcome: 'unknown_tool' } });
+            emit({ type: 'tool_end', phase: 'research_scope', name: call.name, outcome: 'unknown_tool', result: 'unknown tool' });
+          } else {
+            try {
+              text = String(await tool.invoke(call.args ?? {}));
+            } catch {
+              // Refused by the tool's schema: does not count. The error text could echo input, so it is not passed on.
+              text = `invalid input for ${call.name}; check the argument limits in the tool description`;
+            }
+            const record = pending.shift();
+            if (record) {
+              traceEntries.push(toolCallTraceEntry(record));
+              if (record.outcome === 'ok') toolResults.push(text);
+              if (record.outcome === 'limit_reached') explorationCut = true;
+              emit({
+                type: 'tool_end',
+                phase: 'research_scope',
+                name: call.name,
+                outcome: record.outcome,
+                result: `${record.concepts.length} concepts`,
+              });
+            } else {
+              traceEntries.push({ name: call.name, args: { outcome: 'invalid_input' } });
+              emit({ type: 'tool_end', phase: 'research_scope', name: call.name, outcome: 'invalid_input', result: 'invalid input' });
+            }
+          }
+          messages.push(new ToolMessage({ content: text, tool_call_id: callId, name: call.name }));
+        }
+        // The turn's trace records the calls by name with outcome and concept names, never their arguments.
+        turnTrace.toolCalls = traceEntries;
+        if (turns >= MAX_SCOPE_MODEL_TURNS) explorationCut = true;
+      }
+      if (explorationCut) {
+        caveats.push(
+          budget.used >= budget.max
+            ? `Concept exploration was cut at the cap (maxConceptToolCalls = ${budget.max}).`
+            : `Concept exploration was cut at ${MAX_SCOPE_MODEL_TURNS} model turns.`,
+        );
+      }
+    }
+
+    // 2. One structured call writes the brief.
+    const briefMessages: BaseMessage[] = [
+      new SystemMessage(buildResearchBriefPrompt(promptInput)),
+      new HumanMessage(buildResearchBriefUserMessage(input.question, toolResults)),
+    ];
+    const structured = llm.withStructuredOutput(ResearchBriefOutputSchema, { name: 'write_research_brief', includeRaw: true });
+    let raw: ResearchBriefOutput | null = null;
+    let lastFailure = 'structured output produced no brief';
+    for (let attempt = 1; attempt <= MAX_BRIEF_ATTEMPTS && !raw; attempt++) {
+      try {
+        const { response } = await tracer.trace<any>(
+          { phase: 'research_scope', purpose: attempt === 1 ? 'research_brief' : 'research_brief_retry', structuredOutput: true },
+          briefMessages,
+          () => structured.invoke(briefMessages),
+        );
+        llmCalls += 1;
+        tokensUsed = mergeTokenUsage(tokensUsed, extractTokenUsage(response?.raw));
+        const parsed = ResearchBriefOutputSchema.safeParse(response?.parsed);
+        if (parsed.success) raw = parsed.data;
+        else lastFailure = 'structured output produced no valid brief';
+      } catch (error) {
+        llmCalls += 1;
+        lastFailure = error instanceof Error ? error.constructor.name : 'error';
+      }
+    }
+    if (!raw) {
+      return finish({ outcome: 'failed', brief: null, error: `Research scope failed: ${lastFailure}` });
+    }
+
+    // 3. Code checks the brief.
+    const finalized = finalizeBrief(raw, {
+      question: input.question,
+      returned,
+      facts,
+      maxSubQuestions: limits.maxSubQuestions,
+      toolCalls: budget.used,
+      clarificationRound: input.clarificationRound ?? 0,
+    });
+    return finish({
+      outcome: finalized.outcome,
+      brief: finalized.brief,
+      ...(finalized.cannotAnswer ? { cannotAnswer: finalized.cannotAnswer } : {}),
+      ...(finalized.clarificationQuestions ? { clarificationQuestions: finalized.clarificationQuestions } : {}),
+      caveats: finalized.caveats,
+    });
+  };
+}

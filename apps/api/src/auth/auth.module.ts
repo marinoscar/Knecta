@@ -4,12 +4,26 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { CommonModule } from '../common/common.module';
 import { AllowlistModule } from '../allowlist/allowlist.module';
+import { SettingsModule } from '../settings/settings.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { GoogleStrategy } from './strategies/google.strategy';
 import { MicrosoftStrategy } from './strategies/microsoft.strategy';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { TokenCleanupTask } from './tasks/token-cleanup.task';
+import { isOAuthProviderEnabled } from './sign-in-methods';
+import { PasswordSettingsService } from './password/password-settings.service';
+import { PasswordHasher } from './password/password-hasher';
+import { PasswordPolicy } from './password/password-policy';
+import { PasswordGenerator } from './password/password-generator';
+import { CredentialService } from './password/credential.service';
+import { UnknownLoginAttempts } from './password/login-attempts';
+import { LoginRateLimiter, LoginRateLimitGuard } from './password/login-rate-limit.guard';
+import { PasswordEnabledGuard } from './password/password-enabled.guard';
+import { PasswordLoginService } from './password/password-login.service';
+import { PasswordAuthController } from './password/password-auth.controller';
+import { PasswordChangeService } from './password/password-change.service';
+import { InitialAdminPasswordBootstrap } from './password/initial-admin-bootstrap.service';
 
 @Module({
   imports: [
@@ -32,26 +46,52 @@ import { TokenCleanupTask } from './tasks/token-cleanup.task';
 
     // Allowlist module for email allowlist checks
     AllowlistModule,
+
+    // System settings: the auth.password block (AUTH.8)
+    SettingsModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, PasswordAuthController],
   providers: [
     AuthService,
-    GoogleStrategy,
+    // Each OAuth strategy is registered only when its client id and secret are
+    // set (epic #381: every sign-in method is optional). Its routes answer 404
+    // when it is off (see the OAuth guards).
+    {
+      provide: 'GOOGLE_STRATEGY',
+      useFactory: (config: ConfigService) =>
+        isOAuthProviderEnabled(config, 'google') ? new GoogleStrategy(config) : null,
+      inject: [ConfigService],
+    },
     {
       provide: 'MICROSOFT_STRATEGY',
-      useFactory: (config: ConfigService) => {
-        const clientId = config.get<string>('microsoft.clientId');
-        const clientSecret = config.get<string>('microsoft.clientSecret');
-        if (clientId && clientSecret) {
-          return new MicrosoftStrategy(config);
-        }
-        return null;
-      },
+      useFactory: (config: ConfigService) =>
+        isOAuthProviderEnabled(config, 'microsoft') ? new MicrosoftStrategy(config) : null,
       inject: [ConfigService],
     },
     JwtStrategy,
     TokenCleanupTask,
+    PasswordSettingsService,
+    // Email and password sign-in (AUTH.4)
+    PasswordHasher,
+    PasswordPolicy,
+    PasswordGenerator,
+    CredentialService,
+    UnknownLoginAttempts,
+    LoginRateLimiter,
+    LoginRateLimitGuard,
+    PasswordEnabledGuard,
+    PasswordLoginService,
+    PasswordChangeService,
+    InitialAdminPasswordBootstrap,
   ],
-  exports: [AuthService, JwtModule],
+  exports: [
+    AuthService,
+    JwtModule,
+    PasswordSettingsService,
+    PasswordPolicy,
+    PasswordGenerator,
+    CredentialService,
+    PasswordEnabledGuard,
+  ],
 })
 export class AuthModule {}

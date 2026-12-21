@@ -1122,7 +1122,15 @@ if (await confirm({ title: 'Delete this connection?', body: 'Models built on it 
 
 ### 8.11 `AuthCard` (`components/auth/AuthCard.tsx`)
 
-`{ title?: ReactNode; subtitle?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage` and `ActivateDevicePage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
+`{ title?: ReactNode; subtitle?: ReactNode; icon?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an optional decorative `icon` between the lockup and the title (Forgot password), an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage`, `ActivateDevicePage`, `ForgotPasswordPage` and `ChangePasswordPage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
+
+### 8.12 Password fields and checklists
+
+- **`PasswordField`** (`components/auth/`): a `TextField` with a show and hide toggle (44 px target, `aria-pressed`). `autoComplete` is required: `current-password` to sign in, `new-password` to choose one, so password managers fill or save it.
+- **`PasswordRuleChecklist`** (`components/auth/`) and **`PasswordChecklist`** with its `StrengthBar` (`components/account-security/`): the live rules under a new password. Each rule has an icon and words, never colour alone.
+- **A check the browser cannot make** (a common password, a rule only the server knows) reads "(checked when you save)", never a tick. A refusal from the server (400 `PASSWORD_POLICY`) marks that rule as not met.
+- **`AdminPasswordField`** (`components/account-security/`): the password an administrator sets for someone else (Add user, Set a new password). Typed or filled by **Generate** (the server's random source).
+- **A password shown once** is shown in clear with a copy button and a notice that it is visible only now. It lives in the dialog's component state only and is cleared on close; nothing stores, logs or re-displays it.
 
 ---
 
@@ -1164,11 +1172,19 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 ### 9.2 Detail page (Semantic model, Ontology, Data import)
 
-`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`.
+`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage".
 
 <table>
 <tr>
 <td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-light.png" width="420" alt="Semantic model detail"></td>
+</tr>
+<tr>
+<td align="center"><b>Semantic model, Metrics review, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-dark.png" width="420" alt="Metrics review with the metric panel, dark"></td>
+<td align="center"><b>Metrics review, light</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-light.png" width="420" alt="Metrics review with the metric panel, light"></td>
+</tr>
+<tr>
+<td align="center"><b>Metrics list, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-list-phone-dark.png" width="200" alt="Metrics list on a phone, dark"></td>
+<td align="center"><b>Metric panel, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-phone-dark.png" width="200" alt="Metric panel full screen on a phone, dark"></td>
 </tr>
 <tr>
 <td align="center"><b>Ontology detail (Business view), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
@@ -1300,6 +1316,19 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 <tr>
 <td align="center"><b>Streaming, desktop</b><br><img src="ux/screenshots/web-agent-streaming-desktop-light.png" width="420" alt="Data Agent writing an answer, with the early result table, desktop"></td>
 <td align="center"><b>Streaming, 360 px</b><br><img src="ux/screenshots/web-agent-streaming-w360-light.png" width="180" alt="Data Agent writing an answer, 360 px"></td>
+</tr>
+</table>
+
+**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Mark as verified**, then answer actions on the right). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
+
+<table>
+<tr>
+<td align="center"><b>Answer card, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-card-desktop-dark.png" width="420" alt="A data answer as a card: headline, how the question was read, chart"></td>
+<td align="center"><b>Table and actions, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-card-table-desktop-dark.png" width="420" alt="The result table with Copy and Download CSV, limitations and the status row"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
 </tr>
 </table>
 
@@ -1861,38 +1890,82 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | Name | Path | Viewports | Modes |
 |---|---|---|---|
 | `home` | `/` | desktop, phone | light, dark |
+| `home-research` | `/` (Deep research switched on, full height) | desktop, phone | light, dark |
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `connections` | `/connections` | desktop, phone | light |
 | `semantic-models` | `/semantic-models` | desktop | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light |
+| `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
+| `semantic-model-import` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-validate` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-relationships` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-relationships-list` | `/semantic-models/m-1/relationships` | phone | light, dark |
+| `semantic-model-metrics-list` | `/semantic-models/m-1/metrics` | phone | light, dark |
+| `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
+| `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
+| `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
+| `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
+| `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
+| `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light |
 | `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
 | `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
-| `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
-| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light |
-| `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
 | `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
 | `ontology-overview` | `/ontologies/o-2?entry=overview` | desktop, phone | light, dark |
 | `ontology-explore-search` | `/ontologies/o-2?entry=explore with a search` | desktop, phone | light, dark |
 | `ontology-browse` | `/ontologies/o-2?entry=browse` | desktop, phone | light, dark |
 | `ontology-glossary` | `/ontologies/o-2?section=glossary` | desktop, phone | light, dark |
+| `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
+| `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
 | `ontology-concept` | `/ontologies/o-1?concept=Customer (drawer, Overview)` | desktop, phone | light, dark |
 | `ontology-concept-data` | ...?concept=Customer&tab=data | desktop, phone | light, dark |
 | `ontology-concept-unconnected` | ...?concept=WeatherReading (the unconnected case) | desktop, phone | light, dark |
+| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light |
 | `ontology-concept-yaml` | ...?concept=Customer&tab=yaml | desktop, phone | light, dark |
 | `ontology-concept-download` | the YAML tab with the Download menu open | desktop | light, dark |
 | `ontology-concept-yaml-edit` | the YAML editor with a problem on its line | desktop, phone | light, dark |
-| `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
 | `chats` | `/agent` (the Chats page, full height) | desktop, phone | light, dark |
 | `agent` | `/agent/ch-1` | desktop, 360 px (`w360`), phone | light, dark |
 | `agent-more-menu` | `/agent/ch-1` (opens "More actions") | desktop, phone | dark |
+| `agent-verified` | `/agent/ch-3` (a verified answer) | desktop, phone | light, dark |
+| `agent-evidence` | `/agent/ch-4` (opens "How this was answered") | desktop, phone | light, dark |
+| `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
+| `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
+| `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
+| `verified-query-dialog` | `/agent/ch-3` (opens "Mark as verified") | desktop | light |
+| `agent-insights` | `/agent/ch-6` (opens Insights) | desktop, phone | light, dark |
+| `agent-insights-research` | `/agent/ch-7` (Insights of a research answer) | desktop, phone | light, dark |
+| `agent-research-toggle` | `/agent/ch-6` (chooses Deep research in the composer) | desktop, phone | light, dark |
+| `agent-research-running` | `/agent/ch-8` (a research run under way) | desktop, phone | light, dark |
+| `agent-research-report` | `/agent/ch-9` (the report) | desktop, phone | light, dark |
+| `agent-research-findings` | `/agent/ch-9` (the findings) | desktop, phone | light, dark |
+| `agent-research-queries` | `/agent/ch-9` (the queries of a finding) | desktop | light, dark |
+| `agent-feedback` | `/agent/ch-2` (answer feedback) | desktop, phone | light, dark |
+| `agent-feedback-form` | `/agent/ch-2` (the feedback form) | desktop, phone | light, dark |
+| `ontology-review` | `/ontologies/o-2?section=review` | desktop, phone | light, dark |
+| `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
+| `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
+| `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |
 | `data-imports` | `/data-imports` | desktop | light |
 | `settings-hub` | `/settings` | desktop, phone | light |
 | `settings-appearance` | `/settings/appearance` | desktop, phone | light |
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
 | `admin-users` | `/admin/settings/users` | desktop | light |
+| `settings-security` | `/settings/security` | desktop, phone | light, dark |
+| `settings-change-password` | `/settings/security` | desktop, phone | light, dark |
+| `admin-add-user-sso` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-add-user-password` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-set-password` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-authentication` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light |
+| `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |
+| `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |
 | `settings-connected-apps` | `/settings/connected-apps` | desktop, phone | light, dark |
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
@@ -1901,7 +1974,20 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
 | `user-menu` | `/connections` (opens "Account menu") | desktop | light |
 | `confirm-dialog` | `/connections` (clicks "Delete connection …") | desktop | light |
+| `benchmarks-list` | `/admin/settings/benchmarks` | desktop, phone | light, dark |
+| `benchmarks-new` | `/admin/settings/benchmarks/new?from=<id>` | desktop, phone | light, dark |
+| `benchmarks-detail` | `/admin/settings/benchmarks/<id>` | desktop, phone | light, dark |
+| `benchmarks-compare` | `/admin/settings/benchmarks/<id>/compare/<id>` | desktop, phone | light, dark |
+| `benchmarks-trial` | `/admin/settings/benchmarks/<id>/trials/<trialId>` | desktop, phone | light, dark |
+| `benchmarks-suite` | `/admin/settings/benchmarks/suites/knecta-fixture` | desktop, phone | light, dark |
 | `login` | `/login` (signed out) | desktop, phone | light |
+| `login-password` | `/login` | desktop, phone | light, dark |
+| `login-password-only` | `/login` | desktop | dark |
+| `login-wrong-password` | `/login` | desktop | light, dark |
+| `login-locked` | `/login` | desktop, phone | dark |
+| `login-password-changed` | `/login?passwordChanged=1` | desktop | dark |
+| `forgot-password` | `/forgot-password` | desktop, phone | light, dark |
+| `change-password` | `/change-password` | desktop, phone | light, dark |
 
 To add a screen: add an entry to `SHOTS` (and any fixtures its API calls need to `respond()`), rebuild, run the script with its name, then reference `ux/screenshots/web-<name>-…png` here.
 

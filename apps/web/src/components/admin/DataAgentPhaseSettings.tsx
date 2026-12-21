@@ -14,11 +14,16 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { AgentPhaseConfig, AgentPhasesConfig, DataAgentModelPhase } from '../../types';
 
-/** Phases in pipeline order, with what each does and its default effort (DA2.9). */
+/**
+ * Phases in pipeline order, with their default effort (DA2.9), as the API lists
+ * them (`apps/api/src/common/types/agent-phases.ts`, `llm/phase-defaults.ts`).
+ * `deepResearchOnly`: only a Deep research run calls the phase (DRD.1, #447).
+ */
 export const DATA_AGENT_PHASES: Array<{
   key: DataAgentModelPhase;
   label: string;
   defaultEffort: string;
+  deepResearchOnly?: boolean;
 }> = [
   { key: 'router', label: 'Router', defaultEffort: 'lowest' },
   { key: 'planner', label: 'Planner', defaultEffort: 'provider setting' },
@@ -27,6 +32,8 @@ export const DATA_AGENT_PHASES: Array<{
   { key: 'verifier', label: 'Verifier', defaultEffort: 'low' },
   { key: 'explainer', label: 'Explainer', defaultEffort: 'lowest' },
   { key: 'chart', label: 'Chart', defaultEffort: 'lowest' },
+  { key: 'research_scope', label: 'Research scope', defaultEffort: 'provider setting', deepResearchOnly: true },
+  { key: 'research_reflect', label: 'Research reflection', defaultEffort: 'low', deepResearchOnly: true },
 ];
 
 function effortOptions(providerType: string): { value: string; label: string }[] | null {
@@ -98,7 +105,7 @@ export function DataAgentPhaseSettings({
           {options && providerType !== 'anthropic' &&
             ' An effort the model does not accept is sent as the nearest value it accepts.'}
           {providerType === 'anthropic' &&
-            ' Thinking stays off for the router, planner, SQL and chart phases, which need forced tool calls.'}
+            ' Thinking stays off for the router, planner, SQL, chart and research phases, which need forced tool calls.'}
         </Typography>
 
         {DATA_AGENT_PHASES.map((phase) => {
@@ -114,9 +121,16 @@ export function DataAgentPhaseSettings({
                 mb: 2,
               }}
             >
-              <Typography variant="body2" fontWeight={500}>
-                {phase.label}
-              </Typography>
+              <Box>
+                <Typography variant="body2" fontWeight={500}>
+                  {phase.label}
+                </Typography>
+                {phase.deepResearchOnly && (
+                  <Typography variant="caption" color="text.secondary">
+                    Deep research only
+                  </Typography>
+                )}
+              </Box>
               <TextField
                 size="small"
                 label={`${phase.label} model`}

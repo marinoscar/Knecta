@@ -8,6 +8,7 @@ vi.mock('../../services/api', () => ({
   getDataChat: vi.fn(),
   sendDataAgentMessage: vi.fn(),
   updateDataChat: vi.fn(),
+  answerResearchNow: vi.fn(),
   api: { getAccessToken: vi.fn(() => 'token') },
 }));
 
@@ -46,7 +47,7 @@ function controllableStream() {
   };
 }
 
-async function setup() {
+async function setup(mode?: 'standard' | 'deep_research') {
   vi.mocked(api.getDataChat).mockResolvedValue(chat);
   vi.mocked(api.sendDataAgentMessage).mockResolvedValue({
     userMessage: { id: 'u-1' },
@@ -62,7 +63,7 @@ async function setup() {
   });
   let sending!: Promise<void>;
   act(() => {
-    sending = hook.result.current.sendMessage('What is revenue by region?');
+    sending = hook.result.current.sendMessage('What is revenue by region?', mode);
   });
   await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   const assistant = () => hook.result.current.messages.find((m) => m.id === 'a-1')!;
@@ -277,5 +278,69 @@ describe('useDataChat — ontology switched off for the Data Agent', () => {
     });
     expect(hook.result.current.ontologyUnavailable).toBe(false);
     expect(hook.result.current.error).toBe('Boom');
+  });
+});
+
+describe('useDataChat — Deep research (DA4.16)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('sends the mode and marks the pending answer as Deep research', async () => {
+    const { stream, sending, assistant } = await setup('deep_research');
+    expect(api.sendDataAgentMessage).toHaveBeenCalledWith('chat-1', 'What is revenue by region?', 'deep_research');
+    expect(assistant().metadata?.mode).toBe('deep_research');
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Report', status: 'complete', metadata: { mode: 'deep_research' } });
+      stream.close();
+      await sending;
+    });
+  });
+
+  it('sends Standard by default', async () => {
+    const { stream, sending, assistant } = await setup();
+    expect(api.sendDataAgentMessage).toHaveBeenCalledWith('chat-1', 'What is revenue by region?', 'standard');
+    expect(assistant().metadata?.mode).toBeUndefined();
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Done', status: 'complete', metadata: {} });
+      stream.close();
+      await sending;
+    });
+  });
+
+  it('"Answer now" calls the route once for the running answer', async () => {
+    vi.mocked(api.answerResearchNow).mockResolvedValue({ messageId: 'a-1', status: 'stopping' });
+    const { hook, stream, sending } = await setup('deep_research');
+    await act(async () => {
+      await hook.result.current.answerNow();
+    });
+    expect(api.answerResearchNow).toHaveBeenCalledWith('chat-1', 'a-1');
+    expect(hook.result.current.answerNowState).toBe('stopping');
+    await act(async () => {
+      await hook.result.current.answerNow();
+    });
+    expect(api.answerResearchNow).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Report', status: 'complete', metadata: { mode: 'deep_research' } });
+      stream.close();
+      await sending;
+    });
+  });
+
+  it('"Answer now" on a run that is not running reads as not running', async () => {
+    vi.mocked(api.answerResearchNow).mockRejectedValue(Object.assign(new Error('Not running'), { code: 'RESEARCH_NOT_RUNNING' }));
+    const { hook, stream, sending } = await setup('deep_research');
+    await act(async () => {
+      await hook.result.current.answerNow();
+    });
+    expect(hook.result.current.answerNowState).toBe('not_running');
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Report', status: 'complete', metadata: {} });
+      stream.close();
+      await sending;
+    });
   });
 });

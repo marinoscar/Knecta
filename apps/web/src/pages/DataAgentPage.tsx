@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
-import { Add as AddIcon, ForumOutlined as ChatsIcon } from '@mui/icons-material';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ChatSidebar, NEW_QUESTION_PATH } from '../components/data-agent/ChatSidebar';
+import { ChatSidebar } from '../components/data-agent/ChatSidebar';
 import { ChatView } from '../components/data-agent/ChatView';
 import { ChatInput } from '../components/data-agent/ChatInput';
 import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel';
@@ -14,15 +13,20 @@ import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnav
 import { FirstRun } from '../components/home/FirstRun';
 import { useNotifications } from '../contexts/NotificationContext';
 import { getHomeSummary } from '../services/api';
-import type { HomeSetup } from '../types';
+import type { HomeOntology, HomeSetup } from '../types';
+import { ChatsPage } from './ChatsPage';
+import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
+import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
+import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
+import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import { useShellMainVariant } from '../components/shell';
-import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, EmptyState, ErrorBanner } from '../ui';
+import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, ErrorBanner } from '../ui';
 
 /**
  * The shell's top bar on a phone: the theme's toolbar height plus the bar's
@@ -36,8 +40,6 @@ function phoneAppBarHeight(toolbarMinHeight: unknown): string {
 }
 
 export default function DataAgentPage() {
-  // A chat renders edge to edge: no shell padding, and only the thread scrolls.
-  useShellMainVariant('full-bleed');
   const { chatId } = useParams<{ chatId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -61,6 +63,9 @@ export default function DataAgentPage() {
   } = useLlmProviders(userSettings?.defaultProvider);
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
+  // Deep research (DA4.16): the mode control and "Investigate further" only while it is on
+  const features = useDataAgentFeatures();
+  const researchEnabled = features?.research?.enabled === true;
 
   const {
     chats,
@@ -84,6 +89,8 @@ export default function DataAgentPage() {
     loadChat,
     sendMessage,
     changeProvider,
+    answerNow,
+    answerNowState,
     toggleWebSearch,
     cancelStream,
     clearError,
@@ -113,15 +120,16 @@ export default function DataAgentPage() {
     }
   }, [chatId, loadChat]);
 
-  // Auto-send the question asked on home (every chat starts there, epic #397).
-  // Home also passes `initialMode` (Standard or Deep research); it is ignored until
-  // the API accepts a mode with the message (#348), then it goes with this first send.
+  // Auto-send the question asked on home (every chat starts there, epic #397), in the
+  // mode chosen there (`initialMode`, Standard or Deep research; #348 accepts it).
   useEffect(() => {
-    const initialQuestion = (location.state as { initialQuestion?: string; initialMode?: string })?.initialQuestion;
+    const state = location.state as { initialQuestion?: string; initialMode?: AgentMode } | null;
+    const initialQuestion = state?.initialQuestion;
     if (!initialQuestion || !chatId || !chat || messages.length > 0) return;
+    const initialMode: AgentMode | undefined = state?.initialMode === 'deep_research' ? 'deep_research' : undefined;
 
     const timer = setTimeout(() => {
-      sendMessage(initialQuestion);
+      sendMessage(initialQuestion, initialMode);
       // Clear navigation state to prevent re-sending
       navigate(location.pathname, { replace: true });
     }, 100);
@@ -153,6 +161,8 @@ export default function DataAgentPage() {
   // Not ready: home's first-run guidance is shown here too (#404), polled while a run is active.
   const [setupState, setSetupState] = useState<'loading' | 'ready' | 'not_ready' | 'unknown'>('loading');
   const [setup, setSetup] = useState<HomeSetup | null>(null);
+  // The ontologies the Chats page offers as filter chips (the summary's ready ontologies).
+  const [summaryOntologies, setSummaryOntologies] = useState<HomeOntology[] | null>(null);
   const summaryRequest = useRef(0);
   const refreshSummary = useCallback(async () => {
     const request = ++summaryRequest.current;
@@ -160,6 +170,7 @@ export default function DataAgentPage() {
       const summary = await getHomeSummary();
       if (request !== summaryRequest.current) return;
       setSetup(summary.setup);
+      setSummaryOntologies(summary.ontologies);
       setSetupState(summary.state === 'ready' ? 'ready' : 'not_ready');
     } catch {
       // A failed poll keeps what is shown; a failed first read falls back to the plain state.
@@ -230,16 +241,18 @@ export default function DataAgentPage() {
   }, [chatId, deleteChat, navigate]);
 
   const handleClarificationAnswer = useCallback(
-    (originalQuestion: string, clarification: string) => {
-      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`);
+    (originalQuestion: string, clarification: string, mode?: AgentMode) => {
+      // A Deep research clarification is answered in Deep research again (DA4.15)
+      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`, mode);
     },
     [sendMessage],
   );
 
   const handleProceedWithAssumptions = useCallback(
-    (originalQuestion: string, assumptions: string) => {
+    (originalQuestion: string, assumptions: string, mode?: AgentMode) => {
       sendMessage(
         `${originalQuestion}\n\nProceed with these assumptions: ${assumptions}`,
+        mode,
       );
     },
     [sendMessage],
@@ -266,16 +279,81 @@ export default function DataAgentPage() {
     }
   }, [insightsPanelOpen]);
 
-  // Auto-open insights panel when streaming starts (large screens only)
+  // "View SQL" on an answer card (DA4.21): the panel for that message, at its SQL section
+  const [sqlFocusRequest, setSqlFocusRequest] = useState(0);
+  const handleViewSql = useCallback((messageId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setSqlFocusRequest((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (sqlFocusRequest === 0) return undefined;
+    return focusInsightsSql();
+  }, [sqlFocusRequest]);
+
+  // "View queries" of a research finding (DA4.16): the panel at that finding's group of queries
+  const [findingFocus, setFindingFocus] = useState<{ findingId: string; n: number } | null>(null);
+  const handleViewFindingQueries = useCallback((messageId: string, findingId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setFindingFocus((prev) => ({ findingId, n: (prev?.n ?? 0) + 1 }));
+  }, []);
+  useEffect(() => {
+    if (!findingFocus) return undefined;
+    return focusInsightsFinding(findingFocus.findingId);
+  }, [findingFocus]);
+
+  const handleInvestigateFurther = useCallback(
+    (question: string) => {
+      sendMessage(question, 'deep_research');
+    },
+    [sendMessage],
+  );
+
+  // The panel opens as the user last left it (#357), on large screens only: on
+  // a smaller screen it is a sheet over the chat, so it starts closed.
+  const insightsUserId = useInsightsUserId();
+  const savedPanelOpen = readInsightsPrefs(insightsUserId).panelOpen;
+  useEffect(() => {
+    if (isLargeScreen && savedPanelOpen !== undefined) setInsightsPanelOpen(savedPanelOpen);
+    // Read once per user and screen size; later changes are the user's own clicks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLargeScreen, insightsUserId]);
+
+  /** Opens or closes the panel at the user's request, and remembers it. */
+  const setInsightsOpenByUser = useCallback(
+    (open: boolean) => {
+      setInsightsPanelOpen(open);
+      writeInsightsPrefs(insightsUserId, { panelOpen: open });
+    },
+    [insightsUserId],
+  );
+
+  // Auto-open insights panel when streaming starts (large screens only), unless
+  // the user chose to keep it closed
   useEffect(() => {
     if (isStreaming && isLargeScreen) {
-      setInsightsPanelOpen(true);
+      if (savedPanelOpen !== false) setInsightsPanelOpen(true);
       setSelectedMessageId(null); // Reset to latest during streaming
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStreaming, isLargeScreen]);
 
   const noChatOpen = !chatId;
   const needsSetup = noChatOpen && setupState === 'not_ready';
+  // `/agent` with no chat open is the Chats history page (#405), on every width, unless
+  // no ontology is ready yet (first-run guidance instead). It is an ordinary padded page
+  // that scrolls; a chat (and the first-run guidance beside the rail) renders edge to edge.
+  const showHistory = noChatOpen && !needsSetup;
+  useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
+
+  if (showHistory) {
+    return (
+      <Box data-testid="data-agent-page">
+        <ChatsPage ontologies={summaryOntologies} />
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -334,25 +412,7 @@ export default function DataAgentPage() {
                 onNotifyWhenReadyChange={setNotifyWhenReady}
               />
             </Box>
-          ) : setupState === 'loading' ? null : hasRail ? (
-            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <EmptyState
-                Icon={ChatsIcon}
-                title="Pick a chat, or ask a new question"
-                action={{ key: 'new-question', label: 'New question', Icon: AddIcon, to: NEW_QUESTION_PATH }}
-              />
-            </Box>
-          ) : (
-            // Below `md` there is no rail: the list is this screen.
-            <ChatSidebar
-              variant="page"
-              chats={chats}
-              onSelectChat={handleSelectChat}
-              onDeleteChat={handleDeleteChat}
-              onRenameChat={renameChat}
-              isLoading={chatsLoading}
-            />
-          )
+          ) : null
         ) : (
           <>
             <ChatView
@@ -363,13 +423,19 @@ export default function DataAgentPage() {
               onRename={handleRenameCurrentChat}
               onDelete={handleDeleteCurrentChat}
               insightsPanelOpen={insightsPanelOpen}
-              onToggleInsightsPanel={() => setInsightsPanelOpen((prev) => !prev)}
+              onToggleInsightsPanel={() => setInsightsOpenByUser(!insightsPanelOpen)}
               selectedMessageId={selectedMessageId ?? undefined}
               onMessageSelect={handleMessageSelect}
+              onViewSql={handleViewSql}
               onClarificationAnswer={handleClarificationAnswer}
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
+              onFollowUp={ontologyUnavailable ? undefined : (question) => sendMessage(question)}
+              onInvestigateFurther={researchEnabled && !ontologyUnavailable ? handleInvestigateFurther : undefined}
+              onAnswerNow={answerNow}
+              answerNowState={answerNowState}
+              onViewFindingQueries={handleViewFindingQueries}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>
@@ -394,6 +460,7 @@ export default function DataAgentPage() {
                 providers={providers}
                 selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
                 onProviderChange={changeProvider}
+                researchAvailable={researchEnabled}
               />
             </Box>
           </>
@@ -403,6 +470,7 @@ export default function DataAgentPage() {
       {/* Right Pane - Agent Insights */}
       {!noChatOpen && isLargeScreen && insightsPanelOpen && (
         <Box
+          data-insights-panel
           sx={{
             width: 360,
             flexShrink: 0,
@@ -418,7 +486,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
-            onClose={() => setInsightsPanelOpen(false)}
+            onClose={() => setInsightsOpenByUser(false)}
           />
         </Box>
       )}
@@ -426,9 +494,15 @@ export default function DataAgentPage() {
         <Drawer
           anchor="right"
           open={insightsPanelOpen}
-          onClose={() => setInsightsPanelOpen(false)}
+          onClose={() => setInsightsOpenByUser(false)}
           PaperProps={{
-            sx: { width: isMediumScreen ? 360 : '100vw' },
+            // A phone gets a full-height sheet over the whole screen, with its own close button
+            sx: { width: isMediumScreen ? 360 : '100vw', maxWidth: '100vw', height: '100%' },
+            role: 'dialog',
+            'aria-modal': true,
+            'aria-label': 'Insights',
+            // Found by "View SQL" (DA4.21, insightsFocus.ts)
+            ...({ 'data-insights-panel': true } as object),
           }}
         >
           <AgentInsightsPanel
@@ -437,7 +511,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
-            onClose={() => setInsightsPanelOpen(false)}
+            onClose={() => setInsightsOpenByUser(false)}
           />
         </Drawer>
       )}

@@ -1,0 +1,362 @@
+/**
+ * The research graph (DA4.15, #348): scope → locate → investigate ⇄ reflect →
+ * corroborate → report, wired with stubbed stages. Checks the stage order,
+ * the end of a run at each scope outcome, the shared executed-query ids and
+ * that "Answer now" (an aborted signal) still produces a report.
+ */
+import type { ExecutedQuery } from '../executed-queries/types';
+import { buildResearchGraph, collectExecutedQueries, type ResearchGraphDeps } from './graph';
+import type { ResearchInvestigateResult } from './investigate.node';
+import type { ResearchReportInput, ResearchReportResult } from './report.node';
+import type { ResearchScopeResult } from './scope.node';
+import type { Finding, ResearchBrief, ResearchFindingRaw, ResearchLimits } from './types';
+
+const limits: ResearchLimits = {
+  maxSubQuestions: 8,
+  maxQueries: 20,
+  maxLlmCalls: 40,
+  maxConceptToolCalls: 15,
+  maxDurationSeconds: 300,
+  maxParallel: 3,
+  budgetUsd: 2,
+  intermediateRowCap: 10000,
+};
+
+const zero = { prompt: 0, completion: 0, total: 0 };
+
+const brief: ResearchBrief = {
+  interpretation: 'Revenue by region in 2025',
+  concepts: [
+    { name: 'Revenue', displayName: 'Revenue', role: 'measure', status: 'full', definition: null, source: 'business_model' },
+  ],
+  population: null,
+  timeScope: '2025',
+  subQuestions: [
+    { id: 'sq1', text: 'Revenue by region', purpose: 'the answer', dependsOn: [], concepts: ['Revenue'] },
+  ],
+  noData: [],
+  assumptions: [],
+  dropped: { concepts: 0, subQuestions: 0 },
+  toolCalls: 2,
+};
+
+function scopeResult(over: Partial<ResearchScopeResult>): ResearchScopeResult {
+  return {
+    outcome: 'brief',
+    brief,
+    caveats: ['scope caveat'],
+    toolCalls: [],
+    llmCalls: 1,
+    tokensUsed: { prompt: 10, completion: 5, total: 15 },
+    durationMs: 1,
+    ...over,
+  };
+}
+
+function executed(id: string, at: string, over: Partial<ExecutedQuery> = {}): ExecutedQuery {
+  return {
+    id,
+    stepId: 1,
+    kind: 'step',
+    origin: 'model',
+    engine: 'warehouse',
+    dialect: 'postgresql',
+    sql: 'SELECT 1',
+    runnableOnSource: true,
+    rowCount: 1,
+    truncated: false,
+    durationMs: 1,
+    executedAt: at,
+    ...over,
+  } as ExecutedQuery;
+}
+
+function rawFinding(over: Partial<ResearchFindingRaw> = {}): ResearchFindingRaw {
+  return {
+    subQuestionId: 'sq1',
+    findingId: 'f1',
+    subQuestion: brief.subQuestions[0],
+    outcome: 'answered',
+    located: null,
+    querySpecs: [],
+    stepResults: [],
+    verificationReport: null,
+    routing: null,
+    caveats: [],
+    cannotAnswer: null,
+    assumptions: [],
+    resultData: {},
+    rowCap: 10000,
+    truncated: false,
+    dependencyIssues: [],
+    queries: 1,
+    llmCalls: 2,
+    tokensUsed: { prompt: 100, completion: 50, total: 150 },
+    durationMs: 1,
+    ...over,
+  };
+}
+
+function reportResult(input: ResearchReportInput): ResearchReportResult {
+  return {
+    report: {
+      answer: 'The answer',
+      findings: input.findings,
+      unanswered: [],
+      assumptions: [],
+      stoppedBy: input.stop ? input.stop.cap : null,
+      totals: { subQuestions: 1, plannedSubQuestions: 1, queries: 1, llmCalls: 1, durationMs: 1, costUsd: null, costKnown: false },
+      writer: 'code',
+      slots: { placed: 0, unknown: 0 },
+      outsideContext: null,
+    },
+    evidence: null,
+    caveats: input.caveats ?? [],
+    cannotAnswer: null,
+    tokensUsed: { prompt: 1, completion: 1, total: 2 },
+    llmCalls: 1,
+    durationMs: 1,
+  };
+}
+
+function setup(stages: ResearchGraphDeps['stages'], signal?: AbortSignal) {
+  const events: Array<Record<string, any>> = [];
+  const emit = (e: Record<string, any>) => events.push(e);
+  const discoveryService = { validateQuery: jest.fn(), executeQuery: jest.fn() };
+  const report = jest.fn(async (input: ResearchReportInput) => {
+    emit({ type: 'report' });
+    return reportResult(input);
+  });
+  const deps: ResearchGraphDeps = {
+    graph: {
+      llm: {},
+      emit,
+      tracer: { trace: jest.fn() },
+      ontologyId: 'ont-1',
+      connectionId: 'conn-1',
+      databaseType: 'postgresql',
+      discoveryService,
+    } as any,
+    limits,
+    business: { readService: {} as any, slices: {} as any, search: {} as any },
+    grounding: {} as any,
+    ...(signal ? { signal } : {}),
+    stages: { report, ...stages },
+  };
+  const input = {
+    question: 'q',
+    chatId: 'c-1',
+    messageId: 'm-1',
+    userId: 'u-1',
+    userPreferences: [],
+    ontologyDatasetNames: ['orders'],
+  };
+  return { deps, events, report, input, discoveryService, run: () => buildResearchGraph(deps).invoke(input) };
+}
+
+describe('buildResearchGraph', () => {
+  it('runs scope, investigate, corroborate and report in order and records every statement once', async () => {
+    const order: string[] = [];
+    let corroborateDeps: any;
+    const finding: Finding = {
+      id: 'f1',
+      subQuestionId: 'sq1',
+      statement: 's',
+      status: 'confirmed',
+      primary: true,
+      columns: [],
+      rowCount: 1,
+      truncated: false,
+      evidence: {} as any,
+    };
+    const { deps, input, report, discoveryService } = setup({
+      scope: async () => {
+        order.push('scope');
+        return scopeResult({});
+      },
+      investigate: async (input): Promise<ResearchInvestigateResult> => {
+        order.push('investigate');
+        expect(input.brief).toBe(brief);
+        return {
+          research: {
+            findingsRaw: [
+              rawFinding({
+                executedQueries: [executed('q2', '2026-01-01T00:00:02Z', { subQuestionId: 'sq1' }), executed('q1', '2026-01-01T00:00:01Z')],
+                combine: {
+                  mode: 'duckdb',
+                  inputs: [],
+                  query: {
+                    queryId: 'combine-sq1',
+                    kind: 'combine',
+                    origin: 'model',
+                    engine: 'duckdb',
+                    dialect: 'duckdb',
+                    sql: 'SELECT * FROM t',
+                    runnableOnSource: false,
+                    rowCount: 1,
+                    truncated: false,
+                    durationMs: 1,
+                    executedAt: '2026-01-01T00:00:03Z',
+                  },
+                },
+              }),
+            ],
+            located: [],
+            reflections: [],
+            brief,
+            droppedSubQuestions: [],
+            stoppedBy: null,
+          },
+          caveats: ['loop caveat'],
+          durationMs: 1,
+        };
+      },
+      corroborate: (async (raws: ResearchFindingRaw[], d: any) => {
+        order.push('corroborate');
+        corroborateDeps = d;
+        expect(raws).toHaveLength(1);
+        for (const check of ['total_check', 'second_route'] as const) {
+          d.onQuery({
+            stepId: null,
+            subQuestionId: 'sq1',
+            findingId: 'f1',
+            kind: 'corroboration',
+            origin: 'code',
+            engine: 'warehouse',
+            dialect: 'postgresql',
+            sql: 'SELECT 2',
+            runnableOnSource: true,
+            rowCount: 1,
+            truncated: false,
+            durationMs: 1,
+            executedAt: '2026-01-01T00:00:04Z',
+            check,
+          });
+        }
+        return { findings: [finding], corroboration: [], queries: [], durationMs: 1 };
+      }) as any,
+    });
+
+    // The sub-runs used q1 and q2 of the shared counter
+    (deps.graph as any).research = { queryIds: { next: 3 } };
+    const result = await buildResearchGraph(deps).invoke(input);
+
+    expect(order).toEqual(['scope', 'investigate', 'corroborate']);
+    expect(result.outcome).toBe('report');
+    // Corroboration gets the run's own (unwrapped) discovery service
+    expect(corroborateDeps.discoveryService).toBe(discoveryService);
+    // The report gets the corroborated findings, no stop and the scope and loop caveats
+    const reportInput = report.mock.calls[0][0];
+    expect(reportInput.findings).toEqual([finding]);
+    expect(reportInput.stop).toBeNull();
+    expect(reportInput.caveats).toEqual(['scope caveat', 'loop caveat']);
+    // Every statement once, in run order, with unique ids (corroboration continues the shared counter)
+    expect(result.executedQueries.map((q) => q.id)).toEqual(['q1', 'q2', 'combine-sq1', 'q3', 'q4']);
+    expect(new Set(result.executedQueries.map((q) => q.id)).size).toBe(5);
+    expect(result.executedQueries.map((q) => q.kind)).toEqual(['step', 'step', 'combine', 'corroboration', 'corroboration']);
+    expect(result.tokensUsed.total).toBe(15 + 150 + 2);
+  });
+
+  it('continues the executed-query id counter of the run for corroboration statements', async () => {
+    const counter = { next: 5 };
+    const { deps, input } = setup({
+      scope: async () => scopeResult({}),
+      investigate: async () => ({
+        research: { findingsRaw: [rawFinding()], located: [], reflections: [], brief, droppedSubQuestions: [], stoppedBy: null },
+        caveats: [],
+        durationMs: 1,
+      }),
+      corroborate: (async (_r: unknown, d: any) => {
+        d.onQuery({ subQuestionId: 'sq1', findingId: 'f1', dialect: 'postgresql', sql: 'S', rowCount: 1, truncated: false, durationMs: 1, executedAt: 'x', check: 'total_check' });
+        return { findings: [], corroboration: [], queries: [], durationMs: 1 };
+      }) as any,
+    });
+    (deps.graph as any).research = { queryIds: counter };
+    const result = await buildResearchGraph(deps).invoke(input);
+    expect(result.executedQueries.map((q) => q.id)).toEqual(['q5']);
+    expect(counter.next).toBe(6);
+  });
+
+  it('ends at scope on a clarification, without a report', async () => {
+    const investigate = jest.fn();
+    const { run, report } = setup({
+      scope: async () =>
+        scopeResult({
+          outcome: 'clarification',
+          clarificationQuestions: [{ question: 'Which revenue?', assumption: 'Net', options: [{ label: 'Net', interpretation: 'after refunds' }] }] as any,
+        }),
+      investigate,
+    });
+    const result = await run();
+    expect(result.outcome).toBe('clarification');
+    expect(result.clarificationQuestions?.[0]).toMatchObject({ question: 'Which revenue?' });
+    expect(investigate).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('ends at scope when the scope stage failed', async () => {
+    const { run, report } = setup({ scope: async () => scopeResult({ outcome: 'failed', brief: null, error: 'scope_failed' }) });
+    const result = await run();
+    expect(result.outcome).toBe('failed');
+    expect(result.error).toBe('scope_failed');
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('refuses in code when scope cannot answer and has no brief', async () => {
+    const { run, report } = setup({
+      scope: async () =>
+        scopeResult({ outcome: 'cannot_answer', brief: null, cannotAnswer: { reason: 'no_matching_data', detail: 'nothing matches' } as any }),
+    });
+    const result = await run();
+    expect(result.outcome).toBe('cannot_answer');
+    expect(result.answer).toContain('nothing matches');
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('writes the report with no findings when scope cannot answer with a brief', async () => {
+    const investigate = jest.fn();
+    const { run, report } = setup({
+      scope: async () => scopeResult({ outcome: 'cannot_answer', cannotAnswer: { reason: 'no_data_yet', detail: 'd' } as any }),
+      investigate,
+    });
+    const result = await run();
+    expect(result.outcome).toBe('cannot_answer');
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0].findings).toEqual([]);
+    expect(investigate).not.toHaveBeenCalled();
+    expect(result.cannotAnswer?.reason).toBe('no_data_yet');
+  });
+
+  it('"Answer now": an aborted signal stops the loop with cap user and the report is still written', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { run, report, events } = setup(
+      {
+        scope: async () => scopeResult({}),
+        locate: jest.fn(),
+      },
+      controller.signal,
+    );
+
+    const result = await run();
+
+    expect(result.outcome).toBe('report');
+    expect(result.stoppedBy?.cap).toBe('user');
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0][0].stop?.cap).toBe('user');
+    const types = events.map((e) => e.type);
+    expect(types).toContain('research_stopped');
+    expect(types.indexOf('research_stopped')).toBeLessThan(types.indexOf('report'));
+    expect(events.find((e) => e.type === 'research_stopped')).toMatchObject({ cap: 'user' });
+    expect(result.executedQueries).toEqual([]);
+  });
+});
+
+describe('collectExecutedQueries', () => {
+  it('orders by executedAt and keeps ties in the order found', () => {
+    const a = executed('q1', '2026-01-01T00:00:01Z');
+    const b = executed('q2', '2026-01-01T00:00:01Z');
+    const c = executed('q3', '2026-01-01T00:00:00Z');
+    expect(collectExecutedQueries([rawFinding({ executedQueries: [a, b] })], [c]).map((q) => q.id)).toEqual(['q3', 'q1', 'q2']);
+  });
+});

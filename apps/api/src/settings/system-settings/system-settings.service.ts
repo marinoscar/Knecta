@@ -16,7 +16,10 @@ import {
   resolveMcpSettings,
   resolveDataAgentSettings,
   resolveBenchmarksSettings,
+  resolveAuthSettings,
+  resolveSemanticModelSettings,
   mergeGuardSettings,
+  mergeSemanticModelSettings,
 } from '../../common/schemas/settings.schema';
 
 const SETTINGS_KEY = 'global';
@@ -67,6 +70,8 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
+      semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -118,6 +123,8 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
+      semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -206,11 +213,17 @@ export class SystemSettingsService {
         conversation: { ...current.dataAgent.conversation, ...(dto.dataAgent.conversation ?? {}) },
         valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
         verifiedQueries: { ...current.dataAgent.verifiedQueries, ...(dto.dataAgent.verifiedQueries ?? {}) },
+        // Evidence receipt (DA4.4)
+        evidence: { ...current.dataAgent.evidence, ...(dto.dataAgent.evidence ?? {}) },
+        // Suggested questions (DA4.22)
+        suggestions: { ...current.dataAgent.suggestions, ...(dto.dataAgent.suggestions ?? {}) },
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
         // Guards (epic #166): merged per guard, so a patch of one key keeps the others
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
         // Business ontology in the Data Agent (BO.13)
         businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
+        // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
+        research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;
@@ -221,6 +234,23 @@ export class SystemSettingsService {
       merged.benchmarks = { ...current.benchmarks, ...dto.benchmarks };
     } else if (current.benchmarks) {
       merged.benchmarks = current.benchmarks;
+    }
+
+    // Auth block (AUTH.8): merge the password keys over the current (resolved) values
+    if (dto.auth) {
+      merged.auth = {
+        ...current.auth,
+        password: { ...current.auth.password, ...(dto.auth.password ?? {}) },
+      };
+    } else if (current.auth) {
+      merged.auth = current.auth;
+    }
+
+    // Semantic model generation block (SMQ.6): merged per sub-block
+    if (dto.semanticModel) {
+      merged.semanticModel = mergeSemanticModelSettings(current.semanticModel, dto.semanticModel);
+    } else if (current.semanticModel) {
+      merged.semanticModel = current.semanticModel;
     }
 
     // Validate merged result
@@ -259,6 +289,8 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
+      semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,

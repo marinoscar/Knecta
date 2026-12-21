@@ -41,8 +41,11 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 /**
  * `deep_research` only when the metadata marks a research run (epic #333):
- * `metadata.mode === 'deep_research'` or a `metadata.research` object. Absent
- * on every message written before Deep research exists, so `standard`.
+ * `metadata.mode === 'deep_research'` or a `metadata.research` object. #348
+ * writes `mode` at every stage of a research message: `{ mode }` when it is
+ * created, `{ claimed: true, mode }` while the stream runs it (status
+ * `generating`, so `running`), and `mode` with `research` once it ends (also on
+ * a failure). A Standard message has no `mode`, so `standard`.
  */
 function modeOf(meta: Record<string, unknown>): LastAnswerMode {
   if (meta.mode === 'deep_research') return 'deep_research';

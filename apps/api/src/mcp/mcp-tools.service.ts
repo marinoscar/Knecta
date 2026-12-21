@@ -12,13 +12,16 @@ import {
   DataAgentAgentService,
 } from '../data-agent/agent/agent.service';
 import { DataAgentMessageMetadata } from '../data-agent/agent/types';
+import { AGENT_MODES, AgentMode, RESEARCH_DISABLED, ResearchReport } from '../data-agent/agent/research/types';
 import { UserSettingsService } from '../settings/user-settings/user-settings.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { BusinessOntologyReadService } from '../ontologies/business/business-ontology-read.service';
 import { McpAuthContext } from './mcp-auth.types';
 import { McpMetricsService, McpToolOutcome } from './mcp-metrics.service';
 import { McpSettingsService } from './mcp-settings.service';
 import { insufficientScopeChallenge, McpScope } from './mcp-scopes';
+import { knectaValue } from '../semantic-models/agent/osi/knecta-extensions';
 import {
   capText,
   errorResult,
@@ -39,6 +42,41 @@ import {
   LIST_CONCEPTS_MAX_LIMIT,
   listConceptsOutput,
 } from './mcp-concept-tools';
+
+/**
+ * DRD.2 (#448): time a Deep research run gets after `maxDurationSeconds` to
+ * write its report (the writer runs once the caps stop the research).
+ */
+export const MCP_RESEARCH_REPORT_GRACE_SECONDS = 60;
+
+/**
+ * DRD.2 (#448): longest wait of a Deep research `ask_question`. It must stay
+ * under two limits: a hosted client that gives each tool call 240 s
+ * (docs/MCP-CLIENTS.md), and the 300 s read timeout both nginx configurations
+ * (`infra/deploy/knecta.conf`, `infra/nginx/nginx.conf`) set on
+ * `/api/data-agent/mcp`. At 230 s the client still receives Knecta's `partial`
+ * result with the chat id, 10 s before its own timeout would fire.
+ */
+export const MCP_RESEARCH_WAIT_CAP_SECONDS = 230;
+
+/**
+ * Seconds `ask_question` waits for the agent before it returns `partial`.
+ * Standard mode: `askQuestionTimeoutSeconds`. Deep research:
+ * `max(askQuestionTimeoutSeconds, min(maxDurationSeconds + grace, cap))`, so
+ * a research run gets the time its own budget allows, up to the proxy limit,
+ * and never less than the configured MCP timeout.
+ */
+export function askQuestionWaitSeconds(
+  mode: AgentMode | undefined,
+  askQuestionTimeoutSeconds: number,
+  researchMaxDurationSeconds: number,
+): number {
+  if (mode !== 'deep_research') return askQuestionTimeoutSeconds;
+  return Math.max(
+    askQuestionTimeoutSeconds,
+    Math.min(researchMaxDurationSeconds + MCP_RESEARCH_REPORT_GRACE_SECONDS, MCP_RESEARCH_WAIT_CAP_SECONDS),
+  );
+}
 
 /** The parts of the SDK's RequestHandlerExtra the tools use */
 export interface McpToolExtra {
@@ -108,7 +146,9 @@ export const MCP_TOOL_DEFINITIONS = {
     description:
       'Ask a natural-language question about the data in an ontology. The Knecta Data Agent plans and runs the queries ' +
       'and returns a narrative answer, chart specifications and data lineage. Creates a chat the user can open in Knecta. ' +
-      'Long questions may return status "partial" with the chat id; the answer then appears in that chat.',
+      'Long questions may return status "partial" with the chat id; the answer then appears in that chat. ' +
+      'mode "deep_research" (when the administrator enabled it) investigates the question in several checked steps and ' +
+      'returns a report with findings, their status and evidence, and what could not be answered; it takes minutes.',
   },
 } as const;
 
@@ -170,10 +210,50 @@ const askQuestionOutput = {
   reason: z.string().optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
+  /** Evidence receipt of a data answer (DA4.4): built in code from the SQL that ran; `lineage` stays for compatibility. */
+  evidence: z.record(z.unknown()).optional(),
+  /** Next questions built in code from the evidence and the context pack (DA4.22): at most 3; absent when none. */
+  followUps: z
+    .array(z.object({ text: z.string(), kind: z.enum(['drill', 'compare', 'detail']) }))
+    .optional(),
   caveats: z.array(z.string()).optional(),
   verifiedQueryUsed: z.object({ id: z.string(), question: z.string() }).optional(),
   clarificationQuestions: z
-    .array(z.object({ question: z.string(), assumption: z.string() }))
+    .array(
+      z.object({
+        question: z.string(),
+        assumption: z.string(),
+        /** Deep research (DA4.15): one option per reading of the question. */
+        options: z.array(z.object({ label: z.string(), interpretation: z.string() })).optional(),
+      }),
+    )
+    .optional(),
+  /** The mode that answered (DA4.15): absent for standard. */
+  mode: z.enum(['standard', 'deep_research']).optional(),
+  /**
+   * Deep research only (DA4.15): the report. `findings` each with status
+   * (confirmed, inconclusive, not_answerable), reason and evidence; `primary`
+   * marks the finding whose result answers the question.
+   */
+  report: z
+    .object({
+      answer: z.string(),
+      findings: z.array(
+        z.object({
+          id: z.string(),
+          statement: z.string(),
+          status: z.enum(['confirmed', 'inconclusive', 'not_answerable']),
+          reason: z.string().optional(),
+          primary: z.boolean(),
+          columns: z.array(z.string()),
+          rowCount: z.number().nullable(),
+          evidence: z.record(z.unknown()).optional(),
+        }),
+      ),
+      unanswered: z.array(z.object({ what: z.string(), reason: z.string() })),
+      assumptions: z.array(z.string()),
+      stoppedBy: z.string().nullable(),
+    })
     .optional(),
   truncated: z.boolean().optional(),
 };
@@ -386,6 +466,13 @@ export class McpToolsService {
             .min(1)
             .max(2000)
             .describe('The question about the data, in plain language.'),
+          mode: z
+            .enum(AGENT_MODES)
+            .optional()
+            .describe(
+              'standard (default): one answer in seconds. deep_research: a report from several checked queries, ' +
+                'in minutes; refused with RESEARCH_DISABLED unless the administrator enabled it.',
+            ),
         },
         askQuestionOutput,
       ),
@@ -669,9 +756,10 @@ export class McpToolsService {
         field.ai_context && typeof field.ai_context === 'object'
           ? (field.ai_context as Record<string, unknown>)
           : {};
+      const dataType = knectaValue(field, 'data_type');
       const type =
-        typeof ctx.data_type === 'string' && ctx.data_type
-          ? ctx.data_type
+        typeof dataType === 'string' && dataType
+          ? dataType
           : field.dimension?.is_time === true
             ? 'time'
             : 'unknown';
@@ -720,15 +808,20 @@ export class McpToolsService {
   // ─── ask_question ───
 
   private async askQuestion(
-    args: { ontologyId: string; question: string },
+    args: { ontologyId: string; question: string; mode?: AgentMode },
     auth: McpAuthContext,
     extra: McpToolExtra = {},
   ): Promise<{ result: McpToolResult; outcome?: McpToolOutcome }> {
     const { ontologyId, question } = args;
+    const deepResearch = args.mode === 'deep_research';
     const userId = auth.userId;
     const { askQuestionTimeoutSeconds } = await this.mcpSettings.get();
 
     await this.loadReadyOntology(ontologyId);
+    // DA4.15: Deep research is refused while dataAgent.research.enabled is off (before any chat is created)
+    if (deepResearch && !(await this.dataAgentService.isResearchEnabled())) {
+      throw new McpToolFailure(RESEARCH_DISABLED, 'Deep research is switched off by the administrator. Ask again with mode "standard".');
+    }
 
     const userSettings = await this.userSettingsService.getSettings(userId);
     const provider = userSettings.defaultProvider || undefined;
@@ -736,6 +829,12 @@ export class McpToolsService {
     const providerConfig = provider
       ? systemSettings.agentConfigs?.dataAgent?.[provider]
       : undefined;
+    // DRD.2 (#448): a Deep research answer waits as long as its own time budget allows
+    const waitSeconds = askQuestionWaitSeconds(
+      args.mode,
+      askQuestionTimeoutSeconds,
+      resolveDataAgentSettings((systemSettings as { dataAgent?: unknown }).dataAgent).research.maxDurationSeconds,
+    );
 
     // The chat records the client it came from (no column: a name prefix)
     const clientLabel = (auth.clientName || 'MCP client').slice(0, 60);
@@ -745,11 +844,9 @@ export class McpToolsService {
       { name: chatName, ontologyId, llmProvider: provider } as any,
       userId,
     );
-    const { assistantMessage } = await this.dataAgentService.createMessagePair(
-      chat.id,
-      question,
-      userId,
-    );
+    const { assistantMessage } = deepResearch
+      ? await this.dataAgentService.createMessagePair(chat.id, question, userId, { mode: 'deep_research' })
+      : await this.dataAgentService.createMessagePair(chat.id, question, userId);
     const claimed = await this.dataAgentService.claimMessage(assistantMessage.id);
     if (!claimed) {
       throw new McpToolFailure('busy', 'The question could not be started. Try again.');
@@ -799,6 +896,8 @@ export class McpToolsService {
         },
         provider,
         providerConfig,
+        // DA4.15: the options argument is passed only for Deep research, so a standard call is unchanged
+        ...((deepResearch ? [false, { mode: 'deep_research' }] : []) as [boolean?, { mode: AgentMode }?]),
       )
       .then(() => 'done' as const)
       .catch((error: unknown) => {
@@ -810,7 +909,7 @@ export class McpToolsService {
 
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), askQuestionTimeoutSeconds * 1000);
+      timer = setTimeout(() => resolve('timeout'), waitSeconds * 1000);
     });
 
     let outcome: 'done' | 'failed' | 'timeout';
@@ -869,11 +968,20 @@ export class McpToolsService {
       const questions = (metadata.clarificationQuestions || []).map((q) => ({
         question: String(q.question ?? ''),
         assumption: String(q.assumption ?? ''),
+        // DA4.15: a research clarification lists the readings of the question
+        ...(Array.isArray(q.options) && q.options.length
+          ? { options: q.options.map((o) => ({ label: String(o.label ?? ''), interpretation: String(o.interpretation ?? '') })) }
+          : {}),
       }));
       const answer =
         'The Data Agent needs clarification before answering:\n\n' +
         questions
-          .map((q, i) => `${i + 1}. ${q.question}\n   Default assumption: ${q.assumption}`)
+          .map(
+            (q, i) =>
+              `${i + 1}. ${q.question}\n` +
+              (q.options ? q.options.map((o) => `   - ${o.label}: ${o.interpretation}\n`).join('') : '') +
+              `   Default assumption: ${q.assumption}`,
+          )
           .join('\n\n') +
         '\n\nAnswer these and ask again with the clarifications.';
       return okResult(answer, {
@@ -881,6 +989,7 @@ export class McpToolsService {
         answer,
         status: 'clarification_needed',
         clarificationQuestions: questions,
+        ...(metadata.mode === 'deep_research' ? { mode: 'deep_research' } : {}),
       });
     }
 
@@ -917,7 +1026,23 @@ export class McpToolsService {
     if (metadata.dataLineage) {
       structured.lineage = metadata.dataLineage as unknown as Record<string, unknown>;
     }
+    // DA4.4: the evidence receipt (data answers only; absent on clarification and cannot-answer)
+    if (metadata.evidence && typeof metadata.evidence === 'object' && !cannotAnswer) {
+      structured.evidence = metadata.evidence as unknown as Record<string, unknown>;
+    }
+    // DA4.22: follow-up questions (data answers only; never written by a model)
+    const followUps = Array.isArray(metadata.followUps) && !cannotAnswer
+      ? metadata.followUps
+          .filter((f: any) => f && typeof f.text === 'string' && ['drill', 'compare', 'detail'].includes(f.kind))
+          .slice(0, 3)
+          .map((f: any) => ({ text: f.text as string, kind: f.kind as 'drill' | 'compare' | 'detail' }))
+      : [];
+    if (followUps.length) structured.followUps = followUps;
     if (caveats.length) structured.caveats = caveats;
+    // DA4.15: the Deep research report (findings with status and evidence, unanswered parts)
+    const report = metadata.mode === 'deep_research' ? metadata.research?.report : undefined;
+    if (metadata.mode === 'deep_research') structured.mode = 'deep_research';
+    if (report) structured.report = mcpReport(report);
     // DA2.15: the answer's SQL matched a verified query of the ontology
     const verified = metadata.verifiedQueryUsed;
     if (verified && typeof verified.id === 'string') {
@@ -932,6 +1057,9 @@ export class McpToolsService {
       structured.verifiedQueryUsed ? 'Based on a verified query.' : '',
       structured.charts ? JSON.stringify({ charts: structured.charts }) : '',
       structured.lineage ? JSON.stringify({ lineage: structured.lineage }) : '',
+      structured.evidence ? JSON.stringify({ evidence: structured.evidence }) : '',
+      structured.report ? JSON.stringify({ report: { ...(structured.report as Record<string, unknown>), answer: undefined } }) : '',
+      followUps.length ? `Follow-up questions: ${followUps.map((f) => f.text).join(' | ')}` : '',
       `Chat id: ${chatId}`,
     ]
       .filter(Boolean)
@@ -949,6 +1077,12 @@ export class McpToolsService {
     if (size() <= MCP_TEXT_LIMIT) return;
     structured.truncated = true;
     delete structured.charts;
+    if (size() <= MCP_TEXT_LIMIT) return;
+    // DA4.15: a report's per-finding evidence goes before the message evidence
+    const report = structured.report as { findings?: Array<Record<string, unknown>> } | undefined;
+    if (report?.findings) for (const f of report.findings) delete f.evidence;
+    if (size() <= MCP_TEXT_LIMIT) return;
+    delete structured.evidence;
     if (size() <= MCP_TEXT_LIMIT) return;
     delete structured.lineage;
     if (size() <= MCP_TEXT_LIMIT) return;
@@ -976,4 +1110,29 @@ export class McpToolsService {
       this.logger.warn(`Could not write the audit event for MCP tool ${tool}`);
     }
   }
+}
+
+/**
+ * The report of a Deep research answer for `ask_question` (DA4.15): the
+ * answer, each finding's statement, status, reason, columns, row count and
+ * evidence, the unanswered parts, assumptions and what stopped the run.
+ * Never result rows.
+ */
+export function mcpReport(report: ResearchReport): Record<string, unknown> {
+  return {
+    answer: String(report.answer ?? ''),
+    findings: (report.findings ?? []).map((f) => ({
+      id: f.id,
+      statement: f.statement,
+      status: f.status,
+      ...(f.reason ? { reason: f.reason } : {}),
+      primary: f.primary === true,
+      columns: Array.isArray(f.columns) ? f.columns : [],
+      rowCount: typeof f.rowCount === 'number' ? f.rowCount : null,
+      ...(f.evidence ? { evidence: f.evidence as unknown as Record<string, unknown> } : {}),
+    })),
+    unanswered: (report.unanswered ?? []).map((u) => ({ what: String(u.what), reason: String(u.reason) })),
+    assumptions: (report.assumptions ?? []).map(String),
+    stoppedBy: report.stoppedBy ?? null,
+  };
 }

@@ -122,6 +122,37 @@ describe('AskComposer', () => {
       );
       expect(screen.getByText(MODE_HINT.standard)).toBeInTheDocument();
     });
+
+    // Ported from #349's toggle in ChatInput (HOME.10)
+    it('sends Standard for the next question after a Deep research one (Enter)', async () => {
+      const { user, onSubmit } = setup({ modes: ['standard', 'deep_research'] });
+      await user.click(screen.getByRole('button', { name: MODE_LABEL.deep_research }));
+      await user.type(box(), 'Why did cost rise?{Enter}');
+      expect(onSubmit).toHaveBeenLastCalledWith({ text: 'Why did cost rise?', ontologyId: 'ont-1', mode: 'deep_research' });
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: MODE_LABEL.standard })).toHaveAttribute('aria-pressed', 'true'),
+      );
+      await user.type(box(), 'And in Q2?{Enter}');
+      expect(onSubmit).toHaveBeenLastCalledWith({ text: 'And in Q2?', ontologyId: 'ont-1', mode: 'standard' });
+    });
+
+    it('chooses the mode from the keyboard', async () => {
+      const { user } = setup({ modes: ['standard', 'deep_research'] });
+      screen.getByRole('button', { name: MODE_LABEL.deep_research }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: MODE_LABEL.deep_research })).toHaveAttribute('aria-pressed', 'true');
+      expect(box()).toHaveAccessibleDescription(MODE_HINT.deep_research);
+    });
+  });
+
+  describe('inputRef', () => {
+    it('hands the text area to the page, which can focus it', () => {
+      const ref = { current: null as HTMLTextAreaElement | null };
+      setup({ inputRef: ref });
+      expect(ref.current).toBe(box());
+      ref.current?.focus();
+      expect(box()).toHaveFocus();
+    });
   });
 
   describe('submitting', () => {

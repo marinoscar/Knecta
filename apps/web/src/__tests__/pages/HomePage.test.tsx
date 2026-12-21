@@ -16,6 +16,11 @@ vi.mock('../../hooks/useLlmProviders');
 vi.mock('../../hooks/useUserSettings');
 vi.mock('../../services/api', () => ({
   createDataChat: vi.fn(),
+  // Deep research off and no starter questions unless a test says otherwise (HOME.10).
+  getDataAgentFeatures: vi.fn(() =>
+    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
+  ),
+  getStarterQuestions: vi.fn(() => Promise.resolve({ ontologyId: 'ont-1', questions: [] })),
 }));
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
@@ -619,5 +624,116 @@ describe('HomePage, permissions and setup', () => {
       vi.useRealTimers();
       hidden = false;
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// HOME.10 (#452): the parts that waited on epic #333
+// ---------------------------------------------------------------------------
+
+function researchSwitch(enabled: boolean) {
+  vi.mocked(api.getDataAgentFeatures).mockResolvedValue({
+    webSearch: { enabled: false },
+    research: { enabled },
+    suggestions: { enabled: true },
+  });
+}
+
+const STARTERS = [
+  { text: 'Net revenue by region for a quarter', source: 'verified_query' as const },
+  { text: 'Average order value per customer segment', source: 'verified_query' as const },
+  { text: 'Total revenue by sales territory', source: 'template' as const },
+  { text: 'Return rate by product line', source: 'template' as const },
+  { text: 'A fifth question that is not shown', source: 'template' as const },
+];
+
+describe('HomePage, Deep research in the composer (HOME.10)', () => {
+  it('offers no mode control while Deep research is off', async () => {
+    researchSwitch(false);
+    renderAs();
+    await waitFor(() => expect(api.getDataAgentFeatures).toHaveBeenCalled());
+    expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+  });
+
+  it('offers Standard and Deep research when it is on, and opens the chat with the chosen mode', async () => {
+    researchSwitch(true);
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-research' } as any);
+    renderAs();
+
+    const group = await screen.findByRole('group', { name: 'Answer mode' });
+    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(within(group).getByRole('button', { name: 'Deep research' }));
+    await userEvent.type(screen.getByLabelText('Your question'), 'Why did returns rise?');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-research', {
+        state: { initialQuestion: 'Why did returns rise?', initialMode: 'deep_research' },
+      }),
+    );
+  });
+});
+
+describe('HomePage, starter questions (HOME.10)', () => {
+  it('shows at most four under the status line, with "Verified" on verified ones', async () => {
+    vi.mocked(api.getStarterQuestions).mockResolvedValue({ ontologyId: 'ont-sales', questions: STARTERS });
+    renderAs();
+
+    const section = await screen.findByRole('region', { name: 'Questions Sales answers well' });
+    expect(api.getStarterQuestions).toHaveBeenCalledWith('ont-sales');
+    const buttons = within(section).getAllByRole('button');
+    expect(buttons).toHaveLength(4);
+    expect(within(section).queryByText('A fifth question that is not shown')).not.toBeInTheDocument();
+    expect(buttons[0]).toHaveTextContent('Net revenue by region for a quarter');
+    expect(buttons[0]).toHaveTextContent('Verified');
+    expect(buttons[2]).toHaveTextContent('Total revenue by sales territory');
+    expect(buttons[2]).not.toHaveTextContent('Verified');
+    // Under the status line of the selected ontology
+    const status = screen.getByTestId('home-ontology-status');
+    expect(status.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('fills the composer and focuses it when one is chosen, and never sends', async () => {
+    vi.mocked(api.getStarterQuestions).mockResolvedValue({ ontologyId: 'ont-sales', questions: STARTERS });
+    renderAs();
+
+    await userEvent.click(await screen.findByRole('button', { name: /Total revenue by sales territory/ }));
+
+    const input = screen.getByLabelText('Your question');
+    expect(input).toHaveValue('Total revenue by sales territory');
+    expect(input).toHaveFocus();
+    expect(api.createDataChat).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('asks again for the ontology the user switches to', async () => {
+    vi.mocked(api.getStarterQuestions).mockImplementation(async (id: string) => ({
+      ontologyId: id,
+      questions: id === 'ont-field' ? [{ text: 'Overdue work orders by region', source: 'template' }] : STARTERS,
+    }));
+    renderAs();
+    await screen.findByRole('region', { name: 'Questions Sales answers well' });
+
+    await userEvent.click(screen.getByRole('button', { name: /change the data/i }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Field operations' }));
+
+    const section = await screen.findByRole('region', { name: 'Questions Field operations answers well' });
+    expect(within(section).getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('is hidden when there are none (suggestions switched off)', async () => {
+    vi.mocked(api.getStarterQuestions).mockResolvedValue({ ontologyId: 'ont-sales', questions: [] });
+    renderAs();
+    await waitFor(() => expect(api.getStarterQuestions).toHaveBeenCalled());
+    expect(screen.queryByTestId('home-starter-questions')).not.toBeInTheDocument();
+  });
+
+  it('is hidden when the endpoint answers 404 or 409', async () => {
+    vi.mocked(api.getStarterQuestions).mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
+    renderAs();
+    await waitFor(() => expect(api.getStarterQuestions).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId('home-starter-questions')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeInTheDocument();
   });
 });

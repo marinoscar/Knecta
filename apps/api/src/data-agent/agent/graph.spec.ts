@@ -245,6 +245,8 @@ describe('buildDataAgentGraph', () => {
         mockRegularLlm, // repair model (DA2.9): the regular llm without a phase map
         // Empty-result probe (DA3.2): the guard's defaults and the value index deny patterns
         { ...DEFAULT_GUARD_SETTINGS.emptyResultProbe, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS },
+        // DA4.4: the metric conformance repair is off by default
+        false,
       );
     });
 
@@ -297,8 +299,8 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
-        // DA3.4: the answer numbers guard is off by default
-        { answerNumbers: false },
+        // DA3.4: the answer numbers guard is off by default; DA4.4: conformance on, "Definitions used" off
+        { answerNumbers: false, metricConformance: true, evidenceInPrompt: false },
       );
     });
 
@@ -326,8 +328,42 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
-        { answerNumbers: true },
+        { answerNumbers: true, metricConformance: true, evidenceInPrompt: false },
       );
+    });
+
+    it('passes the metric conformance switches and dataAgent.evidence.inPrompt (DA4.4)', () => {
+      const base = {
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+      };
+      buildDataAgentGraph({
+        ...base,
+        guards: { ...DEFAULT_GUARD_SETTINGS, metricConformance: { enabled: true, repair: true } },
+        evidenceInPrompt: true,
+      });
+      expect((createExecutorNode as jest.Mock).mock.calls.at(-1)![11]).toBe(true);
+      expect((createExplainerNode as jest.Mock).mock.calls.at(-1)![5]).toEqual({
+        answerNumbers: false,
+        metricConformance: true,
+        evidenceInPrompt: true,
+      });
+
+      // The repair needs the guard on
+      buildDataAgentGraph({ ...base, guards: { ...DEFAULT_GUARD_SETTINGS, metricConformance: { enabled: false, repair: true } } });
+      expect((createExecutorNode as jest.Mock).mock.calls.at(-1)![11]).toBe(false);
+      expect((createExplainerNode as jest.Mock).mock.calls.at(-1)![5]).toMatchObject({ metricConformance: false });
     });
   });
 

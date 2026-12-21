@@ -34,4 +34,15 @@ describe('redactUrl (BO.8)', () => {
     expect(out).toEqual({ method: 'GET', url: `${base}?q=${REDACTED}`, host: 'localhost', remoteAddress: '127.0.0.1', remotePort: 5555 });
     expect(JSON.stringify(out)).not.toContain('secret');
   });
+
+  it('redacts the chat list search text (HOME.8, #405) and keeps the other parameters', () => {
+    const chats = '/api/data-agent/chats';
+    expect(redactUrl(`${chats}?page=1&search=quarterly%20revenue&ontologyId=abc`)).toBe(
+      `${chats}?page=1&search=${REDACTED}&ontologyId=abc`,
+    );
+    expect(redactUrl(`${chats}/?search=x`)).toBe(`${chats}/?search=${REDACTED}`);
+    expect(redactUrl(`${chats}?page=2`)).toBe(`${chats}?page=2`);
+    // Other data-agent routes are not touched.
+    expect(redactUrl('/api/data-agent/chats/1/messages?search=x')).toBe('/api/data-agent/chats/1/messages?search=x');
+  });
 });

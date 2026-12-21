@@ -13,12 +13,6 @@
 async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run');
 
-  // The application context registers the Google OAuth strategy, which refuses
-  // to construct without a client id. This script never signs anyone in.
-  process.env.GOOGLE_CLIENT_ID ||= 'backfill-unused';
-  process.env.GOOGLE_CLIENT_SECRET ||= 'backfill-unused';
-  process.env.GOOGLE_CALLBACK_URL ||= 'http://localhost/api/auth/google/callback';
-
   // Loaded late: these modules read the configuration when imported.
   const { NestFactory } = await import('@nestjs/core');
   const { AppModule } = await import('../app.module');

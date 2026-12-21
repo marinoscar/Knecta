@@ -4,6 +4,7 @@ import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
 import * as yaml from 'js-yaml';
 import type { OSISemanticModel } from '../semantic-models/agent/osi/types';
+import { withKnectaInline } from '../semantic-models/agent/osi/knecta-extensions';
 import {
   ONTOLOGY_GRAPH_VERSION,
   expressionsByDialect,
@@ -173,7 +174,11 @@ export class NeoOntologyService {
       throw new BadRequestException('Semantic model has no datasets');
     }
 
-    const datasets = definition.datasets;
+    // Knecta values sit in the Knecta extension since SMQ.4. The graph stores
+    // each element in the pre-SMQ.4 shape (values back in ai_context, dataset
+    // label at the top) so every graph reader and prompt sees what it saw
+    // before; models stored earlier are already in that shape.
+    const datasets = definition.datasets.map((d) => withKnectaInline(d, 'dataset'));
     if (datasets.length === 0) {
       throw new BadRequestException('Semantic model has no datasets');
     }
@@ -237,7 +242,7 @@ export class NeoOntologyService {
     }
 
     // Extract relationships (from = many side, to = one side)
-    const relationships = definition.relationships || [];
+    const relationships = (definition.relationships || []).map((r) => withKnectaInline(r, 'relationship'));
     const relationshipEdges: Array<{
       name: string;
       fromDataset: string;

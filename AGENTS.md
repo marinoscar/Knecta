@@ -11,7 +11,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
 - **Backend**: Node.js + TypeScript, NestJS with Fastify adapter
 - **Frontend**: React + TypeScript, Material UI (MUI)
 - **Database**: PostgreSQL with Prisma ORM (external server, not containerized)
-- **Auth**: Passport strategies (Google OAuth required, Microsoft Azure AD optional)
+- **Auth**: Passport strategies (Google OAuth and Microsoft Azure AD, both optional) and optional email and password sign-in
 - **Testing**: Jest + Supertest (backend), React Testing Library + Jest (frontend)
 - **Observability**: OpenTelemetry, Uptrace, Pino structured logging
 - **Containerization**: Docker + Docker Compose
@@ -370,15 +370,18 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ## API Endpoints (MVP)
 
 ### Authentication
-- `GET /api/auth/providers` - List enabled OAuth providers
+- `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }`; the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
 - `GET /api/auth/google/callback` - OAuth callback
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 unless `AUTH_PASSWORD_ENABLED=true`; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
-- `GET /api/auth/me` - Get current user
+- `POST /api/auth/logout-others` - Sign out every other session, keep this one (204; web session only, PAT 403; audited `auth.sessions_revoked`)
+- `POST /api/auth/password/change` - Change or set your own password `{ currentPassword?, newPassword }` (204; web session only, PAT 403; 404 when password sign-in is off; 401 `INVALID_CURRENT_PASSWORD`, counted toward lockout; `currentPassword` may be omitted only with no password yet or "must change", and only within 10 minutes of sign-in (`auth_time`), else 401 `REAUTH_REQUIRED`; 400 `PASSWORD_POLICY` incl. `same_as_current`; revokes other sessions; audited `auth.password_changed`/`auth.password_set`). While the JWT has `pcr: true`, `JwtAuthGuard` allows only `me`, `logout`, `refresh`, `providers` and this route; everything else (and the user's PATs) is 403 `PASSWORD_CHANGE_REQUIRED`
+- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions` and `passwordChangeRequired`
 
 ### Personal Access Tokens (any signed-in user, own tokens only)
 - `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
@@ -401,6 +404,14 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/users/{id}` - Get user by ID
 - `PATCH /api/users/{id}` - Update user (roles, activation)
 - `PUT /api/users/{id}/roles` - Update user roles
+
+Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while `AUTH_PASSWORD_ENABLED` is off. Never a password (except `generate`) or a hash in a response, log or audit row.
+- `POST /api/users` - Add a user with a password (`{ email, role, password, mustChange = true }`; 409 `USER_EXISTS`; 400 `PASSWORD_POLICY`, `INVALID_ROLE`)
+- `POST /api/users/invitations` - Invite a single sign-on account with a role (`{ email, role }`; allowlist `invited_role`, given at first sign-in; 404 without an SSO provider)
+- `POST /api/users/password/generate` - One generated password that passes the policy (nothing stored)
+- `PUT /api/users/{id}/password` - Set a password (`{ password, mustChange = true }`; clears the lock, revokes refresh tokens; own account 400 `USE_CHANGE_PASSWORD`)
+- `POST /api/users/{id}/unlock`, `POST /api/users/{id}/require-password-change` - 204; 409 `NO_PASSWORD`
+- `POST /api/users/{id}/sessions/revoke` - Sign the user out of every device (204)
 
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
@@ -439,13 +450,26 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 ### Semantic Models
 - `GET /api/semantic-models` - List semantic models (paginated)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
-- `PATCH /api/semantic-models/:id` - Update semantic model
+- `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`)
 - `DELETE /api/semantic-models/:id` - Delete semantic model
-- `GET /api/semantic-models/:id/yaml` - Export as YAML
+- `GET /api/semantic-models/:id/yaml` - Export as YAML (same code as export, not audited)
+- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; audited `semantic_model.exported`)
+- `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; audited `semantic_model.imported`, applied imports only)
+- `POST /api/semantic-models/:id/validate` - Check against the Ossie schema and Knecta's rules: no body checks and stores the stored model's result (`spec_*`); `{ document, format? }` checks that text and stores nothing (`semantic_models:write`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
+- `GET /api/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` - Review state of datasets, fields, relationships and metrics (`semantic_models:read`; 50 per page, at most 100; rows created lazily for older models)
+- `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
+- `PATCH /api/semantic-models/:id/elements/:elementId` - Accept, reject or reopen one element (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; reject removes it from the document into `proposal`, accept restores it; 409 `ELEMENT_REFERENCED` with `details.conflicts`; audited `semantic_model.element_reviewed`)
+- `POST /api/semantic-models/:id/elements/bulk` - `{ action: accept|reject|delete_rejected, kind?, ids?, filter? }`, all or nothing (`semantic_models:write`; `If-Match`; `accept` with a filter takes only passed checks; `delete_rejected` never touches the document)
+- `GET /api/semantic-models/:id/elements/:elementId` - One element with its fragment and any regenerated version waiting (`regeneratedProposal`) (`semantic_models:read`)
+- `POST /api/semantic-models/:id/elements/:elementId/proposal` - Apply or dismiss the regenerated version of an accepted or edited element (`{ action: apply|dismiss }`; `semantic_models:write`; `If-Match` required; 409 `NO_PROPOSAL`)
+- `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics? }` (`semantic_models:generate`; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
+- `GET /api/semantic-models/:id/drift` - Schema drift against the live catalog: new tables, new and removed columns, changed types, failed tables (`semantic_models:read`; read-only, no model call)
+- `POST /api/semantic-models/:id/elements/:elementId/recheck` - Run the relationship proof again, read-only (`semantic_models:write`; `If-Match`; updates check status, reason code and evidence, never the review decision; 400 `NOT_A_RELATIONSHIP`; audited `semantic_model.relationship_rechecked`, ids and counts only)
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
+- `GET /api/semantic-models/runs/:runId/traces` - LLM traces of a generation run, one per call in call order (`semantic_models:read`; prompts can hold warehouse samples: sensitive, never logged)
 
 ### Ontologies
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
@@ -463,6 +487,8 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
 - `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
 - `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+- `GET /api/ontologies/:id/answer-feedback` - Review queue of answer feedback: question, final SQL, evidence summary, rating, reason, comment (`ontologies:write`; paged, `reviewStatus`, `rating`; benchmark chats excluded)
+- `PATCH /api/ontologies/:id/answer-feedback/:feedbackId` - Set the review status `none|open|resolved|dismissed` (`ontologies:write`; audited `data_agent.feedback_reviewed`). Nothing creates a verified query from feedback: the reviewer saves one through the verified-query endpoint
 - `GET /api/ontologies/:id/business` - Business model record: name, layer version, counts (`ontologies:read`; empty model before the first write)
 - `POST /api/ontologies/:id/business/concepts` - Create a concept from an Ossie concept (`ontologies:write`; the whole model is validated, 422 with `problems`)
 - `GET /api/ontologies/:id/business/concepts/:name` - One concept: document, attributes, links, rules, hierarchy, references, version (ETag) (`ontologies:read`)
@@ -499,19 +525,26 @@ A verified query is created or changed only by a signed-in user with `ontologies
 - `POST /api/llm/providers/:id/test` - Test provider connection (Admin)
 
 ### Data Agent
-- `GET /api/data-agent/chats` - List chats (paginated)
+- `GET /api/data-agent/chats` - List chats (paginated; `?mode=deep_research` keeps the chats whose last answer is Deep research)
 - `POST /api/data-agent/chats` - Create chat
 - `GET /api/data-agent/chats/:id` - Get chat with messages
 - `PATCH /api/data-agent/chats/:id` - Update chat name
 - `DELETE /api/data-agent/chats/:id` - Delete chat
 - `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
-- `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message)
-- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger)
+- `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`, 409 `RESEARCH_DISABLED` while `dataAgent.research.enabled` is off)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`)
+- `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` - Stop a running Deep research answer; the report is written from what it found (`data_agent:write`, chat owner; 202 `stopping`, 409 `RESEARCH_NOT_RUNNING`; audited `data_agent.answer_now`, ids and outcome)
+- `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `research`, `suggestions` (`data_agent:read`)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
+- `PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Rate an answer `up`/`down` with reason, comment (≤ 1,000) and "ask for a review" (`data_agent:write`, chat owner; 409 on benchmark chats; audited `data_agent.feedback_recorded`, ids and rating only). `GET /chats/:id` shows the user's own `message.feedback`
+- `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204)
+
+Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; no MCP tool reads or writes feedback.
 - `POST /api/data-agent/chats/:id/share` - Create public share link
 - `GET /api/data-agent/chats/:id/share` - Get share status
 - `DELETE /api/data-agent/chats/:id/share` - Revoke share link
 - `GET /api/data-agent/share/:shareToken` - View shared chat (Public)
+- `GET /api/data-agent/ontologies/:id/starter-questions` - At most 6 starter questions for a new chat, built in code: active verified queries' question text (most recently validated first), then "{metric} by {dimension}" templates over the semantic model (`data_agent:read`; 409 `ONTOLOGY_NOT_AVAILABLE` when switched off; empty with `dataAgent.suggestions.enabled` off; never a field value)
 - `GET /api/data-agent/preferences` - List user preferences
 - `POST /api/data-agent/preferences` - Create/update preference
 - `PATCH /api/data-agent/preferences/:id` - Update preference
@@ -551,7 +584,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; tool error `RESEARCH_DISABLED` while switched off; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -576,7 +609,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
 - `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which; a separate `generation` line when an arm uses generated semantics)
 - `GET /api/benchmarks` - List benchmarks, newest first (`benchmarks:read`; `page`, `pageSize`)
-- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, semantics?: gold|generated, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, hints? }`; `hints` gives a public pack's per-question hints to every arm or, by default, to none). `suite` may be `ontology:<id>` (also needs `ontologies:read`; no `schema_only` or `generated` arms): the ontology's active verified queries are the questions, each held out of its own trial's verified examples; reference SQL runs read-only through `runValidatedQuery`, rows are compared in memory and never stored. Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
+- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, semantics?: gold|generated, agentMode?: standard|deep_research, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, hints? }`; `hints` gives a public pack's per-question hints to every arm or, by default, to none). `suite` may be `ontology:<id>` (also needs `ontologies:read`; no `schema_only` or `generated` arms): the ontology's active verified queries are the questions, each held out of its own trial's verified examples; reference SQL runs read-only through `runValidatedQuery`, rows are compared in memory and never stored. Errors: 409 `BENCHMARK_RUNNING`, `RESEARCH_DISABLED` (a `deep_research` arm while Deep research is off; a `schema_only` arm refuses it with 400), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
 - `GET /api/benchmarks/:id` - Settings, status, progress, spend (`benchmarks:read`)
 - `GET /api/benchmarks/:id/trials` - Trials in run order (`benchmarks:read`; filters `status`, `verdict`, `arm`, `category`, `question`; paginated)
 - `GET /api/benchmarks/:id/trials/:trialId` - One trial: checks, final SQL, row counts (never result rows), metrics; `trace` (chat and message of the LLM trace) only when the caller also has `data_agent:read`
@@ -597,6 +630,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
+- `GET /api/admin/auth-status` - Sign-in methods on and the variable that switches each, user counts (total, with a password, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
 
 ### Health
 - `GET /api/health/live` - Liveness check
@@ -630,20 +664,22 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 - `users` - User accounts with profile info
 - `user_identities` - OAuth provider identities (provider + subject)
+- `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
 - `audit_events` - Action audit log
 - `refresh_tokens` - JWT refresh tokens (hashed)
-- `allowed_emails` - Allowlist for access control
+- `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
-- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run)
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
@@ -655,7 +691,8 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
-- `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
+- `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
+- `llm_traces` - One row per LLM call of an answer or of a semantic model generation run (`message_id` or `semantic_model_run_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
@@ -689,6 +726,25 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
 
+## Authentication rules
+
+Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anything under `apps/api/src/auth/`, `apps/api/src/users/` or `apps/api/src/auth-status/`, and `docs/guides/PASSWORD-SIGN-IN.md` for how deployments use it. Epic #381 rests on these rules. Do not break them.
+
+- **Never log, audit or return a password or a hash.** Audit meta holds ids, the method and the outcome; log lines hold ids only. The only response that holds a password is `POST /api/users/password/generate`, once, and nothing is stored. `apps/api/test/users-admin.integration.spec.ts` and `apps/api/test/auth/password-login.integration.spec.ts` check responses, audit rows and logs.
+- **Knecta sends no email for passwords.** No SMTP setting, mail library, link or token. An administrator sets passwords and hands them over.
+- **Only `CredentialService` touches `user_credentials`.** No route, DTO or other service reads or writes it, and no route returns a hash (`apps/api/test/architecture/password-credentials.spec.ts`).
+- **A password is set in three ways only:** by an administrator (`users:write`, web session), by the signed-in user who proves the current password (or has none, in a session under 10 minutes old), and by the first-administrator bootstrap. There is no sign-up, link or email; this is what makes linking by email safe.
+- **Sign-in never reveals whether an account exists**, by message, status code or timing: one 401 `INVALID_CREDENTIALS`, a dummy Argon2 verification for emails without a password, and unknown emails locked like real ones (`password-login.service.ts`, `password-hasher.ts`, `login-attempts.ts`).
+- **A personal access token cannot set, change or reset a password**, or add a user or invitation. These routes use `WebSessionOnlyGuard` (403 `WEB_SESSION_REQUIRED`), as OAuth consent does. A PAT of a user whose password must change is refused with 403 `PASSWORD_CHANGE_REQUIRED`.
+- **Token rules stay as they are.** A password sign-in issues the same web session (15-minute access token, `refresh_token` cookie). MCP tokens, `McpAuthGuard` and the consent API do not change. The access token carries `pcr: true` while the password must change and `auth_time` for session freshness.
+- **A forced change blocks everything else.** While `pcr` is set, `JwtAuthGuard` allows only routes marked `@AllowDuringPasswordChange()` and the public refresh and providers routes; the rest is 403 `PASSWORD_CHANGE_REQUIRED`.
+- **An existing deployment is not disrupted.** Every new variable defaults to "as before" (`AUTH_PASSWORD_ENABLED` off, `INITIAL_ADMIN_AUTH=sso`), migrations only add, and an unchanged `.env` gives the same sign-in page and routes.
+- **With `AUTH_PASSWORD_ENABLED` unset, every password route answers 404** (`PasswordEnabledGuard`) and the web shows no password field, link or card.
+- **Sign-in methods are environment variables, not settings.** A setting can be changed only by someone already signed in, so a wrong value could lock a deployment out. At least one method must be on or the API refuses to start (`assertSignInMethodConfigured`).
+- **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
+- **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
+- Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
+
 ## Business ontology rules
 
 Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under `apps/api/src/ontologies/business/` or `apps/web/src/components/ontologies/business/`, and `docs/ONTOLOGY-EXPERIENCE.md` before changing how it looks. Epic #202 rests on these rules. Do not break them.
@@ -707,7 +763,7 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/data-agent/` or `apps/api/src/ontologies/grounding/`, and `docs/specs/ONTOLOGY.md` before changing the graph. Data Agent v2 (epic #108, `docs/research/data-agent-v2.md`) rests on these rules. Do not break them.
 
 - **No LLM call navigates the physical ontology.** Datasets, fields, joins and metric formulas reach a prompt only through the grounding service (`GroundingService.buildContextPack`), the concept mappings and the join path resolver. Do not add a tool, node or prompt that lets a model list datasets, explore the relationships of the semantic model or write Cypher.
-- **In Deep research mode only, the agent may navigate the business layer** (epic #333; `dataAgent.research.enabled`, default off). It does so through bounded, read-only concept tools (search, concept, neighbourhood, hierarchy) that read through the business read services, are scoped in code to the run's ontology, return names, definitions and relationship sentences but never a dataset, column or SQL, and are capped per run. Only the research scope stage may use them; Standard mode, MCP and the benchmark control arm never do. A business relationship still never becomes a join: a concept leads to data only through its mapping, in code. No such tool exists until issue #341 is merged; `docs/research/data-agent-deep-research.md` has the reasoning.
+- **In Deep research mode only, the agent may navigate the business layer** (epic #333; `dataAgent.research.enabled`, default off). It does so through bounded, read-only concept tools (search, concept, neighbourhood, hierarchy) that read through the business read services, are scoped in code to the run's ontology, return names, definitions and relationship sentences but never a dataset, column or SQL, and are capped per run. Only the research scope stage may use them; Standard mode, MCP and the benchmark control arm never do. A business relationship still never becomes a join: a concept leads to data only through its mapping, in code. The tools live in `apps/api/src/data-agent/agent/research/tools/` (`createConceptTools`, #341; capped by `dataAgent.research.maxConceptToolCalls`), and `apps/api/test/architecture/research-concept-tools.spec.ts` enforces that only `data-agent/agent/research/` imports them; `docs/research/data-agent-deep-research.md` has the reasoning.
 - **A join in generated SQL must be a declared relationship** that the resolver returned for that step. `checkAllQueryJoins` enforces it; do not bypass or loosen it.
 - **Never fabricate a join, a column or a metric.** If the ontology cannot answer, the agent says "cannot answer" and gives the reason (`cannotAnswer`). Do not add a fallback that answers a different question.
 - **Nothing fails silently.** A fallback, a skipped or inconclusive verification, a repair or a truncated result is recorded in message metadata and shown to the user as a caveat (`utils/result-caveats.ts`). A check that cannot run is `inconclusive`, never `passed`.
@@ -765,9 +821,10 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 
 ### Admin Management
 - Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
-- Two admin cards cover access:
-  - **Users** (`/admin/settings/users`): Manage existing registered users
+- Three admin cards cover access:
+  - **Users** (`/admin/settings/users`): Manage registered users; **Add user** either invites a single sign-on account (email and role on the allowlist, no password; listed as Invited until first sign-in) or adds an email and password user. Each choice is offered only when its method is on. The row menu sets a new password (shown once, in clear with a copy button), unlocks an account, requires a new password at next sign-in and signs a user out of all devices
   - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
+  - **Authentication** (`/admin/settings/authentication`): The sign-in methods (read-only, with the variable that switches each), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`)
 - The old addresses `/admin` and `/admin/users` redirect to the new ones
 
 ### Status Tracking
@@ -818,11 +875,16 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `JWT_SECRET` - JWT signing secret (min 32 chars)
 - `JWT_ACCESS_TTL_MINUTES` - Access token TTL (default: 15)
 - `JWT_REFRESH_TTL_DAYS` - Refresh token TTL (default: 14)
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials
-- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials
+- `AUTH_PASSWORD_ENABLED` - Email and password sign-in (default: false; `true` or `1` = on)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials (optional; Google is on only when both are set)
+- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials (optional; on only when both are set)
 - `MICROSOFT_TENANT_ID` - Azure AD tenant (default: common)
 - `MICROSOFT_CALLBACK_URL` - Microsoft OAuth callback URL
 - `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
+- `INITIAL_ADMIN_AUTH` - How the initial administrator signs in: `sso` (default) or `password`
+- `INITIAL_ADMIN_PASSWORD` - Temporary password for the initial administrator (changed at first sign-in; remove it from `.env` afterwards; never logged)
+
+Every sign-in method is optional, but at least one must be on: with none, the API refuses to start and names the three ways to switch one on.
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
 - `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
@@ -856,21 +918,34 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 
 `base.compose.yml` passes only `WAREHOUSE_POOL_MAX_PER_KEY` and `WAREHOUSE_POOL_IDLE_MS` to the API container; add the other two to the `api` environment to set them in Docker.
 
+**DuckDB sessions (data lake connections, Deep research combine):**
+- `DUCKDB_MEMORY_LIMIT` - `memory_limit` of every DuckDB session (default: 1GB; a size such as 512MB or 2GiB, anything else falls back to the default)
+- `DUCKDB_THREADS` - `threads` of every DuckDB session (default: 2; 1-64)
+
+Both are set when a session opens, before its configuration is locked, and passed to the API container by `base.compose.yml` (`docs/specs/CLOUD-STORAGE-CONNECTIONS.md`, "Limits and quoting").
+
 **Data Agent system settings** (`PUT`/`PATCH /api/system-settings`, not environment variables; defaults in `apps/api/src/common/schemas/settings.schema.ts`):
 - `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
 - `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
 - `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
+- `semanticModel.profiling.sampleRows` (1000, 10-100000), `profiling.maxSampleValues` (5, 0-20) and `semanticModel.describe.columnsPerCall` (40, 5-200) - Semantic model generation: rows profiled per table, sample values sent to the model, columns per describe call (SMQ.6); `semanticModel.proveRelationships.enabled` (true) proves each relationship in SQL before it enters the model (SMQ.7); `semanticModel.metrics.maxPerModel` (15, 0-50) and `metrics.dryRun.enabled` (true) - most metrics proposed per model, and whether each is dry-run on the warehouse (SMQ.8); `semanticModel.verifier.enabled` (true) and `verifier.tokenBudget` (30000, 1000-500000) - the verifier with one repair pass, and the prompt size above which it reviews one connected group per call (SMQ.9)
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
+- `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
+- `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `enabled` (false), `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
+- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`); see `docs/specs/SETTINGS.md`
 
 **Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
 - `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`
 - `benchmarks.defaultTrials` (3, 1-10), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180, 10-3600), `maxArms` (6, 1-20) - Start defaults and limits
 - `benchmarks.healthMaxErrorRate` (0.05) - Error share above which the headline is withheld
 - `benchmarks.prices` - Price overrides for models the built-in table (`apps/api/src/llm/pricing.ts`) lacks or prices differently
+
+**Auth system settings** (block `auth`; defaults in `settings.schema.ts`; the sign-in method switches are environment variables, not settings):
+- `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".

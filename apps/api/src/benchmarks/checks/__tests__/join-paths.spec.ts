@@ -94,9 +94,12 @@ describe('join path grader (BM.7)', () => {
       const suite = loadPack(KNECTA_FIXTURE_PACK);
       const gold = goldEdges(KNECTA_FIXTURE_PACK.buildSemanticModel());
       const statuses: Record<string, number> = {};
+      const research = new Set(suite.questions.filter((q) => q.category === 'research').map((q) => q.id));
       for (const [id, sql] of Object.entries(suite.referenceSql)) {
         const e = deriveExpectedJoins(sql, gold);
-        statuses[e.status] = (statuses[e.status] ?? 0) + 1;
+        // Research questions (DA4.17) are not part of the check (their CTEs are
+        // not derivable), but their joins must still be declared ones
+        if (!research.has(id)) statuses[e.status] = (statuses[e.status] ?? 0) + 1;
         if (e.status === 'undeclared') throw new Error(`${id}: ${e.joins.join('; ')}`);
       }
       expect(statuses.ok).toBeGreaterThanOrEqual(15);

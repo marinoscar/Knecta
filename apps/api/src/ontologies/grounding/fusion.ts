@@ -135,13 +135,20 @@ export interface CandidateSelectionInput {
    */
   conceptDatasets?: Array<{ dataset: string; reasons: ConceptReason[] }>;
   maxConceptDatasets?: number;
+  /**
+   * Datasets a Deep research sub-question needs whatever retrieval found
+   * (#343): the datasets its brief concepts map to (`concept:<name>`) and the
+   * datasets of the findings it depends on (`dependency`). Added beyond every
+   * cap, after the verified datasets. Absent in Standard mode.
+   */
+  requiredDatasets?: Array<{ dataset: string; reasons: Array<'dependency' | ConceptReason> }>;
   /** Datasets that exist in the ontology; anything else is ignored. */
   known: Set<string>;
 }
 
 export interface SelectedCandidate {
   name: string;
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | ConceptReason>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | ConceptReason>;
 }
 
 /**
@@ -168,6 +175,7 @@ export function selectCandidates(input: CandidateSelectionInput): SelectedCandid
   for (const name of input.lineageDatasets) add(name, 'lineage');
   for (const name of input.valueDatasets ?? []) add(name, 'value');
   for (const name of input.verifiedDatasets ?? []) add(name, 'verified');
+  for (const { dataset, reasons } of input.requiredDatasets ?? []) for (const reason of reasons) add(dataset, reason);
   let added = 0;
   const maxConcept = Math.max(0, Math.floor(input.maxConceptDatasets ?? Infinity));
   for (const { dataset, reasons } of input.conceptDatasets ?? []) {

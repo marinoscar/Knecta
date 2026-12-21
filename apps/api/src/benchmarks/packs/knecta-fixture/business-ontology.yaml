@@ -1,0 +1,947 @@
+# Curated business layer of the Knecta fixture (DA4.17, #350), Ossie 0.3.0.dev0.
+#
+# Curated for the research questions of questions.yaml (category
+# research): concepts with definitions, display names, synonyms and domains,
+# relationships with verbalizations, and two rules (`requires` of OrderLine and
+# StockLevel). CustomerSatisfaction is deliberately not mapped (business-mapping.yaml),
+# so it reads "No data yet" and grounds the partial and unanswerable questions.
+#
+# The suite install imports this document and business-mapping.yaml through the
+# business import (`POST /api/ontologies/:id/business/import`, mode replace),
+# in place of the deterministic seed. Part of the pack fingerprint: a change
+# raises the pack version (docs/TESTING.md, "Suite version").
+
+version: 0.3.0.dev0
+name: knecta_fixture_retail
+description: 'Business layer of the Knecta fixture: an invented retail business with stores, staff, customers, orders, products, promotions and stock, curated for the research questions of the benchmark (DA4.17).'
+ai_context:
+  instructions: Revenue is the sum of order line amounts. Net revenue leaves out cancelled orders; gross revenue includes them. Periods of sales are read on the order date.
+  synonyms:
+    - retail
+    - sales
+concepts:
+  - name: RegionId
+    type: ValueType
+    description: Identifier of a region.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Geography
+      knecta:display_name: region id
+  - name: RegionName
+    type: ValueType
+    description: 'Name of a region: West, East, Central or South.'
+    extends:
+      - String
+    annotations:
+      knecta:domain: Geography
+      knecta:display_name: region name
+      knecta:synonyms:
+        - area name
+  - name: Region
+    type: EntityType
+    description: 'A sales region: a group of states that is reported on together. There are four: West, East, Central and South.'
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: RegionId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Region} is identified by {RegionId}'
+      - name: name
+        roles:
+          - concept: RegionName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Region} is named {RegionName}'
+    annotations:
+      knecta:domain: Geography
+      knecta:display_name: Region
+      knecta:synonyms:
+        - sales region
+        - area
+        - territory
+  - name: StateCode
+    type: ValueType
+    description: Two-letter code of a state, for example CA for California.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Geography
+      knecta:display_name: state code
+  - name: StateName
+    type: ValueType
+    description: Full name of a state, for example California.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Geography
+      knecta:display_name: state name
+      knecta:synonyms:
+        - state name
+  - name: State
+    type: EntityType
+    description: A US state where customers live and stores operate. Each state belongs to exactly one region.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: StateCode
+        multiplicity: OneToOne
+        verbalizes:
+          - '{State} is identified by {StateCode}'
+      - name: name
+        roles:
+          - concept: StateName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{State} is named {StateName}'
+      - name: in_region
+        description: The region a state is reported under.
+        roles:
+          - concept: Region
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{State} is in {Region}'
+    annotations:
+      knecta:domain: Geography
+      knecta:display_name: State
+      knecta:synonyms:
+        - US state
+  - name: CategoryId
+    type: ValueType
+    description: Identifier of a product category.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: category id
+  - name: CategoryName
+    type: ValueType
+    description: Name of a product category, for example Home & Kitchen.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: category name
+      knecta:synonyms:
+        - category
+  - name: Category
+    type: EntityType
+    description: A group of related products the business plans, buys and reports by, for example Electronics or Toys.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: CategoryId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Category} is identified by {CategoryId}'
+      - name: name
+        roles:
+          - concept: CategoryName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Category} is named {CategoryName}'
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: Product category
+      knecta:synonyms:
+        - product category
+        - department
+        - product group
+  - name: ProductId
+    type: ValueType
+    description: Identifier of a product.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: product id
+  - name: ProductName
+    type: ValueType
+    description: Name of a product.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: product name
+      knecta:synonyms:
+        - item name
+  - name: ListPrice
+    type: ValueType
+    description: Current list price of one unit of a product.
+    extends:
+      - Decimal
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: list price
+      knecta:synonyms:
+        - price
+  - name: UnitCost
+    type: ValueType
+    description: What one unit of a product costs the business.
+    extends:
+      - Decimal
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: unit cost
+      knecta:synonyms:
+        - cost
+  - name: ProductActive
+    type: ValueType
+    description: True while a product is sold; false once it is discontinued.
+    extends:
+      - Boolean
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: product active
+      knecta:synonyms:
+        - discontinued
+  - name: Product
+    type: EntityType
+    description: An item the stores sell. A product belongs to one category and has a list price and a unit cost.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: ProductId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Product} is identified by {ProductId}'
+      - name: name
+        roles:
+          - concept: ProductName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Product} is named {ProductName}'
+      - name: list_price
+        roles:
+          - concept: ListPrice
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Product} is listed at {ListPrice}'
+      - name: unit_cost
+        roles:
+          - concept: UnitCost
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Product} costs {UnitCost} per unit'
+      - name: active
+        roles:
+          - concept: ProductActive
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Product} has active flag {ProductActive}'
+      - name: in_category
+        description: The category a product is reported under.
+        roles:
+          - concept: Category
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Product} belongs to {Category}'
+    annotations:
+      knecta:domain: Products
+      knecta:display_name: Product
+      knecta:synonyms:
+        - item
+        - merchandise
+        - SKU
+  - name: PromotionId
+    type: ValueType
+    description: Identifier of a promotion.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: promotion id
+  - name: PromotionName
+    type: ValueType
+    description: Name of a promotion, for example Summer Sale.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: promotion name
+      knecta:synonyms:
+        - campaign name
+  - name: PromoCode
+    type: ValueType
+    description: Code a customer enters at checkout to get the promotion; stored in lower case.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: promo code
+      knecta:synonyms:
+        - coupon code
+        - promotion code
+  - name: PromotionDiscount
+    type: ValueType
+    description: Advertised discount of a promotion, in percent.
+    extends:
+      - Decimal
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: promotion discount
+      knecta:synonyms:
+        - discount
+  - name: PromotionStart
+    type: ValueType
+    description: First day of a promotion.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: promotion start
+  - name: PromotionEnd
+    type: ValueType
+    description: Last day of a promotion.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: promotion end
+  - name: Promotion
+    type: EntityType
+    description: A marketing campaign that gives a discount on some products during a date window, for example the Holiday Special.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: PromotionId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Promotion} is identified by {PromotionId}'
+      - name: name
+        roles:
+          - concept: PromotionName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Promotion} is named {PromotionName}'
+      - name: code
+        roles:
+          - concept: PromoCode
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Promotion} is redeemed with {PromoCode}'
+      - name: discount
+        roles:
+          - concept: PromotionDiscount
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Promotion} gives {PromotionDiscount}'
+      - name: starts_on
+        roles:
+          - concept: PromotionStart
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Promotion} starts on {PromotionStart}'
+      - name: ends_on
+        roles:
+          - concept: PromotionEnd
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Promotion} ends on {PromotionEnd}'
+      - name: features
+        description: The products a promotion discounts; a product can be in several promotions.
+        roles:
+          - concept: Product
+        verbalizes:
+          - '{Promotion} features {Product}'
+    annotations:
+      knecta:domain: Marketing
+      knecta:display_name: Promotion
+      knecta:synonyms:
+        - campaign
+        - sale
+        - offer
+  - name: StoreId
+    type: ValueType
+    description: Identifier of a store.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: store id
+  - name: StoreName
+    type: ValueType
+    description: Name of a store, for example Seattle Flagship.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: store name
+      knecta:synonyms:
+        - store name
+  - name: StoreOpened
+    type: ValueType
+    description: Date a store opened.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: store opened
+      knecta:synonyms:
+        - opening date
+  - name: Store
+    type: EntityType
+    description: A retail store. Every order is sold at one store, and stock is held per store. A store is in one state and is managed by one employee.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: StoreId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Store} is identified by {StoreId}'
+      - name: name
+        roles:
+          - concept: StoreName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Store} is named {StoreName}'
+      - name: opened_on
+        roles:
+          - concept: StoreOpened
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Store} opened on {StoreOpened}'
+      - name: located_in
+        description: The state a store operates in (and through it, its region).
+        roles:
+          - concept: State
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Store} is located in {State}'
+      - name: managed_by
+        description: The employee who manages a store.
+        roles:
+          - concept: Employee
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Store} is managed by {Employee}'
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: Store
+      knecta:synonyms:
+        - shop
+        - location
+        - branch
+  - name: EmployeeId
+    type: ValueType
+    description: Identifier of an employee.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: employee id
+  - name: EmployeeName
+    type: ValueType
+    description: Full name of an employee.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: employee name
+  - name: JobTitle
+    type: ValueType
+    description: 'Job title of an employee: Store Manager, Sales Associate or Cashier.'
+    extends:
+      - String
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: job title
+      knecta:synonyms:
+        - role
+        - position
+  - name: HireDate
+    type: ValueType
+    description: Date an employee was hired.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: hire date
+  - name: Employee
+    type: EntityType
+    description: A person who works at one store as a store manager, sales associate or cashier, and handles orders.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: EmployeeId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Employee} is identified by {EmployeeId}'
+      - name: name
+        roles:
+          - concept: EmployeeName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Employee} is named {EmployeeName}'
+      - name: job_title
+        roles:
+          - concept: JobTitle
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Employee} works as {JobTitle}'
+      - name: hired_on
+        roles:
+          - concept: HireDate
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Employee} was hired on {HireDate}'
+      - name: works_at
+        description: The store where an employee works.
+        roles:
+          - concept: Store
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Employee} works at {Store}'
+    annotations:
+      knecta:domain: Stores and staff
+      knecta:display_name: Employee
+      knecta:synonyms:
+        - staff member
+        - associate
+        - staff
+  - name: CustomerId
+    type: ValueType
+    description: Identifier of a customer.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: customer id
+  - name: CustomerName
+    type: ValueType
+    description: Full name of a customer.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: customer name
+  - name: CustomerSegment
+    type: ValueType
+    description: 'Segment of a customer: Consumer, Corporate or Home Office.'
+    extends:
+      - String
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: customer segment
+      knecta:synonyms:
+        - customer type
+        - segment
+  - name: CustomerCity
+    type: ValueType
+    description: City a customer lives in.
+    extends:
+      - String
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: customer city
+  - name: SignupDate
+    type: ValueType
+    description: Date a customer registered.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: signup date
+      knecta:synonyms:
+        - joined
+  - name: Customer
+    type: EntityType
+    description: A person or business that places orders. Customers are grouped into segments (Consumer, Corporate, Home Office) and live in one state.
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: CustomerId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Customer} is identified by {CustomerId}'
+      - name: name
+        roles:
+          - concept: CustomerName
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Customer} is named {CustomerName}'
+      - name: segment
+        roles:
+          - concept: CustomerSegment
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Customer} belongs to segment {CustomerSegment}'
+      - name: city
+        roles:
+          - concept: CustomerCity
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Customer} lives in city {CustomerCity}'
+      - name: signed_up_on
+        roles:
+          - concept: SignupDate
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Customer} signed up on {SignupDate}'
+      - name: lives_in
+        description: The state of a customer (and through it, the customer region).
+        roles:
+          - concept: State
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Customer} lives in {State}'
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: Customer
+      knecta:synonyms:
+        - client
+        - buyer
+        - shopper
+  - name: OrderNumber
+    type: ValueType
+    description: Identifier of an order.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: order number
+  - name: OrderDate
+    type: ValueType
+    description: Date an order was placed. Periods of sales (years, halves, quarters) are read on this date.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: order date
+      knecta:synonyms:
+        - purchase date
+  - name: ShipDate
+    type: ValueType
+    description: Date an order was shipped; empty for a cancelled order.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: ship date
+      knecta:synonyms:
+        - delivery date
+  - name: OrderStatus
+    type: ValueType
+    description: 'Status of an order: Completed, Shipped or Cancelled.'
+    extends:
+      - String
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: order status
+      knecta:synonyms:
+        - order state
+  - name: ShippingCost
+    type: ValueType
+    description: Shipping charge of a whole order (one amount per order, not per line).
+    extends:
+      - Decimal
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: shipping cost
+      knecta:synonyms:
+        - freight
+        - delivery fee
+  - name: Order
+    type: EntityType
+    description: 'One purchase by a customer at a store, handled by an employee, on an order date. An order has a status: Completed, Shipped or Cancelled; a cancelled order has no ship date.'
+    identify_by:
+      - id
+    relationships:
+      - name: id
+        roles:
+          - concept: OrderNumber
+        multiplicity: OneToOne
+        verbalizes:
+          - '{Order} is identified by {OrderNumber}'
+      - name: ordered_on
+        roles:
+          - concept: OrderDate
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} was placed on {OrderDate}'
+      - name: shipped_on
+        roles:
+          - concept: ShipDate
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} was shipped on {ShipDate}'
+      - name: status
+        roles:
+          - concept: OrderStatus
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} has status {OrderStatus}'
+      - name: shipping_cost
+        roles:
+          - concept: ShippingCost
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} is charged {ShippingCost} for shipping'
+      - name: placed_by
+        description: The customer who placed an order.
+        roles:
+          - concept: Customer
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} is placed by {Customer}'
+      - name: sold_at
+        description: The store that sold an order.
+        roles:
+          - concept: Store
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} is sold at {Store}'
+      - name: handled_by
+        description: The employee who handled an order.
+        roles:
+          - concept: Employee
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{Order} is handled by {Employee}'
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: Order
+      knecta:synonyms:
+        - sales order
+        - purchase
+  - name: OrderLineId
+    type: ValueType
+    description: Identifier of an order line.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: order line id
+  - name: UnitsSold
+    type: ValueType
+    description: Units of the product sold on an order line.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: units sold
+      knecta:synonyms:
+        - units
+        - quantity
+  - name: LineAmount
+    type: ValueType
+    description: Amount of an order line after discount; the basis of revenue.
+    extends:
+      - Decimal
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: line amount
+      knecta:synonyms:
+        - sales amount
+        - revenue
+  - name: LineDiscount
+    type: ValueType
+    description: Discount applied to an order line, in percent.
+    extends:
+      - Decimal
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: line discount
+  - name: OrderLine
+    type: EntityType
+    description: 'One product on an order: the units sold and the line amount after discount. Revenue is the sum of line amounts; net revenue leaves out cancelled orders.'
+    identify_by:
+      - id
+    requires:
+      - OrderLine counts in net revenue only when OrderStatus of its Order is not 'Cancelled'; gross revenue counts every OrderLine
+    relationships:
+      - name: id
+        roles:
+          - concept: OrderLineId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{OrderLine} is identified by {OrderLineId}'
+      - name: quantity
+        roles:
+          - concept: UnitsSold
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{OrderLine} sells {UnitsSold}'
+      - name: amount
+        roles:
+          - concept: LineAmount
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{OrderLine} amounts to {LineAmount}'
+      - name: discount
+        roles:
+          - concept: LineDiscount
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{OrderLine} is discounted by {LineDiscount}'
+      - name: part_of
+        description: The order a line belongs to.
+        roles:
+          - concept: Order
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{OrderLine} is part of {Order}'
+      - name: sells
+        description: The product sold on a line.
+        roles:
+          - concept: Product
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{OrderLine} sells {Product}'
+    annotations:
+      knecta:domain: Sales
+      knecta:display_name: Order line
+      knecta:synonyms:
+        - order item
+        - line item
+        - sale
+  - name: StockLevelId
+    type: ValueType
+    description: Identifier of a stock count.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Inventory
+      knecta:display_name: stock level id
+  - name: UnitsOnHand
+    type: ValueType
+    description: Units in stock at the snapshot date.
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Inventory
+      knecta:display_name: units on hand
+      knecta:synonyms:
+        - on hand
+        - stock units
+  - name: SnapshotDate
+    type: ValueType
+    description: Date a stock count was taken.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Inventory
+      knecta:display_name: snapshot date
+      knecta:synonyms:
+        - as of
+  - name: StockLevel
+    type: EntityType
+    description: Units of one product held at one store, counted at a snapshot date (2024-06-30 and 2024-12-31).
+    identify_by:
+      - id
+    requires:
+      - 'StockLevel.units_on_hand is a count at one SnapshotDate: compare or total it within one snapshot date, never sum it across snapshot dates'
+    relationships:
+      - name: id
+        roles:
+          - concept: StockLevelId
+        multiplicity: OneToOne
+        verbalizes:
+          - '{StockLevel} is identified by {StockLevelId}'
+      - name: units_on_hand
+        roles:
+          - concept: UnitsOnHand
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{StockLevel} counts {UnitsOnHand}'
+      - name: counted_on
+        roles:
+          - concept: SnapshotDate
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{StockLevel} was counted on {SnapshotDate}'
+      - name: of_product
+        description: The product counted.
+        roles:
+          - concept: Product
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{StockLevel} is stock of {Product}'
+      - name: held_at
+        description: The store that holds the stock.
+        roles:
+          - concept: Store
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{StockLevel} is held at {Store}'
+    annotations:
+      knecta:domain: Inventory
+      knecta:display_name: Stock level
+      knecta:synonyms:
+        - stock
+        - inventory
+        - units on hand
+  - name: SatisfactionScore
+    type: ValueType
+    description: Score a customer gives in the satisfaction survey, from 1 (very unhappy) to 5 (very happy).
+    extends:
+      - Integer
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: satisfaction score
+      knecta:synonyms:
+        - CSAT
+        - satisfaction rating
+  - name: SurveyDate
+    type: ValueType
+    description: Date a satisfaction survey was answered.
+    extends:
+      - Date
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: survey date
+  - name: CustomerSatisfaction
+    type: EntityType
+    description: 'A customer''s answer to the satisfaction survey sent after an order: a score from 1 to 5 about the store that sold it. No survey data is collected yet, so nothing is mapped.'
+    relationships:
+      - name: score
+        roles:
+          - concept: SatisfactionScore
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{CustomerSatisfaction} has score {SatisfactionScore}'
+      - name: answered_on
+        roles:
+          - concept: SurveyDate
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{CustomerSatisfaction} was answered on {SurveyDate}'
+      - name: given_by
+        description: The customer who answered the survey.
+        roles:
+          - concept: Customer
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{CustomerSatisfaction} is given by {Customer}'
+      - name: rates
+        description: The store the answer is about.
+        roles:
+          - concept: Store
+        multiplicity: ManyToOne
+        verbalizes:
+          - '{CustomerSatisfaction} rates {Store}'
+    annotations:
+      knecta:domain: Customers
+      knecta:display_name: Customer satisfaction
+      knecta:synonyms:
+        - customer satisfaction score
+        - CSAT
+        - satisfaction survey
+        - NPS

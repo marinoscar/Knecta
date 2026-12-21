@@ -1,4 +1,5 @@
-import { AnswerCheckMetadata, CannotAnswerArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, CannotAnswerArtifact, JoinPlanArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import type { MetricConformanceOutcome } from '../evidence/types';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
@@ -147,4 +148,54 @@ const BUSINESS_TERMS_WARNINGS: Record<string, string> = {
 /** Caveats for business-layer failures recorded in the context pack's warnings (nothing fails silently). */
 export function businessTermsCaveats(warnings: string[] | null | undefined): string[] {
   return (warnings ?? []).filter((w) => w in BUSINESS_TERMS_WARNINGS).map((w) => BUSINESS_TERMS_WARNINGS[w]);
+}
+
+/** The text of an analysis reason code (`code: text`), without the code. */
+export function sqlAnalysisReasonText(reason: string | null | undefined): string {
+  if (!reason) return 'the statement was not analysed';
+  const i = reason.indexOf(': ');
+  return i >= 0 ? reason.slice(i + 2) : reason;
+}
+
+/**
+ * One caveat per step whose join check stood on the declaration alone (DA4.3):
+ * the statement could not be parsed (or a join could not be traced), so the
+ * joins in the SQL itself were not checked. None when every statement parsed.
+ */
+export function joinCheckCaveats(joinPlan: Pick<JoinPlanArtifact, 'steps'> | null | undefined): string[] {
+  return (joinPlan?.steps ?? [])
+    .filter((s) => s.joinCheckSource === 'declared')
+    .map(
+      (s) =>
+        `Step ${s.stepId}: the joins were checked against the relationships the query declared, not against the SQL itself: ${sqlAnalysisReasonText(s.joinCheckReason)}.`,
+    );
+}
+
+/** "<metric> was not applied as defined" (DA4.4, metric conformance guard). */
+export function metricNotAppliedCaveat(metric: string): string {
+  return `${metric} was not applied as defined: the query computes it differently from the ontology's definition.`;
+}
+
+/**
+ * Caveats of the metric conformance guard (DA4.4): one per metric the query
+ * names but computes differently, and one per step whose query was sent back
+ * to apply a definition (`guards.metricConformance.repair`). None when the
+ * guard did not run or found nothing.
+ */
+export function metricConformanceCaveats(
+  outcome: Pick<MetricConformanceOutcome, 'checked' | 'adapted'> | null | undefined,
+  stepResults?: Array<Pick<StepResult, 'stepId' | 'metricRepair'>> | null,
+): string[] {
+  const caveats: string[] = [];
+  for (const r of stepResults ?? []) {
+    if (!r.metricRepair) continue;
+    const names = r.metricRepair.metrics.join(', ');
+    caveats.push(
+      r.metricRepair.outcome === 'repaired'
+        ? `Step ${r.stepId}: the query was sent back once to apply the definition of ${names}; the repaired query ran.`
+        : `Step ${r.stepId}: the query was sent back once to apply the definition of ${names}, but the repair could not be used, so the original query ran.`,
+    );
+  }
+  if (outcome?.checked) for (const name of outcome.adapted) caveats.push(metricNotAppliedCaveat(name));
+  return caveats;
 }

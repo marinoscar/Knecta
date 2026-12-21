@@ -8,6 +8,9 @@
  *  D. A disconnected pair yields "cannot answer" with the reason and no SQL.
  *  E. A query whose relationshipsUsed is not in the tree is regenerated once, then fails.
  *  F. Dataset validation, the join check and the Planner prompt.
+ *  G. Parsed joins (DA4.3, #336): the joins of the statement itself must be the
+ *     step's relationships on the same ON columns; an unparsed statement leaves
+ *     the check to the declaration, with a caveat.
  */
 
 import { buildDataAgentGraph, routeAfterGrounding } from '../../graph';
@@ -15,7 +18,8 @@ import { createGroundingNode, buildDatasetNameResolver } from '../grounding.node
 import { createSqlBuilderNode, JOIN_CHECK_FAILED } from '../sql-builder.node';
 import { createExplainerNode } from '../explainer.node';
 import { buildPlannerPrompt } from '../../prompts/planner.prompt';
-import { checkQueryJoins } from '../../utils/join-check';
+import { checkQueryJoins, checkQueryJoinsDetailed } from '../../utils/join-check';
+import { joinCheckCaveats } from '../../utils/result-caveats';
 import { DataAgentTracer } from '../../utils/data-agent-tracer';
 import { DataAgentStateType } from '../../state';
 import { GroundedStep, PlanArtifact, PlanStep, QuerySpec } from '../../types';
@@ -574,5 +578,162 @@ describe('Planner prompt', () => {
     expect(prompt).toContain('Other datasets in the ontology (names only');
     expect(prompt).toContain('products, warehouses');
     expect(prompt).not.toMatch(/navigator/i);
+  });
+});
+
+// ─── G. Parsed joins (DA4.3) ───
+
+describe('SQL Builder — parsed join check (DA4.3)', () => {
+  const DATASETS = ['customers', 'orders', 'order_items', 'products', 'calendar', 'warehouses'].map((n) => ({ name: n, source: `public.${n}` }));
+  const PG = { dialect: 'postgresql' as const, datasets: DATASETS };
+
+  const fourTableStep = (): GroundedStep => ({
+    stepId: 1,
+    strategy: 'sql',
+    datasets: ['customers', 'products'],
+    bridgeDatasets: ['order_items', 'orders'],
+    status: 'ok',
+    tree: { datasets: ['customers', 'products', 'order_items', 'orders'], bridgeDatasets: ['order_items', 'orders'], edges: TOPOLOGY.edges.slice(0, 3) },
+    alternatives: [],
+    droppedDatasets: [],
+    warnings: [],
+  });
+
+  const calendarStep = (): GroundedStep => ({
+    stepId: 1,
+    strategy: 'sql',
+    datasets: ['orders', 'calendar'],
+    bridgeDatasets: [],
+    status: 'ambiguous',
+    tree: null,
+    alternatives: [
+      { datasets: ['orders', 'calendar'], bridgeDatasets: [], edges: [TOPOLOGY.edges[3]] },
+      { datasets: ['orders', 'calendar'], bridgeDatasets: [], edges: [TOPOLOGY.edges[4]] },
+    ],
+    droppedDatasets: [],
+    warnings: [],
+  });
+
+  // Declares the right relationship, joins customers on another column
+  const WRONG_ON_SQL =
+    'SELECT c.segment, p.category, SUM(oi.quantity) AS units FROM public.order_items oi ' +
+    'JOIN public.orders o ON oi.order_id = o.id JOIN public.customers c ON o.customer_id = c.segment ' +
+    'JOIN public.products p ON oi.product_id = p.id GROUP BY 1, 2';
+
+  it('passes the full tree with the source parsed_sql', () => {
+    expect(checkQueryJoinsDetailed(query(), fourTableStep(), PG)).toEqual({ stepId: 1, violations: [], source: 'parsed_sql' });
+  });
+
+  it('fails a query that declares a valid relationship but joins on other columns', () => {
+    // The declaration alone passes
+    expect(checkQueryJoins(query({ fullSql: WRONG_ON_SQL }), fourTableStep())).toEqual([]);
+    const check = checkQueryJoinsDetailed(query({ fullSql: WRONG_ON_SQL }), fourTableStep(), PG);
+    expect(check.source).toBe('parsed_sql');
+    expect(check.violations).toHaveLength(1);
+    expect(check.violations[0]).toContain('the SQL joins orders and customers ON orders.customer_id = customers.segment');
+    expect(check.violations[0]).toContain('is not a relationship of the step');
+    expect(check.violations[0]).toContain('"orders_customer" ON orders.customer_id = customers.id');
+  });
+
+  it('fails a join the statement makes through a relationship relationshipsUsed does not list', () => {
+    // The SQL joins on the ship date and declares the order date
+    const spec = query({
+      fullSql: 'SELECT c.month, COUNT(*) FROM public.orders o JOIN public.calendar c ON o.ship_date = c.date GROUP BY 1',
+      relationshipsUsed: ['orders_order_date'],
+      datasetsUsed: ['orders', 'calendar'],
+    });
+    expect(checkQueryJoins(spec, calendarStep())).toEqual([]);
+    const violations = checkQueryJoins(spec, calendarStep(), PG);
+    expect(violations.join(' ')).toContain('through "orders_ship_date", but relationshipsUsed does not list it');
+  });
+
+  it('accepts two CTEs pre-aggregated per key and joined on the shared key (fan-out pattern)', () => {
+    // order_items and returns both point at orders on order_id; the query never reads orders itself
+    const sharedStep: GroundedStep = {
+      ...fourTableStep(),
+      datasets: ['order_items', 'returns'],
+      bridgeDatasets: ['orders'],
+      tree: {
+        datasets: ['order_items', 'returns', 'orders'],
+        bridgeDatasets: ['orders'],
+        edges: [
+          edge('order_items_order', 'order_items', 'orders', ['order_id'], ['id']),
+          edge('returns_order', 'returns', 'orders', ['order_id'], ['id']),
+        ],
+      },
+    };
+    const spec = query({
+      fullSql:
+        'WITH s AS (SELECT order_id, SUM(quantity) AS qty FROM public.order_items GROUP BY order_id), ' +
+        'r AS (SELECT order_id, COUNT(*) AS n FROM public.returns GROUP BY order_id) ' +
+        'SELECT s.order_id, s.qty, r.n FROM s JOIN r ON r.order_id = s.order_id',
+      relationshipsUsed: ['order_items_order', 'returns_order'],
+      datasetsUsed: ['order_items', 'returns', 'orders'],
+    });
+    const check = checkQueryJoinsDetailed(spec, sharedStep, {
+      dialect: 'postgresql',
+      datasets: [...DATASETS, { name: 'returns', source: 'public.returns' }],
+    });
+    expect(check.violations).toEqual([]);
+    expect(check.source).toBe('parsed_sql');
+  });
+
+  it('a statement that cannot be parsed leaves the check to the declaration, with the reason', () => {
+    const spec = query({ fullSql: `${FOUR_TABLE_SQL} QUALIFY ROW_NUMBER() OVER () = 1` });
+    const check = checkQueryJoinsDetailed(spec, fourTableStep(), PG);
+    expect(check.violations).toEqual([]);
+    expect(check.source).toBe('declared');
+    expect(check.reason).toMatch(/^parse_error/);
+    // Nothing is reported as parsed for a connection type with no parser dialect either
+    expect(checkQueryJoinsDetailed(query(), fourTableStep(), { dialect: null, datasets: DATASETS }).source).toBe('declared');
+  });
+
+  it('a joined table that matches no dataset leaves the check to the declaration', () => {
+    const check = checkQueryJoinsDetailed(query(), fourTableStep(), { dialect: 'postgresql', datasets: [] });
+    expect(check.source).toBe('declared');
+    expect(check.reason).toMatch(/^table_not_mapped/);
+  });
+
+  async function groundedFourTable() {
+    return ground(buildBaseState({ plan: buildPlan([step(['customers', 'products'])]) }));
+  }
+
+  it('regenerates once when the ON columns differ from the relationship, then fails the step', async () => {
+    const wrong = query({ fullSql: WRONG_ON_SQL });
+    const { invoke, llm } = sqlModel([wrong], [wrong]);
+    const state = await buildSql(await groundedFourTable(), llm);
+
+    expect(invoke).toHaveBeenCalledTimes(2);
+    const retryMessages = invoke.mock.calls[1][0];
+    const retryText = retryMessages[retryMessages.length - 1].content as string;
+    expect(retryText).toContain('rejected by the join check');
+    expect(retryText).toContain('orders.customer_id = customers.segment');
+    expect(state.querySpecs).toEqual([]);
+    expect(state.cannotAnswer!.detail).toContain(JOIN_CHECK_FAILED);
+  });
+
+  it('records joinCheckSource parsed_sql after a regeneration fixes the ON columns', async () => {
+    const { invoke, llm } = sqlModel([query({ fullSql: WRONG_ON_SQL })], [query()]);
+    const state = await buildSql(await groundedFourTable(), llm);
+
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(state.cannotAnswer).toBeNull();
+    expect(state.joinPlan!.steps![0].joinCheckSource).toBe('parsed_sql');
+    expect(joinCheckCaveats(state.joinPlan)).toEqual([]);
+  });
+
+  it('records joinCheckSource declared and a caveat for a statement that cannot be parsed', async () => {
+    const { invoke, llm } = sqlModel([query({ fullSql: `${FOUR_TABLE_SQL} QUALIFY ROW_NUMBER() OVER () = 1` })]);
+    const state = await buildSql(await groundedFourTable(), llm);
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(state.cannotAnswer).toBeNull();
+    const grounded = state.joinPlan!.steps![0];
+    expect(grounded.joinCheckSource).toBe('declared');
+    expect(grounded.joinCheckReason).toMatch(/^parse_error/);
+    const caveats = joinCheckCaveats(state.joinPlan);
+    expect(caveats).toHaveLength(1);
+    expect(caveats[0]).toContain('Step 1: the joins were checked against the relationships the query declared, not against the SQL itself');
+    expect(caveats[0]).toContain('the SQL parser could not read the statement');
   });
 });

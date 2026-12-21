@@ -71,7 +71,7 @@ describe('streaming answer in the chat', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('renders the early result table under the phase indicator before the narrative starts', () => {
+  it('renders the early result table under the progress feed before the narrative starts', () => {
     renderView([user, assistant()], [...phaseEvents, stepResult()]);
 
     const preview = screen.getByRole('region', { name: 'Query results so far' });
@@ -79,8 +79,10 @@ describe('streaming answer in the chat', () => {
     expect(within(preview).getByText('West')).toBeInTheDocument();
     expect(within(preview).getByText('NULL')).toBeInTheDocument();
     expect(within(preview).getByText('2 rows')).toBeInTheDocument();
-    // Phase indicator is shown above it
-    expect(screen.getByText('Explain')).toBeInTheDocument();
+    // The progress feed (#357) is shown above it, the running step last
+    const feed = screen.getByTestId('agent-progress-feed');
+    expect(within(feed).getByText('Writing the answer')).toBeInTheDocument();
+    expect(feed.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows streamed text as it arrives, with the early table still visible', () => {

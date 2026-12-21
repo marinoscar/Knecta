@@ -6,8 +6,10 @@
  * `data.ts`), its hand-written gold semantic model (`osi-model.ts`), the
  * benchmark questions with reference SQL (`questions.yaml`), verified
  * examples (`verified-queries.yaml`) and labelled value phrases
- * (`value-phrases.yaml`), and the frozen schema dump of the schema-only
- * control arm (`schema-dump.txt`, built by `control/schema-dump.ts`).
+ * (`value-phrases.yaml`), the frozen schema dump of the schema-only
+ * control arm (`schema-dump.txt`, built by `control/schema-dump.ts`), and the
+ * curated business layer (`business-ontology.yaml`, `business-mapping.yaml`;
+ * DA4.17) the install imports in place of the seed.
  *
  * Suite version rule: any change that can change a result (a question, a
  * reference answer, the data, the grading rule) raises `version` and adds a
@@ -22,16 +24,17 @@ import { buildOsiModel } from './osi-model';
 
 export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
   key: 'knecta-fixture',
-  version: 3,
+  version: 4,
   title: 'Knecta fixture',
   description:
     'An invented retail business (stores, customers, orders, products, promotions and stock) with a hand-written gold semantic model. ' +
     'Questions cover single tables, joins up to four tables, metrics, literal filters, time, fan-out, ambiguous joins, follow-ups, ' +
-    'empty results, information questions and questions the data cannot answer.',
+    'empty results, information questions, questions the data cannot answer, and research questions one query cannot answer ' +
+    '(with a curated business layer).',
   schemaName: FIXTURE_SCHEMA,
   counts: {
-    questions: 83,
-    categories: 12,
+    questions: 101,
+    categories: 13,
     verifiedQueries: 8,
     valuePhrases: 16,
     tables: 13,
@@ -41,6 +44,16 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
     metrics: 7,
   },
   changelog: [
+    {
+      version: 4,
+      date: '2026-12-21',
+      changes:
+        'Deep research (DA4.17): category research with 16 questions one query cannot answer (period over period by a dimension, share of total and ranking within groups, ' +
+        'two facts compared on a shared dimension, decomposition of a change), each with the final table as reference SQL and the findings it expects; ' +
+        'one partial question (expect: partial, unansweredConcepts) and one the data cannot answer; a curated business layer (business-ontology.yaml, business-mapping.yaml: ' +
+        'definitions, synonyms, relationship sentences, two rules, CustomerSatisfaction deliberately unmapped) that the install imports in place of the seed. ' +
+        'New checks findings and unanswered for research reports; rows of a research answer compare the primary finding. Existing questions, data and model unchanged.',
+    },
     {
       version: 3,
       date: '2026-12-21',
@@ -62,7 +75,7 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
         'First versioned release: the fixture, gold model, 83 questions and 8 verified examples of the command-line benchmark (DA2.1 to DA3.6), plus 16 labelled value phrases.',
     },
   ],
-  fingerprint: 'sha256:6982a60a15e66c5072044fa47cd4dde4e61ca3d7d96e75a012e21d2c47e92456',
+  fingerprint: 'sha256:96fd62bb298852ce832854dd485f8ad6a01872a685cfbc1a46c0bb8f765a8f1b',
   dir: __dirname,
   files: {
     schema: 'schema.sql',
@@ -71,6 +84,7 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
     valuePhrases: 'value-phrases.yaml',
     schemaDump: 'schema-dump.txt',
   },
+  businessLayer: { ontology: 'business-ontology.yaml', mapping: 'business-mapping.yaml' },
   buildData: () => buildFixtureData(),
   tableOrder: TABLE_ORDER,
   buildSemanticModel: buildOsiModel,

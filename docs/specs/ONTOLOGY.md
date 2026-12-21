@@ -136,6 +136,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 - A graph is version 2 when it has an `OntologyMeta` node with `graphVersion: 2`. A graph written before this change (version 1) has no `OntologyMeta`, no `Metric` nodes and none of the v2 properties.
 - **Compatibility:** a version 1 ontology keeps working. `getModelContext` returns `null` for it, and the Data Agent then treats metrics and model context as absent (its prompts are byte-identical to before). Rebuild an ontology to upgrade it to version 2.
 - `ai_context` values are flattened to one string (`aiContext`): the instructions, then `Examples:` with one example per line. Synonyms are stored separately as a list. Sample data is not stored.
+- **Knecta values (SMQ.4):** since #312 a semantic model keeps `data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio` and the dataset `label` in `custom_extensions` (`vendor_name: "COMMON"`, `data: '{"knecta":{...}}'`) instead of `ai_context`. The graph builder reads either place and writes the pre-SMQ.4 inline shape to Neo4j (`aiContext`, `label` and the rest as before), so grounding and prompts are unchanged. See `docs/specs/SEMANTIC-MODELS.md`, "Ossie schema validation".
 - `nodeCount` on the `ontologies` row counts Dataset + Field + Metric nodes + the one OntologyMeta node; `relationshipCount` counts HAS_FIELD + RELATES_TO + USES edges.
 
 ### Node Properties
@@ -917,8 +918,8 @@ The migration enables `pg_trgm` when the server allows it; without it, matching 
 
 From the semantic model (`field-selection.ts`):
 
-1. Text-typed (`ai_context.data_type`: varchar, text, char, string, enum and their variants). A field without a recorded type (models generated before data types were recorded) is counted, and skipped as `not_text` when every value read is a number, a date or a boolean.
-2. Not a key: not in the primary key or a single-column unique key, not `ai_context.is_primary_key`, and the name does not look like an id (`id`, `*_id`, `*_key`, `uuid`, `guid`). A foreign-key code such as `customers.state_code` is not a key here: it is what a filter names.
+1. Text-typed (`data_type` of the field's Knecta extension, or `ai_context.data_type` in a model stored before SMQ.4: varchar, text, char, string, enum and their variants). A field without a recorded type (models generated before data types were recorded) is counted, and skipped as `not_text` when every value read is a number, a date or a boolean.
+2. Not a key: not in the primary key or a single-column unique key, not the Knecta `is_primary_key` (extension, or `ai_context.is_primary_key` before SMQ.4), and the name does not look like an id (`id`, `*_id`, `*_key`, `uuid`, `guid`). A foreign-key code such as `customers.state_code` is not a key here: it is what a filter names.
 3. Not a time field (`dimension.is_time` or a date/time type), not a calculated expression (the expression must be a plain column name).
 4. Not marked sensitive in the field's or dataset's `ai_context` or custom extensions, and the name matches no deny pattern (setting `denyPatterns`).
 5. Then the build counts each candidate's distinct values (`DiscoveryService.getColumnStats`) and keeps those with 1 to `maxValuesPerField` values, at most `maxFieldsPerOntology` fields, lowest count first.
@@ -961,7 +962,7 @@ Values are warehouse data copied into Knecta: read only through the ontology (`o
 
 ## Business layer
 
-Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.2 to BO.18. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.2 to BO.18. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1. It can be exported in the 0.3.0.dev0 shape (`GET /api/semantic-models/:id/export?spec=0.3`, SMQ.17), validated in CI against a separately pinned schema commit; see [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#ossie-03-export-smq17). The mapping document's `semantic_model_ref` names the stored model, not that export.
 
 **Map of this chapter.** [Invariants](#business-layer) · [Storage](#storage) · [Code](#code) · [Validation](#validation) · [Write API](#api-bo4) · [Graph projection and its speed](#graph-projection-bo6) · [Mapping status](#mapping-status-bo6) · [Slices](#slices-bo7) · [Search](#search-bo8) · [Seed](#seed-bo5) · [Rebuild](#rebuild-and-the-business-layer) · [Data Agent, MCP and settings](#data-agent-mcp-and-settings-bo13-bo14) · [Screens](#screens-bo9-to-bo12-bo16-bo17) · [Scale and how it is measured](#scale-and-how-it-is-measured-bo15)
 

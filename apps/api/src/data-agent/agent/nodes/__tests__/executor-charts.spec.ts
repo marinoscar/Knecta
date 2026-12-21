@@ -133,6 +133,7 @@ describe('executor charts built in code', () => {
         { label: 'S', value: 2 },
         { label: 'N', value: 1 },
       ],
+      alternatives: ['bar', 'pie'],
     });
   });
 

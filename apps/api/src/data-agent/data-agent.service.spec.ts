@@ -2,9 +2,10 @@ import { Test, TestingModule } from '@nestjs/testing';
 import {
   NotFoundException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataAgentService } from './data-agent.service';
+import { DataAgentService, shareEvidence } from './data-agent.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   createMockPrismaService,
@@ -252,7 +253,7 @@ describe('DataAgentService', () => {
       const result = await service.findChats(query, mockUserId);
 
       expect(result).toEqual({
-        items: mockChats,
+        items: mockChats.map((c) => ({ ...c, lastAnswer: null })),
         total: 1,
         page: 1,
         pageSize: 20,
@@ -275,6 +276,12 @@ describe('DataAgentService', () => {
               status: true,
               dataAgentEnabled: true,
             },
+          },
+          messages: {
+            where: { role: 'assistant' },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { status: true, metadata: true },
           },
         },
       });
@@ -319,6 +326,163 @@ describe('DataAgentService', () => {
           }),
         }),
       );
+    });
+
+    describe('lastAnswer (HOME.8, #405)', () => {
+      const baseQuery: ChatQueryDto = {
+        page: 1,
+        pageSize: 20,
+        sortBy: 'updatedAt',
+        sortOrder: 'desc',
+      };
+
+      function chatRow(i: number, messages: Array<{ status: string; metadata: unknown }>) {
+        return {
+          ...mockChat,
+          id: `chat-${i}`,
+          ontology: { name: 'Test Ontology', status: 'ready', dataAgentEnabled: true },
+          messages,
+        };
+      }
+
+      it('gives every item a lastAnswer derived from its last assistant message, or null', async () => {
+        mockPrisma.dataChat.findMany.mockResolvedValue([
+          chatRow(1, [
+            {
+              status: 'complete',
+              metadata: {
+                verifiedQueryUsed: { id: 'vq-1' },
+                caveats: [{ kind: 'a' }, { kind: 'b' }],
+                narrative: 'SECRET ANSWER TEXT',
+              },
+            },
+          ]),
+          chatRow(2, [{ status: 'generating', metadata: null }]),
+          chatRow(3, [{ status: 'complete', metadata: { cannotAnswer: { reason: 'no_matching_data' } } }]),
+          chatRow(4, [{ status: 'clarification_needed', metadata: { clarificationQuestions: [] } }]),
+          chatRow(5, [{ status: 'failed', metadata: { error: 'boom' } }]),
+          chatRow(6, [{ status: 'complete', metadata: { mode: 'deep_research' } }]),
+          chatRow(7, []),
+        ] as any);
+        mockPrisma.dataChat.count.mockResolvedValue(7);
+
+        const result = await service.findChats(baseQuery, mockUserId);
+
+        expect(result.items.map((i: any) => i.lastAnswer)).toEqual([
+          { status: 'answered', mode: 'standard', verified: true, caveatCount: 2 },
+          { status: 'running', mode: 'standard', verified: false, caveatCount: 0 },
+          { status: 'cannot_answer', mode: 'standard', verified: false, caveatCount: 0 },
+          { status: 'clarification', mode: 'standard', verified: false, caveatCount: 0 },
+          { status: 'failed', mode: 'standard', verified: false, caveatCount: 0 },
+          { status: 'answered', mode: 'deep_research', verified: false, caveatCount: 0 },
+          null,
+        ]);
+        // Neither the message rows nor their metadata are returned.
+        for (const item of result.items as any[]) {
+          expect(item).not.toHaveProperty('messages');
+          expect(item).not.toHaveProperty('metadata');
+        }
+        expect(JSON.stringify(result)).not.toContain('SECRET ANSWER TEXT');
+      });
+
+      it('loads the last answers in the same single query whatever the page size', async () => {
+        const run = async (n: number) => {
+          mockPrisma.dataChat.findMany.mockClear();
+          mockPrisma.dataChat.count.mockClear();
+          mockPrisma.dataChatMessage.findMany.mockClear();
+          mockPrisma.dataChatMessage.findFirst.mockClear();
+          mockPrisma.dataChat.findMany.mockResolvedValue(
+            Array.from({ length: n }, (_, i) =>
+              chatRow(i, [{ status: 'complete', metadata: {} }]),
+            ) as any,
+          );
+          mockPrisma.dataChat.count.mockResolvedValue(n);
+          const result = await service.findChats({ ...baseQuery, pageSize: Math.max(n, 1) }, mockUserId);
+          expect(result.items).toHaveLength(n);
+          return (
+            mockPrisma.dataChat.findMany.mock.calls.length +
+            mockPrisma.dataChat.count.mock.calls.length +
+            mockPrisma.dataChatMessage.findMany.mock.calls.length +
+            mockPrisma.dataChatMessage.findFirst.mock.calls.length
+          );
+        };
+
+        const one = await run(1);
+        const twenty = await run(20);
+        expect(one).toBe(2); // one findMany (with the nested last message) + one count
+        expect(twenty).toBe(one);
+      });
+
+      it('lists only the caller\'s own, non-benchmark chats', async () => {
+        mockPrisma.dataChat.findMany.mockResolvedValue([]);
+        mockPrisma.dataChat.count.mockResolvedValue(0);
+
+        await service.findChats({ ...baseQuery, search: 'x' }, mockUserId);
+
+        const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
+        const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
+        for (const where of [listWhere, countWhere]) {
+          expect(where.ownerId).toBe(mockUserId);
+          expect(where.benchmarkId).toBeNull();
+        }
+      });
+
+      it('filters to chats whose last answer is a Deep research run (mode=deep_research)', async () => {
+        (mockPrisma.$queryRaw as any).mockResolvedValue([{ chat_id: 'chat-6' }, { chat_id: 'chat-9' }]);
+        mockPrisma.dataChat.findMany.mockResolvedValue([
+          chatRow(6, [{ status: 'generating', metadata: { claimed: true, mode: 'deep_research' } }]),
+        ] as any);
+        mockPrisma.dataChat.count.mockResolvedValue(1);
+
+        const result = await service.findChats({ ...baseQuery, mode: 'deep_research' }, mockUserId);
+
+        expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
+        // The owner is bound as a parameter of the query, never concatenated into it.
+        const sql = (mockPrisma.$queryRaw as any).mock.calls[0][0];
+        expect(sql.values).toEqual([mockUserId]);
+        expect(sql.strings.join('?')).toContain("metadata->>'mode' = 'deep_research'");
+        expect(sql.strings.join('?')).toContain('benchmark_id IS NULL');
+        const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
+        const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
+        for (const where of [listWhere, countWhere]) {
+          expect(where.id).toEqual({ in: ['chat-6', 'chat-9'] });
+          expect(where.ownerId).toBe(mockUserId);
+          expect(where.benchmarkId).toBeNull();
+        }
+        expect(result.items[0].lastAnswer).toEqual({ status: 'running', mode: 'deep_research', verified: false, caveatCount: 0 });
+      });
+
+      it('runs no extra query without the mode filter', async () => {
+        mockPrisma.dataChat.findMany.mockResolvedValue([]);
+        mockPrisma.dataChat.count.mockResolvedValue(0);
+
+        await service.findChats(baseQuery, mockUserId);
+
+        expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+        expect((mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where.id).toBeUndefined();
+      });
+
+      it('never logs the search text', async () => {
+        const spies = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) =>
+          jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined),
+        );
+        try {
+          mockPrisma.dataChat.findMany.mockResolvedValue([
+            chatRow(1, [{ status: 'complete', metadata: {} }]),
+          ] as any);
+          mockPrisma.dataChat.count.mockResolvedValue(1);
+
+          await service.findChats({ ...baseQuery, search: 'quarterly revenue zeta' }, mockUserId);
+
+          for (const spy of spies) {
+            for (const call of spy.mock.calls) {
+              expect(JSON.stringify(call)).not.toContain('quarterly revenue zeta');
+            }
+          }
+        } finally {
+          spies.forEach((s) => s.mockRestore());
+        }
+      });
     });
 
     it('never lists or counts benchmark chats (BM.8)', async () => {
@@ -664,6 +828,82 @@ describe('DataAgentService', () => {
     });
   });
 
+  describe('updateAssistantMessage: data_agent.answer_completed audit (DA4.18)', () => {
+    const metadata = {
+      routing: { tier: 'analytical' },
+      llmCallCount: 4,
+      durationMs: 2500,
+      plan: { intent: 'Total revenue of ACME Corp in 2024' },
+      turnSummary: { question: 'Total revenue of ACME Corp in 2024', sql: ['SELECT SUM(amount) FROM orders'] },
+    };
+
+    it('writes one audit event with ids, mode, outcome, tier, LLM calls and duration only', async () => {
+      mockPrisma.dataChatMessage.update.mockResolvedValue({
+        id: 'msg-1',
+        chatId: mockChatId,
+        status: 'complete',
+        chat: { ownerId: mockUserId, ontologyId: mockOntologyId, benchmarkId: null },
+      } as any);
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.updateAssistantMessage('msg-1', 'The answer', metadata, 'complete');
+
+      expect(result).not.toHaveProperty('chat');
+      expect(mockPrisma.auditEvent.create).toHaveBeenCalledTimes(1);
+      const data = (mockPrisma.auditEvent.create.mock.calls[0][0] as any).data;
+      expect(data).toMatchObject({
+        actorUserId: mockUserId,
+        action: 'data_agent.answer_completed',
+        targetType: 'data_chat_message',
+        targetId: 'msg-1',
+      });
+      expect(data.meta).toEqual({
+        chatId: mockChatId,
+        messageId: 'msg-1',
+        ontologyId: mockOntologyId,
+        mode: 'standard',
+        outcome: 'answer',
+        tier: 'analytical',
+        llmCalls: 4,
+        durationMs: 2500,
+      });
+      expect(JSON.stringify(data.meta)).not.toMatch(/ACME|revenue|SELECT|The answer/);
+    });
+
+    it('records clarification and error outcomes', async () => {
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      mockPrisma.dataChatMessage.update.mockResolvedValue({
+        id: 'msg-1',
+        chatId: mockChatId,
+        chat: { ownerId: mockUserId, ontologyId: mockOntologyId, benchmarkId: null },
+      } as any);
+      await service.updateAssistantMessage('msg-1', 'Which year?', {}, 'clarification_needed');
+      await service.updateAssistantMessage('msg-1', '', { error: 'boom' }, 'failed');
+      const outcomes = mockPrisma.auditEvent.create.mock.calls.map((c: any) => c[0].data.meta.outcome);
+      expect(outcomes).toEqual(['clarification', 'error']);
+    });
+
+    it('does not audit benchmark trial chats', async () => {
+      mockPrisma.dataChatMessage.update.mockResolvedValue({
+        id: 'msg-1',
+        chatId: mockChatId,
+        chat: { ownerId: mockUserId, ontologyId: mockOntologyId, benchmarkId: 'bench-1' },
+      } as any);
+      await service.updateAssistantMessage('msg-1', 'x', metadata, 'complete');
+      expect(mockPrisma.auditEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('never fails the answer when the audit write fails', async () => {
+      mockPrisma.dataChatMessage.update.mockResolvedValue({
+        id: 'msg-1',
+        chatId: mockChatId,
+        chat: { ownerId: mockUserId, ontologyId: mockOntologyId, benchmarkId: null },
+      } as any);
+      mockPrisma.auditEvent.create.mockRejectedValue(new Error('db down'));
+      await expect(service.updateAssistantMessage('msg-1', 'x', metadata, 'complete')).resolves.toMatchObject({ id: 'msg-1' });
+    });
+  });
+
   describe('getChatMessages', () => {
     it('should return messages in order', async () => {
       const messages = [
@@ -916,5 +1156,27 @@ describe('DataAgentService', () => {
 
       expect(mockPrisma.llmTrace.findMany).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('shareEvidence (DA4.4): the evidence of a shared message', () => {
+  it('keeps the evidence without ids, timings or who verified a query', () => {
+    const shared = shareEvidence({
+      concepts: [{ name: 'Customer', definition: 'A buyer', rulesApplied: [] }],
+      datasets: ['orders'],
+      metrics: [{ name: 'net_revenue', expression: 'SUM(x)', fingerprint: 'f', usage: 'verbatim' }],
+      queries: [{ queryId: 'step-1', sql: 'SELECT 1', engine: 'warehouse', rowCount: 1, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+      verifiedQuery: { id: 'vq-1', question: 'Q?', verifiedBy: 'Ana', verifiedAt: '2026-11-02T00:00:00.000Z' },
+      checks: [],
+      caveats: ['c'],
+      source: 'parsed_sql',
+    });
+    expect(shared!.queries).toEqual([{ sql: 'SELECT 1', engine: 'warehouse', rowCount: 1, truncated: false }]);
+    expect(shared!.verifiedQuery).toEqual({ question: 'Q?', verifiedAt: '2026-11-02T00:00:00.000Z' });
+    expect(JSON.stringify(shared)).not.toMatch(/vq-1|step-1|Ana|executedAt|queryId/);
+    expect(shared!.datasets).toEqual(['orders']);
+    expect(shared!.concepts).toHaveLength(1);
+    expect(shareEvidence(undefined)).toBeNull();
+    expect(shareEvidence([])).toBeNull();
   });
 });

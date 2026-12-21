@@ -10,13 +10,20 @@ import {
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  Headers,
+  Res,
+  BadRequestException,
 } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiParam,
   ApiQuery,
+  ApiHeader,
+  ApiProduces,
+  ApiBody,
 } from '@nestjs/swagger';
 
 import { SemanticModelsService } from './semantic-models.service';
@@ -27,11 +34,18 @@ import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { ValidateModelDto } from './dto/validate-model.dto';
+import { parseModelVersion } from './elements/semantic-model-elements.service';
+import { ExportModelQueryDto } from './dto/export-model-query.dto';
+import { ImportModelDto, ValidateStoredModelDto, validateStoredModelSchema } from './dto/import-model.dto';
+import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
 
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
 export class SemanticModelsController {
-  constructor(private readonly service: SemanticModelsService) {}
+  constructor(
+    private readonly service: SemanticModelsService,
+    private readonly interchange: SemanticModelInterchangeService,
+  ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
@@ -72,6 +86,25 @@ export class SemanticModelsController {
     @Param('runId', ParseUUIDPipe) runId: string,
   ) {
     return this.service.getRun(runId);
+  }
+
+  @Get('runs/:runId/traces')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Get the LLM traces of a semantic model run',
+    description:
+      'One entry per LLM call of the generation run, in call order: phase, purpose, provider, model, ' +
+      'reasoning effort, prompts, response, tokens and timing. Prompts can hold sample values from the warehouse.',
+  })
+  @ApiParam({ name: 'runId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'LLM traces returned' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:read' })
+  @ApiResponse({ status: 404, description: 'Run not found' })
+  async getRunTraces(
+    @Param('runId', ParseUUIDPipe) runId: string,
+  ) {
+    const traces = await this.service.getRunTraces(runId);
+    return { data: traces };
   }
 
   @Post('runs/:runId/cancel')
@@ -125,8 +158,16 @@ export class SemanticModelsController {
   @Post('validate')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
-  @ApiOperation({ summary: 'Validate a semantic model structure' })
-  @ApiResponse({ status: 200, description: 'Validation result' })
+  @ApiOperation({
+    summary: 'Validate a semantic model structure and its Ossie conformance',
+    description:
+      'Runs the structural checks, normalizes the document (root version, Knecta values into custom_extensions) and validates it against the vendored official Ossie 0.1.1 JSON Schema. Nothing is saved.',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems: [{ pointer (JSON Pointer), message }], truncated, normalization }',
+  })
   async validate(
     @Body() dto: ValidateModelDto,
   ) {
@@ -137,7 +178,11 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'Get semantic model by ID' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Model found' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Model found, with specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
+  })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
     @Param('id', ParseUUIDPipe) id: string,
@@ -152,13 +197,20 @@ export class SemanticModelsController {
   @ApiResponse({ status: 200, description: 'Model updated' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
-  @ApiResponse({ status: 422, description: 'Model validation failed' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'Model validation failed: structural fatalIssues, or code OSSIE_SCHEMA_INVALID with details.problems = [{ pointer, message }]',
+  })
+  @ApiResponse({ status: 409, description: 'If-Match names a model version that is no longer current' })
+  @ApiHeader({ name: 'If-Match', required: false, description: 'Optional model version; 409 MODEL_VERSION_STALE when it is no longer current' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateModelDto,
     @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.update(id, dto, userId);
+    return this.service.update(id, dto, userId, parseModelVersion(ifMatch));
   }
 
   @Delete(':id')
@@ -177,15 +229,130 @@ export class SemanticModelsController {
 
   @Get(':id/yaml')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'Export semantic model as YAML' })
+  @ApiOperation({
+    summary: 'The YAML editor read of a semantic model (semantic_models:read)',
+    description: 'Delegates to the export code (stored Ossie 0.1.1 shape) and answers JSON. Not audited; downloads use GET /:id/export.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'YAML exported' })
+  @ApiResponse({
+    status: 200,
+    description: '{ yaml, name, specVersion, specValid, problems }: the normalized Ossie document and its schema result',
+  })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'No model data to export' })
   async exportYaml(
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.service.exportYaml(id);
+  }
+
+  @Get(':id/export')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Export a semantic model as an Ossie document (semantic_models:read)',
+    description:
+      'format=yaml (default) or json; spec=0.1.1 (default, the stored shape) or 0.3 (Ossie 0.3.0.dev0, an unreleased development ' +
+      'version, produced by the export adapter). Sent as an attachment. Response headers: X-Ossie-Spec-Version, ' +
+      'X-Ossie-Spec-Status (released or development), X-Ossie-Schema-Valid (true or false against the pinned schema of that ' +
+      'version) and, for 0.3, X-Ossie-Lossy-Mappings (how many mappings could not carry information portably). ' +
+      'Audited as semantic_model.exported (ids, format, spec and counts; never the document).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'format', required: false, enum: ['yaml', 'json'] })
+  @ApiQuery({ name: 'spec', required: false, enum: ['0.1.1', '0.3'] })
+  @ApiProduces('application/yaml', 'application/json')
+  @ApiResponse({ status: 200, description: 'The Ossie document' })
+  @ApiResponse({ status: 400, description: 'No model data to export, or an invalid format or spec' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  async exportDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: ExportModelQueryDto,
+    @Res() res: FastifyReply,
+    @CurrentUser('id') userId: string,
+  ) {
+    const out = await this.service.exportDocument(id, query, userId);
+    res
+      .header('Content-Type', out.contentType)
+      .header('Content-Disposition', `attachment; filename="${out.fileName}"`)
+      .header('X-Ossie-Spec-Version', out.specVersion)
+      .header('X-Ossie-Spec-Status', out.developmentVersion ? 'development' : 'released')
+      .header('X-Ossie-Schema-Valid', String(out.schemaValid));
+    if (query.spec === '0.3') res.header('X-Ossie-Lossy-Mappings', String(out.lossyMappings));
+    res.send(out.body);
+  }
+
+  @Post(':id/import')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Import an Ossie 0.1.1 document into a semantic model (semantic_models:write)',
+    description:
+      'Body { document (YAML or JSON text, or an object), format?: yaml|json, mode: replace|merge, dryRun? }. ' +
+      'replace makes the document the model; merge adds and updates datasets, fields, relationships and metrics by name and never removes one. ' +
+      'The document is checked by the structural validator and the pinned Ossie 0.1.1 schema. dryRun returns the diff per kind ' +
+      '({ added, changed, removed } element keys), problems and warnings and saves nothing. Applying needs If-Match (the model version): ' +
+      '428 IF_MATCH_REQUIRED when absent, 409 MODEL_VERSION_STALE when stale, 422 IMPORT_INVALID with details.problems. Added and changed ' +
+      'elements get origin imported, needs_review, not_checked. Every dataset source is looked up on the connection; a missing one is a ' +
+      'warning (SOURCE_NOT_FOUND). An import that changes nothing keeps the model version. Audited as semantic_model.imported (ids and counts).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; required unless dryRun' })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
+      'counts, modelChanged, documentChanged, sources, normalization, specVersion, modelVersion, elements? }',
+  })
+  @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE' })
+  @ApiResponse({ status: 413, description: 'The request body is over the 1 MiB limit' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'IMPORT_UNREADABLE (not YAML or JSON, or not an object), IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED (0.3 import is not supported), ' +
+      'IMPORT_INVALID; details.problems = [{ source, severity, pointer, message, element?, document?, line?, column? }]',
+  })
+  @ApiResponse({ status: 428, description: 'IF_MATCH_REQUIRED' })
+  async importDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ImportModelDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.interchange.importDocument(id, dto, parseModelVersion(ifMatch), userId);
+  }
+
+  @Post(':id/validate')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Validate a semantic model against Ossie and Knecta checks (semantic_models:write)',
+    description:
+      'Without a document, checks the stored model and stores the Ossie result (specVersion, specValid, specProblems, specValidatedAt; ' +
+      'the model version is unchanged). With { document, format? } (YAML or JSON text, or an object) checks that document and stores nothing. ' +
+      'Returns ossie (the pinned 0.1.1 schema) and knecta (structural and reference checks, and dataset sources on the connection).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ stored, modelVersion, validatedAt, ossie: { specVersion, valid, problems, truncated }, knecta: { valid, problems, warnings, fixedIssues, sources } }',
+  })
+  @ApiBody({ type: ValidateStoredModelDto, required: false })
+  @ApiResponse({ status: 400, description: 'Invalid request body' })
+  @ApiResponse({ status: 404, description: 'Model not found' })
+  @ApiResponse({ status: 422, description: 'MODEL_EMPTY, or a given document that does not parse (IMPORT_UNREADABLE, IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED)' })
+  async validateStored(
+    @Param('id', ParseUUIDPipe) id: string,
+    // The body is optional (no body validates the stored model), so it is parsed here
+    @Body() body?: unknown,
+  ) {
+    const parsed = validateStoredModelSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
+    }
+    return this.interchange.validate(id, parsed.data);
   }
 
   @Get(':id/runs')

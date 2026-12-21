@@ -1,0 +1,886 @@
+{
+  "format": 1,
+  "source": "hand_recorded_stub",
+  "note": "Hand-recorded stub answers, not produced by a model: no LLM key was available when SMQ.10 (#318) was built. Written to be consistent with the fixture schema and what a careful model answers from the prompts; see test/benchmark/generation-replay/record.ts to re-record from a real model. Relabelled from fixture version 3 to 4 because version 4 (DA4.17, #350) added only research questions and a business layer; the schema, data and model the answers describe are unchanged.",
+  "suite": {
+    "key": "knecta-fixture",
+    "version": 4
+  },
+  "describe": {
+    "regions": {
+      "dataset": {
+        "name": "regions",
+        "label": "Regions",
+        "description": "Sales regions that group states.",
+        "synonyms": [],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "region_id",
+          "label": "Region Id",
+          "description": "Region identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "region_name",
+          "label": "Region Name",
+          "description": "Region name: West, East, Central or South.",
+          "is_time": false,
+          "synonyms": [
+            "area"
+          ]
+        }
+      ]
+    },
+    "states": {
+      "dataset": {
+        "name": "states",
+        "label": "States",
+        "description": "US states with their region. state_code is the two-letter code used by customers and stores.",
+        "synonyms": [],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "state_code",
+          "label": "State Code",
+          "description": "Two-letter state code, for example CA.",
+          "is_time": false,
+          "synonyms": [
+            "state abbreviation"
+          ]
+        },
+        {
+          "name": "state_name",
+          "label": "State Name",
+          "description": "Full state name, for example California.",
+          "is_time": false,
+          "synonyms": [
+            "state"
+          ]
+        },
+        {
+          "name": "region_id",
+          "label": "Region Id",
+          "description": "Region the state belongs to.",
+          "is_time": false,
+          "synonyms": []
+        }
+      ]
+    },
+    "categories": {
+      "dataset": {
+        "name": "categories",
+        "label": "Categories",
+        "description": "Product categories.",
+        "synonyms": [],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "category_id",
+          "label": "Category Id",
+          "description": "Category identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "category_name",
+          "label": "Category Name",
+          "description": "Category name, for example Home & Kitchen.",
+          "is_time": false,
+          "synonyms": [
+            "department",
+            "product group"
+          ]
+        }
+      ]
+    },
+    "products": {
+      "dataset": {
+        "name": "products",
+        "label": "Products",
+        "description": "Products sold by the stores.",
+        "synonyms": [
+          "items",
+          "merchandise"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "product_id",
+          "label": "Product Id",
+          "description": "Product identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "product_name",
+          "label": "Product Name",
+          "description": "Product name.",
+          "is_time": false,
+          "synonyms": [
+            "item",
+            "sku name"
+          ]
+        },
+        {
+          "name": "category_id",
+          "label": "Category Id",
+          "description": "Category of the product.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "unit_price",
+          "label": "Unit Price",
+          "description": "Current list price of one unit.",
+          "is_time": false,
+          "synonyms": [
+            "list price",
+            "price"
+          ]
+        },
+        {
+          "name": "unit_cost",
+          "label": "Unit Cost",
+          "description": "Cost to the company of one unit.",
+          "is_time": false,
+          "synonyms": [
+            "cost"
+          ]
+        },
+        {
+          "name": "is_active",
+          "label": "Is Active",
+          "description": "True while the product is sold; false when discontinued.",
+          "is_time": false,
+          "synonyms": [
+            "discontinued",
+            "active"
+          ]
+        }
+      ]
+    },
+    "promotions": {
+      "dataset": {
+        "name": "promotions",
+        "label": "Promotions",
+        "description": "Marketing promotions with a discount and a date window.",
+        "synonyms": [
+          "campaigns"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "promotion_id",
+          "label": "Promotion Id",
+          "description": "Promotion identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "promotion_name",
+          "label": "Promotion Name",
+          "description": "Promotion name, for example Summer Sale.",
+          "is_time": false,
+          "synonyms": [
+            "campaign",
+            "sale"
+          ]
+        },
+        {
+          "name": "promo_code",
+          "label": "Promo Code",
+          "description": "Code customers enter at checkout to get the promotion.",
+          "is_time": false,
+          "synonyms": [
+            "promotion code",
+            "coupon code"
+          ]
+        },
+        {
+          "name": "discount_pct",
+          "label": "Discount Pct",
+          "description": "Advertised discount in percent.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "start_date",
+          "label": "Start Date",
+          "description": "First day of the promotion.",
+          "is_time": true,
+          "synonyms": []
+        },
+        {
+          "name": "end_date",
+          "label": "End Date",
+          "description": "Last day of the promotion.",
+          "is_time": true,
+          "synonyms": []
+        }
+      ]
+    },
+    "product_promotions": {
+      "dataset": {
+        "name": "product_promotions",
+        "label": "Product Promotions",
+        "description": "Bridge table: which products are part of which promotion (many to many).",
+        "synonyms": [],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "product_id",
+          "label": "Product Id",
+          "description": "Product in the promotion.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "promotion_id",
+          "label": "Promotion Id",
+          "description": "Promotion the product is part of.",
+          "is_time": false,
+          "synonyms": []
+        }
+      ]
+    },
+    "dim_date": {
+      "dataset": {
+        "name": "dim_date",
+        "label": "Dim Date",
+        "description": "Calendar dimension, one row per day. Orders reference it twice: by order date and by ship date.",
+        "synonyms": [
+          "calendar",
+          "dates"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "date_key",
+          "label": "Date Key",
+          "description": "The calendar day.",
+          "is_time": true,
+          "synonyms": [
+            "date"
+          ]
+        },
+        {
+          "name": "calendar_year",
+          "label": "Calendar Year",
+          "description": "Four-digit year.",
+          "is_time": false,
+          "synonyms": [
+            "year"
+          ]
+        },
+        {
+          "name": "calendar_quarter",
+          "label": "Calendar Quarter",
+          "description": "Quarter of the year, 1 to 4.",
+          "is_time": false,
+          "synonyms": [
+            "quarter"
+          ]
+        },
+        {
+          "name": "month_number",
+          "label": "Month Number",
+          "description": "Month of the year, 1 to 12.",
+          "is_time": false,
+          "synonyms": [
+            "month"
+          ]
+        },
+        {
+          "name": "month_name",
+          "label": "Month Name",
+          "description": "Month name, for example March.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "day_name",
+          "label": "Day Name",
+          "description": "Day of week name, for example Monday.",
+          "is_time": false,
+          "synonyms": [
+            "weekday"
+          ]
+        },
+        {
+          "name": "is_weekend",
+          "label": "Is Weekend",
+          "description": "True for Saturday and Sunday.",
+          "is_time": false,
+          "synonyms": [
+            "weekend"
+          ]
+        }
+      ]
+    },
+    "stores": {
+      "dataset": {
+        "name": "stores",
+        "label": "Stores",
+        "description": "Retail stores. manager_id is the employee who manages the store.",
+        "synonyms": [
+          "shops",
+          "locations"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "store_id",
+          "label": "Store Id",
+          "description": "Store identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "store_name",
+          "label": "Store Name",
+          "description": "Store name.",
+          "is_time": false,
+          "synonyms": [
+            "shop",
+            "location"
+          ]
+        },
+        {
+          "name": "state_code",
+          "label": "State Code",
+          "description": "State where the store is located.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "opened_date",
+          "label": "Opened Date",
+          "description": "Date the store opened.",
+          "is_time": true,
+          "synonyms": []
+        },
+        {
+          "name": "manager_id",
+          "label": "Manager Id",
+          "description": "Employee who manages this store (employees.employee_id).",
+          "is_time": false,
+          "synonyms": [
+            "store manager"
+          ]
+        }
+      ]
+    },
+    "employees": {
+      "dataset": {
+        "name": "employees",
+        "label": "Employees",
+        "description": "Store employees. store_id is the store where the employee works.",
+        "synonyms": [
+          "staff"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "employee_id",
+          "label": "Employee Id",
+          "description": "Employee identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "employee_name",
+          "label": "Employee Name",
+          "description": "Full name of the employee.",
+          "is_time": false,
+          "synonyms": [
+            "staff member",
+            "associate"
+          ]
+        },
+        {
+          "name": "store_id",
+          "label": "Store Id",
+          "description": "Store where the employee works.",
+          "is_time": false,
+          "synonyms": [
+            "works at"
+          ]
+        },
+        {
+          "name": "job_title",
+          "label": "Job Title",
+          "description": "Job title: Store Manager, Sales Associate or Cashier.",
+          "is_time": false,
+          "synonyms": [
+            "role",
+            "position"
+          ]
+        },
+        {
+          "name": "hire_date",
+          "label": "Hire Date",
+          "description": "Date the employee was hired.",
+          "is_time": true,
+          "synonyms": []
+        }
+      ]
+    },
+    "customers": {
+      "dataset": {
+        "name": "customers",
+        "label": "Customers",
+        "description": "Customers who place orders.",
+        "synonyms": [
+          "clients",
+          "buyers"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "customer_id",
+          "label": "Customer Id",
+          "description": "Customer identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "customer_name",
+          "label": "Customer Name",
+          "description": "Full name of the customer.",
+          "is_time": false,
+          "synonyms": [
+            "client",
+            "buyer"
+          ]
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "description": "Email address.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "state_code",
+          "label": "State Code",
+          "description": "Two-letter code of the customer's state (for example CA, NY). Join states for the full name.",
+          "is_time": false,
+          "synonyms": [
+            "state"
+          ]
+        },
+        {
+          "name": "city",
+          "label": "City",
+          "description": "City of the customer.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "postal_code",
+          "label": "Postal Code",
+          "description": "Postal (ZIP) code of the customer.",
+          "is_time": false,
+          "synonyms": [
+            "zip code",
+            "zip"
+          ]
+        },
+        {
+          "name": "segment",
+          "label": "Segment",
+          "description": "Customer segment: Consumer, Corporate or Home Office.",
+          "is_time": false,
+          "synonyms": [
+            "customer type"
+          ]
+        },
+        {
+          "name": "signup_date",
+          "label": "Signup Date",
+          "description": "Date the customer registered.",
+          "is_time": true,
+          "synonyms": [
+            "joined"
+          ]
+        }
+      ]
+    },
+    "orders": {
+      "dataset": {
+        "name": "orders",
+        "label": "Orders",
+        "description": "One row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.",
+        "synonyms": [
+          "sales orders",
+          "purchases"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "order_id",
+          "label": "Order Id",
+          "description": "Order identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "customer_id",
+          "label": "Customer Id",
+          "description": "Customer who placed the order.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "store_id",
+          "label": "Store Id",
+          "description": "Store that sold the order.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "employee_id",
+          "label": "Employee Id",
+          "description": "Employee who handled the order.",
+          "is_time": false,
+          "synonyms": [
+            "sold by"
+          ]
+        },
+        {
+          "name": "order_date",
+          "label": "Order Date",
+          "description": "Date the order was placed.",
+          "is_time": true,
+          "synonyms": [
+            "purchase date",
+            "ordered on"
+          ]
+        },
+        {
+          "name": "ship_date",
+          "label": "Ship Date",
+          "description": "Date the order was shipped; null for cancelled orders.",
+          "is_time": true,
+          "synonyms": [
+            "shipped on",
+            "delivery date"
+          ]
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "description": "Order status: Completed, Shipped or Cancelled.",
+          "is_time": false,
+          "synonyms": [
+            "state of order"
+          ]
+        },
+        {
+          "name": "shipping_cost",
+          "label": "Shipping Cost",
+          "description": "Shipping charge for the whole order (one value per order, not per line).",
+          "is_time": false,
+          "synonyms": [
+            "freight",
+            "delivery fee"
+          ]
+        }
+      ]
+    },
+    "order_items": {
+      "dataset": {
+        "name": "order_items",
+        "label": "Order Items",
+        "description": "Fact table: one row per product line in an order. line_total is quantity x unit_price after discount.",
+        "synonyms": [
+          "order lines",
+          "sales",
+          "line items"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "order_item_id",
+          "label": "Order Item Id",
+          "description": "Order line identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "order_id",
+          "label": "Order Id",
+          "description": "Order the line belongs to.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "product_id",
+          "label": "Product Id",
+          "description": "Product sold on the line.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "quantity",
+          "label": "Quantity",
+          "description": "Units sold on the line.",
+          "is_time": false,
+          "synonyms": [
+            "units",
+            "qty"
+          ]
+        },
+        {
+          "name": "unit_price",
+          "label": "Unit Price",
+          "description": "Price per unit at the time of sale.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "discount_pct",
+          "label": "Discount Pct",
+          "description": "Discount applied to the line, in percent.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "line_total",
+          "label": "Line Total",
+          "description": "Line amount after discount.",
+          "is_time": false,
+          "synonyms": [
+            "sales amount",
+            "line amount"
+          ]
+        }
+      ]
+    },
+    "inventory": {
+      "dataset": {
+        "name": "inventory",
+        "label": "Inventory",
+        "description": "Fact table: stock on hand per product and store at two snapshot dates.",
+        "synonyms": [
+          "stock",
+          "stock levels"
+        ],
+        "instructions": null
+      },
+      "fields": [
+        {
+          "name": "inventory_id",
+          "label": "Inventory Id",
+          "description": "Inventory row identifier.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "product_id",
+          "label": "Product Id",
+          "description": "Product in stock.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "store_id",
+          "label": "Store Id",
+          "description": "Store holding the stock.",
+          "is_time": false,
+          "synonyms": []
+        },
+        {
+          "name": "snapshot_date",
+          "label": "Snapshot Date",
+          "description": "Date of the stock count (2024-06-30 or 2024-12-31).",
+          "is_time": true,
+          "synonyms": [
+            "as of"
+          ]
+        },
+        {
+          "name": "units_on_hand",
+          "label": "Units On Hand",
+          "description": "Units in stock at the snapshot date.",
+          "is_time": false,
+          "synonyms": [
+            "stock",
+            "on hand"
+          ]
+        }
+      ]
+    }
+  },
+  "relationships": {
+    "selected_candidate_ids": [
+      "c23"
+    ],
+    "proposed_relationships": [],
+    "model_ai_context": {
+      "instructions": "Retail sales and stock. Revenue comes from order_items.line_total; orders carry the status, customer, store and employee; inventory holds stock snapshots.",
+      "synonyms": [
+        "retail",
+        "sales"
+      ]
+    }
+  },
+  "metrics": {
+    "metrics": [
+      {
+        "name": "gross_revenue",
+        "expression": "SUM(order_items.line_total)",
+        "description": "Sum of all order line totals, every order status.",
+        "question": "What were total sales?",
+        "datasets": [
+          "order_items"
+        ],
+        "synonyms": [
+          "total sales",
+          "revenue"
+        ]
+      },
+      {
+        "name": "net_revenue",
+        "expression": "SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END)",
+        "description": "Sum of order line totals for orders that are not cancelled.",
+        "question": "What was revenue excluding cancelled orders?",
+        "datasets": [
+          "order_items",
+          "orders"
+        ],
+        "synonyms": [
+          "net sales"
+        ]
+      },
+      {
+        "name": "order_count",
+        "expression": "COUNT(DISTINCT orders.order_id)",
+        "description": "Number of orders, all statuses.",
+        "question": "How many orders were placed?",
+        "datasets": [
+          "orders"
+        ],
+        "synonyms": [
+          "number of orders"
+        ]
+      },
+      {
+        "name": "units_sold",
+        "expression": "SUM(order_items.quantity)",
+        "description": "Units sold across all order lines.",
+        "question": "How many units were sold?",
+        "datasets": [
+          "order_items"
+        ],
+        "synonyms": [
+          "quantity sold"
+        ]
+      },
+      {
+        "name": "average_order_value",
+        "expression": "SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END) / NULLIF(COUNT(DISTINCT CASE WHEN orders.status <> 'Cancelled' THEN orders.order_id END), 0)",
+        "description": "Net revenue (numerator) divided by the number of orders that are not cancelled (denominator).",
+        "question": "What is the average value of an order?",
+        "datasets": [
+          "order_items",
+          "orders"
+        ],
+        "synonyms": [
+          "AOV",
+          "average basket"
+        ]
+      },
+      {
+        "name": "gross_margin",
+        "expression": "SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total - order_items.quantity * products.unit_cost ELSE 0 END)",
+        "description": "Net revenue minus product cost (quantity times unit cost) for orders that are not cancelled.",
+        "question": "How much profit did sales make after product cost?",
+        "datasets": [
+          "order_items",
+          "orders",
+          "products"
+        ],
+        "synonyms": [
+          "profit",
+          "margin"
+        ]
+      },
+      {
+        "name": "units_on_hand",
+        "expression": "SUM(inventory.units_on_hand)",
+        "description": "Units in stock; filter to one snapshot date.",
+        "question": "How many units are in stock?",
+        "datasets": [
+          "inventory"
+        ],
+        "synonyms": [
+          "stock level"
+        ]
+      },
+      {
+        "name": "customer_count",
+        "expression": "COUNT(DISTINCT orders.customer_id)",
+        "description": "Number of distinct customers who placed an order.",
+        "question": "How many customers bought something?",
+        "datasets": [
+          "orders"
+        ],
+        "synonyms": [
+          "buyers",
+          "active customers"
+        ]
+      },
+      {
+        "name": "revenue",
+        "expression": "sum(case when orders.status <> 'Cancelled' then order_items.line_total else 0 end)",
+        "description": "Revenue of orders that are not cancelled.",
+        "question": "How much did we sell?",
+        "datasets": [
+          "order_items",
+          "orders"
+        ],
+        "synonyms": []
+      },
+      {
+        "name": "average_discount",
+        "expression": "AVG(order_items.discount_pct)",
+        "description": "Average discount percent on order lines.",
+        "question": "What discount do lines get on average?",
+        "datasets": [
+          "order_items"
+        ],
+        "synonyms": []
+      },
+      {
+        "name": "total_shipping_cost",
+        "expression": "SUM(orders.shipping_cost)",
+        "description": "Shipping charged across orders.",
+        "question": "How much shipping was charged?",
+        "datasets": [
+          "orders"
+        ],
+        "synonyms": [
+          "freight"
+        ]
+      }
+    ]
+  },
+  "review": {
+    "findings": []
+  }
+}

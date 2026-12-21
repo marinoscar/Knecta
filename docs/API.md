@@ -83,7 +83,7 @@ Endpoints returning lists support pagination with the following query parameters
 ### Authentication
 
 #### GET /auth/providers
-**Public endpoint** - List enabled OAuth providers.
+**Public endpoint** - List the sign-in methods that are switched on. Also reachable during a forced password change.
 
 **Response:**
 ```json
@@ -94,10 +94,15 @@ Endpoints returning lists support pagination with the following query parameters
         "name": "google",
         "enabled": true
       }
-    ]
+    ],
+    "password": { "enabled": true }
   }
 }
 ```
+
+- `providers` lists Google and Microsoft only when both their client id and secret are set. The array keeps its shape so an older web client still works.
+- `password.enabled` follows `AUTH_PASSWORD_ENABLED`.
+- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks. With no method on, the API does not start.
 
 ---
 
@@ -149,8 +154,40 @@ Endpoints returning lists support pagination with the following query parameters
 
 ---
 
+#### POST /auth/login
+**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while `AUTH_PASSWORD_ENABLED` is off.
+
+**Request:**
+```json
+{ "email": "maria.gonzalez@example.com", "password": "velvet-orbit-lantern-4471" }
+```
+The email is trimmed and compared case-insensitively. `password` is 1-1024 characters (a stored password is at most 128).
+
+**Response (200):** the same session as single sign-on. Sets the `refresh_token` HttpOnly cookie (path `/api/auth`, `SameSite=Lax`, `Secure` in production, 14 days) and returns:
+```json
+{
+  "data": {
+    "accessToken": "jwt",
+    "expiresIn": 900,
+    "passwordChangeRequired": false
+  }
+}
+```
+When `passwordChangeRequired` is `true` (a temporary password set by an administrator or by `INITIAL_ADMIN_AUTH=password`), the access token carries the claim `pcr: true` and the user must choose a new password before anything else.
+
+**Error Cases:**
+- 400 - Body is not valid
+- 401 `INVALID_CREDENTIALS` "The email or password is not correct." - the same status and body for an unknown email, a wrong password, a disabled user, an email not on the allowlist and a user without a password
+- 423 `ACCOUNT_LOCKED` "Too many attempts. Try again later, or ask an administrator." with `details.retryAfterSeconds` - after `auth.password.lockoutThreshold` failures in a row (default 5), for `lockoutMinutes` (default 15). Unknown emails lock the same way
+- 429 `TOO_MANY_REQUESTS` with a `Retry-After` header - more than 10 attempts per minute from one client address
+- 404 - Password sign-in is off
+
+Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reason`), `auth.password_locked` (ids and codes only). Security details: `docs/SECURITY-ARCHITECTURE.md`, "Password sign-in".
+
+---
+
 #### GET /auth/me
-**Requires Authentication** - Get current user profile.
+**Requires Authentication** - Get current user profile. Answers during a forced password change.
 
 **Response:**
 ```json
@@ -167,9 +204,55 @@ Endpoints returning lists support pagination with the following query parameters
       "description": "Administrator with full access"
     }
   ],
-  "permissions": ["users:read", "users:write", "system_settings:read", ...]
+  "permissions": ["users:read", "users:write", "system_settings:read", ...],
+  "signInMethods": [
+    { "provider": "google", "email": "user@example.com", "linkedAt": "2026-11-01T00:00:00.000Z" },
+    { "provider": "local", "email": "user@example.com", "linkedAt": "2026-12-21T10:00:00.000Z" }
+  ],
+  "password": { "set": true, "changedAt": "2026-12-21T10:00:00.000Z", "mustChange": false },
+  "activeSessions": 2,
+  "passwordChangeRequired": false
 }
 ```
+
+- `signInMethods`: the linked identities; `local` is email and password.
+- `password`: status only, never the password or a hash. `set: false`, `changedAt: null` for a user without one.
+- `activeSessions`: refresh tokens neither revoked nor expired.
+- `passwordChangeRequired`: the session's token carries `pcr: true` or the password is marked "must change".
+
+---
+
+#### POST /auth/password/change
+**Requires Authentication (web session)** - Change or set your own password. 404 while password sign-in is off.
+
+**Request:**
+```json
+{ "currentPassword": "the-current-one", "newPassword": "a-new-long-password" }
+```
+
+`currentPassword` may be left out only when the user has no password yet (a single sign-on user setting a first one) or the password is marked "must change" (the forced-change page sends `{ newPassword }` only), and in both cases only when the session signed in less than 10 minutes ago (the token's `auth_time`).
+
+**Response:** HTTP 204 No Content
+- Stores the new password, clears "must change" and any lock
+- Revokes every other session (refresh token) of the user and keeps the one in this request's `refresh_token` cookie
+- After a forced change, call `POST /auth/refresh` to get a token without `pcr`
+
+**Error Cases:**
+- 400 `PASSWORD_POLICY` with `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength`
+- 401 `INVALID_CURRENT_PASSWORD` - wrong or missing current password; a wrong one counts toward the sign-in lockout
+- 401 `REAUTH_REQUIRED` - no current password and the session signed in more than 10 minutes ago: sign in again
+- 403 `WEB_SESSION_REQUIRED` - called with a personal access token
+- 404 - Password sign-in is off
+- 423 `ACCOUNT_LOCKED` with `details.retryAfterSeconds`
+
+Audit: `auth.password_changed` (had a password) or `auth.password_set` (first password), `meta.forced` and `meta.revokedSessions`; `auth.password_change_failed` and `auth.password_locked` on wrong current passwords. Never the password or a hash.
+
+#### Forced password change
+While the access token carries `pcr: true` (the password is marked "must change"; set at password and single sign-on sign-in and kept by refresh), the session reaches only `GET /auth/me`, `POST /auth/logout`, `POST /auth/refresh`, `POST /auth/password/change` and `GET /auth/providers`. Every other route answers 403:
+```json
+{ "code": "PASSWORD_CHANGE_REQUIRED", "message": "Choose a new password before doing anything else." }
+```
+A personal access token of such a user is refused with the same 403 on every route.
 
 ---
 
@@ -215,6 +298,22 @@ Sets new refresh token in HttpOnly cookie (token rotation).
 - Revokes ALL refresh tokens for the current user across all devices
 
 **Use Case:** Security feature to force re-authentication on all sessions (e.g., after password change or suspected compromise).
+
+---
+
+#### POST /auth/logout-others
+**Requires Authentication (web session)** - "Sign out everywhere else".
+
+**Request:** No body required (uses the `refresh_token` cookie to know this session)
+
+**Response:** HTTP 204 No Content
+- Revokes every refresh token of the current user except this request's
+- Audit `auth.sessions_revoked` with `meta.count`
+
+**Error Cases:**
+- 401 `NO_REFRESH_TOKEN` - no refresh cookie (nothing is revoked)
+- 403 `WEB_SESSION_REQUIRED` - called with a personal access token
+- 403 `PASSWORD_CHANGE_REQUIRED` - during a forced password change
 
 ---
 
@@ -597,10 +696,22 @@ List all users with pagination and filtering.
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 | `search` | string | - | Search by email or display name |
-| `isActive` | boolean | - | Filter by active status |
-| `role` | string | - | Filter by role name |
+| `isActive` | boolean | - | Filter by active status (leaves invitations out) |
+| `status` | enum | - | `active`, `disabled` (users only) or `invited` (pending invitations only) |
+| `role` | string | - | Filter by role name (an invitation counts with its invited role; one without counts as the default role) |
 | `sortBy` | enum | `createdAt` | Sort field: `email`, `createdAt`, `updatedAt` |
 | `sortOrder` | enum | `desc` | Sort order: `asc`, `desc` |
+
+**Rows (AUTH.5).** Each user row also has:
+
+| Field | Values |
+|---|---|
+| `signInMethods` | Array of `google`, `microsoft`, `local` (from the user's identities; `local` = email and password) |
+| `passwordStatus` | `none`, `set`, `must_change` or `locked` (locked wins over must_change) |
+| `status` | `active` or `disabled` |
+| `lockedUntil` | ISO time while the password sign-in is locked, else `null` |
+
+**Pending invitations** (allowlist entries not claimed yet, whether added by `POST /users/invitations` or the allowlist routes) are rows too: `id` = `invite:<allowlistId>`, `status: "invited"`, `roles` = `[invitedRole]` or `[<default role>]`, `signInMethods: []`, `passwordStatus: "none"`, `isActive: false`, `createdAt` = when the entry was added. The list is the users (sorted as asked) followed by the invitations (sorted the same way; `createdAt`/`updatedAt` sort by the date added); `total` counts both, so the pages run through the users first and then the invitations. `search` and `role` apply to invitations; `isActive` or `status=active|disabled` leave them out. To remove an invitation, delete its allowlist entry (`DELETE /allowlist/:allowlistId`). No row ever holds a password or a hash.
 
 **Response:**
 ```json
@@ -772,6 +883,24 @@ Update user roles (replaces all current roles).
 - 401 Unauthorized - Not authenticated
 - 403 Forbidden - Missing `rbac:manage` permission
 - 404 Not Found - User not found
+
+---
+
+#### Administrator account and password actions (AUTH.5, epic #381)
+
+Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while `AUTH_PASSWORD_ENABLED` is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /users` | `{ email, role, password, mustChange = true }` | 201 `{ data: <users-list row> }`. Adds the email to the allowlist when missing and marks it claimed, creates the user (role, default settings, `local` identity) and the password. 409 `USER_EXISTS` (case-insensitive), 400 `INVALID_ROLE` |
+| `POST /users/invitations` | `{ email, role }` | 201 `{ data: { id: "invite:<allowlistId>", email, role, status: "invited" } }`. Adds (or updates, when not claimed) the allowlist entry with `invited_role`; no user, no password. At the first single sign-on the user gets that role instead of the default; `INITIAL_ADMIN_EMAIL` still becomes Admin. Entries added through `POST /allowlist` keep meaning "default role". 409 `USER_EXISTS`, 400 `INVALID_ROLE` |
+| `POST /users/password/generate` | none | 200 `{ data: { password } }`: one generated password that passes the policy. Nothing is stored or logged |
+| `PUT /users/:id/password` | `{ password, mustChange = true }` | 204. Sets or replaces the password (also for a single sign-on user who has none, adding the `local` identity), clears the lock and the failure count, revokes all of the user's refresh tokens. Your own account: 400 `USE_CHANGE_PASSWORD` |
+| `POST /users/:id/unlock` | none | 204. Clears the lock and the failure count. 409 `NO_PASSWORD` |
+| `POST /users/:id/require-password-change` | none | 204. Marks "must change at next sign-in" and revokes all refresh tokens. 409 `NO_PASSWORD` |
+| `POST /users/:id/sessions/revoke` | none | 204. Signs the user out of every device (all refresh tokens revoked); any sign-in method, also with the password switch off |
+
+Unknown user: 404. Contributor and Viewer: 403. Audit (`actorUserId` = the administrator, `targetId` = the user, or the allowlist entry for an invitation; never a password or a hash): `user.created_by_admin` (`role`, `signInMethod`, `mustChange`), `user.invited` (`role`), `auth.password_set_by_admin` (`mustChange`), `auth.account_unlocked`, `auth.password_change_required`, `auth.sessions_revoked`.
 
 ---
 
@@ -2042,6 +2171,125 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Semantic Models
+
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, export and validate (SMQ.15).
+
+Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16) |
+| PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. A success response adds `validation.normalization` |
+| POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
+| GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
+| GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
+| POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
+| POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
+
+- `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
+- Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
+- `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
+- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
+- `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
+
+`pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
+
+#### GET /semantic-models/:id/export
+
+Export a semantic model as an Ossie document, sent as an attachment. **Permission:** `semantic_models:read`.
+
+| Query | Values | Default |
+|---|---|---|
+| `format` | `yaml`, `json` | `yaml` |
+| `spec` | `0.1.1` (the stored shape), `0.3` (Ossie `0.3.0.dev0`, produced by the export adapter) | `0.1.1` |
+
+Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
+#### POST /semantic-models/:id/import
+
+Import an Ossie 0.1.1 document into a semantic model (SMQ.15). **Permission:** `semantic_models:write`.
+
+```json
+{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false }
+```
+
+- `document`: text up to 1,000,000 characters, or an object; the request body limit is 1 MiB (413 above). Text is read as YAML (which also reads JSON) with the core schema, so a date-like value stays a string; `format: "json"` reads it as strict JSON. A parsed document may expand to at most 200,000 values (YAML aliases count each time).
+- `mode: replace` makes the document the model. `mode: merge` adds and updates by name and never removes: model-level properties and a dataset's own properties given by the import replace the stored ones (those left out are kept); fields, dataset metrics, relationships and model metrics are replaced whole by name, new names are appended.
+- The document is checked like a PATCH: the structural validator (fixes what it can), normalization (root `version`, Knecta values into `custom_extensions`), then the pinned Ossie 0.1.1 schema. In `merge` the imported document must pass the schema and the merged result both checks.
+- `dryRun: true` saves nothing and answers 200 even when the document has problems (`valid: false`, `problems`, `diff: null`). Applying needs `If-Match: <modelVersion>`: 428 `IF_MATCH_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale (also on a dry run that sends a stale one).
+- Every dataset `source` (`database.schema.table`, or `schema.table` in the model's database) is looked up on the model's connection with one catalog listing per schema (at most 20). A missing one is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
+- Applied: the document, stats and Ossie columns are stored and the model version goes up by one, with the element rows reconciled in the same transaction. Added and changed elements get `origin: imported`, `reviewStatus: needs_review`, `checkStatus: not_checked` (evidence and decision cleared); removed ones lose their rows (replace only). An import that changes nothing (`documentChanged: false`) writes nothing and keeps the version. Audited `semantic_model.imported` with `{ semanticModelId, mode, format, documentChanged, added, changed, removed, perKind, warnings, sourcesMissing, sourceCheck, modelVersion }`; a dry run is not audited.
+
+Response (200):
+
+```json
+{
+  "dryRun": true, "mode": "replace", "valid": true,
+  "problems": [], "warnings": [{ "source": "knecta", "severity": "warning", "code": "SOURCE_NOT_FOUND", "pointer": "/semantic_model/0/datasets/2/source", "message": "...", "element": { "kind": "dataset", "key": "products" } }],
+  "fixedIssues": ["..."],
+  "diff": { "dataset": { "added": ["products"], "changed": [], "removed": ["notes"] }, "field": { "added": [], "changed": ["orders.amount"], "removed": [] }, "relationship": { "...": [] }, "metric": { "...": [] } },
+  "counts": { "dataset": { "added": 1, "changed": 0, "removed": 1 }, "field": { "...": 0 }, "relationship": { "...": 0 }, "metric": { "...": 0 }, "total": { "added": 4, "changed": 1, "removed": 3 } },
+  "modelChanged": false, "documentChanged": true,
+  "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] },
+  "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
+  "specVersion": "0.1.1", "modelVersion": 4,
+  "elements": { "created": 3, "removed": 3, "renamed": 0, "reinstated": 0, "reset": 4 }
+}
+```
+
+`modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
+
+**Problems** (`problems`, `warnings`, and `details.problems` of a 422): `{ source: "ossie" | "knecta" | "parse", severity: "error" | "warning", pointer, message, code?, element?: { kind, key } | null, document?: "imported" | "result", line?, column? }`. `pointer` is a JSON Pointer; `element` is the dataset, field, relationship or metric it falls in; `document` (merge only) says whether the pointer is into the imported document or the merged result; `line` and `column` (1-based) locate a parse error. Messages name elements and keys, never document text.
+
+Errors: 400 invalid body; 404 unknown model; 409 `MODEL_VERSION_STALE`; 422 `IMPORT_UNREADABLE` (not YAML or JSON, or not an object), `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED` (a `version` other than `0.1.1`; importing the 0.3 shape is out of scope), `IMPORT_INVALID` (`details: { specVersion, problems, truncated }`, at most 200 problems); 428 `IF_MATCH_REQUIRED`.
+
+#### POST /semantic-models/:id/validate
+
+Validate a semantic model against Ossie and Knecta's checks (SMQ.15). **Permission:** `semantic_models:write`.
+
+- No body (or `{}`): checks the stored model and stores the Ossie result (`specVersion`, `specValid`, `specProblems`, `specValidatedAt`); the model version does not change.
+- `{ document, format? }` (text or object, as for import): checks that document (for example the YAML tab's unsaved text) and stores nothing.
+
+Response (200):
+
+```json
+{
+  "stored": true, "modelVersion": 4, "validatedAt": "2026-12-21T16:00:00.000Z",
+  "ossie": { "specVersion": "0.1.1", "valid": true, "problems": [], "truncated": false },
+  "knecta": { "valid": true, "problems": [], "warnings": [], "fixedIssues": [], "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] } }
+}
+```
+
+`ossie` is the pinned 0.1.1 JSON Schema on the structurally fixed, normalized document; `knecta` is the structural and reference checks (names, references, relationship columns) plus the dataset sources on the connection (`SOURCE_NOT_FOUND` warnings; skipped when the structure is invalid). Problems have the shape above. Errors: 400 invalid body, 404 unknown model, 422 `MODEL_EMPTY` (no stored document) or a given document that does not parse (`IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`).
+
+#### Element review (SMQ.5)
+
+Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#element-review-state-smq5). Changes need `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale); `PATCH /semantic-models/:id` accepts it optionally.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` | `semantic_models:read` | 200 `{ items, total, page, pageSize, totalPages, modelVersion }`; 50 per page, at most 100. Item: `id, kind, key, name, dataset, summary, origin, reviewStatus, checkStatus, reasonCode, evidence, inModel, editedByUser, decidedByUserId, decidedAt, runId, updatedAt`; a dataset item also has `reviewCounts { total, needs_review, accepted, rejected }` for the dataset and its fields (SMQ.12). `check` and `origin` (SMQ.13) take one value or a comma list (`check=inconclusive,failed,not_checked`, `origin=inferred,model_suggested`). `q` matches the key, a metric's question (SMQ.11), a dataset's or field's name, display name, description or synonyms (a matching field also finds its dataset, SMQ.12), and the datasets and columns a relationship joins (SMQ.13). A relationship's `summary` also carries `cardinality` and `note` (its `ai_context`) |
+| GET | `/semantic-models/:id/elements/summary` | `semantic_models:read` | 200 `{ modelVersion, total, needs_review, accepted, rejected, checks: { passed, failed, inconclusive, not_checked }, byKind: { dataset, field, relationship, metric } }`, each kind with the same counts |
+| PATCH | `/semantic-models/:id/elements/:elementId` | `semantic_models:write` | Body `{ reviewStatus: needs_review\|accepted\|rejected }`; 200 `{ changed, modelVersion, keys, element }`. Reject removes the element from the document and keeps it as a proposal; accept restores it at its old index. 404 unknown element |
+| POST | `/semantic-models/:id/elements/bulk` | `semantic_models:write` | Body `{ action: accept\|reject\|delete_rejected, kind?, ids? (1-1000), filter?: { status, check, origin, q, dataset } }`; 200 `{ changed \| deleted, modelVersion, keys }`. All or nothing. `accept` with a filter and no ids accepts only `check_status: passed` |
+| POST | `/semantic-models/:id/elements/:elementId/recheck` | `semantic_models:write` | SMQ.13: run the relationship proof (SMQ.7) again on the relationship as stored now (in the document, or a rejected proposal's fragment), read-only against the warehouse. 200 `{ element, modelVersion }`: new `checkStatus`, `reasonCode` and `evidence` (counts and ratios, plus `recheckedAt`); the proof's cardinality and check status go into the relationship's Knecta extension. Never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive` with its reason (`timeout`, `permission_denied`, `query_failed`, ...). `If-Match` required; 400 `NOT_A_RELATIONSHIP`; 404 unknown element; 409 `ELEMENT_NOT_FOUND_IN_MODEL`. Audited `semantic_model.relationship_rechecked` (ids, key, outcome, reason code, statement count, ms) |
+
+Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved. Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13).
+
+#### Regenerating part of a model and schema drift (SMQ.16)
+
+Regenerate datasets, retry failed tables or add new tables of an existing model without losing review work; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#regenerating-part-of-a-model-smq16).
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200 schema.table; required for new_tables, optional for failed_tables), instructions? (≤ 2000), includeMetrics? (default false) }`; optional `If-Match`. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`); 404 unknown model |
+| GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` |
+| GET | `/semantic-models/:id/elements/:elementId` | `semantic_models:read` | 200 the element row with `fragment` (as in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } \| null` and `modelVersion`. List items also carry `regeneratedProposal: { runId, summary } \| null` |
+| POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited); `dismiss` keeps the model. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
+
+Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create`, the merge `semantic_models:run:merge` (ids and counts only).
+
 ### Ontologies
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
@@ -2197,6 +2445,53 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 404 Not Found - Ontology or verified query not found
 - 502 Bad Gateway - The question could not be embedded
 
+#### Answer feedback review queue (DA4.18)
+
+Feedback users left on Data Agent answers over this ontology (see [Answer feedback](#answer-feedback-da418) under Data Agent). A reviewer administers the ontology (`ontologies:write`), so each item shows the question, the final SQL, an evidence summary, the rating, the reason and the comment. Benchmark trial chats are never listed. Nothing here creates a verified query: "Save as verified query" in the web app opens the verified-query dialog prefilled and calls `POST /ontologies/:id/verified-queries` as the signed-in reviewer.
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ontologies/:id/answer-feedback?page=&pageSize=&reviewStatus=&rating=` | `ontologies:write` | `{ data: { items, total, page, pageSize, totalPages } }`, newest change first. `page` 1, `pageSize` 20 (at most 100); `reviewStatus` `none` \| `open` \| `resolved` \| `dismissed` (`review_status` also accepted); `rating` `up` \| `down` |
+| PATCH | `/ontologies/:id/answer-feedback/:feedbackId` | `ontologies:write` | Body `{ "reviewStatus": "resolved" }` → 200, the updated item. `resolved` and `dismissed` set `resolvedBy` and `resolvedAt`; `open` and `none` clear them |
+
+**Item:**
+```json
+{
+  "id": "uuid",
+  "chatId": "uuid",
+  "messageId": "uuid",
+  "ontologyId": "uuid",
+  "rating": "down",
+  "reason": "wrong_number",
+  "comment": "The 2024 total looks too high",
+  "reviewRequested": true,
+  "reviewStatus": "open",
+  "question": "Total revenue by region in 2024",
+  "sql": "SELECT region, SUM(amount) ...",
+  "evidenceSummary": {
+    "datasets": ["orders"], "concepts": [], "metrics": ["revenue"],
+    "queryCount": 1, "rowCount": 4, "timeWindow": "2024", "grain": "region",
+    "verification": "passed", "findings": []
+  },
+  "outcome": "answer",
+  "user": { "id": "uuid", "displayName": "Ana" },
+  "resolvedBy": null,
+  "resolvedAt": null,
+  "messageCreatedAt": "2026-12-21T10:00:05.000Z",
+  "createdAt": "2026-12-21T10:02:00.000Z",
+  "updatedAt": "2026-12-21T10:02:00.000Z"
+}
+```
+
+`question` is the last user message of the chat before the answer (null when not found). `sql` is the last query of the evidence receipt, else the last executed SQL of the turn summary (null for an answer without SQL). `evidenceSummary` is built in code from the evidence receipt (older messages: from the data lineage and turn summary), null when there is none; `verification` is the verification report status and `findings` names the evidence checks that were not ok. `outcome` is `answer`, `clarification`, `cannot_answer` or `error`.
+
+**Audit:** `data_agent.feedback_reviewed` (`targetType: answer_feedback`) with `{ feedbackId, chatId, messageId, ontologyId, from, reviewStatus }`.
+
+**Error Cases:**
+- 400 Bad Request - Invalid query or body
+- 403 Forbidden - Missing `ontologies:write` (a Viewer cannot open the queue)
+- 404 Not Found - Ontology not found; feedback not found on this ontology (or on a benchmark chat)
+
 #### Business layer (BO.4)
 
 Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
@@ -2340,18 +2635,100 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | GET | `/chats/:id` | `data_agent:read` | Chat with messages |
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
-| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message |
-| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below) |
+| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research`; `deep_research` while `dataAgent.research.enabled` is off answers 409 `RESEARCH_DISABLED` and writes nothing (DA4.15) |
+| POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph |
+| POST | `/chats/:chatId/messages/:messageId/answer-now` | `data_agent:write` | Chat owner: stop a running Deep research answer and write the report from what it found (below) |
+| GET | `/features` | `data_agent:read` | Which Data Agent features are on (below) |
 | GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
+| PUT | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: rate an answer (below) |
+| DELETE | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: remove the rating (204) |
 | POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
 | GET | `/share/:shareToken` | Public | Shared chat, sanitized |
+| GET | `/ontologies/:id/starter-questions` | `data_agent:read` | At most 6 starter questions built in code (below); 409 `ONTOLOGY_NOT_AVAILABLE` when switched off |
 | GET, POST | `/preferences` | read / write | List, create or update a preference |
 | PATCH, DELETE | `/preferences/:id` | write | Update, delete (204) |
 | DELETE | `/preferences` | write | Clear all (204) |
 | POST | `/api/data-agent/mcp` | MCP access token | Tools for hosted AI clients, see `docs/specs/MCP.md` |
 
+#### GET /data-agent/chats
+The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) and other users' chats never appear, in the items or in `total`.
+
+**Query Parameters:** `page` (default 1), `pageSize` (default 20, at most 100), `search` (chat name, case-insensitive contains), `ontologyId`, `sortBy` (`createdAt`, `updatedAt`, `name`; default `updatedAt`), `sortOrder` (`asc`, `desc`; default `desc`), `mode` (`deep_research`: only chats whose last assistant message is a Deep research run, that is whose metadata carries `mode: "deep_research"`, running or ended; HOME.10, the Chats page's "Deep research" filter). **The search text is never logged**: request URLs of this endpoint are logged and traced with `search=[redacted]`.
+
+**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`) and `lastAnswer`:
+
+```json
+{
+  "id": "c0ffee00-0000-4000-8000-000000000001",
+  "name": "Revenue by region",
+  "ontology": { "name": "Sales", "status": "ready", "dataAgentEnabled": true },
+  "updatedAt": "2026-12-21T10:00:00.000Z",
+  "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
+}
+```
+
+`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+
+#### Deep research (DA4.15)
+
+Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md) (section 2, "Research graph as built"; events in section 5).
+
+- **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. 409 `{ code: "RESEARCH_DISABLED" }` while `dataAgent.research.enabled` is off (default). The pending message stores `metadata.mode`; the stream route reads it.
+- **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). If the switch was turned off after the send, the stream ends with `message_error` `code: "RESEARCH_DISABLED"`.
+- **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "research": { "enabled": false }, "suggestions": { "enabled": true } }`. The web app hides the mode control when `research.enabled` is false; a Contributor needs no `system_settings:read` for it.
+- **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
+
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
 Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+
+#### GET /data-agent/ontologies/:id/starter-questions
+Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
+
+**Permission:** `data_agent:read`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "ontologyId": "b1f0c7e2-...",
+    "questions": [
+      { "text": "Gross sales by region of the store that sold them", "source": "verified_query" },
+      { "text": "Gross revenue by product name", "source": "template" }
+    ]
+  }
+}
+```
+
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). Templates are cached per ontology and `source_model_hash`. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+
+**Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
+
+#### Answer feedback (DA4.18)
+
+The chat owner rates a finished assistant message. One feedback per message and user (a second `PUT` replaces it).
+
+**PUT body:**
+```json
+{ "rating": "down", "reason": "wrong_number", "comment": "The 2024 total looks too high", "reviewRequested": true }
+```
+`rating` `up` or `down`. `down` needs `reason`: `wrong_number`, `wrong_data`, `misunderstood`, `incomplete` or `other`; `up` takes no `reason` or `comment` (400). `comment` at most 1,000 characters, optional. `reviewRequested` (default false) sets `reviewStatus` to `open`, which puts the item in the ontology's review queue; saving without it clears an open request but keeps a reviewer's `resolved` or `dismissed`.
+
+**PUT response** (200): `{ id, messageId, chatId, ontologyId, rating, reason, comment, reviewRequested, reviewStatus, createdAt, updatedAt }`.
+
+**On `GET /chats/:id`** each assistant message carries `feedback`: your own rating `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or `null` when you left none. User messages have no `feedback` field; benchmark trial chats have none at all.
+
+**Audit** (`targetType: answer_feedback`): `data_agent.feedback_recorded` with `{ feedbackId, chatId, messageId, ontologyId, rating, reviewRequested }`, `data_agent.feedback_removed` with the ids. Never the comment, the question or SQL.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body, or the message is a user message
+- 403 Forbidden - Missing `data_agent:write`
+- 404 Not Found - Chat not found or not yours, message not in the chat, or (DELETE) no feedback
+- 409 Conflict - `BENCHMARK_CHAT_NO_FEEDBACK` (benchmark trial chat), `MESSAGE_NOT_FINISHED` (the answer is still being written)
+
+#### Answer audit (DA4.18)
+
+Every assistant message that ends, in the web chat or through the MCP `ask_question` tool, writes one audit event `data_agent.answer_completed` (`targetType: data_chat_message`, actor: the chat owner) with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }`. `mode` is `standard` or `deep_research`; `outcome` `answer`, `clarification`, `cannot_answer` or `error`; `tier` the routing tier (or null). Never the question, the answer, SQL or a value. Benchmark trial chats are not audited; a failed audit write never fails the answer.
 
 #### Data Agent settings
 Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
@@ -2369,6 +2746,10 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
 | `dataAgent.businessOntology.enabled` | **false** | boolean | Business concepts in grounding, a "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13). Off, the pack and every prompt are unchanged. Stays off until the benchmark has run with it |
+| `dataAgent.guards.metricConformance.enabled` | true | boolean | Compares each ontology metric with the SQL that ran; a metric computed differently gets the caveat "`<metric>` was not applied as defined" and `metadata.guards.metricConformance` (DA4.4). Detection only |
+| `dataAgent.guards.metricConformance.repair` | **false** | boolean | With the guard on, sends a query that computes a metric differently back once through the single repair of `runValidatedQuery`; the original query runs if the repair fails |
+| `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
+| `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
@@ -2385,7 +2766,8 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. Each step of `metadata.stepResults` that ran a query also has (DA4.21) `columns: [{ name, label, type }]` (`label`: the field's label from the dataset YAML of the context pack, else the name; `type`: `number`, `date`, `boolean` or `string`, inferred from the rows) and `sqlResult.rows` (the first 100 rows, JSON-safe); a `chartSpec` has `alternatives`, the chart types the same spec can be drawn as in the browser. All three are absent on older messages. `metadata.executedQueries` (DA4.20) lists every statement that ran, in run order: `{ id, stepId, subQuestionId, findingId, kind (answer, reconcile, probe, corroboration, combine), origin (model, compiled, repaired, code), engine (warehouse, duckdb), dialect, sql, runnableOnSource, standaloneSql?, rowCount, truncated, durationMs, executedAt, error? }`, where `sql` is exactly the text sent to the engine after any repair; the evidence receipt's `queries[].queryId` names these ids. Absent on older messages. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11, and "Frontend". |
+| `tool_end` (`name: "query_database"`) | `{ phase, stepId, name, result, warehouse, queryId?, executedQuery? }` | DA4.20: `queryId` and `executedQuery` (the `ExecutedQuery` above) of the statement that answered the step, so a client can list it before `message_complete`. A `tool_error` of a statement that reached the warehouse and failed carries them too. |
 
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
@@ -2463,7 +2845,7 @@ Revoke a share link. Sets `isActive` to false (soft revoke). Takes effect immedi
 #### GET /data-agent/share/:shareToken
 **Public endpoint** - View a publicly shared chat. No authentication required.
 
-Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the response.
+Returns sanitized chat data with messages. Internal IDs, tool calls, token usage, and discovery internals are stripped from the response. `executedQueries` (DA4.20) keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and, for a combine, `standaloneSql`); ids, step links, timings and errors are dropped.
 
 **Response (200):**
 ```json
@@ -2488,14 +2870,17 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
         "plan": { },
         "stepResults": [ ],
         "verificationReport": { },
-        "dataLineage": { }
+        "dataLineage": { },
+        "executedQueries": [
+          { "sql": "SELECT SUM(line_total) AS revenue FROM sales.order_items", "kind": "answer", "origin": "model", "rowCount": 1, "runnableOnSource": true }
+        ]
       }
     }
   ]
 }
 ```
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
 
 **Stripped fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`
 
@@ -2504,6 +2889,11 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 - 410 Gone - Share link has been revoked or has expired
 
 ---
+
+### Semantic Model Run Traces
+
+#### GET /semantic-models/runs/:runId/traces
+The stored LLM calls of one semantic model generation run (SMQ.3, #311), `semantic_models:read`. Returns `{ "data": [...] }` in call order. Each trace has `phase` (`describe`, `relationships`, `metrics`, `verifier`, `repair` or `default`), `callIndex`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, `promptMessages`, `responseContent`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs` and `error`. Prompts can hold warehouse sample values: treat the response as sensitive; it is never logged. **Error Cases:** 400 not a UUID; 403 missing permission; 404 unknown run. Models per phase are set in `agentConfigs.semanticModel.<provider>.phases` (`docs/specs/SETTINGS.md`).
 
 ### Benchmarks
 
@@ -2850,7 +3240,7 @@ Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ i
   "startedAt": "…", "completedAt": "…", "createdAt": "…"
 }
 ```
-`semanticsState` is `factory`, `modified` or `generated` (every ontology arm used the generated variant). `arms[].semantics` is `gold` or `generated` for an ontology arm and `null` for `schema_only`. `arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
+`semanticsState` is `factory`, `modified` or `generated` (every ontology arm used the generated variant). `arms[].semantics` is `gold` or `generated` for an ontology arm and `null` for `schema_only`. `arms[].agentMode` is present (`deep_research`) only for a Deep research arm. `arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
 
 ##### POST /benchmarks
 Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
@@ -2869,9 +3259,9 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "trialTimeoutSeconds": 180
 }
 ```
-`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `agentMode` (DA4.15, ontology arms only): `standard` (default) or `deep_research`, which answers each trial in Deep research mode and is graded on the report's primary finding (spec §8.2); a `schema_only` arm with `deep_research` is 400, and any `deep_research` arm while `dataAgent.research.enabled` is off is 409 `RESEARCH_DISABLED`. A research trial takes minutes: raise `trialTimeoutSeconds` for it. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
 
-**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
+**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `RESEARCH_DISABLED` (a `deep_research` arm while Deep research is off), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
 ##### GET /benchmarks/:id
 The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `hints` (a public pack's hints setting as the config records it, else `null`), `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
@@ -3179,6 +3569,37 @@ Deployed version information. The git commit is the version; there is no product
 - 401 Unauthorized - No valid token
 - 403 Forbidden - Missing `system_settings:read`
 
+#### GET /admin/auth-status
+The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
+
+**Requires:** `system_settings:read` permission (Admin)
+
+**Response:**
+```json
+{
+  "data": {
+    "methods": {
+      "password": { "enabled": true, "variable": "AUTH_PASSWORD_ENABLED" },
+      "google": { "enabled": true, "variable": "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET" },
+      "microsoft": { "enabled": false, "variable": "MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET" }
+    },
+    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2 },
+    "initialAdmin": { "email": "admin@example.com", "method": "password", "state": "set_up" }
+  },
+  "meta": { "timestamp": "2026-12-21T12:00:00.000Z" }
+}
+```
+
+- `methods.*.enabled`: the password method follows `AUTH_PASSWORD_ENABLED`; Google and Microsoft are on when both their client id and secret are set. `variable` names what switches each one; the methods are environment variables, not settings.
+- `users`: `total` users; `withPassword` users with a password; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
+- `initialAdmin`: `email` is `INITIAL_ADMIN_EMAIL` (lower case) or `null`; `method` is `INITIAL_ADMIN_AUTH` (`sso` or `password`); `state` is `not_created` (no user with that email yet), `temporary_password` (the user's password must still be changed) or `set_up`.
+
+Never returns a password, a hash or any credential row; counts come from the credential service.
+
+**Error Cases:**
+- 401 Unauthorized - No valid token
+- 403 Forbidden - Missing `system_settings:read`
+
 ---
 
 ## HTTP Status Codes
@@ -3226,7 +3647,20 @@ Deployed version information. The git commit is the version; there is no product
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in); see `Retry-After` |
+| `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
+| `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
+| `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
+| `NO_REFRESH_TOKEN` | 401 | `POST /auth/logout-others` without the refresh cookie |
+| `ACCOUNT_LOCKED` | 423 | Password sign-in is locked; `details.retryAfterSeconds` |
+| `PASSWORD_POLICY` | 400 | The password fails the policy; `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength` |
+| `USE_CHANGE_PASSWORD` | 400 | An administrator used the set-password route on their own account |
+| `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
+| `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
+| `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |
+| `PASSWORD_CHANGE_REQUIRED` | 403 | The session must choose a new password first (`pcr`); only the routes in "Forced password change" answer |
+| `WEB_SESSION_REQUIRED` | 403 | The route needs the signed-in user's web session; a personal access token is refused |
+| `OSSIE_SCHEMA_INVALID` | 422 | A semantic model does not conform to the Ossie 0.1.1 JSON Schema; `details.problems` lists `{ pointer, message }` |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 
@@ -3236,7 +3670,7 @@ Deployed version information. The git commit is the version; there is no product
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Two routes are limited in the API process today: `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); both answer 429 with `Retry-After`.
+Three routes are limited in the API process today: `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); all answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

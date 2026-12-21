@@ -1,0 +1,988 @@
+# Data Agent Deep Research Specification
+
+This is the specification of the Deep research mode of the Data Agent (epic [#333](https://github.com/marinoscar/Knecta/issues/333), issue #335). It is the contract the other children of the epic build against. The reasoning, the audit and the measurements behind it are in [docs/research/data-agent-deep-research.md](../research/data-agent-deep-research.md). The Standard mode it extends is specified in [DATA_AGENT.md](DATA_AGENT.md); the business layer it reads is specified in [ONTOLOGY.md](ONTOLOGY.md) ("Business layer").
+
+**Status.** Built (as of #352): the SQL analysis (#336), the evidence receipt (#337), the concept tools (#341), the research benchmark questions (#350), the stages scope (#342), Locate (#343), investigate (#344), combine (#345), corroborate (#346) and report (#347), the research graph with the mode on the API, the stream, MCP and benchmark arms (#348, section 2, "Research graph as built"), the web toggle, run view, report view and "Investigate further" button (#349, section 2, "Web view as built"), the executed-queries record (#353), answer feedback (#351) and suggested questions (#356). Not built: passing the Standard answer's evidence to the research run that "Investigate further" starts (section 10.2), and the semantic query compiler (#339, #340, deferred and not specified here). As each child issue merged it checked this file against the code.
+
+**Measurement status (#352, 2026-12-21).** Nothing in this file has been measured on answers. The paid answer benchmark was **not run** (the owner does not provide an LLM key for benchmark runs); the component checks and the benchmark estimate were **not run** (they need a running API and an admin session, which the cloud session that did #352 did not have). Offline specs pass (counts in [the Results section of the research record](../research/data-agent-deep-research.md#results-352)). The figures "10 to 30 model calls" and "1 to 4 minutes" in section 1 remain estimates. Every switch that changes answers therefore ships at its safe default (section 6, "Defaults decided in #352").
+
+## Table of Contents
+
+1. [Modes](#1-modes)
+2. [Pipeline](#2-pipeline)
+3. [Data contracts](#3-data-contracts)
+4. [Concept tools](#4-concept-tools)
+5. [SSE events](#5-sse-events)
+6. [Settings](#6-settings)
+7. [Stopping rules and the partial report](#7-stopping-rules-and-the-partial-report)
+8. [Evidence rules](#8-evidence-rules)
+9. [Security](#9-security)
+10. [Open decisions](#10-open-decisions)
+
+---
+
+## 1. Modes
+
+There are two modes. The user chooses one per question.
+
+| Mode | Value | What it does |
+|---|---|---|
+| Standard | `standard` | Today's pipeline (DATA_AGENT.md sections 1 and 2). Unchanged: 2 model calls and 6.9 s at the median (Data Agent v2 run). Default. |
+| Deep research | `deep_research` | The pipeline of section 2. Investigates one sub-question at a time and answers with a report. Estimated at 10 to 30 model calls and 1 to 4 minutes (an estimate, not a measurement). |
+
+### Who chooses
+
+- **The user, in the question box.** Standard is selected by default and the control returns to Standard after each question is sent (#349).
+- **"Investigate further"** on a completed Standard data answer reruns the question in Deep research (decision in section 10).
+- **MCP `ask_question`** and **a benchmark arm** (`agentMode`) take the same `mode` value (#348).
+- **The agent never escalates by itself.** No router, guard or fallback moves a question from Standard to Deep research.
+
+### Where the mode lives
+
+- The send-message call accepts `mode` (default `standard`). The mode is stored on the pending assistant message at `metadata.mode` and read by the stream route. Each stored answer shows which mode produced it.
+- A chat may hold messages of both modes. Follow-ups work across modes: `turnSummary` of a research message is built from its report (#348).
+
+### `research.enabled` off
+
+`dataAgent.research.enabled` defaults to `false`. While it is off:
+
+- the web app does not show the mode control and does not show "Investigate further";
+- a send-message call, an MCP `ask_question` call or a benchmark arm with `mode: deep_research` is refused with **409 `RESEARCH_DISABLED`** (an MCP tool error with the same code);
+- Standard mode is byte-identical to before: the context pack and every prompt do not change, and a snapshot test proves it;
+- the concept tools of section 4 are not constructed.
+
+---
+
+## 2. Pipeline
+
+Five stages: scope, locate, investigate, corroborate, report. Reflection sits inside the investigate loop. Code in `apps/api/src/data-agent/agent/research/`. The graph is built by `buildResearchGraph(deps)` (#348); a sub-question runs the data path of the Standard graph (Router, Validate, Executor, Verifier; the Planner path on escalation) and stops before the Explainer (#344).
+
+### Flowchart
+
+```mermaid
+flowchart TD
+  Q["Question, mode = deep_research"] --> S0["Starting concepts<br/>code: business search, one embedding call"]
+  S0 --> S["1 Scope<br/>LLM with concept tools, then structured brief<br/>code: validate and fill the brief"]
+  S -->|"alternatives (ambiguous)"| CL["Clarification<br/>run pauses"]
+  S -->|"no concept has data"| CA["cannotAnswer<br/>no_data_yet or no_matching_data"]
+  S -->|"research_brief"| L["2 Locate<br/>code: mappings, datasets, fields, metrics, join paths"]
+  L -->|"no mapping or no join path"| NA["Sub-question not_answerable<br/>not run"]
+  L --> I["3 Investigate<br/>sub-run per sub-question: Router, Validate, Executor, Verifier"]
+  I --> CB["Combine<br/>code and LLM: push down, or DuckDB over complete results"]
+  CB --> RF{"Reflect<br/>LLM, structured, low effort"}
+  RF -->|"continue or add"| L
+  RF -->|"stop, a cap, or Answer now"| C["4 Corroborate<br/>code: total check, second route, status per finding"]
+  NA --> C
+  C --> R["5 Report<br/>LLM writes text around value slots<br/>code places numbers and builds evidence"]
+```
+
+### Stages
+
+| Stage | Input | Output | Model call or code | Caps |
+|---|---|---|---|---|
+| 0 Starting concepts | Question, ontology | Top concepts with definitions | Code. `BusinessSearchService.search`: one embedding call, no chat model | 10 concepts |
+| 1 Scope | Question, conversation context, preferences, business model summary (domains with counts), starting concepts | `ResearchBrief`, stored at `metadata.research.brief`, event `research_brief` | Model: a bounded tool loop over the concept tools (section 4), then one structured call. Code afterwards: drops anything no tool returned (`brief.dropped`), sets each concept's `status`, `definition` and `source` from the read service (`deriveStatus`), synthesizes a sub-question if there is none, ends with `cannotAnswer` if no measure or entity concept has data | `maxConceptToolCalls` tool calls, 6 model turns, `maxSubQuestions` sub-questions |
+| 2 Locate | One sub-question, its concepts, datasets of findings it depends on | `LocatedSubQuestion`: concepts, mappings, datasets, metrics, join status, warnings; stored at `metadata.research.located[]` | Code only. `GroundingService.buildContextPackForSubQuestion` (one embedding call, no chat model) adds the datasets each concept maps to (reason `concept:<name>`) whatever `businessOntology.enabled` says | none of its own |
+| 3 Investigate | Located sub-question, findings it depends on | Raw finding: query specs, step results, verification report, routing, caveats, `cannotAnswer` | Model: the Standard Router, SQL Builder and repair calls inside the sub-run. Code: validation, execution, verification, row cap | `maxQueries`, `maxLlmCalls`, `maxParallel`, `intermediateRowCap`, one repair per query |
+| 3a Combine | A dependent sub-question and its dependencies' results | A finding computed from earlier findings | Push down first: the sub-run's prompt receives the dependencies' SQL as CTEs. DuckDB only when a dependency was produced by DuckDB or push-down failed validation twice: one model-written statement over `finding_<id>` tables of complete rows (#345) | `intermediateRowCap`; a truncated input makes the sub-question `not_answerable` with reason `input_truncated` |
+| 3b Reflect | Brief, findings so far (short statements, status, row counts), at most 20 rows of the latest result | `continue`, `add`, `drop` or `stop` | Model: one structured call (`research_reflect`, low effort) | one call per sub-run or batch |
+| 4 Corroborate | Raw findings | `Finding.status`, `reason`, checks added to `evidence.checks` | Code only, no model call. Total check and second route through `runValidatedQuery` with no repair; the sub-run's verification and guard outcomes taken as they are | counts against `maxQueries`; no room means `inconclusive` with reason `budget` |
+| 5 Report | Brief, findings with status, value slots, caveats, unanswered parts | `ResearchReport`, stored at `metadata.research.report`, event `report` | Model: one streamed call writes Markdown with slot ids. Code: replaces slots with formatted values, runs the answer-number check, builds evidence | one rewrite, then a fallback that shows the rows |
+
+### Scope as built (#342)
+
+Code: `apps/api/src/data-agent/agent/research/scope.node.ts` and `research/prompts/scope.prompt.ts`; types in `research/types.ts`. The research graph (#348) builds it with `budget.wrapTracer(tracer)` as its tracer; Standard mode never loads it.
+
+**Signature.**
+
+```ts
+createResearchScopeNode({
+  llm,          // the research_scope phase model: resolveGraphModels(deps).researchScope
+  emit, tracer, // the run's EmitFn and DataAgentTracer
+  ontologyId,   // the chat's ontology
+  readService,  // BusinessOntologyReadService (loadLayer, getConcept)
+  slices,       // BusinessSlicesService (summary, overview, neighbourhood, hierarchy)
+  search,       // BusinessSearchService (search)
+  limits: { maxConceptToolCalls, maxSubQuestions },  // from dataAgent.research, read once per run
+}) => (input: { question, conversationContext?, userPreferences?, clarificationRound?, signal? }) => Promise<ResearchScopeResult>
+
+interface ResearchScopeResult {
+  outcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  brief: ResearchBrief | null;            // null only when failed; store at metadata.research.brief
+  cannotAnswer?: CannotAnswerArtifact;    // outcome cannot_answer: no_data_yet or no_matching_data
+  clarificationQuestions?: Array<{ question: string; assumption: string; options: Array<{ label: string; interpretation: string }> }>;
+  caveats: string[];                      // exploration cut at a cap, starting search failed, sub-questions cut
+  error?: string;                         // outcome failed
+  toolCalls: ConceptToolCallRecord[];     // names and outcomes only
+  llmCalls: number;                       // loop turns and brief attempts: count them against maxLlmCalls
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+}
+```
+
+**What #348 does with each outcome.**
+
+| Outcome | Meaning | Next |
+|---|---|---|
+| `brief` | The brief is checked | Locate (#343) |
+| `clarification` | `brief.alternatives` holds two or more readings | End the run as a clarification: `clarification_requested` with `clarificationQuestions` (one question whose `options` are the readings, the most likely first; `assumption` is the most likely reading), message status `clarification_needed`, `metadata.clarificationQuestions`. The user's reply starts a new run with `clarificationRound` + 1. From round 3 on, the node does not pause: it adds "Read as: <most likely reading>" to `assumptions` and returns `brief` (as Standard mode's round limit) |
+| `cannot_answer` | No measure or entity concept has data | End with `cannotAnswer` metadata as today, `stoppedBy: 'refused'` |
+| `failed` | The business layer could not be read (`business_layer_unavailable`), or the brief call returned no valid brief twice | `message_error`; no brief is invented |
+
+An ontology whose business layer has no concept ends in `cannot_answer` (`no_matching_data`) with no model call.
+
+**Steps.**
+
+1. Read the layer once (`loadLayer`, with the semantic model) and the summary slice (domains with counts).
+2. Starting concepts: one `BusinessSearchService.search` on the question (cut to 200 characters; types `concept`, limit 10). Each hit that exists in the layer goes in the prompt with display name, type, domain, status and definition (cut to 600 characters), wrapped as data.
+3. Tool loop, only when `maxConceptToolCalls` > 0 and the model supports tools: at most 6 model turns (purpose `research_scope`). It stops when the model calls no tool, when the cap is used, after 6 turns, or when `signal` aborts. A tool input the schema refuses does not count and the model is told the input was invalid (the error text, which could echo input, is not passed on).
+4. One structured call writes the brief (purpose `research_brief`, one retry `research_brief_retry`). Its prompt holds the starting concepts and the text of every tool result with outcome `ok`, not the loop's messages, so it works with every provider.
+5. Code checks the brief (`finalizeBrief`, pure): drops concepts, `noData` names and sub-questions that name a concept neither the starting search nor a tool returned (`brief.dropped`); a concept a tool only named inside a relationship sentence is not "returned" (only the record's `concepts` count); sets `displayName`, `status`, `definition` (1,200 characters) and `source` (`semantic_model` for a seeded concept, else `business_model`) from the layer; puts every `none` concept in `noData` and removes `none` concepts from sub-questions (a sub-question left with only `none` concepts is removed; it is listed through `noData`); adds to `concepts` a returned concept a sub-question names but the model did not list; renumbers sub-question ids `sq1`… and keeps only `dependsOn` on earlier kept sub-questions; cuts to `maxSubQuestions` with a caveat; refuses when no measure or entity concept has data (`no_data_yet` when every one is a known concept with status `none`, else `no_matching_data` naming the missing ones; with no measure or entity at all it refuses only when no concept has data); synthesizes one sub-question from the question when none is left.
+
+**Prompts.** The prompt holds the business summary, the starting concepts, user preferences and the conversation context reduced in code (`scopeConversationContext`: fenced blocks and the turn-summary lines `Datasets`, `Relationships used`, `Metrics`, `Metric definition`, `Filters`, `Grain`, `Result`, `Route`, `Verified query`, `SQL` are removed; at most 4,000 characters). No dataset, table, column, mapping or SQL reaches it; a test on the built prompts checks it against the fixture.
+
+**Tracing and events.** Every call is traced with phase `research_scope`. The loop's traces store each tool call with its name and, in place of the arguments, the record (`outcome`, `concepts`, `truncated`, `used`, `max`, `durationMs`): search text never reaches a trace. Events: `phase_start research_scope`, per tool call `tool_start` (`args: {}`) and `tool_end` (`outcome`, `result: "<n> concepts"`), `research_brief` (for `brief`, `clarification` and `cannot_answer`), `token_update`, `phase_complete`. The log line holds the ontology id, outcome, counts and timing only.
+
+**Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The admin page's per-phase list does not show it yet (web, #357 or later).
+
+### Locate as built (#343)
+
+Code: `apps/api/src/data-agent/agent/research/locate.ts`; types `LocatedSubQuestion` and `LocatedMapping` in `research/types.ts`; the pack method in `GroundingService` ([DATA_AGENT.md](DATA_AGENT.md#research-sub-question-packs-da410-343)). No chat model is called; a grounded sub-question costs one embedding call, a refused one none. The research graph (#348) calls it through the investigate loop (#344).
+
+**Signature.**
+
+```ts
+interface LocateDeps {
+  grounding: GroundingService;     // buildContextPackForSubQuestion, loadBusinessCatalog, loadConceptMappingFields
+  ontologyId: string;
+  settings?: GroundingOptions;     // dialect (databaseType), caps; stored settings otherwise
+}
+
+locateSubQuestion(deps, {
+  brief, subQuestion,
+  carryDatasets?,                  // datasets of the findings it depends on
+  catalog?, mappingFields?,        // read once per run (locateBrief passes them)
+}) => Promise<LocateResult>
+
+locateBrief(deps, brief, { carryDatasets?: (subQuestion, locatedSoFar) => string[] })
+  => Promise<{ results: LocateResult[]; located: LocatedSubQuestion[] }>   // brief order
+
+interface LocateResult {
+  located: LocatedSubQuestion;     // store at metadata.research.located[]
+  pack: ContextPack | null;        // the sub-run's context pack; null when refused before grounding
+}
+
+briefConsumption(brief, located) => { unreadConcepts: string[]; unlocatedSubQuestions: string[] }
+```
+
+`locateBrief` reads the business catalog and the mapping fields once and locates the sub-questions in brief order. By default a sub-question carries the datasets of its dependencies' located mappings; #344 passes the datasets its findings actually used. A failed business read throws: no dataset is guessed.
+
+**Steps for one sub-question.**
+
+1. **Context concepts.** Brief concepts that no sub-question names, are not in `noData` and have data (a filter, a population rule) are context for every sub-question: their definitions go in the Business terms block and they are listed in `contextConcepts`.
+2. **No data.** A concept with status `none`, unknown to the projection, or with a status but no `MAPS_TO` dataset (its mapping reads datasets the semantic model lacks) makes the sub-question `not_answerable` with `no_data_yet` ("No data is mapped yet to: …"), `joinStatus: 'not_checked'`, no pack and no embedding call. A value type or calculated concept (no status of its own) with no dataset is only the warning `concept_without_own_mapping:<name>`.
+3. **Pack.** `buildContextPackForSubQuestion` with the sub-question text, its concepts, the context concepts and the carried datasets: every dataset each concept maps to is a candidate (`concept:<name>`, so a concept mapped to two datasets brings both), the carried ones too (`dependency`), whatever the caps and the budget.
+4. **Join paths.** `single` is `none_needed`; `ok` or `ambiguous` is `resolved`. On `not_connected`, the sub-question is still `resolved` (warning `unconnected_candidates`) when one connected group holds a dataset of every concept that has one; otherwise it is `not_answerable` with `no_join_path`, the detail naming the concepts and their datasets.
+5. **Record.** `mappings` lists each concept and context concept with each `MAPS_TO` dataset in the pack and the fields its stored mapping reads there (parsed from the expressions, never evaluated); `datasets` and `metrics` are the pack's; `warnings` the pack's and Locate's.
+
+**Consumption.** `briefConsumption` lists brief concepts that neither a located record (as a concept or context concept) nor `noData` covers, and sub-questions with no record, with a concept the record omits, or with neither pack datasets nor a `notAnswerable` reason. `locate.spec.ts` asserts both lists are empty after `locateBrief`, and that the check fails when a record or a concept is missing.
+
+**Logs.** Ontology id, sub-question id, counts, join status, refusal reason and timing. Never the question or a sub-question's text.
+
+### Investigate as built (#344)
+
+Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `sub-run.ts` (one sub-question), `reflect.node.ts` and `prompts/reflect.prompt.ts` (the reflection), `budget.ts` (caps, counting, event tagging); types `ResearchFindingRaw`, `ResearchReflection`, `ResearchStop`, `ResearchLimits` in `research/types.ts`. The research graph (#348) builds the node after scope and hands its result to corroborate (#346) and report (#347).
+
+**Signature.**
+
+```ts
+const budget = new ResearchBudget(limits, { startedAt, signal, priceOverrides? });  // one per run, before scope
+// limits: { maxSubQuestions, maxQueries, maxLlmCalls, maxConceptToolCalls, maxDurationSeconds, maxParallel, budgetUsd, intermediateRowCap }
+
+createResearchInvestigateNode({
+  graph,          // DataAgentGraphDeps of the run: phase models, services, ontology, connection, guards, emit, tracer
+                  //   build the run's tracer with tagSubQuestionEvents(emit) so llm_call_* of a sub-run carry subQuestionId
+  budget,         // the run's ResearchBudget; the node wraps the tracer and discovery service with it
+  locate,         // (input: LocateSubQuestionInput) => Promise<LocateResult>: locateSubQuestion with the catalog read once
+  fetchConcept?,  // (name) => Promise<ResearchBriefConcept | null>: one get_concept call through the concept tools (counts
+                  //   against maxConceptToolCalls) for a concept a reflection adds that the brief lacks; absent: refused
+}) => (input: {
+  brief, chatId, messageId, userId, userPreferences, ontologyDatasetNames,
+  conversationContext?,   // prompt context of every sub-run (#345 adds the dependencies' findings)
+}) => Promise<ResearchInvestigateResult>
+
+interface ResearchInvestigateResult {
+  research: {
+    findingsRaw: ResearchFindingRaw[];      // one per sub-question of the final plan, in the order they ended
+    located: LocatedSubQuestion[];          // metadata.research.located[]
+    reflections: ResearchReflection[];      // metadata.research.reflections[] (with added, dropped, refused, fallback)
+    brief: ResearchBrief;                   // with added sub-questions (and fetched concepts), without dropped ones
+    droppedSubQuestions: Array<{ subQuestionId: string; reason: string }>;
+    stoppedBy: ResearchStop | null;         // { cap, limit, used, message }; null when the loop ended on its own
+  };
+  caveats: string[];                        // reflection fallback, refused additions
+  durationMs: number;
+}
+
+runSubQuestion(subQuestion, located: LocateResult, { graph, budget, rowCap, run, conversationContext?, dependencyContext? })
+  => Promise<{ querySpecs, stepResults, verificationReport, routing, caveats, cannotAnswer, assumptions, plan,
+               resultData, error, stoppedBy, clarificationAsAssumption, queries, llmCalls, tokensUsed, durationMs }>
+```
+
+**The raw finding.** `ResearchFindingRaw` is the shape #346 and #347 read (`research.findingsRaw[]` in graph state):
+
+```ts
+interface ResearchFindingRaw {
+  subQuestionId: string;
+  findingId: string;                 // 'f<n>' for 'sq<n>'
+  subQuestion: ResearchSubQuestion;
+  outcome: 'answered' | 'failed' | 'not_answerable' | 'abandoned' | 'not_run';
+  reason?: string;                   // the failure text, no_data_yet / no_join_path / input_truncated, a cannotAnswer reason,
+                                     // the cap's name (abandoned, not_run), enough_evidence (not run after a stop decision)
+  located: LocatedSubQuestion | null;
+  querySpecs: QuerySpec[]; stepResults: StepResult[];
+  verificationReport: VerificationReport | null; routing: RoutingInfo | null;
+  caveats: string[];                 // buildResultCaveats + step errors + no-data refusals of the sub-run
+  cannotAnswer: CannotAnswerArtifact | null;
+  assumptions: string[];             // the plan's ambiguities; a clarification turned into an assumption
+  resultData: Record<number, StepResultData>;   // rows up to rowCap: graph state only, never message metadata
+  rowCap: number;                    // intermediateRowCap when another sub-question depends on it, else 500
+  truncated: boolean;
+  dependencyIssues: string[];        // dependencies whose outcome was not answered when it ran
+  queries: number; llmCalls: number; // this sub-run's statements (probes, reconcile included) and model calls, plus a combine
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+  engine?: 'warehouse' | 'duckdb';   // where the result was computed (#345); absent without a result
+  combine?: ResearchCombine;         // how a dependent sub-question used its dependencies (#345)
+}
+```
+
+`answered` means a query returned a result (possibly empty). A sub-run with no result is `abandoned` when the budget refused one of its statements or calls, `failed` with the step error or node error otherwise, and `not_answerable` when it ended in its own `cannotAnswer`. The provisional status of `sub_question_complete` is `confirmed` for `answered` with a passed verification, `inconclusive` for any other `answered`, else `not_answerable` (`provisionalStatus`); #346 decides the final one.
+
+**The sub-run.** `buildSubRunGraph` compiles a second `StateGraph` from `createDataPathNodes(deps, { fastPath: true, executorRowCap })` in `graph.ts`, the same factories the Standard graph uses, with the Standard routing functions; every edge to the Explainer ends the sub-run (Router → Validate → Executor → Verifier, the Planner, Grounding and SQL Builder on escalation and revision). The sub-run state is built from the located pack as the Standard service builds it (`semanticContextFromPack`, now in `utils/semantic-context-from-pack.ts`), with the sub-question text as the question and `clarificationRound` 3: the Router and the Planner turn a clarifying question into an assumption, as at the Standard round limit. A clarify route that still ends the graph adds its assumptions and a caveat. `requirementsCheck` is on in a sub-run whatever its Standard switch says. The Standard graph without the research graph is unchanged: `buildDataAgentGraph` wires the same nodes as before (its tests are untouched), and the executor's row cap is a new last parameter that defaults to `FULL_QUERY_ROW_CAP`; `runValidatedQuery` already takes `maxRows`, and its validator and dry run are unchanged.
+
+**The loop.**
+
+1. The ready sub-questions (every `dependsOn` ended, in any outcome) run together, up to `maxParallel`, in brief order. The budget is asked before each (`check('sub_question')`) and counts it.
+2. Each is located just before it runs, carrying the datasets its dependencies' queries used (`datasetsUsed`, else their located mappings). Locate's `notAnswerable`, or a dependency whose result was cut at its row cap (`input_truncated`), makes it `not_answerable` with no run: no `sub_question_start`, one `sub_question_complete`.
+3. `sub_question_start`, then the sub-run, then `sub_question_complete` as each sub-question ends (not at the end of the batch).
+4. After the batch, one reflection (unless a cap was reached). `continue` keeps the plan; `stop` ends the loop (the rest are `not_run` with reason `enough_evidence`); `drop` removes the planned ids it names and those that depend on them (an unknown id is refused); `add` appends sub-questions `sq<n+1>`…, at most `maxSubQuestions` minus those run and planned, whose concepts are in the brief or fetched by `fetchConcept` (others are refused; an addition left with no concept is refused) and whose `dependsOn` keeps only ids still in the plan. Refusals are recorded in `reflection.refused` (ids and names only) and as one caveat. A reflection that fails twice is `continue` with `fallback: true` and a caveat.
+5. A cap or the abort signal ends the loop: `research_stopped` once, the remaining sub-questions `not_run` with the cap's name.
+
+**Reflection.** Phase key and purpose `research_reflect` (retry `research_reflect_retry`), default effort `low`, a structured-output phase; model `resolveGraphModels(deps).researchReflect`. Output `{ decision, reason, add: [{ text, purpose, dependsOn, concepts }], drop: [ids] }`. The prompt holds the brief (interpretation, population, time scope, concepts with role and status, `noData`), each finding as one line (id, text, outcome, row count, reason), the planned sub-questions, and at most 20 rows of the batch's results (cells cut to 80 characters) wrapped as data like the concept tools' output. No dataset, table, mapping, join or SQL reaches it. Events: `phase_start`, `llm_call_*`, `phase_artifact` (`{ afterSubQuestionIds, decision, added, dropped, fallback }`), `token_update`, `phase_complete`, all with phase `research_reflect` and no `subQuestionId`.
+
+**Budget.** `ResearchBudget.check(kind)` latches the first stop: `user` when the signal aborted, then `maxDurationSeconds` (elapsed from `startedAt`), `budgetUsd` (spend of priced calls), then by kind: a sub-question is refused at `maxSubQuestions`, and also at `maxQueries` or `maxLlmCalls` (it needs at least one of each); a statement at `maxQueries`; a model call at `maxLlmCalls`. `wrapDiscovery` checks and counts each `executeQuery` (the full query, every empty-result probe query, the reconcile query; a dry run is part of its statement and not counted, but is refused after a stop). `wrapTracer` checks each `trace` / `traceStream` call and counts it with its spend (`costOfCall`); a model with no price makes `costKnown` false and adds nothing, so it cannot trip `budgetUsd`. A refused statement or call throws `ResearchBudgetStopError` inside the node, which fails as on any error, so the sub-run ends with what it has. Corroboration (#346) uses the same object but not its latched stop: it checks `queries < maxQueries` and counts with `recordQuery()` (see "Corroborate as built"). For scope (#342), #348 passes `budget.wrapTracer(tracer)` as the scope tracer, or counts its traces with `budget.recordTraces`. `snapshot()` is the `budget` payload of `sub_question_complete` (`costUsd` null while every call was unpriced).
+
+**Events.** Inside a sub-run every event the nodes send carries `subQuestionId` (the sub-run wraps `emit`); `llm_call_start` / `llm_call_end` carry it when the run's tracer was built with `tagSubQuestionEvents(emit)` (an `AsyncLocalStorage` holds the current sub-question). The `finding` event is sent by #346 once a `Finding` exists; this stage does not send it.
+
+**Logs.** Sub-question ids, outcomes, counts, caps and timings; never the question, a sub-question's text, SQL or a value.
+
+**Event sequence of a stubbed three-sub-question run** (`investigate.node.spec.ts`, fixture warehouse; SQ1 and SQ2 independent, SQ3 depends on both; `llm_call_*` and `token_update` left out):
+
+```text
+sub_question_start sq1 · sub_question_start sq2
+router, validate, executor (step_start, tool_start query_database, tool_end, step_result, step_complete), verifier for sq1 and sq2, interleaved, each tagged
+sub_question_complete sq1 (f1, confirmed) · sub_question_complete sq2 (f2, confirmed)
+phase_start / phase_artifact / phase_complete research_reflect   → continue
+sub_question_start sq3 · router, validate, executor, verifier (sq3) · sub_question_complete sq3 (f3, confirmed)
+phase_start / phase_artifact / phase_complete research_reflect   → stop
+```
+
+### Combine as built (#345)
+
+Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `combineFindings`), wired in `investigate.node.ts`; DuckDB limits and quoting in `apps/api/src/connections/drivers/duckdb.util.ts`. It runs only inside the investigate stage, so only in a Deep research run (`dataAgent.research.enabled`, default off). Standard mode is unchanged.
+
+**Which way a dependent sub-question goes.** Its inputs are the dependencies' results (`dependencyOf`): the last step with rows, the statement that produced them (the repaired one when repaired) and its engine.
+
+1. A dependency cut at its row cap (`intermediateRowCap`, default 10000, the row cap of any result another sub-question depends on) makes it `not_answerable` with `input_truncated` before anything runs: no push-down, no combine query, and a caveat names the result that was too large.
+2. **Push down (rule 1, the default).** The sub-run gets `dependencyContext` (`buildDependencyContext`): each answered dependency's statement under its CTE name `finding_<id>`, its columns and row count, and the rule to answer with one statement that puts each statement it needs in a WITH clause unchanged and aggregates there. The section goes into the Router's and Planner's context (after the conversation context) and at the end of the SQL Builder's prompt. The statement is an ordinary sub-run statement: `runValidatedQuery`, the join check on declared relationships, every guard. The finding records `combine: { mode: 'push_down', inputs }` and `engine: 'warehouse'`.
+3. **DuckDB (rule 2)** when every dependency has a result and either a dependency was itself produced by DuckDB (`dependency_from_duckdb`: no sub-run, the warehouse cannot read it) or the push-down failed validation twice (`push_down_failed_validation`: no result, not stopped by the budget, and either the executor's dry run failed after its one repair, recorded as `failedStage: 'validate'` on the step, or the simple tier's statement failed its checks and its repair and the analytical tier then produced no statement).
+
+**The DuckDB combine.** `combineFindings` opens `DuckDBSession.createInMemory()` (memory and thread limits, no extension, no credentials), registers each dependency's complete rows as a table `finding_<id>` with typed columns inferred from the values (BOOLEAN, BIGINT, `DECIMAL(38,s)` for exact decimals sent as text, DOUBLE, DATE, TIMESTAMP, else VARCHAR; text with a leading zero stays text), then `lockDown()`. One plain-text model call (phase `research_combine`, purpose `research_combine`, the sql phase's model) writes one DuckDB statement from the table names, column types, the step and at most 5 sample rows per table wrapped as data; the model may answer `CANNOT_COMBINE: <reason>` (the finding is then `not_answerable`, reason `cannot_combine`). The statement goes through `validateReadOnly` (DuckDB dialect), `checkCombineTables` (only `finding_<id>` tables, checked with `analyzeSql`, or the data lake table extractor when it cannot be parsed; file and table functions and a quoted file name are refused) and a dry run (`EXPLAIN`) in the session. A failure gets one repair call (purpose `research_combine_repair`); a second failure ends the combine with the error and nothing runs. The statement counts as one query against `maxQueries` (`budget.require('query')`), its model calls against `maxLlmCalls`, and it keeps at most the sub-question's row cap (`truncated` above it). Python is never used.
+
+**What the finding records.** `engine: 'duckdb'`, one synthetic step (`stepId` 1, strategy `sql`) with the combined rows in `resultData`, no `querySpecs` (the combine statement is in `combine.query`; a failed push-down is a caveat), a caveat that the result was computed from the complete results of the named sub-questions in a separate combine step, and `combine: { mode: 'duckdb', reason, inputs, query }`. `inputs[]` (`ResearchCombineInput`) lists each dependency's `findingId`, table name, statement, engine and row count; with `query` they are the evidence of the combined finding (the dependencies' queries plus the combine query). `query` (`ResearchCombineQuery`) has the shape of a `metadata.executedQueries` entry: `queryId` `combine-<sqId>`, `kind: 'combine'`, `origin` `model` or `repaired`, `engine` and `dialect` `duckdb`, `sql` exactly as run, `runnableOnSource: false`, `rowCount`, `truncated`, `durationMs`, `executedAt`, `error`. When every input ran on the warehouse, code composes `standaloneSql` (the inputs' SQL as CTEs named `finding_<id>`, then the combine statement, its own WITH list merged) and keeps it only when the warehouse dry run passes; otherwise `note` says the step ran on combined results and cannot run on the database as one statement. #353 copies the entry into `metadata.executedQueries`.
+
+**Events.** `phase_start`, `tool_start` (`name: 'combine_findings'`, `args: { sql, tables }`), `tool_end` or `tool_error`, `token_update`, `phase_complete`, all with phase `research_combine` and the sub-question's `subQuestionId`; the model calls' `llm_call_*` carry it too.
+
+**Logs.** `Combine <sqId>: inputs=<n> reason=<reason> rows=<n> [standalone] in <ms>`: ids, counts and timings, never SQL, a column value or the step's text.
+
+### Corroborate as built (#346)
+
+Code: `apps/api/src/data-agent/agent/research/corroborate.ts` (the stage, the status rule, the primary finding) and `corroboration-sql.ts` (the statements, built in code from the parsed SQL); types `Finding`, `CorroborationCheck`, `CorroborationQuery`, `FindingCorroboration` in `research/types.ts`. No model call. The research graph (#348) calls it after the investigate loop with `research.findingsRaw` and the run's unwrapped discovery service, and hands its findings to the report (#347).
+
+**Signature.**
+
+```ts
+corroborateFindings(findingsRaw: ResearchFindingRaw[], {
+  discoveryService,      // the run's discovery service, NOT wrapped by the budget: corroboration counts its own statements
+  connectionId, databaseName?, databaseType,
+  budget,                // the run's ResearchBudget
+  emit?,                 // phase_start / phase_artifact / phase_complete research_corroborate, and one `finding` per finding
+  onQuery?,              // (query: CorroborationQuery) => void, as each statement ends: #348 appends it to metadata.executedQueries
+}) => Promise<{
+  findings: Finding[];                     // one per raw finding except not_run, in findingsRaw order; primary set
+  corroboration: FindingCorroboration[];   // per finding: { findingId, subQuestionId, status, reason?, totalCheck, secondRoute }
+  queries: CorroborationQuery[];           // the statements that ran, in run order
+  durationMs: number;
+}>
+```
+
+The raw finding gains graph-state fields the stage reads: `pack` (the sub-run's context pack: datasets and metrics), `plan`, `joinPlan` (for the evidence), `requirementsReport` (the sub-run's requirements check) and `answerCheck` (set when a text of the finding was checked; the report, #347). The sub-run returns `joinPlan` and `requirementsReport`.
+
+**Per finding**, one after the other:
+
+1. The sub-run's verification report and guard outcomes are taken as they are. The evidence is built with `buildEvidence` (#337, `includeConcepts: true`), and the stage appends `requirements_check` (`ok`, `failed` when a requirement is unmet, `inconclusive`, `not_applicable` when the sub-question states none the check reads), `answer_numbers` when `answerCheck` is set, `total_check` and `second_route` to `evidence.checks`.
+2. **Total check** (at most one statement). Read from the last statement that ran and has rows (after any repair): `analyzeSql` (#336) must parse it, it must be grouped, with no row limit (top-N) and no `HAVING`; the parse tree of the same grammar then gives the additive measures: `SUM(x)`, `COUNT(*)`, `COUNT(x)` (not `DISTINCT`, not a window), optionally inside `ROUND`, `CAST` or `COALESCE`. The measure's table is the qualifier of its columns, or for `COUNT(*)` of a join the single `measureDatasets` entry of the query spec. Code then builds `SELECT <the measure expressions> FROM <the measure table> [WHERE <the statement's filters>]`: no joins, no grouping, no ordering. The grand total is compared with the sum of the groups of each checked column within 0.5% (relative to the larger magnitude). A join that multiplies rows makes the groups add up to more than the total, one that drops rows to less; the reason gives the ratio (`total_check: the groups of shipping add up to 3.012 times the total computed on orders alone (ratio 3.012); ...`). The printer quotes every identifier; code keeps quotes only on identifiers the statement quoted, so case folding is unchanged (PostgreSQL lower, Snowflake upper).
+   - `not_applicable`: not grouped; a row limit; `HAVING`; no additive measure; a CTE, a set operation, `DISTINCT`, `SELECT *`, a subquery or table function in `FROM`; a filter that reads another table or uses a subquery; a join condition that compares with a value (the total on the measure table alone would then count another population).
+   - `inconclusive`: the statement does not parse (`not_parsed`, so `confirmed` never rests on declared evidence, section 8), the result was cut at its row cap, the statement could not be printed, its dry run or execution failed, a column is not numeric, or no query is left (`budget`).
+3. **Second route** (at most one statement). Only when the statement applies a pack metric as defined (`metricUsage`, `verbatim`) and another pack metric with the same name or a synonym of it is defined on one other dataset: that is how the semantic model states one measure at two grains. Code builds `SELECT <the other metric's expression> AS corroborate_second_route FROM <its dataset's table>` (PostgreSQL, DuckDB and MySQL name `schema.table`, others the full `source`) and compares it with the sum of the finding's column for the measure within 0.5%. No such metric is `not_applicable` ("no second route"), never a failure; so are a statement with `WHERE`, `HAVING`, a row limit, a CTE or `DISTINCT` (the filters cannot be carried to the other dataset), and a result column that does not compute the metric.
+4. **Statements.** Each goes through `runValidatedQuery` (read-only validator, dry run) with no repair and `maxRows` 1. Before each, the stage checks `budget.queries < limits.maxQueries`; a statement that executes counts with `budget.recordQuery()` (a dry run is part of its statement). It does not use `budget.check`, whose latched stop would refuse every statement after a cap or "Answer now": corroboration runs while `maxQueries` has room (section 7). Each executed statement becomes a `CorroborationQuery` in the shape of `metadata.executedQueries` (#353) without its id: `kind: 'corroboration'`, `origin: 'code'`, `engine: 'warehouse'`, `stepId: null`, `subQuestionId`, `findingId`, the exact `sql`, `rowCount`, `truncated`, `durationMs`, `executedAt`, `error?`, plus `check`. A statement refused at its dry run never reached the warehouse and is not recorded.
+
+**Status rule** (`decideFindingStatus`), in this order; `reason` names the check and its detail, the cap or the cannotAnswer reason:
+
+| Status | When |
+|--------|------|
+| `not_answerable` | the outcome is not `answered` (Locate refused, `cannotAnswer`, failed, abandoned) or no step has a result; reason: the cannotAnswer reason, else the raw reason (a cap, the failure), else `no_result` |
+| `inconclusive` | a check failed and the revision did not fix it: verification `failed`, a step error, an unmet requirement, an answer-numbers `fallback`, an evidence check `failed` |
+| `inconclusive` | a corroboration disagreed: `total_check` or `second_route` `failed` (with the ratio) |
+| `inconclusive` | the result was truncated |
+| `inconclusive` | a required check could not run: no verification or a verification that is not `passed`, any evidence check `inconclusive` (a corroboration with reason `budget`, `join_check` on the declaration, `sql_analysis`), a requirement `inconclusive` |
+| `confirmed` | otherwise; `not_applicable` checks and caveat `finding` outcomes do not block it |
+
+`Finding.statement` is the sub-question's text until the report (#347) writes it. `columns`, `rowCount` and `chart` come from the statement's step; `truncated` from the raw finding. `primary` (`pickPrimaryFinding`) is the last `confirmed` finding in `findingsRaw` order (which respects dependencies), else the last `inconclusive` one, else none.
+
+**Events.** `phase_start research_corroborate`, one `finding` per finding (`{ subQuestionId, finding }`, with the status decided here), `phase_artifact` (`{ findings, confirmed, inconclusive, not_answerable, queries, budget }`), `phase_complete`; none carries `subQuestionId` at the top level except `finding`.
+
+**Logs.** Finding and sub-question ids, statuses, check outcomes, counts and timings; never SQL, a value, a ratio's inputs or a sub-question's text.
+
+**Graph test** (`corroborate.graph.spec.ts`, fixture warehouse, real sub-runs): a correct `SUM(o.shipping_cost)` by segment over `orders JOIN customers` is `confirmed` with `total_check` `ok` (`SELECT SUM(o.shipping_cost) AS corroborate_total_1 FROM knecta_bench.orders AS o`) and `second_route` `not_applicable`; the same measure joined through `order_items` (each order's shipping counted once per line, with the lines declared as the measure dataset so the fan-out guard sees a safe tree) passes the sub-run's own checks and is `inconclusive` with the ratio in the reason; with `maxQueries` leaving room for one statement, the second finding's total check is `inconclusive` with reason `budget`.
+
+### Report as built (#347)
+
+Code: `apps/api/src/data-agent/agent/research/report.node.ts` (the stage), `research/report/value-slots.ts` (slots, formatting, placement), `research/report/sentence-buffer.ts` (streaming) and `research/prompts/report.prompt.ts`. Types `ResearchReport` and `ResearchUnanswered` in `research/types.ts`. The research graph (#348) calls it after corroboration, behind `dataAgent.research.enabled` (default off).
+
+**Signature.**
+
+```ts
+createResearchReportNode({
+  llm,            // the explainer phase model: resolveGraphModels(deps).explainer
+  emit,
+  tracer,         // the run's tracer, NOT budget-wrapped: the report is reserved outside the caps (section 7)
+  budget?,        // the run's ResearchBudget: the report's calls are recorded after they end, for the totals; never refused
+  webSearchTool?, // the chat's web search tool or null: only the outside-context call binds it
+}) => (input: {
+  question, brief,
+  findings,       // from corroborateFindings, in its order
+  findingsRaw,    // rows (resultData, graph state), not_run sub-questions, sub-run assumptions
+  stop?,          // the ResearchStop of the loop, or null
+  caveats?,       // run-level caveats (scope, reflection fallbacks)
+  startedAt?,     // run start (ms), for totals.durationMs
+  columnUnits?,   // units by result column name, when known
+}) => Promise<{
+  report: ResearchReport;          // store at metadata.research.report
+  evidence: Evidence | null;       // union of all findings' evidence: store at metadata.evidence
+  caveats: string[];               // the message's caveat list: every finding's, the run's, the report's own
+  cannotAnswer: CannotAnswerArtifact | null;  // set when nothing was answered: store as metadata.cannotAnswer
+  tokensUsed; llmCalls; durationMs;
+}>
+```
+
+**Value slots** (`buildValueSlots`, per finding with a result; the rows are the last step with rows in `resultData`, which also holds a combined finding's rows, #345):
+
+| Slot id | Value |
+|---|---|
+| `{{f1.row_count}}` | rows of the result |
+| `{{f1.<col>.sum}}`, `.min`, `.max`, `.avg` | per numeric column |
+| `{{f1.r<n>.<col>}}` | every cell, rows from 1, only for a result of at most 20 rows (text cells as text, braces removed, cut at 120 characters) |
+| `{{f1.<col>.diff}}`, `.ratio`, `.pct_change` | two-row result: the change from row 1 to row 2 (row 2 − row 1, row 2 / row 1, in percent of row 1); no ratio or percent change over zero |
+| `{{f1.r<n>.<b>_vs_<a>.diff}}` (and `.ratio`, `.pct_change`), `{{f1.<b>_vs_<a>.*}}` | exactly two numeric columns `a` then `b` (at most 20 rows): the change from `a` to `b` per row, and on the column sums |
+
+A column key is the column name in lower case with other characters as `_` (a duplicate gets `_2`). A result cut at its row cap offers only `row_count`, labelled as cut. Formatting: thousands separators; integers with no decimals, otherwise 2 decimals (3 or 4 below 1); a percent column (`columnUnits`, or a name with `pct`, `percent` or `percentage`) with `%`; a currency unit with its symbol and 2 decimals; a ratio with 2 decimals; a percent change with its sign and 1 decimal (`+25%`).
+
+**The call.** One streamed call, phase and purpose `research_report` (traced to the explainer phase model), no tools. Its prompt holds the question, the brief's interpretation, population and time scope, the stopped-by line, each finding (sub-question, purpose, status and reason, columns, caveats, and its slot table as `{{id}} = value  (label)`, wrapped as data), "Definitions used" from `evidence.concepts` and `evidence.metrics` only (each labelled "from the business model" or "from the semantic model"; a concept seeded from the semantic model is labelled so), the unanswered list in plain words, the assumptions and the caveats. No dataset name outside the evidence, table, join or SQL. It asks for: the direct answer; "What we found" with one paragraph per finding with a result, starting with its tag `[f1]`, saying how sure it is; "What we could not answer"; "Assumptions". Every figure must be a slot id.
+
+**Code after the call.**
+
+1. **Stream.** The stopped-by line (`> Stopped at ...`) is sent first as a `message_chunk`. The model's deltas go through a sentence buffer: text is sent when a sentence or line ends, with slots placed; a slot id still open at the cut waits. No raw slot id or brace reaches a `message_chunk`.
+2. **Figures typed outside a slot.** The answer-number check's extraction and support rule (`extractNumbers`, `supportedValues`, `isSupported`, DA3.4) is applied to the text with every slot id blanked, against all findings' rows and slot values. Ignored as in DA3.4 (years, dates, small integers, list numbering), plus numbers in the question, the brief, the sub-questions, the assumptions, caveats, unanswered items, finding reasons, definitions, the stopped-by line and the SQL (a combine's statement and inputs included). Stricter than Standard: **one** unsupported figure fails, because the report has a slot for every figure. A fail gives one rewrite (purpose `research_report_rewrite`, not streamed; the final `text` event replaces the streamed text). A second fail gives the row fallback: per finding its rows (`buildRowFallbackAnswer`), then the code-built "What we could not answer" and "Assumptions". `answerCheck` is `ok`, `rewritten` or `fallback`; its caveat is the Standard one.
+3. **Placement.** Each slot id is replaced by its formatted value. An id that does not exist is removed and flagged in place with `[figure not available]`, counted in `report.slots.unknown`, and a caveat says so. A malformed id is treated the same.
+4. **"What we could not answer" is complete.** When the model left the section out and the list is not empty, code adds it (before "Assumptions"). After a cap or "Answer now", when the section does not name the stop, code adds the stopped-by line to it.
+5. **Statements.** Each finding's `statement` is its `[fN]` paragraph, numbers placed. A finding with no paragraph, and every finding under the row fallback, keeps the sub-question's text.
+6. **`answer_numbers` on findings.** The check ran on the report text, so every finding with a result gets an `answer_numbers` evidence check (`ok`, or `failed` on a fallback). A fallback makes a `confirmed` finding `inconclusive` (reason `answer_numbers: ...`) and the primary finding is chosen again (section 2, rules).
+7. **Outside context.** Only when the chat has web search on: a separate call (phase and purpose `research_outside_context`, web search bound) that sees the question and the interpretation only, never a finding or a value. Its text goes in its own section, "Outside context", labelled "From a web search, not from your data", and in `report.outsideContext`. It is not checked against the rows and is never in a finding. A failure is a caveat.
+
+**Nothing answered.** No `confirmed` and no `inconclusive` finding: no model call. The answer is written in code (the stopped-by line, "The evidence so far does not answer the question.", the unanswered list, the assumptions), `writer: 'code'`, `stoppedBy` the cap or `refused`, and `cannotAnswer` with the first non-cap reason of the list.
+
+**A failed call.** The report call has one attempt: if it fails, the text is the row fallback with the caveat "The report text could not be written, so the results are shown as rows." (no `answerCheck`, statuses unchanged).
+
+**Unanswered list** (`buildUnanswered`, in this order): each `not_answerable` finding (its sub-question, its reason), each `not_run` or `abandoned` raw finding with no finding (its reason, else the cap), after a stop each planned sub-question the loop never reached (the cap), each `noData` concept (`no_data_yet`), and after a stop "The rest of the research" with the cap. Reasons are codes; the text shows them in plain words.
+
+**Events.** `phase_start research_report`, `message_chunk`s (stopped-by line, the placed text, the outside context), `report` (`{ report }`), `text` (the final answer), `token_update`, `phase_complete`. #348 sends `message_complete`.
+
+**Logs.** Writer, counts of findings, unanswered items, slots placed and unknown, the answer check's outcome and counts, `stoppedBy`, model calls and timing. Never the text, a value, the question or SQL.
+
+**`responsePreview` is not answer text.** The tracer's `llm_call_end` event carries `responsePreview` (the first 200 characters of the raw response), which for `research_report` holds slot ids. #348 leaves the event as it is; a client shows the `message_chunk`, `text` and `report` events as the answer, never `responsePreview`.
+
+### Research graph as built (#348)
+
+Code: `apps/api/src/data-agent/agent/research/graph.ts` (`buildResearchGraph`), `research/run-registry.ts` (`ResearchRunRegistry`, "Answer now"), `research/turn-summary.ts` (`buildResearchTurnSummary`); the entry is `DataAgentAgentService.executeAgent(..., webSearchEnabled, { mode: 'deep_research' })` (`agent.service.ts`, private `executeResearch`). Types `AgentMode`, `AGENT_MODES`, `RESEARCH_DISABLED` and `MessageResearchMetadata` in `research/types.ts`.
+
+**Entry.** `executeAgent` runs as in Standard mode up to the context pack (chat, ontology, preferences, conversation context, `discovery_start`, the starting pack, `discovery_complete`, phase models, web search tool). It then reads the settings: while `dataAgent.research.enabled` is off a `deep_research` message is refused (status `failed`, `metadata.error: RESEARCH_DISABLED`, `message_error` with `code: RESEARCH_DISABLED`); it never runs as Standard. With it on, `executeResearch` builds the run's tracer with `tagSubQuestionEvents(emit)` and the research graph. Without the business read services (a module that does not provide them) the message fails with `research_unavailable`. Standard mode below that branch is unchanged: no research code is loaded and the stored Standard metadata has no `mode`.
+
+**The graph** (`buildResearchGraph(deps).invoke(input)`), one `ResearchBudget` per run, created first:
+
+| Step | What it does |
+|---|---|
+| Scope | `createResearchScopeNode` with the `research_scope` model and `budget.wrapTracer(tracer)` (its calls count against `maxLlmCalls` and `budgetUsd`). `failed` or no brief ends the run as `failed`; `clarification` ends it as `clarification`; `cannot_answer` without a brief ends it with the refusal text (no model call); `cannot_answer` with a brief calls the report with no findings (code writes it) |
+| Locate | Lazy: the business catalog is read once per run, the mapping fields of the brief's concepts once; a concept a reflection added makes Locate read its own fields |
+| Investigate | `createResearchInvestigateNode` with the graph deps (`research.sqlOnly`, the shared `queryIds` counter) and `fetchConcept`: a concept a reflection adds is read through `BusinessOntologyReadService.loadLayer` once and counted against `maxConceptToolCalls` (continuing from `brief.toolCalls`); past the cap it is refused |
+| Corroborate | `corroborateFindings(findingsRaw, deps)` with the run's **unwrapped** discovery service (it counts its own statements, section 7); runs after a cap or "Answer now" too. Each statement becomes a `metadata.executedQueries` entry (`kind: 'corroboration'`) through `onQuery` |
+| Report | `createResearchReportNode` with the `explainer` model and the run's **plain** tracer (reserved outside the caps), `stop` = the loop's stop or the budget's latched stop (null when the loop ended on its own, reflect `stop` included), caveats = scope's plus the loop's |
+
+The graph sends the stages' events; `executeAgent` sends `message_start`, `discovery_*` and `message_complete` (or `clarification_requested` then `message_complete`, or `message_error`).
+
+**Executed queries.** One id counter per message: the sub-runs' executors (`createExecutorNode`'s shared counter, research branch only) and corroboration take `q1`, `q2`, … from it, so ids are unique across sub-questions; a DuckDB combine keeps `combine-<subQuestionId>`. Each sub-run tags its entries with `subQuestionId` and `findingId` (`SubRunResult.executedQueries`, kept on `ResearchFindingRaw.executedQueries`). `metadata.executedQueries` is every entry in `executedAt` order (`collectExecutedQueries`).
+
+**What is stored** (`updateAssistantMessage`, so `data_agent.answer_completed` is written with `mode: 'deep_research'`, #351):
+
+| Outcome | Content | Status | Metadata |
+|---|---|---|---|
+| report | `report.answer` | `complete` | `mode`, `research` (below), `evidence` (the report's, the primary finding's), `caveats` (the report's), `cannotAnswer` (when the report refuses), `executedQueries`, `datasetsUsed`, `turnSummary`, `toolCalls` (concept tool calls: name and `"<outcome>: <n> concepts"`, never arguments), `tokensUsed`, `llmCallCount`, `durationMs`, `discovery` |
+| cannot_answer | the report's refusal, or the refusal text when there is no brief | `complete` | as above, `cannotAnswer` from scope |
+| clarification | the question and its options (Markdown) | `clarification_needed` | `clarificationQuestions` (`{ question, assumption, options: [{ label, interpretation }] }`), `research` |
+| failed | a sentence that no data was queried | `failed` | `error: 'research_failed'`, `research`; event `message_error` with `code: 'research_failed'` |
+
+`metadata.research` (`MessageResearchMetadata`): `brief`, `located`, `report`, `reflections`, `limits` (the settings without `maxParallel`), `corroboration`, `droppedSubQuestions`, `scopeOutcome` and the budget `snapshot()`. Never result rows: they stay in graph state.
+
+**Follow-ups.** `turnSummary` comes from the report (`buildResearchTurnSummary`): the datasets, relationships, metrics and filters of the findings' evidence and their SQL, the primary finding first, its grain, time window and result shape, and the report's assumptions. A Standard question after a research answer keeps its context. Null when no finding ran a statement. The automatic preference capture of Standard mode (step 7) is not applied to a research run.
+
+**A clarification reply.** The reply is a new message; the client chooses its mode (#349 sends `deep_research` again). The run's clarification round counts the earlier clarifications of the chat as in Standard mode.
+
+**"Answer now".** `ResearchRunRegistry` (a module provider) holds one `AbortController` per running research message, keyed by message id with its chat and owner; `executeResearch` registers before the graph runs and unregisters when it ends, whatever the outcome. `POST .../messages/:messageId/answer-now` checks the chat owner (404), then `answerNow`: `stopping` (aborted now, 202), `already_stopping` (202), `not_running` (409 `RESEARCH_NOT_RUNNING`: a Standard message, a finished one, or one running on another instance). The budget sees the signal at its next check, the loop emits `research_stopped` with `cap: 'user'`, corroboration and the report run on what exists. Audited `data_agent.answer_now` with ids and the outcome only.
+
+**API, MCP and benchmarks.**
+
+- `POST /api/data-agent/chats/:id/messages` takes `mode` (`standard` default, `deep_research`). A `deep_research` request while the switch is off is 409 `RESEARCH_DISABLED` and writes nothing. The pending assistant message stores `metadata: { mode: 'deep_research' }` (a Standard one keeps `{}`); `claimMessage` claims either shape; the stream route reads the mode (`getMessageMode`) and passes it to `executeAgent`. A message sent while the switch was on but streamed after it was turned off is refused at stream time (above).
+- `GET /api/data-agent/features` (`data_agent:read`): `{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled } }`, so a Contributor's web app can hide the mode control without `system_settings:read`.
+- MCP `ask_question` takes optional `mode`. `deep_research` while the switch is off is a tool error `RESEARCH_DISABLED`, before a chat is created. The result adds `mode` and `report` (`answer`, `findings` with `id`, `statement`, `status`, `reason`, `primary`, `columns`, `rowCount`, `evidence`; `unanswered`; `assumptions`; `stoppedBy`); a clarification's questions carry `options`. Over the size cap the findings' evidence is dropped first. The tool waits `max(mcp.askQuestionTimeoutSeconds, min(maxDurationSeconds + 60, 230))` seconds for a research call (DRD.2, #448; 230 s stays under a hosted client's 240 s per-call limit and the 300 s proxy read timeout of the MCP route), with the progress heartbeat running; a run longer than that returns `status: "partial"` with the chat id, as today. Scope, annotations, audit and the tool list are unchanged; the concept tools are not reachable from MCP.
+- A benchmark arm takes `agentMode` (`standard` default, `deep_research`; ontology arms only, a `schema_only` arm refuses it). Starting a benchmark with a `deep_research` arm while the switch is off is 409 `RESEARCH_DISABLED`. `TrialExecutor` passes `mode: 'deep_research'` to `createMessagePair` and `executeAgent`; grading reads the report (DA4.17). A standard arm keeps the calls of before. A research trial gets `max(trialTimeoutSeconds, maxDurationSeconds + 60)` seconds, recorded on the arm at start, and the estimate prices research arms from research history or the caps (`maxLlmCalls`, `maxDurationSeconds`, `budgetUsd` as the per-trial ceiling) (DRD.2, #448; [BENCHMARKS.md](BENCHMARKS.md), "Deep research arms"). `app benchmarks run --agent-mode deep_research` starts research arms.
+
+**Logs.** Ids, counts, outcomes, the cap that stopped a run and timings; never the question, a brief, a statement, SQL or a value.
+
+### Web view as built (#349)
+
+Code: `apps/web/src/components/data-agent/` (`ChatInput.tsx`, `ResearchBriefCard.tsx`, `ResearchRunPanel.tsx`, `ResearchReport.tsx`, `researchView.ts`), `hooks/useDataAgentFeatures.ts`, `hooks/useDataChat.ts`, `pages/DataAgentPage.tsx`, `pages/SharedChatPage.tsx`.
+
+- **The mode control.** `useDataAgentFeatures` reads `GET /api/data-agent/features` once; while `research.enabled` is false (or the call fails) `ChatInput` shows no control and every question is Standard. Otherwise a two-button group, "Answer mode", sits under the question box: Standard (selected) and Deep research, each 44 px high. Choosing Deep research shows "Investigates step by step. Usually 1 to 4 minutes." and a different placeholder. Sending passes the mode to `sendDataAgentMessage` (`mode` is sent only for `deep_research`) and the control returns to Standard.
+- **The run.** A message whose metadata or stream carries research events (`buildResearchRun`, keyed by `subQuestionId` and `stepId`) shows `ResearchRunPanel` in place of the plain progress feed: the brief card (goal, concepts with their mapping status, period, population, "No data yet" chips), the progress feed of #357, a "Findings" list with one row per sub-question (Waiting, Running, Done, then the finding's status chip and statement as `finding` arrives), the stop notice of `research_stopped`, and a footer with the elapsed time and "X of Y queries" (Y is known from the first `sub_question_complete`). **Answer now** calls `answerResearchNow`; the button then reads "Writing the report…" and stays disabled; a 409 `RESEARCH_NOT_RUNNING` says the run already ended. The answer text comes from `message_chunk`, `text` and `report` events, never from `responsePreview`.
+- **A clarification.** `clarification_requested` options are buttons; the reply is sent with `mode: deep_research` again when the question was a research question.
+- **The report.** A completed message with `metadata.research.report.answer` renders `ResearchReport` (`researchReportOf`): a "Deep research" label, "x of n findings confirmed", queries, model calls and time; the stop reason when `stoppedBy` is set; the direct answer; "What we found" with one collapsible item per finding (the primary one open), its status chip, the reason when not confirmed, its chart (built in code, #355's `ChartPanel`) or its row and column count, its evidence (`EvidenceReceipt`, #338) and **View queries (n)**; "What we could not answer"; "Assumptions"; "Outside context" when present; and the brief, collapsed. Result rows of a finding are not stored, so no finding table is shown. **View queries** opens the Insights panel on the finding's group of executed queries (`focusInsightsFinding`; the group carries `data-insights-finding=<finding id>`, else `sq:<sub-question id>`), where each query has its Copy action (#353). Limitations (`metadata.caveats`) follow the report.
+- **Investigate further.** Under a completed Standard data answer (not a clarification, `cannotAnswer`, conversational or information answer, and only with `research.enabled` on) a button sends the question before it again with `mode: deep_research`. The research run does not yet receive the Standard answer's evidence (section 10.2).
+- **Reload and share.** A reloaded chat renders the report from stored metadata, the same as at the end of the stream. The share page maps the share's `mode` and `research` into the message and renders the same report without Answer now, Investigate further, View queries or traces.
+- **Phone.** Below `sm` the run panel, findings and report are one column, every button keeps 44 px, and nothing scrolls sideways.
+- Screenshots (`scripts/ux-screens/web.mjs`, fixtures `ch-8` running and `ch-9` report): `web-agent-research-toggle-*`, `web-agent-research-running-*`, `web-agent-research-report-*`, `web-agent-research-findings-*` (desktop and phone, light and dark) and `web-agent-research-queries-desktop-*`.
+
+### Rules that hold in every stage
+
+- **No model call navigates the physical ontology.** Only stage 1 navigates, and only the business layer (section 4). Datasets, fields, joins and SQL reach a model only through grounding, the concept mappings and the join path resolver.
+- **A business relationship never becomes a join.** A concept leads to data only through its mapping, in code. A join in generated SQL is still a declared relationship that the resolver returned for that step (`checkAllQueryJoins`).
+- **Clarification is not available inside a sub-run.** A `clarify` route becomes an assumption recorded on the finding. The only clarification is the one raised by stage 1 when the brief has `alternatives` (section 10).
+- **Warehouse access is unchanged.** Every statement goes through `runValidatedQuery` (read-only validator, dry run, at most one repair). A DuckDB combine statement goes through `validateReadOnly` and a dry run, and may name only the `finding_<id>` tables.
+- **Python steps are not offered** for combining in a research run.
+- **In a research run `requirementsCheck` and `answerNumbers` run for each finding** whatever their Standard-mode switches say, because the run is not latency-bound. The checks themselves are unchanged. As built (#346): the requirements check runs in every sub-run, and corroboration records its outcome on the finding (`requirements_check`; an unmet requirement makes it `inconclusive`). A sub-run stops before the Explainer, so it writes no text for the answer-numbers check to read: that check runs on the text of the report (#347). As built (#347): the report runs after corroboration, so it records `answer_numbers` on every finding with a result itself, and a `fallback` makes a `confirmed` finding `inconclusive` (section 2, "Report as built"). `ResearchFindingRaw.answerCheck` stays for a caller that checks a text before corroboration.
+- **Every part of the brief has a reader in a later stage**, and a test asserts it (#343). A field that only a model writes is not added.
+
+### Sequence of a three-sub-question run
+
+Sub-questions SQ1 and SQ2 are independent. SQ3 depends on both. `maxParallel` is 3, so SQ1 and SQ2 run together.
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant API as Stream route
+  participant Sc as Scope
+  participant Lo as Locate
+  participant In as Investigate
+  participant Wh as Warehouse
+  participant Rf as Reflect
+  participant Co as Corroborate
+  participant Re as Report
+
+  U->>API: send message, mode deep_research
+  API->>Sc: question
+  Sc->>Sc: starting concepts, concept tools (up to the cap)
+  Sc-->>U: research_brief (SQ1, SQ2, SQ3)
+  par SQ1
+    API->>Lo: SQ1
+    Lo-->>U: sub_question_start SQ1
+    Lo->>In: located pack
+    In->>Wh: query (runValidatedQuery)
+    Wh-->>In: rows
+    In-->>U: sub_question_complete SQ1 (provisional status)
+  and SQ2
+    API->>Lo: SQ2
+    Lo-->>U: sub_question_start SQ2
+    Lo->>In: located pack
+    In->>Wh: query
+    Wh-->>In: rows
+    In-->>U: sub_question_complete SQ2 (provisional status)
+  end
+  In->>Rf: findings SQ1, SQ2
+  Rf-->>API: continue
+  API->>Lo: SQ3 (carries datasets of SQ1, SQ2)
+  Lo-->>U: sub_question_start SQ3
+  Lo->>In: located pack and SQL of SQ1, SQ2 as CTEs
+  In->>Wh: one pushed-down statement
+  Wh-->>In: rows
+  In-->>U: sub_question_complete SQ3 (provisional status)
+  In->>Rf: findings SQ1 to SQ3
+  Rf-->>API: stop (enough evidence)
+  API->>Co: raw findings
+  Co->>Wh: total check, second route (counted)
+  Co-->>U: finding per finding (status decided in code)
+  Co-->>API: findings
+  API->>Re: findings, slots, caveats
+  Re-->>U: report (streamed text), message_complete
+```
+
+If the user presses "Answer now" at any point, the abort signal ends the loop. The run goes to Corroborate (within what budget remains) and Report with what exists, and sends `research_stopped` with `cap: 'user'`.
+
+---
+
+## 3. Data contracts
+
+These types are the shared contract. They live in `apps/api/src/data-agent/agent/research/types.ts` (research types) and `apps/api/src/data-agent/agent/evidence/types.ts` (`Evidence`, `SqlAnalysis` consumers); the web app mirrors them in `apps/web/src/types/index.ts`. Names and fields are fixed; a child issue that needs another field changes this section in the same PR.
+
+```ts
+type AgentMode = 'standard' | 'deep_research';
+
+type ConceptStatus = 'full' | 'partial' | 'none';   // from deriveStatus, never typed by a model
+// As built (#342): mapped → full; partial or conflicting → partial; none → none. A value type (no status of
+// its own) takes the best status of the attribute relationships that use it, none when no mapped one does.
+// A calculated concept counts as partial.
+
+interface ResearchBrief {
+  interpretation: string;                       // one sentence restating the question
+  concepts: Array<{
+    name: string;                               // unique concept name in the ontology
+    displayName: string;
+    role: 'measure' | 'entity' | 'attribute' | 'filter';
+    status: ConceptStatus;                      // set by code from the read service
+    definition: string | null;                  // set by code, cut to 1,200 characters
+    source: 'business_model' | 'semantic_model';
+  }>;
+  population: string | null;                    // what is counted, with the rules that define it
+  timeScope: string | null;
+  subQuestions: Array<{
+    id: string;                                 // 'sq1', 'sq2', ... assigned by code
+    text: string;                               // answerable by one query in principle
+    purpose: string;
+    dependsOn: string[];                        // ids of earlier sub-questions
+    concepts: string[];                         // names from `concepts`; read by Locate
+  }>;
+  noData: string[];                             // concepts defined with nothing mapped
+  assumptions: string[];
+  alternatives?: Array<{ label: string; interpretation: string }>;  // when the question has several readings
+  dropped: { concepts: number; subQuestions: number };  // removed by code because no tool returned the concept
+  toolCalls: number;                            // concept tool calls the scope stage used (#342)
+}
+
+interface LocatedSubQuestion {                 // built in code by Locate (#343), never by a model
+  subQuestionId: string;
+  concepts: string[];                           // the sub-question's concepts, all read
+  contextConcepts?: string[];                   // brief concepts no sub-question names (#343); absent when none
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;  // fields parsed from the stored mapping
+  datasets: string[];                           // pack datasets; empty when not run
+  metrics: string[];                            // pack metric names; empty when not run
+  joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';     // not_checked: refused before grounding (#343)
+  warnings: string[];
+  notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
+}
+
+interface Evidence {                            // built in code, never by a model
+  concepts: Array<{ name: string; definition: string | null; rulesApplied: string[] }>;
+  path: string[];                               // business sentences from Ossie verbalizations
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
+  metrics: Array<{ name: string; expression: string; fingerprint: string; usage: 'verbatim' | 'adapted' }>;
+  datasets: string[];
+  columns: string[];                            // dataset.field, from the parsed SQL
+  joins: Array<{ relationship: string; from: string; to: string; on: string }>;
+  filters: Array<{ column: string; operator: string; value: string; resolvedFrom?: string }>;
+  timeWindow: string | null;
+  grain: string | null;
+  queries: Array<{ queryId: string; sql: string; engine: 'warehouse' | 'duckdb'; rowCount: number; truncated: boolean; executedAt: string }>;
+  verifiedQuery?: { id: string; question: string; verifiedBy: string | null; verifiedAt: string | null };
+  checks: Array<{ name: string; outcome: 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable'; detail?: string }>;
+  caveats: string[];
+  source: 'parsed_sql' | 'declared';            // 'declared' when the SQL could not be parsed (section 8)
+}
+
+type FindingStatus = 'confirmed' | 'inconclusive' | 'not_answerable';
+
+interface Finding {
+  id: string;                                   // 'f1', 'f2', ... one per sub-question
+  subQuestionId: string;
+  statement: string;                            // text whose figures are value slots resolved by code
+  status: FindingStatus;                        // decided in code (#346)
+  reason?: string;                              // names the check, the cap or the cannotAnswer reason
+  primary: boolean;                             // true for the finding the benchmark grades (see below)
+  columns: string[];                            // result column names
+  rowCount: number | null;
+  truncated: boolean;
+  chart?: unknown;                              // the chart spec the sub-run built (charts/build-chart-spec.ts)
+  evidence: Evidence;
+}
+
+interface ResearchReport {
+  answer: string;                               // Markdown; every figure was placed by code (#347: stopped-by line, answer, What we found, What we could not answer, Assumptions, Outside context)
+  findings: Finding[];
+  unanswered: Array<{ what: string; reason: string }>;
+  assumptions: string[];
+  stoppedBy: ResearchStopReason | null;         // null when the run ended on its own
+  totals: { subQuestions: number; plannedSubQuestions: number; queries: number; llmCalls: number; durationMs: number; costUsd: number | null; costKnown: boolean };
+  // Added by #347:
+  writer: 'model' | 'rewritten' | 'rows' | 'code';  // who wrote the text: the call, its one rewrite, the row fallback, or code (nothing answered)
+  answerCheck?: { outcome: 'ok' | 'rewritten' | 'fallback' | 'not_applicable'; cited: number; supported: number };  // figures typed outside a slot
+  slots: { placed: number; unknown: number };     // slot ids placed, and ids that did not exist (removed and flagged)
+  outsideContext: string | null;                 // the separate outside-context call's text (web search on), else null
+}
+
+type ResearchStopReason =
+  | 'enough_evidence'        // reflect said stop; not a cap
+  | 'maxSubQuestions' | 'maxQueries' | 'maxLlmCalls' | 'maxConceptToolCalls'
+  | 'maxDurationSeconds' | 'budgetUsd'
+  | 'user'                   // "Answer now"
+  | 'refused';               // nothing could be answered (section 7)
+
+// What is stored in data_chat_messages.metadata of a deep research message
+interface MessageResearchMetadata {
+  brief: ResearchBrief;
+  located: LocatedSubQuestion[];
+  report: ResearchReport;
+  reflections: Array<{ afterSubQuestionIds: string[]; decision: 'continue' | 'add' | 'drop' | 'stop'; reason: string }>;
+  limits: { maxSubQuestions: number; maxQueries: number; maxLlmCalls: number; maxConceptToolCalls: number; maxDurationSeconds: number; budgetUsd: number; intermediateRowCap: number };  // the values this run used
+}
+```
+
+### Where it is stored
+
+`metadata.mode` is `AgentMode`. `metadata.research` is `MessageResearchMetadata` and is present only for `deep_research`. `metadata.evidence` holds the union of all findings' evidence, for clients that read the Standard field. `metadata.executedQueries` (section 8) holds every statement that ran. `metadata.guards.metricConformance` is described in section 6. A Standard message has none of `metadata.research`.
+
+`metadata.research.limits` records the caps in force, so a stored report states what stopped it even after the settings change.
+
+### SqlAnalysis (from #336)
+
+`Evidence` is derived from this type. It is produced by the pure module `apps/api/src/data-agent/agent/sql/sql-analysis.ts`.
+
+```ts
+type SqlDialect = 'postgresql' | 'snowflake' | 'mysql' | 'sqlserver' | 'databricks' | 'duckdb';
+
+function analyzeSql(sql: string, dialect: SqlDialect): SqlAnalysis | { parsed: false; reason: string };
+
+interface SqlAnalysis {
+  parsed: true;
+  tables: Array<{ name: string; alias: string | null; schema: string | null }>;   // CTE names excluded
+  joins: Array<{ left: string; right: string; on: Array<{ leftColumn: string; rightColumn: string }>; type: string }>;
+  columns: Array<{ table: string | null; column: string }>;
+  filters: Array<{ table: string | null; column: string; operator: string; value: string | null; clause: 'where' | 'having' }>;
+  groupBy: string[];
+  hasAggregate: boolean;
+  limit: number | null;
+}
+```
+
+As built (#336): a join side is named by `tableKey` (`schema.name`, or `name`), the key of its entry in `tables`; a side on a CTE or subquery is traced to the base table of its join column, and is the derived alias (matching no entry of `tables`) when the column is computed. Filter `value` is the literal's SQL text (`'EU'`, `10`, `('a', 'b')`, `1 AND 5`, `NULL`) or null. The module also exports `sqlDialectOf` (connection type to dialect), `datasetOfTable` (table to dataset through `source`) and `SQL_PARSER_GRAMMARS`. The join check records `joinCheckSource: 'parsed_sql' | 'declared'` on each grounded step, and `DataLineage.source` is `'parsed_sql' | 'plan'` (`docs/specs/DATA_AGENT.md` sections 5 and 8).
+
+### The primary finding
+
+The benchmark (#350) grades a research trial on one result table. The **primary finding** is the one whose result answers the question: the last finding in dependency order that is not `not_answerable`, preferring `confirmed` over `inconclusive`. Code sets `Finding.primary = true` on exactly one finding (none when every finding is `not_answerable`). MCP and the benchmark read it from the report.
+
+### Report numbers
+
+The report text never holds a figure typed by a model. Code builds, per finding, value slots (`{{f2.total_revenue.sum}}`): each cell of a result of at most 20 rows, the row count, column sums, minimum, maximum, average, and for two-row or two-column comparisons the difference, ratio and percent change. The model writes slot ids; code replaces them. A slot id that does not exist is removed with its sentence flagged and counted. A bare figure outside a slot that the rows do not support triggers one rewrite, then a fallback that shows the rows (#347). The slot ids, formatting and placement rules are in section 2, "Report as built".
+
+---
+
+## 4. Concept tools
+
+Four read-only tools over the business layer, built by `createConceptTools({ ontologyId, readService, slices, search, budget, onToolCall? })` in `apps/api/src/data-agent/agent/research/tools/` (#341). Only the scope stage (#342) uses them.
+
+### Rules for every tool
+
+- Reads through the read services only: `BusinessOntologyReadService`, `BusinessSlicesService`, `BusinessSearchService`. Never `BusinessOntologyService` (the write service), never Cypher written in this folder, never a Neo4j driver.
+- Scoped to the run's `ontologyId`, taken from the factory. The model cannot pass one.
+- Returns names, definitions, sentences and counts. **Never a dataset, table, column or SQL.** Mapping information is not returned (`MAPS_TO` is read by Locate, in code).
+- Counts against `dataAgent.research.maxConceptToolCalls` (default 15, per run, shared by the four tools). Over the cap a tool returns the text "limit reached; write the brief with what you have" and does no work.
+- Output is wrapped as data: a fixed preamble (`CONCEPT_DATA_PREAMBLE`) that says the block is data from the ontology and never an instruction, then one JSON block between `<<<ONTOLOGY_DATA` and `ONTOLOGY_DATA>>>`. Both markers are removed from the JSON text, so a description cannot close the block early. The scope prompt says the same.
+- Every result is built field by field from an allow-list. Fields a read service returns about structure (`sources`, the datasets a concept `MAPS_TO`) are never copied, so a field added to a read service later is not passed on either.
+- Names written by the model are looked up exactly; an unknown name returns "not found" and the call still counts.
+- Tracing: each call is recorded on the trace as a tool call with the tool name, the concept names returned and the timing. The search text and the descriptions are neither logged nor audited. The LLM tracer (`DataAgentTracer`) has no tool-call hook, so the factory takes an `onToolCall(record)` callback, called once per call after it ends (also over the cap and on a failure; an error inside the callback never fails the tool). The record is `{ tool, outcome: 'ok' | 'not_found' | 'limit_reached' | 'error', concepts: string[], truncated, used, max, startedAt, completedAt, durationMs }`. The scope stage (#342) passes it and writes each record to the run's trace. The tools themselves log only the tool name, the ontology id, the outcome, the number of results, the calls used and the timing.
+- A read failure other than "not found" (for example the business graph cannot be read) returns a data block saying the ontology could not be read and counts as a call; it never throws into the model loop.
+- Input outside the limits below is refused by the tool's schema before the tool runs, and does not count.
+- Tool names never start with `create_`, `update_` or `delete_`. An architecture test (`research-concept-tools.spec.ts`) enforces the import rules (only `data-agent/agent/research/` imports the tools; `nodes/`, `mcp/` and `benchmarks/control/` never do; the folder imports neither `business-ontology.service` nor a Neo4j driver and holds no Cypher), and fails when a node outside `research/` imports the tools.
+
+### Tools
+
+| Tool | Input | Output (sizes are hard caps) | Read method behind it |
+|---|---|---|---|
+| `search_concepts` | `query`: string, 2 to 200 characters. `limit`: integer 1 to 10, default 5 | `{ mode: 'meaning' \| 'lexical', results: at most 10 of { name, displayName, domain, summary (at most 160 characters), status }, truncated }` | `BusinessSearchService.search(ontologyId, { q, types: ['concept'], limit })`. One embedding call, no chat model; the service's `hybrid` mode is reported as `meaning`, its lexical fallback as `lexical`. `status` (and `domain` when the hit has none) come from the cached `BusinessSlicesService.overview`; `null` for value types or when the overview cannot be read |
+| `get_concept` | `name`: string, 1 to 200 characters | `{ name, displayName, type, domain, definition (cut to 1,200 characters), synonyms (at most 12), attributes (at most 30 names), rules (at most 10, each cut to 200 characters), extends (supertypes, nearest first), subtypes, status, relationships (at most 20 sentences, from the verbalizations of its links and flags), truncated }` | `BusinessOntologyReadService.getConcept(ontologyId, name)`; status from `deriveStatus` |
+| `concept_neighbourhood` | `name`: string. `depth`: integer 1 to 2, default 1 | `{ center, concepts: at most 30 of { name, displayName, status }, links: at most 60 relationship sentences, groups: fan-outs over 12 as { around, label, count }, total, truncated }` | `BusinessSlicesService.neighbourhood(ontologyId, name, { depth, limit: 30 })` |
+| `concept_hierarchy` | `parent`: string, optional (none lists the roots) | `{ parent, rows: at most 50 of { name, displayName, childCount, descendantCount }, total, truncated }` | `BusinessSlicesService.hierarchy(ontologyId, parent, 50)` |
+
+A relationship sentence keeps concept names so the model can pass them to `get_concept`: `{Customer} places {Order}` becomes `Customer places Order`, a role becomes `Concept (role)`, and a relationship without a verbalization becomes `<first concept> <relationship name> <other concepts>`. An unknown name returns `{ found: false, name, message: 'not found' }`.
+
+A whole tool result, preamble and markers included, is also capped at 6,000 characters (`CONCEPT_TOOL_RESULT_MAX_CHARS`): items are dropped from the longest list first, then the definition is cut. Anything cut sets `truncated: true` in the result so the model knows.
+
+The caller builds the tools once per run: `createConceptTools({ ontologyId, readService, slices, search, budget: createConceptToolBudget(settings.research.maxConceptToolCalls), onToolCall })`, all exported from `research/tools/index.ts`. `OntologiesModule` exports `BusinessOntologyReadService`, `BusinessSlicesService` and `BusinessSearchService` (the last two since #342), never the write service.
+
+### Code proposes, the model expands
+
+Before the tool loop, code runs the business search for the question (stage 0) and puts the top concepts in the prompt as "Starting concepts" with definitions. The model uses the tools to expand from them or to look for what is missing. A question whose starting concepts cover it needs no tool call. This is the lesson of Data Agent v2, whose Navigator spent 2 to 8 model calls on output no prompt read.
+
+---
+
+## 5. SSE events
+
+The research events are added to the stream of `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` (DATA_AGENT.md section 11). Every payload is JSON on a `data:` line. A Standard run sends none of them.
+
+| Event | Payload | When |
+|---|---|---|
+| `research_brief` | `{ brief: ResearchBrief }` | Once, when scope ends. Shown to the user; the run continues (section 10) |
+| `sub_question_start` | `{ subQuestionId, text, purpose, dependsOn: string[], index: number, total: number }` | When a sub-question starts running (Locate passed) |
+| `finding` | `{ subQuestionId, finding: Finding }` | Once per finding, from Corroborate (#346), with the status decided in code. While the loop runs, `sub_question_complete` carries the provisional status (from the sub-run's own checks); `report` carries the same findings |
+| `sub_question_complete` | `{ subQuestionId, findingId: string \| null, status: FindingStatus, durationMs: number, queries: number, budget: { queries: number, maxQueries: number, llmCalls: number, maxLlmCalls: number, elapsedSeconds: number, costUsd: number \| null } }` | When a sub-question ends, with the budget so far (drives the progress card) |
+| `research_stopped` | `{ cap: ResearchStopReason, limit: number \| null, used: number \| null, message: string }` | At most once, when a cap is reached or "Answer now" is pressed. `cap` names the setting key, or `user`. The run then goes to Corroborate and Report |
+| `report` | `{ report: ResearchReport }` | Once, after corroboration and the code placement of numbers. The report text also streams as `message_chunk` events before it |
+
+Order in a run: `message_start`, `discovery_start`, `discovery_complete` (once, for the starting pack), `phase_start research_scope`, concept tool events, `research_brief`, then per sub-question `sub_question_start`, the reused events, `sub_question_complete`, optionally `research_stopped`, `phase_start research_corroborate`, one `finding` per finding, `phase_complete research_corroborate`, `phase_start research_report`, `message_chunk`s, `report`, `text`, `message_complete`.
+
+### Reused events carry `subQuestionId`
+
+Inside a sub-run the existing events are sent unchanged and gain one optional field, `subQuestionId`: `phase_start`, `phase_artifact`, `phase_complete`, `step_start`, `step_complete`, `step_result`, `tool_start`, `tool_end` (and `queryId`, section 8), `tool_error`, `join_check_failed`, `simple_check_failed`, `route_escalated`, `llm_call_start`, `llm_call_end`, `token_update`. Events outside a sub-run (scope, reflect, corroborate, report) carry no `subQuestionId`; their `phase` is `research_scope`, `research_reflect`, `research_corroborate` or `research_report`. A client that ignores `subQuestionId` still works. `stepId` is unique only inside one sub-question, so a client keys steps by (`subQuestionId`, `stepId`).
+
+### Other events
+
+- `clarification_requested` is sent when the brief has `alternatives` and the run pauses (section 10). The question list holds one question whose options are the alternatives.
+- `message_complete` carries `metadata` with `mode: 'deep_research'` and `research`. A run that ends in `cannotAnswer` sends the existing `cannotAnswer` metadata.
+- `message_error` is unchanged. A failure of one sub-run is a `not_answerable` finding, not a `message_error`.
+- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357). As built, `research_scope` (#342) and `research_reflect` (#344) are also model phase keys (`agentConfigs.dataAgent.<provider>.phases`). `research_report` and `research_outside_context` (#347) are trace phases that use the `explainer` model; they have no phase key of their own.
+
+### Answer now
+
+`POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` (`data_agent:write`, chat owner; 202; 409 when the message is not running a research run) trips the run's abort signal and answers `{ messageId, status: 'stopping' }`. Runs are in-process, so it works on the instance that runs the message; elsewhere it is 409 `RESEARCH_NOT_RUNNING` (#348, section 2, "Research graph as built").
+
+---
+
+## 6. Settings
+
+Block `dataAgent` of system settings (`PUT`/`PATCH /api/system-settings`; defaults in `apps/api/src/common/schemas/settings.schema.ts`; also documented in [SETTINGS.md](SETTINGS.md)). The `research` block is added by #341. A value outside its range is refused by the schema (400).
+
+Administrators set the `research` block without editing JSON on the **Deep research** card (Administration > AI, `/admin/settings/deep-research`, `system_settings:read` to view, `system_settings:write` to save; DRD.1, #447): one switch for `enabled` and a field per cap, each refused in the form outside its range, saved with `PATCH /api/system-settings` of `dataAgent.research` only. The `research_scope` and `research_reflect` phases are tuned per provider in **Agent configuration** under "Advanced: per phase".
+
+| Key | Type | Default | Range | Meaning |
+|---|---|---|---|---|
+| `dataAgent.research.enabled` | boolean | `false` | | Deep research exists. Off hides the toggle and refuses `mode: deep_research` with 409 `RESEARCH_DISABLED` |
+| `dataAgent.research.maxSubQuestions` | integer | 8 | 1 to 20 | Sub-questions per run, planned and added by reflection together |
+| `dataAgent.research.maxQueries` | integer | 20 | 1 to 100 | Warehouse and DuckDB statements per run, probes, reconcile and corroboration queries included |
+| `dataAgent.research.maxLlmCalls` | integer | 40 | 5 to 200 | Model calls per run, all phases |
+| `dataAgent.research.maxConceptToolCalls` | integer | 15 | 0 to 50 | Concept tool calls in the scope stage (0 means scope uses only the starting concepts) |
+| `dataAgent.research.maxDurationSeconds` | integer | 300 | 30 to 1800 | Wall time. Reaching it ends the run with a partial report |
+| `dataAgent.research.maxParallel` | integer | 3 | 1 to 8 | Independent sub-questions run at once |
+| `dataAgent.research.budgetUsd` | number | 2 | 0.05 to 100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts`. A model with no known price makes `costKnown` false and the cap cannot trip on it (stated in the report totals) |
+| `dataAgent.research.intermediateRowCap` | integer | 10000 | 100 to 50000 | Rows of a result that feeds another step. Over it the step is refused (`input_truncated`) |
+| `dataAgent.guards.metricConformance.enabled` | boolean | `true` | | Detection only: no model call, no change to the SQL. An `adapted` metric adds the caveat "<metric> was not applied as defined" and the outcome is recorded at `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass |
+| `dataAgent.guards.metricConformance.repair` | boolean | `false` | | On an `adapted` metric, sends the query back once through the existing single-repair path. Off because it changes answers and is unmeasured |
+| `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
+
+Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
+
+Notes:
+
+- The caps are checked by one budget object (`research/budget.ts`) before each sub-run and each model call. Corroboration queries count against `maxQueries`.
+- `maxSubQuestions` also bounds what reflection may add. `maxParallel` does not change the totals, only the order.
+- A research run has no limit on the number of tool-call turns of scope beyond `maxConceptToolCalls` and 6 model turns; those model turns count against `maxLlmCalls`.
+- Settings changed during a run do not affect it: the values are read once at the start and recorded at `metadata.research.limits`.
+- The semantic query compiler has no settings: it is deferred (#339, #340).
+
+### Defaults decided in #352
+
+Every switch keeps its current default because its effect on answers is unmeasured (no paid run, section 10.4). Nothing in the code defaults changed in #352.
+
+| Setting | Default | Why |
+|---|---|---|
+| `dataAgent.research.enabled` | `false` | The mode has no measured accuracy, cost or latency. Turning it on is a decision after a research arm run |
+| `dataAgent.guards.metricConformance.enabled` | `true` | Detection only: no model call, no change to the SQL or the prompt; it states "not applied as defined" as a caveat |
+| `dataAgent.guards.metricConformance.repair` | `false` | Changes answers and adds a model call; unmeasured |
+| `dataAgent.evidence.inPrompt` | `false` | Changes the Explainer prompt; unmeasured |
+| `dataAgent.suggestions.enabled` | `true` | Built in code, no model call and no prompt change, so answers do not change |
+| Research caps | 8 sub-questions, 20 queries, 40 model calls, 15 concept tool calls, 300 s, 3 parallel, USD 2, 10000 intermediate rows | Chosen from the design, not tuned: no run exists to tune them from |
+
+Conditions to turn `research.enabled` on are in [the research record](../research/data-agent-deep-research.md#results-352).
+
+---
+
+## 7. Stopping rules and the partial report
+
+A run ends in exactly one of these ways.
+
+| End | Trigger | `stoppedBy` | Event |
+|---|---|---|---|
+| Enough evidence | Reflect returns `stop`, or every planned sub-question is done | `null` (reflect `stop` is recorded in `reflections`; the report does not call it a cap) | none |
+| A cap | The budget object reports `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxDurationSeconds` or `budgetUsd` before the next sub-run or model call. A sub-run already in flight finishes its current statement and is then abandoned if it has no result | the cap's name | `research_stopped` with `cap` |
+| Concept tool cap | `maxConceptToolCalls` reached in scope (or its 6 model turns). This does not end the run: scope writes the brief with what it has | `null` | none; recorded as a caveat in the scope result's `caveats` ("Concept exploration was cut at the cap (maxConceptToolCalls = N)."), which the report lists |
+| Answer now | The user presses the button | `user` | `research_stopped` with `cap: 'user'` |
+| A refusal | Scope finds no concept with data (`cannotAnswer` with `no_data_yet` or `no_matching_data`), or every finding is `not_answerable` | `refused` | none; `cannotAnswer` metadata as today |
+| A clarification | The brief has `alternatives` (section 10) | not set | `clarification_requested`; the run ends and the user's reply starts a new run |
+
+After a cap or "Answer now" the run does not skip checks it can still afford. Order: stop starting sub-runs, abandon unfinished ones, run corroboration only for findings that have a result and only while `maxQueries` has room (the rest are `inconclusive` with reason `budget`), then write the report. Wall time and spend that are already over their cap do not block the report call: the report is always written (one model call, reserved outside the `maxLlmCalls` and `budgetUsd` counts and bounded to one attempt).
+
+### What a partial report must contain
+
+A report written after a cap, "Answer now" or a partly failed run is complete in structure. It must contain:
+
+1. **A stopped-by line first**, in plain words: which cap, its limit and the value reached, or "stopped at your request". Also in `ResearchReport.stoppedBy`.
+2. **The direct answer to the extent the evidence supports it**, or a statement that the evidence so far does not answer the question. Never an answer that fills a gap with a guess.
+3. **Every finding that exists**, each with its status. A finding with no result is `not_answerable`; one whose checks did not all run is `inconclusive` with the check named.
+4. **"What we could not answer"**: each sub-question that was not run, abandoned or `not_answerable`, with its reason (`budget`, `user`, `no_data_yet`, `no_join_path`, `input_truncated`, or the cap's name); each `noData` concept; the part of the question those leave open.
+5. **Assumptions** from the brief and from the sub-runs.
+6. **Caveats** of every finding, as the Standard caveat list.
+7. **Totals**: sub-questions run of planned, queries, model calls, duration and cost (`costKnown` false says the cost is partial).
+8. **Evidence and queries** for every finding that has them, including `metadata.executedQueries`.
+
+A report with no `confirmed` and no `inconclusive` finding is a `cannotAnswer` written in code, with the reasons of the unanswered list. It is never a prose answer.
+
+---
+
+## 8. Evidence rules
+
+Evidence is built in code (`apps/api/src/data-agent/agent/evidence/build-evidence.ts`, #337) for a Standard answer and for each research finding. A model never writes it. It uses the same type in both modes.
+
+### What comes from the parsed SQL
+
+When `analyzeSql` returns `parsed: true` for the statement that ran (after any repair), these fields come from it, with names mapped back to ontology datasets and relationship names through the context pack:
+
+- `datasets`, `columns` (as `dataset.field`), `joins` (the `relationship` is the declared relationship the resolver returned for that pair and those ON columns), `filters` and the filter operator and literal, `timeWindow` (from filters on the time field of the plan), `grain` (from `groupBy`).
+- `filters[].resolvedFrom` is set when the literal came from a value-index match or an empty-result repair (the value is never logged).
+- `metrics`: a pack metric counts as used when its normalized expression is contained in the SQL (`usage: 'verbatim'`), or when the query references it by name and the expression differs (`'adapted'`). `fingerprint` is the SHA-256 of the normalized expression.
+- `queries`, `checks` and `caveats` come from the step results and the verification report. `verifiedQuery` comes from the verified query used (id, question, who verified it and when).
+
+### What comes from the concept mapping
+
+Only in a research run, or when `dataAgent.businessOntology.enabled` is on; empty arrays otherwise.
+
+- `concepts` (name, definition, the rules applied) and `mappings` (concept, dataset, fields) come from the located sub-question (`metadata.research.located`), read from the business layer in code.
+- `path` is the business sentences of the relationships between the concepts, from the Ossie verbalizations.
+- A concept appears in evidence only if the query uses a dataset or field it maps to. A mapping that the SQL does not use is not cited.
+- A business relationship is shown in `path` as meaning. It is never listed in `joins`; `joins` holds declared relationships of the semantic model only.
+
+### When `source` is `declared`
+
+`source: 'declared'` means the SQL could not be parsed for this statement (the parser does not cover the dialect or the statement). Then:
+
+- `datasets`, `joins`, `filters`, `columns` and `grain` fall back to what the plan and the model's declared `relationshipsUsed` say, and are marked as declared, not as verified;
+- the join check stands on the declaration alone and the result records `joinCheckSource: 'declared'`;
+- `metrics[].usage` cannot be decided: the metric conformance guard records `checked: false` (never a pass);
+- a caveat says the evidence was not derived from the statement, through `utils/result-caveats.ts`, and the web shows it;
+- a finding keeps its status rules, but `confirmed` is not given on the strength of declared evidence for a check that needs the parsed statement: that check is `inconclusive`.
+
+A mixed finding (one statement parsed, another not) is `declared` as a whole. `source` is never `parsed_sql` unless every statement of the finding parsed.
+
+### `metadata.executedQueries`
+
+Every statement sent to the warehouse or to DuckDB for an answer is recorded in `metadata.executedQueries`, in run order, with the exact text that ran (#353). This is the single source of the Insights panel's SQL Queries section, replaces reading SQL out of the LLM traces (which stay as the fallback for older messages), and holds statements that no model trace contains (corroboration, probes, combine). Users copy these queries to run on their own database.
+
+```ts
+interface ExecutedQuery {
+  id: string;
+  stepId: number | null;
+  subQuestionId: string | null;
+  findingId: string | null;
+  kind: 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+  origin: 'model' | 'compiled' | 'repaired' | 'code';   // 'compiled' is reserved for the deferred compiler
+  engine: 'warehouse' | 'duckdb';
+  dialect: string;
+  sql: string;                  // exactly the text sent to the engine, after any repair
+  runnableOnSource: boolean;    // false for a DuckDB combine over finding tables
+  standaloneSql?: string;       // see below
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;           // ISO 8601
+  error?: string;
+}
+```
+
+Rules:
+
+- Every code path that calls `runValidatedQuery` or the combine session for an answer writes one entry. A new path that skips it is a defect.
+- The entry is streamed on `tool_end` of `query_database` (which gains `queryId`) so the panel fills live. `Evidence.queries[].queryId` and the report link to the entry. They keep no second copy of the SQL beyond what `Evidence.queries[].sql` already holds.
+- A DuckDB combine statement reads temporary `finding_<id>` tables and cannot run on the user's database as it is. `standaloneSql` is built in code when every dependency ran on the same warehouse and the combine statement uses only that dialect's syntax (checked by a dry run, no execution): the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement. When that is not possible `standaloneSql` is absent, `runnableOnSource` is false and the panel says the step ran on combined results and cannot run on the database as one statement.
+- The panel's Copy button copies `standaloneSql` when present, else `sql`.
+- In a research message, queries are grouped by finding; `probe`, `corroboration` and `reconcile` are collapsed under "Supporting queries".
+- The share view keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`, so a combine can still be copied), and drops ids and timings (section 9).
+- Implemented in #353 (`apps/api/src/data-agent/agent/executed-queries/`: `ExecutedQueryRecorder`, the `onExecuted` hook of `runValidatedQuery`, and `attachStandaloneSql` with `warehouseDryRun`, which the combine stage of #345 calls). Details, including how the empty-result repair relabels statements, are in [DATA_AGENT.md](DATA_AGENT.md), section 11, "Executed queries".
+- `executedQueries` is never logged. It is message metadata and follows its access rules (chat owner; share link).
+
+---
+
+## 9. Security
+
+Deep research adds a model-driven navigation step and more warehouse queries. It adds no new access path and no new thing to log.
+
+### Nothing new is logged or audited
+
+- **Logs and audit hold ids, names, counts, outcomes and timings only.** Never a question, a concept description or definition, search text, a brief, a finding statement, a value-index value, a result row, SQL or a report. This follows `AGENTS.md` ("Data Agent rules", "Business ontology rules").
+- The concept tools log the tool name, the number of results and the timing. Concept names may be logged (they are names, not descriptions); the search text is not (request URLs carry `q=[redacted]` as today).
+- The research caps are logged as the name of the cap that stopped a run and the counts used (`research_stopped cap=maxQueries used=20 messageId=...`).
+- Audit: no new event type is required. If #351 is merged, the answer audit event carries `mode`; it carries no question text.
+- The `answer-now` route is audited `data_agent.answer_now`: ids and outcome (`stopping`, `already_stopping`, `not_running`) only (#348).
+
+### Access and guards
+
+- **Same permissions.** `data_agent:write` to send and stream, `data_agent:read` for traces, the chat owner for both. The concept tools read through services that already require `ontologies:read`-level access to the ontology; the run's ontology is the chat's ontology, so a user can reach nothing they could not reach through the web.
+- **The ontology availability switch applies.** An ontology with "Available in the Data Agent" off answers 409 `ONTOLOGY_NOT_AVAILABLE` before any research starts.
+- **Read-only by construction.** Every statement goes through `runValidatedQuery`; the DuckDB combine goes through `validateReadOnly` and a dry run, runs in an in-memory session with configuration locked and memory and thread limits, and may name only `finding_<id>` tables (checked with `analyzeSql`, or the existing extractor if the parser is not available).
+- **The concept tools cannot be reached by other callers.** Architecture tests: only `data-agent/agent/research/` imports them; `nodes/`, `mcp/` and `benchmarks/control/` never do; the tool folder imports no write service and no Neo4j driver; no tool name starts with `create_`, `update_` or `delete_`. No MCP tool lists concepts to a model run by Knecta.
+- **Tool results are data.** They are wrapped so text inside a concept description cannot act as an instruction. The brief's concepts must be ones a tool returned; code drops the rest.
+- **Spend is bounded** by `budgetUsd`, `maxLlmCalls` and `maxDurationSeconds`. A tool or prompt that tries to exceed them is stopped by the budget object, not by the model.
+- **No MCP tool reaches a benchmark.** A benchmark arm with `agentMode: deep_research` is started by the existing benchmark routes only. A `schema_only` arm refuses `deep_research`.
+
+### Traces
+
+Research adds LLM calls with purposes `research_scope`, `research_brief`, `research_reflect`, `research_report`, `research_report_rewrite` and `research_outside_context`, written to `llm_traces` like any other call. **Their prompts hold concept definitions, the brief, finding statements, result rows (at most 20 per reflection) and, through the value index, possibly warehouse values.** Treat them as sensitive, like all traces:
+
+- they are readable only by the chat owner with `data_agent:read` (and by a benchmark reader with both `benchmarks:read` and `data_agent:read` for benchmark trials, audited `benchmark.trace_viewed`, ids only);
+- they are never logged, exported to the observability backend or returned by MCP;
+- tool calls on the trace record the tool name, concept names and timing, not search text or descriptions.
+
+### The share view of a research message
+
+The public share view (`GET /api/data-agent/share/:shareToken`) of a research message shows the report and keeps the read-only evidence the reader needs, with the same stripping as for a Standard message:
+
+- **Kept:** `report.answer`, `findings` (statement, status, reason, columns, row count, chart, evidence concepts, path, mappings, datasets, joins, filters, time window, grain, metrics names and usage, checks, caveats), `unanswered`, `assumptions`, `stoppedBy`, the brief's interpretation, concepts, sub-question texts and `noData`, `caveats`, `durationMs`, and from `executedQueries` only `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`).
+- **Dropped:** every id (`queryId`, `findingId` links, `subQuestionId` in queries, verified query ids and the names of who verified it), timings and `executedAt`, token usage, cost (`totals.costUsd`), `limits`, `reflections`, `located` internals, tool calls, discovery internals and traces.
+- The share view cannot call `answer-now`, cannot open traces and shows no "Investigate further".
+- Revoking the link removes access to the report as for any chat.
+
+---
+
+## 10. Open decisions
+
+The three decisions that the research record (section 13) left for the owner, and the paid benchmark question. The owner gave the coordinator full autonomy for this epic and asked not to be asked for approval, so each is recorded below with the recommendation adopted. The owner may revisit any of them; a change is made in this section and in the code that reads it.
+
+### 10.1 Default caps
+
+**Decided (2026-12-21, coordinator, owner may revisit).** The defaults are those of the settings table in section 6: 8 sub-questions, 20 queries, 40 model calls, 15 concept tool calls, 300 seconds, `maxParallel` 3, USD 2 per run and `intermediateRowCap` 10000. #352 (DA4.19) kept them unchanged because no measurement exists; a run of the `research` category with research arms is what would tune them. Nothing is tuned from an estimate.
+
+### 10.2 "Investigate further"
+
+**Decided (2026-12-21, coordinator, owner may revisit).** A completed Standard data answer offers "Investigate further". It reruns the same question in Deep research mode (`mode: deep_research`, a new assistant message in the same chat). The run receives the Standard answer's evidence (its SQL, datasets, filters and caveats) as context for the **first finding's sub-question**, so scope and the sub-run do not start blind. The Standard answer is **not counted as a finding** unless its query is run again inside the research run: a finding exists only for a statement that ran in this run, through the same checks. If the first sub-question's own run returns the same result, the finding stands on that run, not on the earlier message. The button is hidden when `research.enabled` is off and is not offered on a clarification, a `cannotAnswer` or a conversational answer. **Built in part (#349):** the web button reruns the question in Deep research mode, shown and hidden as above. **Not built yet:** the API does not pass the Standard answer's evidence to the research run; that context comes with a later issue.
+
+### 10.3 The brief does not wait
+
+**Decided (2026-12-21, coordinator, owner may revisit).** The run does not wait for the user to confirm the brief. The brief is shown (`research_brief`) and the run continues; the user can press "Answer now" or Stop. The exception is a question the ontology supports in more than one way: when `brief.alternatives` is filled, the run does **not** continue. It pauses as a clarification (`clarification_requested`, status `clarification_needed`), exactly as Standard mode does for an ambiguous question, listing each alternative as an option. The user's choice is sent as the next message and starts a new run. The brief in a continuing run still names its most likely reading in `assumptions`.
+
+### 10.4 A paid benchmark run
+
+**Decided (2026-12-21, owner, from the research record).** Not provided. The owner does not supply an LLM key for paid answer benchmark runs. Every child issue, and #352, validates offline: the component checks (`app benchmarks checks --wait`, no chat-model call) and the offline specs (`apps/api/test/benchmark/__tests__/`), and its PR states "answer benchmark not run" with that reason. Behaviour that changes answers ships behind switches that default off (`research.enabled`, `guards.metricConformance.repair`, `evidence.inPrompt`) and is reported as not measured. The 1 to 4 minute and 10 to 30 call figures stay estimates.
