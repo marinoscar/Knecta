@@ -11,6 +11,7 @@ import { join, relative } from 'path';
 const SRC = join(__dirname, '..', '..', 'src');
 const DECLARATION = 'data-agent/ontology-availability.ts';
 const ALLOWED_DIR = 'benchmarks/';
+const EXECUTOR = 'benchmarks/trials/trial-executor.service.ts';
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -38,6 +39,17 @@ describe('ontology availability: only the benchmark runner bypasses it (architec
       .filter((f) => /\ballowDisabled\b/.test(f.text))
       .map((f) => f.path);
     expect(offenders).toEqual([]);
+  });
+
+  it('within src/benchmarks/, only the trial executor passes allowDisabled (BM.8)', () => {
+    const users = files
+      .filter((f) => f.path.startsWith(ALLOWED_DIR))
+      .filter((f) => /\ballowDisabled\b/.test(f.text))
+      .map((f) => f.path);
+    expect(users).toEqual([EXECUTOR]);
+    const executor = files.find((f) => f.path === EXECUTOR)!.text;
+    // Every chat it creates on a switched-off ontology is a benchmark chat
+    expect(executor).toMatch(/allowDisabled:\s*true,\s*benchmarkId:/);
   });
 
   it('the availability module itself never turns the bypass on', () => {

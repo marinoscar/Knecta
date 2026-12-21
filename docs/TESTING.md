@@ -642,12 +642,14 @@ Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
 
 Shared code, `apps/api/src/benchmarks/suites/`: `questions.ts` (question schema, categories, selection), `verified-queries.ts`, `value-phrases.ts`, `pack-fingerprint.ts` and `suite-registry.ts` (`SuiteRegistry`: lists the suites and loads a pack: questions, counts per category, reference SQL, verified examples, value phrases, DDL).
 
+Grading, `apps/api/src/benchmarks/grading/` (moved from `test/benchmark/lib/` in BM.8, #245, unchanged in behaviour, with their specs in `grading/__tests__/`): `compare.ts` (result comparator), `metrics.ts` (metrics from events and `llm_traces`), `retrieval.ts` (retrieval recall), `grade.ts` (`gradeRun`, the command-line runner's grading) and `types.ts`. `trial-grade.ts` is the product's grading of one trial: named checks `outcome`, `rows`, `no_sql`, `declared_joins` and the `pass` / `fail` / `error` verdicts (docs/specs/BENCHMARKS.md §8.2). The product's trial executor is `apps/api/src/benchmarks/trials/` (docs/specs/DATA_AGENT.md, section 14).
+
 Runner, `apps/api/test/benchmark/`:
 
 | Path | Purpose |
 |---|---|
 | `fixture/duckdb-fixture.ts`, `fixture/load.ts` | In-memory DuckDB copy of the pack for the offline specs; `npm run benchmark:fixture` |
-| `lib/` | Result comparator, metrics from events and `LlmTrace`, grading, report and comparison, CLI parsing |
+| `lib/` | Report and comparison, CLI parsing, environment checks, fixture warehouse and ontology bootstrap (grading, metrics and the comparator are imported from `src/benchmarks/grading/`) |
 | `run.ts` | The runner |
 
 ### Running it
@@ -707,7 +709,7 @@ The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent
 
 The fixture data is otherwise unchanged, but the model fingerprint changes, so the next run rebuilds the benchmark ontology. The minimum is 6 questions per category, except `information` (4) and `empty_result` (3).
 - Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
-- Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `lib/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
+- Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `src/benchmarks/grading/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
 
 ### Grounding against a live Neo4j (optional)
 
@@ -737,7 +739,7 @@ Any change to the pack that can change a result (a question, a reference SQL, th
 
 `nest-cli.json` copies `benchmarks/packs/**/*.{sql,yaml}` into `dist` beside the compiled pack (swc builder, `assets`), and the registry reads files relative to the pack's directory. `npm run build && npm run benchmark:verify-dist` (`scripts/verify-benchmark-packs.js`) loads every pack from `dist` and checks its counts and fingerprint; the API Dockerfile runs the same check in its build stage, so an image without the pack files fails to build.
 
-The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchmarks/`) need no database, Neo4j or LLM key. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
+The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchmarks/`) need no database, Neo4j or LLM key. `src/benchmarks/trials/__tests__/trial-executor.spec.ts` runs the trial executor against a fake `executeAgent` (events and trace rows a fake provider would produce) for every verdict: pass, wrong result, wrong outcome, agent error, no model output, provider error, timeout, warehouse unreachable; follow-ups reuse the parent chat. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
 
 ### Unit specs for the answer-time guards (epic #166)
 

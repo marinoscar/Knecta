@@ -1,5 +1,5 @@
-import { compareResultSets, normalizeValue } from '../lib/compare';
-import { ResultSet } from '../lib/types';
+import { compareResultSets, normalizeValue } from '../compare';
+import { ResultSet } from '../types';
 
 const rs = (columns: string[], rows: unknown[][]): ResultSet => ({ columns, rows });
 

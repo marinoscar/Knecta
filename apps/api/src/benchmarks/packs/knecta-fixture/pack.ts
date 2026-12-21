@@ -21,7 +21,7 @@ import { buildOsiModel } from './osi-model';
 
 export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
   key: 'knecta-fixture',
-  version: 1,
+  version: 2,
   title: 'Knecta fixture',
   description:
     'An invented retail business (stores, customers, orders, products, promotions and stock) with a hand-written gold semantic model. ' +
@@ -40,6 +40,13 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
     metrics: 7,
   },
   changelog: [
+    {
+      version: 2,
+      date: '2026-12-21',
+      changes:
+        'Grading in the product (BM.8): named checks outcome, rows, no_sql and declared_joins; no_sql now also applies to cannot_answer questions; ' +
+        'every join of the final SQL must be a declared relationship; infrastructure failures (no model output, provider error, timeout, warehouse unreachable, grader error) are an error verdict, not a fail. Questions, data and model unchanged.',
+    },
     {
       version: 1,
       date: '2026-12-21',
