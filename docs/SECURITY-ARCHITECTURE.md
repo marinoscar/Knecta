@@ -79,7 +79,7 @@ sequenceDiagram
 
 ### Email and password sign-in
 
-Password sign-in is a third method next to Google and Microsoft, off unless `AUTH_PASSWORD_ENABLED=true`. It is described in [Password sign-in](#1a-password-sign-in-epic-381) below. Setup: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
+Password sign-in is a third method next to Google and Microsoft, off by default and switched by the super administrator in Administration → Authentication (on when no provider is configured). It is described in [Password sign-in](#1a-password-sign-in-epic-381) below. Setup: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
 
 ### JWT Token Structure
 
@@ -133,12 +133,22 @@ Email and password is one more way into the same Knecta account, next to Google 
 
 ### Summary
 
-- **Off by default.** Password sign-in is on only when `AUTH_PASSWORD_ENABLED=true` (an environment variable, not a setting, so a wrong value cannot lock a deployment out). While it is off, every password route answers 404 (`PasswordEnabledGuard`, `apps/api/src/auth/password/password-enabled.guard.ts`) and an unchanged `.env` behaves as before the epic.
-- **Any mix of methods.** Password, Google and Microsoft can be on in any combination. With none on, the API refuses to start (`assertSignInMethodConfigured`, `apps/api/src/auth/sign-in-methods.ts`): "No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET."
+- **Off by default, switched in the panel.** The system setting `auth.password.enabled` (default `false`) switches it. Password sign-in is effectively on when the setting is on, or when no single sign-on provider is configured (`PasswordSignInService`, cached in process for a few seconds, cleared on change). While it is off, every password route answers 404 (`PasswordEnabledGuard`, `apps/api/src/auth/password/password-enabled.guard.ts`).
+- **Any mix of methods.** Password, Google and Microsoft can be on in any combination. Google and Microsoft are environment variables because they need secrets. There is always a way in: without a provider, passwords are forced on.
+- **One person switches it.** See [The password switch](#the-password-switch).
 - **Same session.** A password sign-in issues the same 15-minute access token and the same `refresh_token` HttpOnly cookie as single sign-on. MCP tokens, `McpAuthGuard` and the consent API do not change. The allowlist and `is_active` apply to every method.
 - **The email is the user name.** One person has one account however they sign in. A password is one more `user_identities` row (`provider = 'local'`, `provider_subject` = the user id).
 - **No email, ever.** Knecta sends no password, link, token or notice. There is no sign-up and no reset link. An administrator sets passwords and hands them over.
 - **No second factor yet.** A deployment that can use single sign-on should prefer it for administrators. Multi-factor authentication is a follow-up epic.
+
+### The password switch
+
+- **Who.** The super administrator: the active user with the Admin role whose email equals `INITIAL_ADMIN_EMAIL`, case-insensitive (`apps/api/src/auth/super-admin.ts`; `GET /api/auth/me` returns `isSuperAdmin`). With the variable unset, nobody can switch it.
+- **How.** `PUT /api/admin/auth/password-sign-in` `{ enabled }`: `system_settings:write` and a web session (a personal access token is refused), else 403 `SUPER_ADMIN_REQUIRED`. `PUT`/`PATCH /api/system-settings` refuse a differing value with 400 `USE_SIGN_IN_METHOD_ROUTE`. The one other writer is the first-administrator bootstrap.
+- **Safeguards when turning it off.** 409 `NO_OTHER_SIGN_IN_METHOD` without a single sign-on provider; 409 `WOULD_LOCK_OUT_SUPER_ADMIN` when the super administrator has no single sign-on identity.
+- **Effect.** Existing sessions are not revoked. Password sign-in and the password routes answer 404 from then on; stored hashes are kept.
+- **Audit.** `auth.password_sign_in_switched` `{ enabled, previous }`, with the administrator as actor (no actor for the bootstrap).
+- **Limits.** The identity check proves that the super administrator has a single sign-on identity, not that the provider still works; recovery is to remove the provider variables, which forces passwords on. A user marked "must change" keeps that mark while passwords are off: their single sign-on session is limited to the change route, which answers 404, until passwords are turned on again.
 
 ### Three ways to set a password
 
@@ -230,7 +240,7 @@ When the credential is marked "must change at next sign-in", the sign-in respons
 
 There is no email and no reset link; see [API.md](API.md), Users, "Administrator account and password actions".
 
-- **Who.** `users:write` and the signed-in user's web session: every route refuses a personal access token with 403 `WEB_SESSION_REQUIRED` (`WebSessionOnlyGuard`, applied with `@Auth({ webSessionOnly: true })` right after `JwtAuthGuard`). The password routes answer 404 while `AUTH_PASSWORD_ENABLED` is off; invitations answer 404 while no single sign-on provider is configured.
+- **Who.** `users:write` and the signed-in user's web session: every route refuses a personal access token with 403 `WEB_SESSION_REQUIRED` (`WebSessionOnlyGuard`, applied with `@Auth({ webSessionOnly: true })` right after `JwtAuthGuard`). The password routes answer 404 while password sign-in is off; invitations answer 404 while no single sign-on provider is configured.
 - **Add a user** (`POST /api/users`): the allowlist entry (added when missing, marked claimed), the user with the chosen role and default settings through the same code as the first single sign-on (`AuthService.createUserWithRole`), the `local` identity and the credential, in one transaction. `mustChange` defaults to true.
 - **Set a new password** (`PUT /api/users/:id/password`): the credential records `set_by_id`; the lock and the failure count are cleared and every refresh token of the user is revoked, so a session that may be in the wrong hands ends.
 - **Unlock**, **require a change** (also revokes refresh tokens) and **sign out everywhere** (`POST /api/users/:id/sessions/revoke`).
@@ -243,12 +253,12 @@ There is no email and no reset link; see [API.md](API.md), Users, "Administrator
 | `INITIAL_ADMIN_AUTH` | At start |
 |---|---|
 | `sso` (default) | Nothing is created; the first person who signs in with Google or Microsoft as `INITIAL_ADMIN_EMAIL` becomes Admin, as before. `INITIAL_ADMIN_PASSWORD`, if set, is ignored with a warning that does not print it |
-| `password` | If `INITIAL_ADMIN_EMAIL` has no password yet: the user is created if missing (default role and Admin, user settings, allowlist entry claimed, `local` identity) and gets `INITIAL_ADMIN_PASSWORD`, marked "must change at next sign-in". A user that exists without a password (a deployment moving from single sign-on) only gets the credential |
+| `password` | If `INITIAL_ADMIN_EMAIL` has no password yet: the user is created if missing (default role and Admin, user settings, allowlist entry claimed, `local` identity) and gets `INITIAL_ADMIN_PASSWORD`, marked "must change at next sign-in". A user that exists without a password (a deployment moving from single sign-on) only gets the credential. In both cases the `auth.password.enabled` setting is switched on |
 
 `InitialAdminPasswordBootstrap` (`apps/api/src/auth/password/initial-admin-bootstrap.service.ts`) runs at application bootstrap in every environment. It never overwrites an existing password, so a restart or a later change of the file cannot reset the administrator. The start stops with a message naming the variable when:
 
 - `INITIAL_ADMIN_AUTH` is neither `sso` nor `password`;
-- `password` without `AUTH_PASSWORD_ENABLED=true`, or without `INITIAL_ADMIN_EMAIL`;
+- `password` without `INITIAL_ADMIN_EMAIL`;
 - `password` without `INITIAL_ADMIN_PASSWORD` while the administrator has no password yet;
 - `INITIAL_ADMIN_PASSWORD` fails the password policy;
 - `sso` with no single sign-on provider switched on while `INITIAL_ADMIN_EMAIL` is set and that user does not exist yet.
@@ -273,10 +283,12 @@ The password is read from the environment only and never logged. The audit row `
 | Password guessing | Lockout per email, rate limit per address, slow hash, common-password list, audit of failures | `lockout.ts` and `login-attempts.ts` (`lockout.spec.ts`); `login-rate-limit.guard.ts`; `password-policy.ts` (`password-policy.spec.ts`); lockout and rate-limit cases in `password-login.integration.spec.ts` |
 | An attacker learns which emails have accounts | One 401 for every failure; a dummy Argon2 verification for emails without a password; unknown emails lock like real ones | `password-login.service.ts`, `password-hasher.ts`; "failures: one answer for all" and "an unknown email locks exactly like a known one" in `password-login.integration.spec.ts` |
 | Lockout used to deny service to a user | The lock is on password sign-in only and expires; single sign-on and an administrator's unlock still work | `lockout.ts`; `POST /api/users/:id/unlock` |
-| A deployment with no way in | Start-up checks that one method is on and that `INITIAL_ADMIN_AUTH` can work; the first-administrator bootstrap | `assertSignInMethodConfigured` (`sign-in-methods.spec.ts`); `initial-admin-bootstrap.service.ts` (its spec) |
+| A deployment with no way in | Without a single sign-on provider password sign-in is forced on; the bootstrap turns the switch on with the first password and checks that `INITIAL_ADMIN_AUTH` can work | `password-sign-in.service.ts` (its spec); `initial-admin-bootstrap.service.ts` (its spec) |
+| Another administrator turns passwords on or off | Only the super administrator can, through one web-session route; the generic settings routes refuse the value; every change is audited | `super-admin.ts`; `password-sign-in-switch.service.ts` (its spec); `system-settings.service.ts` (its spec) |
+| The switch turned off locks everyone out | Refused without a single sign-on provider, and while the super administrator has no single sign-on identity; removing the provider variables forces passwords back on. Users who have only a password do lose access, and the confirmation names how many | `password-sign-in-switch.service.ts` (its spec); `AuthenticationPage.tsx` |
 | The first password stays in the env file | It must be changed at first sign-in, after which the variable is ignored and never overwrites; the guide says to remove it | `initial-admin-bootstrap.service.ts` (`already_has_password`); [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md) |
 | A stolen session changes the password or guesses it | Changing needs the current password (counted toward lockout), or a session younger than 10 minutes when none is needed; web session only | `password-change.service.ts`; `auth_time` freshness (`password-change.integration.spec.ts`) |
-| An upgrade breaks a running deployment | Defaults mean "as today"; migrations only add; every password route is 404 while the switch is off | `password-enabled.guard.ts`; "switch off" in `password-login.integration.spec.ts`; the upgrade test of AUTH.11 |
+| An upgrade breaks a running deployment | Migrations only add; a single sign-on deployment is unchanged and a password-only one is forced on. A deployment that used both has passwords off until the super administrator turns them on (stated in the guide) | `password-enabled.guard.ts`; the upgrade test of AUTH.11; [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md) |
 | No second factor on password sign-in | Stated here and in the guide; prefer single sign-on for administrators where possible | Follow-up epic for multi-factor authentication |
 
 ---
@@ -1556,10 +1568,7 @@ JWT_REFRESH_TTL_DAYS=14            # Refresh token lifetime (default: 14 days)
 COOKIE_SECRET=your-cookie-secret-key-min-32-characters-long
 ```
 
-**Sign-in methods** (at least one must be on, or the API refuses to start):
-```bash
-AUTH_PASSWORD_ENABLED=false       # true or 1 switches email and password sign-in on
-```
+**Sign-in methods:** email and password sign-in is not an environment variable. It is the system setting `auth.password.enabled`, switched by the super administrator in Administration → Authentication, and on whenever no OAuth provider below is configured.
 
 **OAuth Providers:**
 ```bash
