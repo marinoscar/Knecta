@@ -69,6 +69,8 @@ describe('SemanticModelTracer (SMQ.3)', () => {
     expect(phaseForNode('describe_datasets')).toBe('describe');
     expect(phaseForNode('generate_relationships')).toBe('relationships');
     expect(phaseForNode('validate_model')).toBe('verifier');
+    expect(phaseForNode('verify_model')).toBe('verifier');
+    expect(phaseForNode('repair_model')).toBe('repair');
     expect(phaseForNode('propose_metrics')).toBe('metrics');
     expect(phaseForNode('persist_model')).toBe('default');
     expect(phaseForNode(undefined)).toBe('default');
@@ -77,13 +79,15 @@ describe('SemanticModelTracer (SMQ.3)', () => {
   it('gives each node its phase model, and one model to every node when given one', () => {
     const a = new StubChatModel('a');
     const b = new StubChatModel('b');
-    expect(resolveGenerationModels(a)).toEqual({ describe: a, relationships: a, verifier: a, metrics: a });
+    expect(resolveGenerationModels(a)).toEqual({ describe: a, relationships: a, verifier: a, metrics: a, repair: a });
     const m = resolveGenerationModels({ default: a, relationships: b });
     expect(m.describe).toBe(a);
     expect(m.relationships).toBe(b);
     expect(m.verifier).toBe(a);
     expect(m.metrics).toBe(a);
     expect(resolveGenerationModels({ default: a, metrics: b }).metrics).toBe(b);
+    expect(m.repair).toBe(a);
+    expect(resolveGenerationModels({ default: a, repair: b }).repair).toBe(b);
   });
 
   it('writes one trace row per LLM call of a stubbed run, in call order, with the phase settings', async () => {

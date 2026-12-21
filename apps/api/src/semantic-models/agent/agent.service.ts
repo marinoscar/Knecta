@@ -84,6 +84,9 @@ export class AgentService {
       // SMQ.8: propose_metrics limit and check_metrics dry run
       metricsMaxPerModel: semanticModelSettings.metrics.maxPerModel,
       metricsDryRunEnabled: semanticModelSettings.metrics.dryRun.enabled,
+      // SMQ.9: verify_model reviewer and its single repair pass
+      verifierEnabled: semanticModelSettings.verifier.enabled,
+      verifierTokenBudget: semanticModelSettings.verifier.tokenBudget,
     };
 
     // Fetch OSI spec text before building graph
