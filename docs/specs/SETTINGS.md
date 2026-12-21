@@ -375,6 +375,41 @@ phases?: Partial<Record<
 }
 ```
 
+#### Per-phase model and effort for semantic model generation (`agentConfigs.semanticModel`, SMQ.3, #311)
+
+`agentConfigs.semanticModel[provider]` takes the same `phases` object, with its own phase list (strict schema; Data Agent phase names such as `sql` or `planner` are rejected here):
+
+```typescript
+phases?: Partial<Record<
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair',
+  { model?: string; reasoningLevel?: string; temperature?: number }
+>>
+```
+
+- A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
+- The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
+- Graph nodes map to phases: `discover_and_generate` to `describe`, `generate_relationships` to `relationships`, `validate_model` to `verifier`. `metrics` and `repair` are accepted and resolved but no node uses them yet.
+- On Anthropic, extended thinking is off for `relationships` (structured output).
+- PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
+
+```json
+{
+  "agentConfigs": {
+    "semanticModel": {
+      "openai": {
+        "model": "gpt-5.2",
+        "phases": {
+          "describe": { "model": "gpt-5.2-mini" },
+          "verifier": { "reasoningLevel": "high" }
+        }
+      }
+    }
+  }
+}
+```
+
+Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SEMANTIC-MODELS.md`, "Per-phase models and LLM traces").
+
 ### Data Agent answer-time guards (`dataAgent.guards`, epic #166)
 
 The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds a `guards` object: one switch per answer-time guard. Every guard and every key has a default, so stored settings without `guards` keep working. The agent service reads the block on each question and passes it to the graph (`DataAgentGraphDeps.guards`; `DEFAULT_GUARD_SETTINGS` when absent).
