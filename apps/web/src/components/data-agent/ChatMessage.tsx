@@ -20,6 +20,8 @@ import { ChartPanel } from './ChartPanel';
 import { ResultTable } from './ResultTable';
 import { AnswerStatusRow } from './AnswerStatusRow';
 import { isCardAnswer, splitHeadline, tableSteps } from './answerCard';
+import { ResearchReport } from './ResearchReport';
+import { researchReportOf } from './researchView';
 
 interface ChatMessageProps {
   message: DataChatMessage;
@@ -34,6 +36,8 @@ interface ChatMessageProps {
   answerActions?: ReactNode;
   /** The chat id, given only where the owner may rate answers (DA4.18): not in shared views or benchmark chats. */
   feedbackChatId?: string;
+  /** A research report's "View queries" (DA4.16): opens the Insights panel at that finding's queries. */
+  onViewFindingQueries?: (findingId: string) => void;
 }
 
 function TypingIndicator() {
@@ -261,6 +265,7 @@ export function ChatMessage({
   onViewSql,
   answerActions,
   feedbackChatId,
+  onViewFindingQueries,
 }: ChatMessageProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -311,6 +316,48 @@ export function ChatMessage({
         {answerActions}
       </>
     ) : undefined;
+
+  // A Deep research report (DA4.16): rendered from `metadata.research`, the same live, after a reload and when shared
+  const research = message.status === 'complete' ? researchReportOf(message.metadata) : null;
+  if (research) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'flex-start', mb: 2 }}>
+        <Paper
+          variant="outlined"
+          data-testid="research-report-card"
+          sx={{
+            width: '100%',
+            minWidth: 0,
+            px: { xs: 1.5, sm: 2.5 },
+            py: { xs: 1.5, sm: 2 },
+            bgcolor: theme.palette.background.paper,
+            borderRadius: 2,
+          }}
+        >
+          <ResearchReport
+            view={research}
+            durationMs={message.metadata?.durationMs ?? null}
+            onViewFindingQueries={onViewFindingQueries}
+            renderMarkdown={(text) => (
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents(theme)}>
+                {text}
+              </ReactMarkdown>
+            )}
+          />
+          <AnswerLimitations caveats={message.metadata?.caveats} />
+          {actions && (
+            <Box
+              onClick={(e) => e.stopPropagation()}
+              sx={{ mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}
+              data-testid="answer-actions"
+            >
+              {actions}
+            </Box>
+          )}
+        </Paper>
+      </Box>
+    );
+  }
 
   return (
     <Box

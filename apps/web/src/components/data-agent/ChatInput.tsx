@@ -1,9 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
-import { Box, OutlinedInput, IconButton, InputAdornment, Tooltip, useTheme } from '@mui/material';
+import { Box, OutlinedInput, IconButton, InputAdornment, Tooltip, ToggleButton, ToggleButtonGroup, Typography, useTheme } from '@mui/material';
 import { ArrowUpward as SendIcon, Language as LanguageIcon, StopRounded as StopIcon } from '@mui/icons-material';
+import type { AgentMode } from '../../types';
+import { DEEP_RESEARCH_HINT, MODE_LABELS } from './researchView';
 
 interface ChatInputProps {
-  onSend: (content: string) => void;
+  /** `mode` is sent with the question (DA4.16); Standard unless the person chose Deep research. */
+  onSend: (content: string, mode: AgentMode) => void;
+  /** `research.enabled` from GET /api/data-agent/features: the mode control is hidden when false. */
+  researchAvailable?: boolean;
   isStreaming: boolean;
   disabled?: boolean;
   webSearchEnabled?: boolean;
@@ -21,15 +26,20 @@ export function ChatInput({
   onToggleWebSearch,
   globalWebSearchEnabled = false,
   onStop,
+  researchAvailable = false,
 }: ChatInputProps) {
   const theme = useTheme();
   const [value, setValue] = useState('');
+  // Standard by default, and again after every sent question (DA4.16)
+  const [mode, setMode] = useState<AgentMode>('standard');
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const effectiveMode: AgentMode = researchAvailable ? mode : 'standard';
 
   const handleSubmit = () => {
     if (value.trim() && !isStreaming && !disabled) {
-      onSend(value.trim());
+      onSend(value.trim(), effectiveMode);
       setValue('');
+      setMode('standard');
     }
   };
 
@@ -51,6 +61,8 @@ export function ChatInput({
     ? 'Agent is thinking...'
     : disabled
     ? 'Chat is not available'
+    : effectiveMode === 'deep_research'
+    ? 'Ask a question to investigate...'
     : 'Ask a question about your data...';
 
   const canSend = value.trim() && !isStreaming && !disabled;
@@ -131,6 +143,7 @@ export function ChatInput({
               <IconButton
                 onClick={handleSubmit}
                 disabled={!canSend}
+                aria-label="Send question"
                 sx={{
                   bgcolor: canSend ? theme.palette.primary.main : theme.palette.action.disabledBackground,
                   color: canSend ? theme.palette.primary.contrastText : theme.palette.action.disabled,
@@ -166,6 +179,49 @@ export function ChatInput({
           }}
         />
       </Box>
+      {researchAvailable && (
+        <Box
+          data-testid="mode-control"
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            columnGap: 1.5,
+            rowGap: 0.5,
+            maxWidth: 900,
+            mx: 'auto',
+            mt: 1,
+          }}
+        >
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            color="primary"
+            value={effectiveMode}
+            onChange={(_, next: AgentMode | null) => {
+              if (next) setMode(next);
+            }}
+            aria-label="Answer mode"
+            disabled={disabled || isStreaming}
+          >
+            {(['standard', 'deep_research'] as const).map((m) => (
+              <ToggleButton
+                key={m}
+                value={m}
+                aria-label={MODE_LABELS[m]}
+                sx={{ minHeight: 44, px: 2, textTransform: 'none', fontWeight: 500 }}
+              >
+                {MODE_LABELS[m]}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          {effectiveMode === 'deep_research' && (
+            <Typography variant="caption" color="text.secondary" data-testid="deep-research-hint">
+              {DEEP_RESEARCH_HINT}
+            </Typography>
+          )}
+        </Box>
+      )}
     </Box>
   );
 }

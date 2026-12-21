@@ -13,9 +13,11 @@ import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
-import { focusInsightsSql } from '../components/data-agent/insightsFocus';
+import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
+import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
+import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
@@ -61,6 +63,9 @@ export default function DataAgentPage() {
   } = useLlmProviders(userSettings?.defaultProvider);
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
+  // Deep research (DA4.16): the mode control and "Investigate further" only while it is on
+  const features = useDataAgentFeatures();
+  const researchEnabled = features?.research?.enabled === true;
 
   const {
     chats,
@@ -84,6 +89,8 @@ export default function DataAgentPage() {
     ontologyUnavailable,
     loadChat,
     sendMessage,
+    answerNow,
+    answerNowState,
     toggleWebSearch,
     cancelStream,
     clearError,
@@ -238,16 +245,18 @@ export default function DataAgentPage() {
   }, [chatId, deleteChat, navigate]);
 
   const handleClarificationAnswer = useCallback(
-    (originalQuestion: string, clarification: string) => {
-      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`);
+    (originalQuestion: string, clarification: string, mode?: AgentMode) => {
+      // A Deep research clarification is answered in Deep research again (DA4.15)
+      sendMessage(`${originalQuestion}\n\nClarification: ${clarification}`, mode);
     },
     [sendMessage],
   );
 
   const handleProceedWithAssumptions = useCallback(
-    (originalQuestion: string, assumptions: string) => {
+    (originalQuestion: string, assumptions: string, mode?: AgentMode) => {
       sendMessage(
         `${originalQuestion}\n\nProceed with these assumptions: ${assumptions}`,
+        mode,
       );
     },
     [sendMessage],
@@ -285,6 +294,25 @@ export default function DataAgentPage() {
     if (sqlFocusRequest === 0) return undefined;
     return focusInsightsSql();
   }, [sqlFocusRequest]);
+
+  // "View queries" of a research finding (DA4.16): the panel at that finding's group of queries
+  const [findingFocus, setFindingFocus] = useState<{ findingId: string; n: number } | null>(null);
+  const handleViewFindingQueries = useCallback((messageId: string, findingId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setFindingFocus((prev) => ({ findingId, n: (prev?.n ?? 0) + 1 }));
+  }, []);
+  useEffect(() => {
+    if (!findingFocus) return undefined;
+    return focusInsightsFinding(findingFocus.findingId);
+  }, [findingFocus]);
+
+  const handleInvestigateFurther = useCallback(
+    (question: string) => {
+      sendMessage(question, 'deep_research');
+    },
+    [sendMessage],
+  );
 
   // The panel opens as the user last left it (#357), on large screens only: on
   // a smaller screen it is a sheet over the chat, so it starts closed.
@@ -391,7 +419,11 @@ export default function DataAgentPage() {
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
-              onFollowUp={ontologyUnavailable ? undefined : sendMessage}
+              onFollowUp={ontologyUnavailable ? undefined : (question) => sendMessage(question)}
+              onInvestigateFurther={researchEnabled && !ontologyUnavailable ? handleInvestigateFurther : undefined}
+              onAnswerNow={answerNow}
+              answerNowState={answerNowState}
+              onViewFindingQueries={handleViewFindingQueries}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
             />
@@ -413,6 +445,7 @@ export default function DataAgentPage() {
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
                 onStop={cancelStream}
+                researchAvailable={researchEnabled}
               />
             </Box>
           </>

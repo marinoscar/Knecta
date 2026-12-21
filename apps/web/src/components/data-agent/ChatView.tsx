@@ -33,12 +33,15 @@ import {
   KeyboardArrowDown as ArrowDownIcon,
   MoreVert as MoreVertIcon,
   AccountTree as AccountTreeIcon,
+  TravelExplore as ResearchIcon,
 } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
 import { AgentProgressFeed } from './AgentProgressFeed';
 import { StepResultPreview } from './StepResultPreview';
 import { FollowUpSuggestions } from './FollowUpSuggestions';
-import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
+import { ResearchRunPanel, type AnswerNowState } from './ResearchRunPanel';
+import { canInvestigateFurther, isResearchMessage, questionBefore } from './researchView';
+import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
@@ -54,8 +57,9 @@ interface ChatViewProps {
   onDelete: () => Promise<void>;
   insightsPanelOpen: boolean;
   onToggleInsightsPanel: () => void;
-  onClarificationAnswer?: (originalQuestion: string, response: string) => void;
-  onProceedWithAssumptions?: (originalQuestion: string, assumptions: string) => void;
+  /** `mode`: the mode of the message that asked (a Deep research clarification is answered in Deep research). */
+  onClarificationAnswer?: (originalQuestion: string, response: string, mode?: AgentMode) => void;
+  onProceedWithAssumptions?: (originalQuestion: string, assumptions: string, mode?: AgentMode) => void;
   onOpenPreferences?: () => void;
   onShare?: () => void;
   /** Sends a suggested follow-up (DA4.22) as the next question, in Standard mode. */
@@ -66,6 +70,13 @@ interface ChatViewProps {
   onViewSql?: (messageId: string) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  /** "Investigate further" on a completed Standard data answer (DA4.16): resends its question in Deep research. Hidden without it. */
+  onInvestigateFurther?: (question: string) => void;
+  /** "Answer now" of the running Deep research answer (DA4.16). */
+  onAnswerNow?: () => void;
+  answerNowState?: AnswerNowState;
+  /** "View queries" of a research finding (DA4.16): the Insights panel at that finding's queries. */
+  onViewFindingQueries?: (messageId: string, findingId: string) => void;
 }
 
 export function ChatView({
@@ -87,6 +98,10 @@ export function ChatView({
   onViewSql,
   sidebarOpen,
   onToggleSidebar,
+  onInvestigateFurther,
+  onAnswerNow,
+  answerNowState,
+  onViewFindingQueries,
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
@@ -398,6 +413,13 @@ export function ChatView({
                     : message.status === 'generating' && index === messages.length - 1)
                     ? streamEvents
                     : null;
+                // A Deep research run while it streams shows its brief, findings and "Answer now" (DA4.16)
+                const researchRun =
+                  feedEvents !== null &&
+                  (isResearchMessage(message) || feedEvents.some((e) => e.type === 'research_brief' || e.type === 'sub_question_start'));
+                const researchLive = researchRun && message.status === 'generating';
+                const investigateQuestion =
+                  onInvestigateFurther && !isStreaming && canInvestigateFurther(message) ? questionBefore(messages, index) : null;
 
                 return (
                   <Box
@@ -416,7 +438,17 @@ export function ChatView({
                       } : {},
                     }}
                   >
-                    {feedEvents && (
+                    {feedEvents && researchRun && (
+                      <ResearchRunPanel
+                        events={feedEvents}
+                        isStreaming={isStreaming}
+                        messageStatus={message.status}
+                        totalMs={message.metadata?.durationMs ?? null}
+                        onAnswerNow={researchLive && isStreaming ? onAnswerNow : undefined}
+                        answerNowState={answerNowState}
+                      />
+                    )}
+                    {feedEvents && !researchRun && (
                       <AgentProgressFeed
                         events={feedEvents}
                         isStreaming={isStreaming}
@@ -424,9 +456,34 @@ export function ChatView({
                         totalMs={message.metadata?.durationMs ?? null}
                       />
                     )}
+                    {/* While research runs, the panel above stands in for the typing dots */}
+                    {!(researchLive && !message.content) && (
                     <ChatMessage
                       message={message}
                       isStreaming={isStreaming}
+                      onViewFindingQueries={
+                        onViewFindingQueries && message.role === 'assistant'
+                          ? (findingId) => onViewFindingQueries(message.id, findingId)
+                          : undefined
+                      }
+                      answerActions={
+                        investigateQuestion ? (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="secondary"
+                            startIcon={<ResearchIcon />}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onInvestigateFurther?.(investigateQuestion);
+                            }}
+                            sx={{ minHeight: 44 }}
+                            data-testid="investigate-further"
+                          >
+                            Investigate further
+                          </Button>
+                        ) : undefined
+                      }
                       onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
                       feedbackChatId={feedbackChatId}
                       onMarkVerified={(() => {
@@ -443,7 +500,7 @@ export function ChatView({
                         const prevUserMsg = index > 0 ? messages[index - 1] : null;
                         const originalQuestion =
                           prevUserMsg?.role === 'user' ? prevUserMsg.content : '';
-                        onClarificationAnswer?.(originalQuestion, response);
+                        onClarificationAnswer?.(originalQuestion, response, isResearchMessage(message) ? 'deep_research' : undefined);
                       }}
                       onProceedWithAssumptions={() => {
                         const prevUserMsg = index > 0 ? messages[index - 1] : null;
@@ -454,12 +511,14 @@ export function ChatView({
                         )
                           .map((q) => q.assumption)
                           .join('; ');
-                        onProceedWithAssumptions?.(originalQuestion, assumptions);
+                        onProceedWithAssumptions?.(originalQuestion, assumptions, isResearchMessage(message) ? 'deep_research' : undefined);
                       }}
                     />
+                    )}
                     {message.role === 'assistant' &&
                       message.status === 'generating' &&
                       index === messages.length - 1 &&
+                      !researchRun &&
                       streamEvents.length > 0 && (
                         // Early result tables; the final message replaces them
                         <StepResultPreview events={streamEvents} />

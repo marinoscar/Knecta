@@ -243,6 +243,8 @@ export function SqlQueriesSection({ view, entries }: SqlQueriesSectionProps) {
               elevation={0}
               sx={{ '&:before': { display: 'none' }, bgcolor: 'transparent', borderTop: 1, borderColor: 'divider' }}
               data-testid="sql-query-group"
+              // "View queries" of a report finding opens this group (DA4.16, insightsFocus.ts)
+              data-insights-finding={g.key}
             >
               <AccordionSummary
                 expandIcon={<ExpandMore />}

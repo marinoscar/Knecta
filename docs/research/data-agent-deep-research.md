@@ -507,12 +507,12 @@ Written by issue #352 (DA4.19, 2026-12-21). Short version: the epic is built and
 | #342 to #347 (DA4.9 to DA4.14) | The stages: scope, locate, investigate, combine, corroborate, report |
 | #348 (DA4.15) | The mode on the API, the stream, MCP and benchmark arms, and the research graph |
 | #350 (DA4.17) | 18 research questions and a curated business layer in the fixture pack (version 4) |
-| #349 (DA4.16) | The web toggle, progress and report view (built in its own issue; see the Frontend section of `docs/specs/DATA_AGENT.md`) |
+| #349 (DA4.16) | The Standard and Deep research toggle, the live run view with "Answer now", the report with evidence per finding, "Investigate further" and the shared view (Frontend section of `docs/specs/DATA_AGENT.md`) |
 | #363 (DA4.24) | The record that the semantic query compiler (#339, #340) is deferred |
 
 ### What was measured
 
-Offline only, from `apps/api` on the epic branch with #349 not yet merged (no database, Neo4j, LLM key or running API):
+Offline only (no database, Neo4j, LLM key or running API). The API specs ran from `apps/api` on the epic branch before #349 merged; #349 changed only the web app, whose suite ran on its own branch (`npx vitest run`: 186 files, 3273 tests passed):
 
 | Command | Result |
 |---|---|

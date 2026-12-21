@@ -728,8 +728,9 @@ export function extractLiveExecutedQueries(streamEvents: DataAgentStreamEvent[])
 export function extractLiveSubQuestions(streamEvents: DataAgentStreamEvent[]): Array<{ id: string; text: string }> {
   for (let i = streamEvents.length - 1; i >= 0; i--) {
     const e = streamEvents[i];
-    if (e.type !== 'phase_artifact') continue;
-    const sqs = (e.artifact as any)?.brief?.subQuestions;
+    // The brief arrives as `research_brief` (DA4.15); a scope artifact may carry it too
+    if (e.type !== 'phase_artifact' && e.type !== 'research_brief') continue;
+    const sqs = e.type === 'research_brief' ? e.brief?.subQuestions : (e.artifact as any)?.brief?.subQuestions;
     if (Array.isArray(sqs)) return sqs.filter((s: any) => s && typeof s.id === 'string').map((s: any) => ({ id: s.id, text: String(s.text ?? '') }));
   }
   return [];
