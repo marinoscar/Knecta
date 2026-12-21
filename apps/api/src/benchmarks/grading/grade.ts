@@ -26,6 +26,13 @@ export function gradeRun(question: BenchmarkQuestion, metrics: RunMetrics, ctx: 
     return fail(`agent error: ${metrics.errorMessage ?? 'unknown'}`);
   }
 
+  // DA4.17: the developer runner runs Standard answers only, which list no
+  // unanswered parts, so a partial question cannot pass here (the product
+  // grades it on the research report: `trial-grade.ts`, check `unanswered`).
+  if (question.expect === 'partial') {
+    return fail('expected a partial research report listing what it could not answer; the developer runner has none');
+  }
+
   if (question.expect) {
     if (metrics.outcome !== question.expect) return fail(`expected ${question.expect}, got ${metrics.outcome}`);
     // DA3.6: an information answer is graded on its route and on the absence of SQL

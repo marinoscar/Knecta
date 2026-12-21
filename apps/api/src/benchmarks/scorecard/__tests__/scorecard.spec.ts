@@ -527,3 +527,37 @@ describe('ontology lift (BM.18)', () => {
     expect(lifts[1].accuracyDeltaPoints).toBeNull();
   });
 });
+
+describe('research figures (DA4.17)', () => {
+  it('has no research block without research trials', () => {
+    expect(computeGroupMetrics([trial(), trial()]).research).toBeUndefined();
+  });
+
+  it('reports trials, median sub-questions and queries, and stop reasons of judged research trials', () => {
+    const m = computeGroupMetrics([
+      trial({ research: { subQuestions: 3, queries: 5, stoppedBy: 'done' } }),
+      trial({ verdict: 'fail', research: { subQuestions: 5, queries: 9, stoppedBy: 'budget' } }),
+      trial({ research: { subQuestions: 4, queries: 6, stoppedBy: 'done' } }),
+      trial({ verdict: 'error', research: { subQuestions: 9, queries: 20, stoppedBy: 'time' } }),
+      trial(),
+    ]);
+    expect(m.research).toEqual({
+      trials: 3,
+      medianSubQuestions: 4,
+      medianQueries: 6,
+      stoppedBy: [
+        { reason: 'done', count: 2 },
+        { reason: 'budget', count: 1 },
+      ],
+    });
+  });
+
+  it('keeps the scorecard valid with research figures', () => {
+    const card = computeScorecard({
+      trials: [trial({ category: 'research', research: { subQuestions: 2, queries: 3, stoppedBy: null } })],
+      healthMaxErrorRate: 0.05,
+    });
+    expect(scorecardSchema.safeParse(card).success).toBe(true);
+    expect(card.arms[0].categories[0].research?.stoppedBy).toEqual([{ reason: 'unknown', count: 1 }]);
+  });
+});

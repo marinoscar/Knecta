@@ -48,12 +48,13 @@ import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { BenchmarkQuestion } from '../suites/questions';
 import { TrialExecutor, type TrialExecutionResult } from '../trials/trial-executor.service';
 import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
-import { benchmarkConfigSchema, type BenchmarkArm, type BenchmarkConfig } from '../benchmarks.schemas';
+import { benchmarkConfigSchema, benchmarkResultSummarySchema, type BenchmarkArm, type BenchmarkConfig } from '../benchmarks.schemas';
 import {
   computeScorecard,
   isScorecardCurrent,
   type Scorecard,
   type ScorecardGuardOutcome,
+  type ScorecardTrialResearch,
   type ScorecardTrialInput,
   type TrialVerdict,
 } from '../scorecard';
@@ -728,7 +729,15 @@ export function toScorecardTrial(r: BenchmarkTrial, armMode: 'ontology' | 'schem
     costKnown: r.costKnown,
     retrievalRecall: r.retrievalRecall,
     guards: isObject(r.guards) ? (r.guards as Record<string, ScorecardGuardOutcome>) : null,
+    research: researchOfSummary(r.resultSummary),
   };
+}
+
+/** DA4.17: the research figures stored in `result_summary.research`, or null. */
+function researchOfSummary(summary: unknown): ScorecardTrialResearch | null {
+  const parsed = benchmarkResultSummarySchema.safeParse(summary ?? {});
+  const research = parsed.success ? parsed.data.research : undefined;
+  return research ? { subQuestions: research.subQuestions, queries: research.queries, stoppedBy: research.stoppedBy } : null;
 }
 
 function sleep(ms: number): Promise<void> {
