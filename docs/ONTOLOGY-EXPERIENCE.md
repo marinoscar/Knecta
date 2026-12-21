@@ -5,7 +5,7 @@ How Knecta shows an ontology to the people who own the business meaning, and how
 | | |
 |---|---|
 | **Status** | Design approved for build. Nothing in this document is in the product yet. |
-| **Tracking** | Epic [#202](https://github.com/marinoscar/knecta/issues/202), child issues #203 to #217 |
+| **Tracking** | Epic [#202](https://github.com/marinoscar/knecta/issues/202), child issues #203 to #217, #196 and #198 |
 | **Audience** | Business owners and data stewards (sections 1 to 6), engineers and coding agents (sections 7 to 11) |
 | **Foundation** | [Apache Ossie](https://github.com/apache/ossie): the semantic model, ontology and mapping specifications |
 | **Related** | [`specs/ONTOLOGY.md`](specs/ONTOLOGY.md), [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md), [`UX-DESIGN-SYSTEM.md`](UX-DESIGN-SYSTEM.md), [`research/ontology-landscape-2026-12.md`](research/ontology-landscape-2026-12.md) |
@@ -368,7 +368,7 @@ Behind a switch that is off by default until measured:
 | Editing an ontology | Not possible; the graph is generated | Concept and mapping edit with validation (#206, #213) |
 | Graph API | Returns everything in one response, including embedding vectors | Slices (#209); vectors removed (#204) |
 | Search | Internal to the Data Agent | A search endpoint and screen (#210, #214) |
-| Graph drawing | A force-directed dot graph; a card renderer is planned (#196) | Business graph and three views on that renderer (#211) |
+| Graph drawing | A force-directed dot graph | A card renderer (#196), then the business graph and three views on it (#211), then highlight and recentring (#198) |
 | Node details | A read-only drawer per dataset, field or metric | Concept drawer with six tabs (#212) |
 | YAML | The CodeMirror editor and the YAML export exist for the semantic model only; an ontology exports as RDF Turtle only | Concept YAML view, edit and downloads as YAML and JSON (#213) |
 | Semantic model format | Ossie 0.1.1, pinned to the `osi-0.1.1-rc1` tag | Unchanged in this work |
@@ -390,13 +390,17 @@ Reused as it is: the CodeMirror YAML editor, the embedding service, the lexical 
 | BO.6 | #208 | Graph projection and data status | BO.4 |
 | BO.7 | #209 | Slice endpoints for scale | BO.6 |
 | BO.8 | #210 | Search by meaning | BO.6 |
-| BO.9 | #211 | Business, Mapping and Physical views | BO.7, #196 |
+| BO.16 | #196 | Card graph renderer shared by all three views | none |
+| BO.9 | #211 | Business, Mapping and Physical views | BO.7, BO.16 |
+| BO.17 | #198 | Neighbour highlight in every view; recentring in the business view | BO.16, BO.9 |
 | BO.10 | #212 | Concept details drawer | BO.9 |
 | BO.11 | #213 | YAML view, editor and downloads | BO.10 |
 | BO.12 | #214 | Domains, overview, Explore with search, Browse, Glossary | BO.8, BO.9 |
 | BO.13 | #215 | Data Agent reads concepts; "no data yet" | BO.6 |
 | BO.14 | #216 | Read-only MCP tools for concepts | BO.4 |
 | BO.15 | #217 | Phone layouts, real screenshots, scale measurement, documentation | BO.9 to BO.12 |
+
+BO.16 and BO.17 keep their original issue numbers because they were moved here from the former graph epic; the order to build in is the order of the table.
 
 What a business user gets, in order:
 
@@ -407,7 +411,7 @@ What a business user gets, in order:
 
 Related work:
 
-- **Graph visualization, epic #194.** Its card renderer (#196) is the base. Its join-label and fields-in-cards issues (#197, #199) are on hold and are delivered as the Physical view.
+- **Graph visualization, former epic #194 (closed).** It was folded into epic #202. Its view model (#195) is done; its card renderer and its highlight work continue as BO.16 (#196) and BO.17 (#198); its join-label and fields-in-cards issues (#197, #199) were closed, and their scope is the Physical view in BO.9 (#211).
 - **Business knowledge, epic #167.** Its governed pages (definitions, rules, policies in prose) should be linkable to concepts, and should share the Rules tab with the concept rules described here.
 
 ## 11. Decisions and open questions
