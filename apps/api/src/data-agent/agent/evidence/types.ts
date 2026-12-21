@@ -28,7 +28,7 @@ export type EvidenceFilterOrigin = 'value_index' | 'empty_result_repair';
 export type EvidenceCheckOutcome = 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable';
 
 export interface EvidenceQuery {
-  /** Id of the statement (`step-<stepId>` for a Standard answer); links to `metadata.executedQueries` once that exists. */
+  /** Id of the statement in `metadata.executedQueries` (DA4.20); `step-<stepId>` on answers stored before it. */
   queryId: string;
   sql: string;
   engine: 'warehouse' | 'duckdb';

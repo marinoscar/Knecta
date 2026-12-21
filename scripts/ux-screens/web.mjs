@@ -144,6 +144,58 @@ const verifiedChatDetail = {
     },
   ],
 };
+// DA4.20 (#353): the Insights panel's SQL queries, read from metadata.executedQueries.
+// ch-6 is a Standard answer (repaired query plus a supporting reconcile query); ch-7 a
+// research message grouped by finding, with a DuckDB combine step. Not in the chat list.
+const xq = (o) => ({ stepId: 1, subQuestionId: null, findingId: null, kind: 'answer', origin: 'model', engine: 'warehouse', dialect: 'postgresql', runnableOnSource: true, truncated: false, executedAt: ago(5), ...o });
+const insightsOverdueSql = "SELECT a.region,\n  COUNT(*) AS overdue_orders,\n  AVG(CURRENT_DATE - w.due_date) AS avg_days\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const insightsChatDetail = {
+  id: 'ch-6', name: 'Overdue work orders by region', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(12), updatedAt: ago(5),
+  messages: [
+    { id: 'msg-41', chatId: 'ch-6', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(6) },
+    {
+      id: 'msg-42', chatId: 'ch-6', role: 'assistant', status: 'complete', createdAt: ago(5),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n| Permian | 128 | 9.4 |\n| Eagle Ford | 97 | 7.1 |\n| Bakken | 64 | 12.8 |\n| Marcellus | 41 | 5.2 |\n| Haynesville | 33 | 6.0 |\n| Gulf Coast | 18 | 3.7 |',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
+        plan: { complexity: 'analytical', intent: 'Overdue work orders by region', steps: [{ id: 1, description: 'Overdue work orders by region', strategy: 'sql' }] },
+        executedQueries: [
+          xq({ id: 'step-1', origin: 'repaired', sql: insightsOverdueSql, rowCount: 6, durationMs: 412 }),
+          xq({ id: 'step-1-reconcile', kind: 'reconcile', origin: 'code', sql: "SELECT COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE", rowCount: 1, durationMs: 96 }),
+        ],
+      },
+    },
+  ],
+};
+const researchChatDetail = {
+  id: 'ch-7', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(40), updatedAt: ago(36),
+  messages: [
+    { id: 'msg-51', chatId: 'ch-7', role: 'user', content: 'Why did maintenance cost rise in Q3?', status: 'complete', createdAt: ago(40) },
+    {
+      id: 'msg-52', chatId: 'ch-7', role: 'assistant', status: 'complete', createdAt: ago(36),
+      content: 'Maintenance cost rose **18%** in Q3. Permian drove **61%** of the rise, from more emergency work orders on compressors, not from a higher cost per order.',
+      metadata: {
+        mode: 'deep_research', datasetsUsed: ['work_orders', 'assets'], durationMs: 220000, tokensUsed: { prompt: 41200, completion: 6900, total: 48100 },
+        research: {
+          brief: { subQuestions: [
+            { id: 'sq1', text: 'How much did maintenance cost rise from Q2 to Q3?' },
+            { id: 'sq2', text: 'Which regions account for the rise?' },
+            { id: 'sq3', text: 'Is the rise in volume or in cost per order?' },
+          ] },
+          report: { findings: [{ id: 'f1', subQuestionId: 'sq1' }, { id: 'f2', subQuestionId: 'sq2' }, { id: 'f3', subQuestionId: 'sq3' }] },
+        },
+        executedQueries: [
+          xq({ id: 'sq1-step-1', subQuestionId: 'sq1', findingId: 'f1', sql: "SELECT date_trunc('quarter', w.completed_at) AS quarter,\n  SUM(w.labour_cost + w.parts_cost) AS maintenance_cost\nFROM maintenance.work_orders w\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY 1\nORDER BY 1", rowCount: 2, durationMs: 380 }),
+          xq({ id: 'sq1-corroborate', subQuestionId: 'sq1', findingId: 'f1', kind: 'corroboration', origin: 'code', sql: "SELECT SUM(l.amount) AS maintenance_cost\nFROM maintenance.work_order_lines l\nWHERE l.posted_at >= DATE '2026-07-01'\n  AND l.posted_at < DATE '2026-10-01'", rowCount: 1, durationMs: 210 }),
+          xq({ id: 'sq2-step-1', subQuestionId: 'sq2', findingId: 'f2', sql: "SELECT a.region,\n  SUM(w.labour_cost + w.parts_cost) FILTER (WHERE w.completed_at >= DATE '2026-07-01') AS q3_cost,\n  SUM(w.labour_cost + w.parts_cost) FILTER (WHERE w.completed_at < DATE '2026-07-01') AS q2_cost\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY a.region", rowCount: 4, durationMs: 520 }),
+          xq({ id: 'sq2-probe', subQuestionId: 'sq2', findingId: 'f2', kind: 'probe', origin: 'code', sql: "SELECT 1 FROM maintenance.assets WHERE region = 'Permian' LIMIT 1", rowCount: 1, durationMs: 35 }),
+          xq({ id: 'sq3-step-1', subQuestionId: 'sq3', findingId: 'f3', sql: "SELECT a.region, COUNT(*) AS orders,\n  AVG(w.labour_cost + w.parts_cost) AS cost_per_order\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-07-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY a.region", rowCount: 4, durationMs: 460 }),
+          xq({ id: 'sq3-combine', subQuestionId: 'sq3', findingId: 'f3', stepId: 2, kind: 'combine', engine: 'duckdb', dialect: 'duckdb', runnableOnSource: false, origin: 'model', sql: 'SELECT f2.region, f2.q3_cost - f2.q2_cost AS rise, f3.orders, f3.cost_per_order\nFROM finding_f2 f2\nJOIN finding_f3 f3 ON f3.region = f2.region\nORDER BY rise DESC', rowCount: 4, durationMs: 12 }),
+        ],
+      },
+    },
+  ],
+};
 // DA4.18: answer feedback. ch-2 is an answer the owner can rate; the Review tab lists
 // what people said about answers over the asset maintenance ontology (content invented).
 const overdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM work_orders w\nJOIN assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed' AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
@@ -285,6 +337,9 @@ const STREAMING_EVENTS = [
   { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' },
   { type: 'phase_complete', phase: 'sql_builder' },
   { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' },
+  // DA4.20: the tool_end of query_database carries queryId; the panel's SQL list fills from it.
+  { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: overdueSql } },
+  { type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', queryId: 'step-1', result: '6 rows returned', warehouse: { validateMs: 40, connectMs: 0, executeMs: 412, rows: 6, truncated: false, reused: true, validateSkipped: false, repaired: false } },
   {
     type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
     rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
@@ -301,6 +356,13 @@ const askStreamingQuestion = async (p) => {
   await input.press('Enter');
   await p.getByTestId('step-result-preview').waitFor();
   await p.waitForTimeout(600);
+};
+
+// Opens the Insights panel (a drawer on a phone) from the chat header.
+const openInsights = async (p) => {
+  await p.getByRole('button', { name: 'Show insights' }).click();
+  await p.getByTestId('sql-queries-section').waitFor();
+  await p.waitForTimeout(500);
 };
 
 // Benchmarks (epic #237): sample figures, computed from seeded sample trials.
@@ -546,7 +608,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : m[1] === 'ch-2' ? feedbackChatDetail : m[1] === 'ch-4' ? evidenceChatDetail : chatDetail)],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -615,6 +677,9 @@ const SHOTS = [
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
+  // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.
+  { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
+  { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // DA4.18: the feedback row on an answer, the "Not right" form and the ontology's Review tab.
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },

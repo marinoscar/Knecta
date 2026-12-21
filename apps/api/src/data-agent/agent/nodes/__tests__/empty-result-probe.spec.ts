@@ -180,6 +180,32 @@ describe('executor: empty-result probe (DA3.2)', () => {
     expect(caveats.filter((c) => c.includes('matched no rows'))).toHaveLength(1);
   });
 
+  it('records the probes as supporting queries and the repaired statement as the answer (DA4.20)', async () => {
+    const sql = "SELECT o.order_id FROM shop.orders o WHERE o.status = 'Shipped' AND o.region = 'West'";
+    const fixed = sql.replace("'Shipped'", "'shipped'");
+    const { node, emit } = setup(warehouse, fixed);
+
+    const result = await node(makeState(sql));
+
+    const queries = result.executedQueries!;
+    // Run order: the empty answer, the probes, then the literal repair
+    expect(queries[0]).toMatchObject({ sql, kind: 'probe', origin: 'model', rowCount: 0, stepId: 1 });
+    const answers = queries.filter((q) => q.kind === 'answer');
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ sql: fixed, origin: 'repaired', rowCount: 1, engine: 'warehouse', dialect: 'duckdb' });
+    expect(queries[queries.length - 1].id).toBe(answers[0].id);
+    const probes = queries.slice(1, -1);
+    expect(probes.length).toBeGreaterThan(0);
+    for (const p of probes) expect(p).toMatchObject({ kind: 'probe', origin: 'code' });
+    // Every record is a statement the warehouse executed, exactly as sent
+    for (const q of queries) expect(warehouse.service.executeQuery.mock.calls.some((c: unknown[]) => c[1] === q.sql)).toBe(true);
+    // The step, the evidence link and the stream point at the repaired statement
+    expect(result.stepResults![0].queryId).toBe(answers[0].id);
+    const end = emit.mock.calls.map((c) => c[0]).find((e) => e.type === 'tool_end' && e.name === 'query_database');
+    expect(end.queryId).toBe(answers[0].id);
+    expect(end.executedQuery).toMatchObject({ sql: fixed, kind: 'answer', origin: 'repaired' });
+  });
+
   it('repairs a COUNT that returned one zero row', async () => {
     const sql = "SELECT COUNT(*) AS n FROM shop.orders WHERE status = 'SHIPPED'";
     const { node, invoke } = setup(warehouse, "SELECT COUNT(*) AS n FROM shop.orders WHERE status = 'shipped'");

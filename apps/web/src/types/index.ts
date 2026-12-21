@@ -674,6 +674,40 @@ export type SharedEvidence = Omit<Evidence, 'queries' | 'verifiedQuery'> & {
   verifiedQuery?: { question: string | null; verifiedAt: string | null };
 };
 
+// ─── Executed queries (DA4.20, #353): mirrors apps/api/src/data-agent/agent/executed-queries/types.ts ───
+
+export type ExecutedQueryKind = 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+export type ExecutedQueryOrigin = 'model' | 'compiled' | 'repaired' | 'code';
+
+/** One statement that ran for an answer, in run order (`metadata.executedQueries`). */
+export interface ExecutedQuery {
+  id: string;
+  stepId: number | null;
+  subQuestionId: string | null;
+  findingId: string | null;
+  kind: ExecutedQueryKind;
+  origin: ExecutedQueryOrigin;
+  engine: 'warehouse' | 'duckdb';
+  dialect: string;
+  /** Exactly the text sent to the engine, after any repair. */
+  sql: string;
+  /** False for a DuckDB combine over finding tables. */
+  runnableOnSource: boolean;
+  /** One statement that runs on the warehouse, for a combine query; absent when that is not possible. */
+  standaloneSql?: string;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+}
+
+/** An executed query of a shared message: no ids or timings. */
+export type SharedExecutedQuery = Pick<ExecutedQuery, 'sql' | 'kind' | 'origin' | 'rowCount'> & {
+  standaloneSql?: string;
+  runnableOnSource?: boolean;
+};
+
 /** `metadata.guards.metricConformance` (DA4.4): `checked: false` is never a pass. */
 export interface MetricConformanceOutcome {
   checked: boolean;
@@ -739,6 +773,8 @@ export interface DataChatMessage {
     caveats?: string[];
     /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */
     evidence?: Evidence;
+    /** Every statement that ran for the answer, in run order (DA4.20); absent on older messages. */
+    executedQueries?: ExecutedQuery[];
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
     guards?: { metricConformance?: MetricConformanceOutcome };
     cannotAnswer?: {
@@ -967,6 +1003,8 @@ export interface SharedChatMessage {
     caveats?: string[];
     /** Evidence receipt (DA4.4), without ids, timings or names. */
     evidence?: SharedEvidence;
+    /** Executed queries (DA4.20): sql, kind, origin and row count only. */
+    executedQueries?: SharedExecutedQuery[];
     durationMs?: number;
     revisionsUsed?: number;
   };
@@ -1038,6 +1076,9 @@ export interface DataAgentStreamEvent {
   }>;
   preferences?: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
   status?: string;
+  // Executed query (DA4.20): tool_end of query_database carries the id and the record of the statement that ran
+  queryId?: string;
+  executedQuery?: ExecutedQuery;
   // Early result fields (step_result): first rows of a SQL step, max 50
   columns?: string[];
   rows?: Array<Array<string | number | boolean | null>>;
