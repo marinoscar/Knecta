@@ -27,6 +27,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useCallback, useEffect, useState, type ElementType } from 'react';
+import { visuallyHidden } from '@mui/utils';
 
 import { methodLabel, ssoList } from '../account-security/signInLabels';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
@@ -277,7 +278,7 @@ export function UserList() {
     { key: 'methods', header: 'Sign-in methods', render: methodsCell },
     { key: 'status', header: 'Status', render: (u) => <StateChip user={u} /> },
     { key: 'added', header: 'Added', hideBelow: 'lg', render: (u) => formatDate(u.createdAt) },
-    { key: 'actions', header: <Box component="span" sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Actions</Box>, align: 'right', render: menuButton },
+    { key: 'actions', header: <Box component="span" sx={visuallyHidden}>Actions</Box>, align: 'right', render: menuButton },
   ];
 
   const renderCard = (user: UserListItem) => (
@@ -356,6 +357,11 @@ export function UserList() {
                 setCurrentPage(0);
               }}
               rowsPerPageOptions={[5, 10, 25, 50]}
+              // On a phone the toolbar wraps instead of scrolling sideways.
+              sx={{
+                '& .MuiTablePagination-toolbar': { flexWrap: 'wrap', justifyContent: 'flex-end', px: { xs: 0, sm: 2 } },
+                '& .MuiTablePagination-spacer': { display: { xs: 'none', sm: 'block' } },
+              }}
             />
           }
         />

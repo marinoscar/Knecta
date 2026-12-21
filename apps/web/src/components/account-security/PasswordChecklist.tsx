@@ -4,6 +4,8 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { Box, Stack, Typography } from '@mui/material';
+// 1px, not `width: 1` in sx (that is 100% and made the dialogs scroll sideways).
+import { visuallyHidden } from '@mui/utils';
 
 import { passwordStrength, type PasswordCheck } from './passwordChecks';
 
@@ -52,15 +54,3 @@ export function PasswordChecklist({ checks }: { checks: PasswordCheck[] }) {
     </Stack>
   );
 }
-
-const visuallyHidden = {
-  border: 0,
-  clip: 'rect(0 0 0 0)',
-  height: 1,
-  margin: -1,
-  overflow: 'hidden',
-  padding: 0,
-  position: 'absolute',
-  whiteSpace: 'nowrap',
-  width: 1,
-} as const;
