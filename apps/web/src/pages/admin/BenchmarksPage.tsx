@@ -147,7 +147,7 @@ export default function BenchmarksPage() {
             />
           ) : (
             <>
-              <BenchmarksTable items={benchmarks.data} suites={suites.data} />
+              <BenchmarksTable items={benchmarks.data} suites={[...(suites.data ?? []), ...(ontologySuites.data ?? [])]} />
               {benchmarks.total > benchmarks.data.length && (
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
                   Showing the {benchmarks.data.length} newest of {benchmarks.total} benchmarks.

@@ -10,7 +10,7 @@ import { getBenchmarkTrials } from '../../../services/benchmarks';
 import type { BenchmarkTrialVerdict } from '../../../types/benchmark-scorecard';
 import type { BenchmarkTrialSummary, BenchmarkTrialsQuery } from '../../../types/benchmarks';
 import { ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../../ui';
-import { formatLatency, formatUsdSmall } from '../format';
+import { formatLatency, formatUsdSmall, reasonText } from '../format';
 import { benchmarkTrialPath } from '../paths';
 import { swatchSx, type ArmInfo } from './arms';
 
@@ -184,7 +184,7 @@ export const BenchmarkTrialsList = forwardRef<HTMLElement, BenchmarkTrialsListPr
       header: 'Reason',
       render: (t) => (
         <Typography variant="body2" color={t.failureReason ? 'text.primary' : 'text.secondary'} sx={{ whiteSpace: 'normal', maxWidth: 280, overflowWrap: 'anywhere' }}>
-          {t.failureReason ?? '—'}
+          {reasonText(t.failureReason) ?? '—'}
         </Typography>
       ),
       hideBelow: 'lg',
@@ -208,7 +208,7 @@ export const BenchmarkTrialsList = forwardRef<HTMLElement, BenchmarkTrialsListPr
       </Typography>
       {t.failureReason && (
         <Typography variant="body2" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
-          {t.failureReason}
+          {reasonText(t.failureReason)}
         </Typography>
       )}
       <Button component={RouterLink} to={benchmarkTrialPath(benchmarkId, t.id)} size="small" sx={{ mt: 1, minHeight: 44 }}>
