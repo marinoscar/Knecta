@@ -3,37 +3,72 @@
  * views behind one view switch, with the view state in the URL
  * (`?view=business|mapping|physical&concept=<name>`) so a view can be shared.
  *
- * Business and Mapping draw the neighbourhood of one concept (BO.7). The
- * default entry is the neighbourhood of the most connected concept, until
- * BO.12 adds Domains. Physical draws the dataset graph of `GET /graph`.
- * Data comes only through `services/businessOntology.ts`.
+ * Business and Mapping start from an entry (BO.12, `?entry=`): Domains (the
+ * default past 60 concepts), Explore (the neighbourhood of one concept, BO.7,
+ * with search by meaning), Browse (the "kind of" tree and the concept table)
+ * or the Overview (every concept as a dot). Each entry keeps its state in the
+ * URL: Explore `centre`, `depth`, `limit`, `domain`, `q`, `rel`; Browse
+ * `bdomain`, `filter`, `bq`, `page`, `kind`. Physical draws the dataset graph
+ * of `GET /graph`. Data comes only through `services/businessOntology.ts`.
  */
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, CircularProgress, FormControlLabel, Switch } from '@mui/material';
-import { AutoAwesomeOutlined as SeedIcon, HubOutlined as ConceptIcon } from '@mui/icons-material';
+import {
+  AutoAwesomeOutlined as SeedIcon,
+  HubOutlined as ConceptIcon,
+  ScatterPlotOutlined as OverviewIcon,
+} from '@mui/icons-material';
 import {
   getBusinessModel,
+  getBusinessOverview,
+  getBusinessSummary,
   getMostConnectedConcept,
   getNeighbourhood,
   listConcepts,
   seedBusinessModel,
 } from '../../../services/businessOntology';
-import type { BusinessModelSummary, Neighbourhood } from '../../../services/businessOntology';
+import type {
+  BusinessModelSummary,
+  BusinessOverview,
+  BusinessSearchResult,
+  BusinessSummary,
+  Neighbourhood,
+} from '../../../services/businessOntology';
 import type { GraphNode, OntologyGraph as OntologyGraphData } from '../../../types';
 import { EmptyState, ErrorBanner } from '../../../ui';
-import type { GraphViewMode } from './GraphToolbar';
+import type { GraphEntry, GraphViewMode } from './GraphToolbar';
+import { BusinessSearchField } from './BusinessSearchField';
+import type { ScaleToolbarProps } from './DomainsView';
+import { parseBrowseFlag } from './browseModel';
+import type { BrowseState } from './browseModel';
+import { EXPLORE_LIMIT_STEP, parseDepth, parseLimit } from './exploreModel';
+import type { ExploreDepth } from './exploreModel';
 import type { UnconnectedShelf } from './BusinessGraph';
 import type { MetricGroupSelection } from '../OntologyGraph';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
-const BusinessGraph = lazy(() => import('./BusinessGraph'));
+// The scale views (BO.12) are chunks of their own as well.
+const ExploreView = lazy(() => import('./ExploreView'));
+const DomainsView = lazy(() => import('./DomainsView'));
+const OverviewView = lazy(() => import('./OverviewView'));
+const BrowseView = lazy(() => import('./BrowseView'));
 const OntologyGraph = lazy(() => import('../OntologyGraph').then((m) => ({ default: m.OntologyGraph })));
 
 /** Concepts listed in the "Not connected" shelf before "Show all". */
 export const SHELF_SIZE = 5;
 /** Cards asked for in one neighbourhood (BO.7 default; the canvas holds at most 150). */
-export const NEIGHBOURHOOD_LIMIT = 60;
+export const NEIGHBOURHOOD_LIMIT = EXPLORE_LIMIT_STEP;
+/** Past this many concepts the Graph tab opens on Domains instead of Explore. */
+export const DOMAINS_DEFAULT_THRESHOLD = 60;
+
+const ENTRIES: GraphEntry[] = ['domains', 'explore', 'browse', 'overview'];
+
+/** The entry in the URL, else the default for the ontology's size. */
+export function parseEntry(value: string | null, conceptCount: number): GraphEntry {
+  if (ENTRIES.includes(value as GraphEntry)) return value as GraphEntry;
+  return conceptCount > DOMAINS_DEFAULT_THRESHOLD ? 'domains' : 'explore';
+}
 
 const VIEWS: GraphViewMode[] = ['business', 'mapping', 'physical'];
 
@@ -63,7 +98,19 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
   const [model, setModel] = useState<BusinessModelSummary | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
-  const [centre, setCentre] = useState<string | null>(selected);
+  // Explore's centre: the URL's, else the concept in the URL, else the most connected one.
+  const centreParam = params.get('centre') ?? selected;
+  /** undefined until asked; null when there is no concept to centre on. */
+  const [defaultCentre, setDefaultCentre] = useState<string | null | undefined>(undefined);
+  const centre = centreParam ?? defaultCentre ?? null;
+  const depth = parseDepth(params.get('depth'));
+  const limit = parseLimit(params.get('limit'));
+  const domainFilter = params.get('domain');
+  const q = params.get('q') ?? '';
+  const highlight = params.get('rel');
+  const [summary, setSummary] = useState<BusinessSummary | null>(null);
+  const [overview, setOverview] = useState<BusinessOverview | null>(null);
+  const [sliceError, setSliceError] = useState<string | null>(null);
   const [expand, setExpand] = useState<string | undefined>(undefined);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [hoodLoading, setHoodLoading] = useState(false);
@@ -104,37 +151,67 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
 
   const hasConcepts = !!model && model.exists && model.counts.entityTypes > 0;
   const businessView = view !== 'physical';
+  const conceptCount = model?.counts.entityTypes ?? 0;
+  const entry = parseEntry(params.get('entry'), conceptCount);
+  const exploring = businessView && hasConcepts && entry === 'explore';
 
-  // The centre: the concept in the URL, else the most connected one.
+  // The default centre: the most connected concept (of the domain, when filtered).
   useEffect(() => {
-    if (!businessView || !hasConcepts || centre) return undefined;
+    if (!exploring || centreParam) return undefined;
     let cancelled = false;
-    getMostConnectedConcept(ontologyId)
-      .then((name) => !cancelled && setCentre(name))
+    setDefaultCentre(undefined);
+    getMostConnectedConcept(ontologyId, domainFilter ?? undefined)
+      .then((name) => !cancelled && setDefaultCentre(name))
       .catch((err: unknown) => !cancelled && setHoodError(err instanceof Error ? err.message : 'Failed to load concepts'));
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, businessView, hasConcepts, centre]);
+  }, [ontologyId, exploring, centreParam, domainFilter]);
 
   // The neighbourhood of the centre.
   useEffect(() => {
-    if (!businessView || !hasConcepts || !centre) return undefined;
+    if (!exploring || !centre) return undefined;
     let cancelled = false;
     setHoodLoading(true);
     setHoodError(null);
-    getNeighbourhood(ontologyId, centre, { depth: 1, limit: NEIGHBOURHOOD_LIMIT, expand })
+    getNeighbourhood(ontologyId, centre, { depth, limit, expand })
       .then((h) => !cancelled && setHood(h))
       .catch((err: unknown) => !cancelled && setHoodError(err instanceof Error ? err.message : 'Failed to load the concept'))
       .finally(() => !cancelled && setHoodLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, businessView, hasConcepts, centre, expand]);
+  }, [ontologyId, exploring, centre, expand, depth, limit]);
+
+  // The summary: Domains draws it, Browse counts its filter chips with it.
+  const needsSummary = businessView && hasConcepts && (entry === 'domains' || entry === 'browse');
+  useEffect(() => {
+    if (!needsSummary || summary) return undefined;
+    let cancelled = false;
+    getBusinessSummary(ontologyId)
+      .then((s) => !cancelled && setSummary(s))
+      .catch((err: unknown) => !cancelled && entry === 'domains' && setSliceError(err instanceof Error ? err.message : 'Failed to load the domains'));
+    return () => {
+      cancelled = true;
+    };
+  }, [ontologyId, needsSummary, summary, entry]);
+
+  // The overview: every concept as a dot.
+  const needsOverview = businessView && hasConcepts && entry === 'overview';
+  useEffect(() => {
+    if (!needsOverview || overview) return undefined;
+    let cancelled = false;
+    getBusinessOverview(ontologyId)
+      .then((o) => !cancelled && setOverview(o))
+      .catch((err: unknown) => !cancelled && setSliceError(err instanceof Error ? err.message : 'Failed to load the overview'));
+    return () => {
+      cancelled = true;
+    };
+  }, [ontologyId, needsOverview, overview]);
 
   // Concepts not connected to anything (the shelf).
   useEffect(() => {
-    if (!businessView || !hasConcepts) return undefined;
+    if (!exploring) return undefined;
     let cancelled = false;
     listConcepts(ontologyId, { connected: false, type: 'entity', sort: 'name', pageSize: SHELF_SIZE })
       .then((page) => !cancelled && setShelf({ total: page.total, items: page.items }))
@@ -142,18 +219,95 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, businessView, hasConcepts]);
+  }, [ontologyId, exploring]);
 
   const handleViewChange = useCallback((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next }), [updateParams]);
   const handleSelect = useCallback((name: string | null) => updateParams({ concept: name }), [updateParams]);
   const handleRecentre = useCallback(
     (name: string) => {
       setExpand(undefined);
-      setCentre(name);
-      updateParams({ concept: name });
+      updateParams({ centre: name, concept: name, rel: null });
     },
     [updateParams],
   );
+
+  // --- BO.12: entries, search and the scale views ---------------------------------
+  const handleEntryChange = useCallback((next: GraphEntry) => updateParams({ entry: next }), [updateParams]);
+  const handleSearch = useCallback(
+    (text: string) => updateParams(text ? { q: text, entry: 'explore' } : { q: null, rel: null }),
+    [updateParams],
+  );
+  const handlePickResult = useCallback(
+    (result: BusinessSearchResult) => {
+      if (!result.concept) return;
+      setExpand(undefined);
+      updateParams({
+        entry: 'explore',
+        centre: result.concept,
+        concept: result.concept,
+        rel: result.type === 'relationship' ? result.key : null,
+        domain: null,
+        limit: null,
+      });
+    },
+    [updateParams],
+  );
+  const handleOpenDomain = useCallback(
+    (domain: string) => {
+      setExpand(undefined);
+      setDefaultCentre(undefined);
+      updateParams({ entry: 'explore', domain, centre: null, concept: null, rel: null, limit: null });
+    },
+    [updateParams],
+  );
+  const handleOpenFromOverview = useCallback(
+    (name: string) => {
+      setExpand(undefined);
+      updateParams({ entry: 'explore', centre: name, concept: name, domain: null, rel: null, limit: null });
+    },
+    [updateParams],
+  );
+  const handleDepthChange = useCallback(
+    (next: ExploreDepth) => {
+      setExpand(undefined);
+      updateParams({ depth: next === 1 ? null : String(next), limit: null });
+    },
+    [updateParams],
+  );
+  const handleShowMore = useCallback((next: number) => updateParams({ limit: String(next) }), [updateParams]);
+  const handleShowAllUnconnected = useCallback(
+    () => updateParams({ entry: 'browse', filter: 'unconnected', bdomain: null, bq: null, page: null, kind: null }),
+    [updateParams],
+  );
+  const browseState: BrowseState = {
+    domain: params.get('bdomain'),
+    flag: parseBrowseFlag(params.get('filter')),
+    q: params.get('bq') ?? '',
+    page: Math.max(1, Math.floor(Number(params.get('page'))) || 1),
+    kind: params.get('kind'),
+  };
+  const handleBrowseChange = useCallback(
+    (changes: Partial<BrowseState>) => {
+      const next: Record<string, string | null> = {};
+      if ('domain' in changes) next.bdomain = changes.domain ?? null;
+      if ('flag' in changes) next.filter = changes.flag ?? null;
+      if ('q' in changes) next.bq = changes.q || null;
+      if ('page' in changes) next.page = changes.page && changes.page > 1 ? String(changes.page) : null;
+      if ('kind' in changes) next.kind = changes.kind ?? null;
+      updateParams(next);
+    },
+    [updateParams],
+  );
+  const searchField = <BusinessSearchField value={q} onSearch={handleSearch} />;
+  const toolbarProps: ScaleToolbarProps = {
+    view,
+    onViewChange: handleViewChange,
+    entry,
+    onEntryChange: handleEntryChange,
+    availableEntries: ['domains', 'explore', 'browse'],
+    search: searchField,
+    actions: entry === 'overview' ? [] : [{ key: 'overview', label: 'Show every concept', Icon: OverviewIcon, onClick: () => handleEntryChange('overview') }],
+  };
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -247,6 +401,46 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
     );
   }
 
+  if (sliceError) {
+    return (
+      <Box sx={{ p: 2 }}>
+        <ErrorBanner error={sliceError} onClose={() => setSliceError(null)} />
+        <Button onClick={() => handleEntryChange('browse')} sx={{ mt: 1 }}>
+          Browse the concepts as a list
+        </Button>
+      </Box>
+    );
+  }
+
+  if (entry === 'domains') {
+    return (
+      <Suspense fallback={spinner}>
+        {summary ? <DomainsView summary={summary} onOpenDomain={handleOpenDomain} toolbarProps={toolbarProps} /> : spinner}
+      </Suspense>
+    );
+  }
+  if (entry === 'overview') {
+    return (
+      <Suspense fallback={spinner}>
+        {overview ? <OverviewView overview={overview} onOpenConcept={handleOpenFromOverview} toolbarProps={toolbarProps} /> : spinner}
+      </Suspense>
+    );
+  }
+  if (entry === 'browse') {
+    return (
+      <Suspense fallback={spinner}>
+        <BrowseView
+          ontologyId={ontologyId}
+          summary={summary}
+          state={browseState}
+          onChange={handleBrowseChange}
+          onOpenConcept={(name) => handleSelect(name)}
+          toolbarProps={{ ...toolbarProps, actions: [] }}
+        />
+      </Suspense>
+    );
+  }
+
   if (hoodError) {
     return (
       <Box sx={{ p: 2 }}>
@@ -255,20 +449,55 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
       </Box>
     );
   }
+  if (!centreParam && defaultCentre === null) {
+    return (
+      <Centered>
+        <Box sx={{ textAlign: 'center' }}>
+          <EmptyState
+            Icon={ConceptIcon}
+            title={domainFilter ? `No concepts in ${domainFilter}` : 'No concept to start from'}
+            body="Browse the concepts as a list, or search for one."
+          />
+          <Button onClick={() => updateParams({ entry: 'browse', domain: null })} sx={{ mt: 1 }}>
+            Browse the concepts
+          </Button>
+        </Box>
+      </Centered>
+    );
+  }
   if (!hood || (hoodLoading && hood.center !== centre)) return spinner;
 
   return (
     <Suspense fallback={spinner}>
-      <BusinessGraph
+      <ExploreView
+        ontologyId={ontologyId}
         neighbourhood={hood}
+        conceptCount={conceptCount}
+        depth={depth}
+        onDepthChange={handleDepthChange}
+        limit={limit}
+        onShowMore={handleShowMore}
+        domain={domainFilter}
+        onClearDomain={() => updateParams({ domain: null })}
+        q={q}
+        onCloseSearch={() => handleSearch('')}
+        onPickResult={handlePickResult}
+        highlightRelationship={highlight}
+        activeResultKey={highlight ?? (q ? centre : null)}
         view={view}
         onViewChange={handleViewChange}
+        entry={entry}
+        onEntryChange={handleEntryChange}
+        availableEntries={toolbarProps.availableEntries}
+        search={searchField}
+        toolbarActions={toolbarProps.actions}
         physicalGraph={graph}
         selectedConcept={selected}
         onSelectConcept={handleSelect}
         onRecentre={handleRecentre}
         onExpandGroup={setExpand}
         unconnected={shelf}
+        onShowAllUnconnected={handleShowAllUnconnected}
       />
     </Suspense>
   );

@@ -37,6 +37,10 @@ export const CARD_TEXT_WIDTH = CARD.width - 2 * CARD.paddingX;
 
 /** Below this zoom the HTML text layer hides and the canvas shows titles only. */
 export const CARD_LAYER_MIN_ZOOM = 0.5;
+/** Below this zoom concepts are drawn as dots (BO.12); between the two, titles only. */
+export const FAR_ZOOM = 0.22;
+/** Diameter of a concept dot, in model units. */
+export const FAR_DOT_SIZE = 48;
 
 export const MONO_FONT = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
@@ -266,6 +270,16 @@ export function buildBusinessStylesheet(theme: Theme): StylesheetJson {
     },
     { selector: 'edge.status-none', style: { 'line-style': 'dashed' } },
     { selector: 'edge:selected', style: { width: 2.6 } },
+    // BO.12: far away, a concept is a dot (level of detail: dots, then titles, then full cards).
+    {
+      selector: 'node.concept.far',
+      style: { shape: 'ellipse', width: FAR_DOT_SIZE, height: FAR_DOT_SIZE, label: '', 'background-color': c.border, 'border-width': 0 },
+    },
+    { selector: 'node.concept.far.status-none', style: { 'background-color': c.card, 'border-width': 4, 'border-color': c.muted, 'border-style': 'dashed' } },
+    { selector: 'node.concept.far.calculated', style: { 'background-color': c.accent } },
+    // BO.12: the relationship a search result named.
+    { selector: 'edge.search-hit', style: { width: 4, 'line-color': c.accent, 'target-arrow-color': c.accent, 'z-index': 10 } },
+    { selector: 'node.relationshipNode.search-hit', style: { 'border-width': 3, 'border-color': c.accent } },
   ] as StylesheetJson;
 }
 

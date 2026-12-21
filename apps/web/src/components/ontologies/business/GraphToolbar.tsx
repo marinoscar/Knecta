@@ -36,10 +36,13 @@ import {
 import { useBreakpoint } from '../../../ui';
 
 export type GraphViewMode = 'business' | 'mapping' | 'physical';
-export type GraphEntry = 'domains' | 'explore' | 'browse';
+/** Where the Graph tab starts; `overview` (every concept as a dot) is reached from Explore or Domains (BO.12). */
+export type GraphEntry = 'domains' | 'explore' | 'browse' | 'overview';
+/** The entries on the entry switch. */
+export const SWITCH_ENTRIES: GraphEntry[] = ['domains', 'explore', 'browse'];
 
 export const VIEW_LABELS: Record<GraphViewMode, string> = { business: 'Business', mapping: 'Mapping', physical: 'Physical' };
-export const ENTRY_LABELS: Record<GraphEntry, string> = { domains: 'Domains', explore: 'Explore', browse: 'Browse' };
+export const ENTRY_LABELS: Record<GraphEntry, string> = { domains: 'Domains', explore: 'Explore', browse: 'Browse', overview: 'Overview' };
 
 export interface ToolbarAction {
   key: string;
@@ -62,9 +65,10 @@ export interface GraphToolbarProps {
   availableEntries?: GraphEntry[];
   /** The search control; default an inert field (BO.12 wires search by meaning). */
   search?: ReactNode;
-  onFit: () => void;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
+  /** Camera buttons; left out (a list view such as Browse) when absent. */
+  onFit?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
   /** More buttons after zoom (re-layout, join labels). */
   actions?: ToolbarAction[];
   countText?: string;
@@ -126,9 +130,9 @@ export function GraphToolbar({
   const { isPhone } = useBreakpoint();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
 
-  const fit: ToolbarAction = { key: 'fit', label: 'Fit to screen', Icon: FitIcon, onClick: onFit };
-  const zoomIn: ToolbarAction = { key: 'zoom-in', label: 'Zoom in', Icon: ZoomInIcon, onClick: onZoomIn };
-  const zoomOut: ToolbarAction = { key: 'zoom-out', label: 'Zoom out', Icon: ZoomOutIcon, onClick: onZoomOut };
+  const fit: ToolbarAction | null = onFit ? { key: 'fit', label: 'Fit to screen', Icon: FitIcon, onClick: onFit } : null;
+  const zoomIn: ToolbarAction | null = onZoomIn ? { key: 'zoom-in', label: 'Zoom in', Icon: ZoomInIcon, onClick: onZoomIn } : null;
+  const zoomOut: ToolbarAction | null = onZoomOut ? { key: 'zoom-out', label: 'Zoom out', Icon: ZoomOutIcon, onClick: onZoomOut } : null;
 
   const entrySwitch = entry ? (
     <ToggleButtonGroup
@@ -138,8 +142,8 @@ export function GraphToolbar({
       aria-label="Start from"
       onChange={(_e, value: GraphEntry | null) => value && onEntryChange?.(value)}
     >
-      {(['domains', 'explore', 'browse'] as GraphEntry[]).map((e) => (
-        <ToggleButton key={e} value={e} disabled={!availableEntries.includes(e)} sx={{ px: 1.5, textTransform: 'none' }}>
+      {SWITCH_ENTRIES.map((e) => (
+        <ToggleButton key={e} value={e} disabled={!availableEntries.includes(e)} sx={{ px: 1.5, textTransform: 'none', minHeight: { xs: 40, sm: 'auto' } }}>
           {ENTRY_LABELS[e]}
         </ToggleButton>
       ))}
@@ -176,13 +180,15 @@ export function GraphToolbar({
   } as const;
 
   if (isPhone) {
-    const overflow = [zoomIn, zoomOut, ...actions];
+    const overflow = [zoomIn, zoomOut, ...actions].filter((a): a is ToolbarAction => a !== null);
     return (
       <Box role="toolbar" aria-label="Graph tools" sx={frame}>
+        {entrySwitch}
         {viewSwitch}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, width: '100%' }}>
           {search ?? <InertSearch />}
-          <ToolButton action={fit} />
+          {fit && <ToolButton action={fit} />}
+          {overflow.length > 0 && (
           <Tooltip title="More tools">
             <IconButton
               aria-label="More graph tools"
@@ -193,6 +199,7 @@ export function GraphToolbar({
               <MoreIcon fontSize="small" />
             </IconButton>
           </Tooltip>
+          )}
         </Box>
         <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
           {overflow.map((a) => (
@@ -227,10 +234,10 @@ export function GraphToolbar({
       {entrySwitch}
       {search ?? <InertSearch />}
       {viewSwitch}
-      <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
-      <ToolButton action={fit} />
-      <ToolButton action={zoomIn} />
-      <ToolButton action={zoomOut} />
+      {(fit || zoomIn || zoomOut || actions.length > 0) && <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />}
+      {fit && <ToolButton action={fit} />}
+      {zoomIn && <ToolButton action={zoomIn} />}
+      {zoomOut && <ToolButton action={zoomOut} />}
       {actions.map((a) => (
         <ToolButton key={a.key} action={a} />
       ))}
