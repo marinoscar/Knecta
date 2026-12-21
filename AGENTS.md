@@ -594,6 +594,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
+- `GET /api/admin/auth-status` - Sign-in methods on and the variable that switches each, user counts (total, with a password, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
 
 ### Health
 - `GET /api/health/live` - Liveness check
@@ -763,9 +764,10 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 
 ### Admin Management
 - Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
-- Two admin cards cover access:
-  - **Users** (`/admin/settings/users`): Manage existing registered users
+- Three admin cards cover access:
+  - **Users** (`/admin/settings/users`): Manage registered users; **Add user** either invites a single sign-on account (email and role on the allowlist, no password; listed as Invited until first sign-in) or adds an email and password user. Each choice is offered only when its method is on. The row menu sets a new password (shown once, in clear with a copy button), unlocks an account, requires a new password at next sign-in and signs a user out of all devices
   - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
+  - **Authentication** (`/admin/settings/authentication`): The sign-in methods (read-only, with the variable that switches each), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`)
 - The old addresses `/admin` and `/admin/users` redirect to the new ones
 
 ### Status Tracking
