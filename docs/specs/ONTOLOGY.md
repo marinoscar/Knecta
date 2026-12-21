@@ -427,6 +427,7 @@ model Ontology {
   datasetCount        Int              @default(0) @map("dataset_count")
   fieldCount          Int              @default(0) @map("field_count")
   relationshipCount   Int              @default(0) @map("relationship_count")
+  dataAgentEnabled    Boolean          @default(true) @map("data_agent_enabled")
   createdByUserId     String?          @map("created_by_user_id") @db.Uuid
   createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz
@@ -454,6 +455,7 @@ model Ontology {
 | `datasetCount` | Integer | Yes | Number of Dataset nodes in graph (default: 0) |
 | `fieldCount` | Integer | Yes | Number of Field nodes in graph (default: 0) |
 | `relationshipCount` | Integer | Yes | Number of RELATES_TO relationships (default: 0) |
+| `dataAgentEnabled` | Boolean | Yes | "Available in the Data Agent" (default: true). Off keeps the ontology out of new chats, new messages and MCP; see "Availability in the Data Agent" |
 | `createdByUserId` | UUID | No | Foreign key to users.id (for audit, nullable) |
 | `createdAt` | Timestamp | Yes | Record creation time |
 | `updatedAt` | Timestamp | Yes | Last update time |
@@ -483,6 +485,7 @@ GET /api/ontologies
 - `pageSize` (number, default: 20) - Items per page
 - `search` (string, optional) - Search in name/description
 - `status` (enum, optional) - Filter by status (creating, ready, failed)
+- `dataAgentEnabled` (`true` | `false`, optional) - Filter by "Available in the Data Agent"; any other value is 400
 - `semanticModelId` (UUID, optional) - Filter by semantic model
 - `sortBy` (enum, default: 'createdAt') - Sort field (name, status, createdAt, datasetCount)
 - `sortOrder` (enum, default: 'desc') - Sort direction (asc, desc)
@@ -505,6 +508,7 @@ GET /api/ontologies
         "datasetCount": 8,
         "fieldCount": 45,
         "relationshipCount": 12,
+        "dataAgentEnabled": true,
         "createdByUserId": "uuid",
         "createdAt": "2024-01-01T00:00:00Z",
         "updatedAt": "2024-01-15T10:30:00Z"
@@ -531,9 +535,60 @@ GET /api/ontologies/:id
 
 **Permission:** `ontologies:read`
 
-**Response (200):** Single ontology object with metadata
+**Response (200):** Single ontology object with metadata, including `dataAgentEnabled`
 
 **Response (404):** Ontology not found
+
+---
+
+### 2a. Switch the ontology on or off for the Data Agent
+
+```http
+PATCH /api/ontologies/:id
+```
+
+**Permission:** `ontologies:write`
+
+**Request Body** (Zod, strict: no other key is accepted):
+```json
+{ "dataAgentEnabled": false }
+```
+
+**Response (200):** The ontology object with the new `dataAgentEnabled`
+
+**Response (400):** Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
+
+**Response (403):** Missing `ontologies:write`
+
+**Response (404):** Ontology not found
+
+**Side Effects:** Audit event `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <new value> }`
+
+#### Availability in the Data Agent
+
+"Available in the Data Agent" (BM.2, `docs/specs/BENCHMARKS.md` §6) lets an owner keep a draft, retired or benchmark ontology out of people's way without deleting it. Ontologies are system-level, so the switch applies to every user. When it is off:
+
+| Surface | Behaviour |
+|---|---|
+| New chat (web) | Not offered in the ontology picker (the picker lists `?status=ready&dataAgentEnabled=true`) |
+| `POST /api/data-agent/chats` | 409, body `code: "ONTOLOGY_NOT_AVAILABLE"` |
+| `POST /api/data-agent/chats/:id/messages` and the stream endpoint | 409 `ONTOLOGY_NOT_AVAILABLE`; the stream refuses before any SSE header is sent |
+| Existing chats | Readable; `GET /api/data-agent/chats/:id` returns `ontology.dataAgentEnabled` so the UI can show a notice |
+| Public share links | Keep working |
+| MCP `list_ontologies` | Not listed, also with `includeAll` |
+| MCP `get_ontology`, `get_dataset_schema`, `ask_question` | `not_found`, exactly as for an unknown id |
+| Ontology pages, graph, rebuild, value index, verified queries | Unchanged |
+| A benchmark of the ontology's own verified queries (`ontology:<id>`, BM.20) | Runs: the trial executor is the one caller of the bypass below |
+
+The rule lives in one place: `apps/api/src/data-agent/ontology-availability.ts` (`isOntologyAvailableForAgent`, `OntologyNotAvailableException`), applied by `DataAgentService.assertOntologyAvailableForAgent` (chat creation, `createMessagePair`, the stream endpoint) and by the MCP tools. Its `allowDisabled` option lets the benchmark runner answer on a switched-off ontology; only code under `apps/api/src/benchmarks/` may pass it, enforced by `apps/api/test/architecture/ontology-availability.spec.ts`.
+
+#### Benchmarking an ontology with its verified queries (BM.20)
+
+An owner can measure an ontology on their own warehouse with the verified queries they already approved (`docs/specs/BENCHMARKS.md` §4.5). The benchmark suite `ontology:<ontologyId>` takes the ontology's **active** verified queries as questions (category `verified`) and their SQL as reference answers; `GET /api/benchmarks/suites` lists every ready ontology with its active count, and an ontology is available from **5** active queries. The ontology page's Verified queries tab is where more are added.
+
+- **Hold-out.** While a verified query is tested, it is left out of the verified examples of that trial's prompts. `GroundingService.buildContextPack` takes `options.excludeVerifiedQueryIds`, passed to `VerifiedQueriesService.findSimilar` (`excludeIds`, filtered in the query and in process); `DataAgentAgentService.executeAgent` passes it only when its optional `options.excludeVerifiedQueryIds` is given, which only the benchmark trial executor does. A normal chat's call is unchanged. Nothing stored changes: the hold-out is per call, and `apps/api/test/architecture/verified-queries.spec.ts` still holds (the benchmark only reads the table).
+- **Reference SQL** runs on the ontology's existing connection through `runValidatedQuery` (read-only validator, dry run, no repair) before the agent is called. Its rows are compared in memory and never stored, logged or audited; a trial keeps row counts and the kind of mismatch. A reference that fails is an `error` (`reference_error`) for every arm, with the validation error in the trial's `reference` check; an error raised while the statement ran has quoted values removed.
+- **Access.** Starting needs `benchmarks:run` and `ontologies:read`; audit meta holds ids and counts. It works while the ontology is switched off in the Data Agent.
 
 ---
 
@@ -1126,7 +1181,7 @@ Every ontology starts with a draft business layer derived from its semantic mode
 | Metric | Not a concept. KPIs stay in the semantic model. |
 | Mapping | One concept mapping per dataset with a key: an object mapping from the key (`referent_mappings` over the key attributes, `dataset.field` expressions), and one link mapping identified the same way with a child per field (`object_mapping: { concept: <ValueType>, expression: dataset.field }`) and per relationship (`object_mapping: { concept: To, referent_mappings }` from `to_columns` to `from_columns`). A dataset without a key gets no concept mapping (the concept starts as "No data yet"). |
 
-Seeded concepts are `origin: seeded`, `review_status: draft`. The seed goes through the same write path as every write (`BusinessOntologyService.seed`: validation of the whole result, one transaction, audit `ontology.business_seeded` with counts, projection refresh); `BusinessSeedService` is the only caller of `seed` (architecture test). The benchmark fixture model (`apps/api/test/benchmark/fixture/osi-model.ts`) seeds 13 concepts and 13 mappings with no validator problem.
+Seeded concepts are `origin: seeded`, `review_status: draft`. The seed goes through the same write path as every write (`BusinessOntologyService.seed`: validation of the whole result, one transaction, audit `ontology.business_seeded` with counts, projection refresh); `BusinessSeedService` is the only caller of `seed` (architecture test). The benchmark fixture model (`apps/api/src/benchmarks/packs/knecta-fixture/osi-model.ts`) seeds 13 concepts and 13 mappings with no validator problem.
 
 It runs:
 

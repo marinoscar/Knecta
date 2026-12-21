@@ -42,6 +42,7 @@ model User {
   semanticModels            SemanticModel[]  @relation("UserSemanticModels")
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   ontologies                Ontology[]       @relation("UserOntologies")
+  benchmarks                Benchmark[]      @relation("UserBenchmarks")
   dataChats                 DataChat[]       @relation("UserDataChats")
   dataAgentPreferences      DataAgentPreference[] @relation("UserDataAgentPreferences")
   verifiedQueriesCreated    DataAgentVerifiedQuery[] @relation("UserVerifiedQueries")
@@ -545,6 +546,7 @@ model DataConnection {
   semanticModels    SemanticModel[]    @relation("ConnectionSemanticModels")
   semanticModelRuns SemanticModelRun[] @relation("ConnectionSemanticModelRuns")
   dataImports       DataImport[]       @relation("ImportConnection")
+  benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
 
   @@index([createdByUserId])
   @@index([dbType])
@@ -577,6 +579,8 @@ model SemanticModel {
   connection    DataConnection   @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Cascade)
   runs          SemanticModelRun[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
+  benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
+  benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -597,6 +601,15 @@ model SemanticModelRun {
   plan            Json?
   progress        Json?
   errorMessage    String?    @map("error_message")
+  // BM.19: token usage of the whole run (all LLM calls of the agent), and the
+  // provider type and model it ran on, so its cost can be priced. Null on runs
+  // recorded before the columns existed.
+  promptTokens     Int?      @map("prompt_tokens")
+  completionTokens Int?      @map("completion_tokens")
+  totalTokens      Int?      @map("total_tokens")
+  llmCalls         Int?      @map("llm_calls")
+  llmProvider      String?   @map("llm_provider") @db.VarChar(50)
+  llmModel         String?   @map("llm_model") @db.VarChar(200)
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
@@ -607,6 +620,7 @@ model SemanticModelRun {
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
   semanticModel SemanticModel? @relation(fields: [semanticModelId], references: [id], onDelete: SetNull)
   connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Cascade)
+  benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -629,6 +643,13 @@ model Ontology {
   nodeCount         Int            @default(0) @map("node_count")
   relationshipCount Int            @default(0) @map("relationship_count")
   errorMessage      String?        @map("error_message")
+  // Available in the Data Agent (BM.2): off keeps the ontology out of new chats,
+  // messages and MCP. Only the benchmark runner may answer on a switched-off one.
+  dataAgentEnabled  Boolean        @default(true) @map("data_agent_enabled")
+  // BM.6: canonical SHA-256 of the semantic model the graph was last built
+  // from (create or rebuild). Differs from the model's hash when the model
+  // was edited after the build ("ontology out of date"); null = not recorded.
+  sourceModelHash   String?        @map("source_model_hash") @db.VarChar(100)
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -640,6 +661,8 @@ model Ontology {
   verifiedQueries      DataAgentVerifiedQuery[] @relation("OntologyVerifiedQueries")
   fieldValues          OntologyFieldValue[]     @relation("OntologyFieldValues")
   fieldValueStats      OntologyFieldValueStat[] @relation("OntologyFieldValueStats")
+  benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallOntology")
+  benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedOntology")
   businessModel        OntologyBusinessModel?        @relation("OntologyBusinessModel")
   concepts             OntologyConcept[]             @relation("OntologyConcepts")
   conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
@@ -855,17 +878,22 @@ model DataChat {
   llmProvider      String?  @map("llm_provider") @db.VarChar(50)
   webSearchEnabled Boolean? @map("web_search_enabled")
   ownerId          String   @map("owner_id") @db.Uuid
+  /// Set on chats the benchmark runner creates (BM.8); such chats never appear in chat lists.
+  benchmarkId      String?  @map("benchmark_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
   ontology Ontology          @relation("OntologyDataChats", fields: [ontologyId], references: [id], onDelete: Cascade)
   owner    User              @relation("UserDataChats", fields: [ownerId], references: [id], onDelete: Cascade)
+  benchmark Benchmark?       @relation("BenchmarkChats", fields: [benchmarkId], references: [id], onDelete: SetNull)
   messages DataChatMessage[]
   shares   DataChatShare[]
+  benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
 
   @@index([ownerId])
   @@index([ontologyId])
+  @@index([benchmarkId])
   @@map("data_chats")
 }
 
@@ -881,6 +909,7 @@ model DataChatMessage {
   // Relations
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
   llmTraces LlmTrace[]
+  benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialMessage")
 
   @@index([chatId])
   @@map("data_chat_messages")
@@ -1104,4 +1133,166 @@ model LlmProvider {
 
   @@index([enabled])
   @@map("llm_providers")
+}
+
+// =============================================================================
+// Benchmarks (epic #237, docs/specs/BENCHMARKS.md section 12)
+// =============================================================================
+
+model BenchmarkSuiteInstall {
+  id                   String    @id @default(uuid()) @db.Uuid
+  suiteKey             String    @unique @map("suite_key") @db.VarChar(100)
+  suiteVersion         String    @map("suite_version") @db.VarChar(50)
+  /// installing | ready | failed | restoring | reloading
+  status               String    @default("installing") @db.VarChar(20)
+  connectionId         String?   @map("connection_id") @db.Uuid
+  semanticModelId      String?   @map("semantic_model_id") @db.Uuid
+  ontologyId           String?   @map("ontology_id") @db.Uuid
+  databaseName         String?   @map("database_name") @db.VarChar(200)
+  factoryModelHash     String?   @map("factory_model_hash") @db.VarChar(100)
+  factoryExamplesHash  String?   @map("factory_examples_hash") @db.VarChar(100)
+  dataFingerprint      String?   @map("data_fingerprint") @db.VarChar(100)
+  errorMessage         String?   @map("error_message")
+  installedAt          DateTime? @map("installed_at") @db.Timestamptz
+  restoredAt           DateTime? @map("restored_at") @db.Timestamptz
+
+  // BM.19: the generated variant. Knecta's semantic-model agent run on the
+  // suite connection, and an ontology built from its model (switched off in
+  // the Data Agent). Cached per suite version, data and settings
+  // (`generated_cache_key`) until regenerated on request.
+  /// none | generating | ready | failed
+  generatedStatus          String    @default("none") @map("generated_status") @db.VarChar(20)
+  generatedSemanticModelId String?   @map("generated_semantic_model_id") @db.Uuid
+  generatedOntologyId      String?   @map("generated_ontology_id") @db.Uuid
+  generatedRunId           String?   @map("generated_run_id") @db.Uuid
+  generatedCacheKey        String?   @map("generated_cache_key") @db.VarChar(100)
+  /// Suite version, data fingerprint, provider, model and agent config the variant was generated with.
+  generatedSettings        Json?     @map("generated_settings")
+  /// Semantic model against gold at generation time (relationships, metrics, primary keys).
+  generatedScore           Json?     @map("generated_score")
+  generatedErrorMessage    String?   @map("generated_error_message")
+  generatedAt              DateTime? @map("generated_at") @db.Timestamptz
+
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  connection    DataConnection? @relation("SuiteInstallConnection", fields: [connectionId], references: [id], onDelete: SetNull)
+  semanticModel SemanticModel?  @relation("SuiteInstallSemanticModel", fields: [semanticModelId], references: [id], onDelete: SetNull)
+  ontology      Ontology?       @relation("SuiteInstallOntology", fields: [ontologyId], references: [id], onDelete: SetNull)
+  generatedSemanticModel SemanticModel?    @relation("SuiteInstallGeneratedSemanticModel", fields: [generatedSemanticModelId], references: [id], onDelete: SetNull)
+  generatedOntology      Ontology?         @relation("SuiteInstallGeneratedOntology", fields: [generatedOntologyId], references: [id], onDelete: SetNull)
+  generatedRun           SemanticModelRun? @relation("SuiteInstallGeneratedRun", fields: [generatedRunId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("benchmark_suite_installs")
+}
+
+model Benchmark {
+  id                   String    @id @default(uuid()) @db.Uuid
+  userId               String?   @map("user_id") @db.Uuid
+  name                 String    @db.VarChar(255)
+  suiteKey             String    @map("suite_key") @db.VarChar(100)
+  suiteVersion         String    @map("suite_version") @db.VarChar(50)
+  /// queued | running | completed | cancelled | failed
+  status               String    @default("queued") @db.VarChar(20)
+  /// Question ids, arms, trials, budget, timeout, order seed (benchmarks.schemas.ts).
+  config               Json
+  semanticsState       String?   @map("semantics_state") @db.VarChar(30)
+  semanticsFingerprint String?   @map("semantics_fingerprint") @db.VarChar(100)
+  /// dataAgent.* and agentConfigs.dataAgent values at start.
+  settingsSnapshot     Json?     @map("settings_snapshot")
+  commit               String?   @db.VarChar(64)
+  spentUsd             Decimal   @default(0) @map("spent_usd") @db.Decimal(12, 6)
+  /// Cached scorecard.
+  summary              Json?
+  baselineId           String?   @map("baseline_id") @db.Uuid
+  errorMessage         String?   @map("error_message")
+  startedAt            DateTime? @map("started_at") @db.Timestamptz
+  completedAt          DateTime? @map("completed_at") @db.Timestamptz
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user      User?       @relation("UserBenchmarks", fields: [userId], references: [id], onDelete: SetNull)
+  baseline  Benchmark?  @relation("BenchmarkBaseline", fields: [baselineId], references: [id], onDelete: SetNull)
+  baselineOf Benchmark[] @relation("BenchmarkBaseline")
+  trials    BenchmarkTrial[]
+  chats     DataChat[]       @relation("BenchmarkChats")
+
+  @@index([userId])
+  @@index([status])
+  @@index([suiteKey])
+  @@index([createdAt])
+  @@map("benchmarks")
+}
+
+model BenchmarkTrial {
+  id                  String   @id @default(uuid()) @db.Uuid
+  benchmarkId         String   @map("benchmark_id") @db.Uuid
+  questionId          String   @map("question_id") @db.VarChar(100)
+  category            String   @db.VarChar(100)
+  armRef              String   @map("arm_ref") @db.VarChar(100)
+  armLabel            String   @map("arm_label") @db.VarChar(255)
+  trialIndex          Int      @map("trial_index")
+  /// Position in the randomised run order.
+  slot                Int
+  status              String   @default("pending") @db.VarChar(20)
+  verdict             String?  @db.VarChar(30)
+  failureReason       String?  @map("failure_reason")
+  expectedOutcome     String?  @map("expected_outcome") @db.VarChar(50)
+  outcome             String?  @db.VarChar(50)
+  checks              Json?
+  finalSql            String?  @map("final_sql") @db.Text
+  resultSummary       Json?    @map("result_summary")
+  chatId              String?  @map("chat_id") @db.Uuid
+  messageId           String?  @map("message_id") @db.Uuid
+
+  // Metrics (spec section 8.3)
+  durationMs          Int?     @map("duration_ms")
+  timeToFirstTextMs   Int?     @map("time_to_first_text_ms")
+  llmCalls            Int?     @map("llm_calls")
+  promptTokens        Int?     @map("prompt_tokens")
+  completionTokens    Int?     @map("completion_tokens")
+  costUsd             Decimal? @map("cost_usd") @db.Decimal(12, 6)
+  /// False when a call had no price: costUsd is then "at least".
+  costKnown           Boolean  @default(true) @map("cost_known")
+  phaseDurationsMs    Json?    @map("phase_durations_ms")
+  revisionsUsed       Int?     @map("revisions_used")
+  retrievalRecall     Float?   @map("retrieval_recall")
+  guards              Json?
+  caveatCount         Int?     @map("caveat_count")
+  fallbackOccurred    Boolean  @default(false) @map("fallback_occurred")
+  models              Json?
+
+  startedAt           DateTime? @map("started_at") @db.Timestamptz
+  completedAt         DateTime? @map("completed_at") @db.Timestamptz
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  benchmark Benchmark        @relation(fields: [benchmarkId], references: [id], onDelete: Cascade)
+  chat      DataChat?        @relation("BenchmarkTrialChat", fields: [chatId], references: [id], onDelete: SetNull)
+  message   DataChatMessage? @relation("BenchmarkTrialMessage", fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@unique([benchmarkId, questionId, armRef, trialIndex])
+  @@index([benchmarkId, status])
+  @@index([benchmarkId, slot])
+  @@index([benchmarkId, verdict])
+  @@index([chatId])
+  @@index([messageId])
+  @@map("benchmark_trials")
+}
+
+model BenchmarkCheckRun {
+  id                   String    @id @default(uuid()) @db.Uuid
+  suiteKey             String    @map("suite_key") @db.VarChar(100)
+  suiteVersion         String    @map("suite_version") @db.VarChar(50)
+  semanticsFingerprint String?   @map("semantics_fingerprint") @db.VarChar(100)
+  /// running | completed | failed
+  status               String    @default("running") @db.VarChar(20)
+  /// Per check and per question.
+  results              Json?
+  commit               String?   @db.VarChar(64)
+  startedAt            DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  completedAt          DateTime? @map("completed_at") @db.Timestamptz
+
+  @@index([suiteKey, startedAt])
+  @@map("benchmark_check_runs")
 }

@@ -234,6 +234,13 @@ export interface GroundingOptions {
   verifiedQueryThreshold?: number;
   /** Overrides `dataAgent.verifiedQueries.maxExamples`; 0 turns verified examples off (DA2.15). */
   maxVerifiedExamples?: number;
+  /**
+   * Verified query ids left out of `verifiedExamples` for this call only
+   * (BM.20 hold-out: a benchmark of an ontology's own verified queries never
+   * shows the query under test to its own trial). The stored queries are not
+   * changed. Absent or empty: retrieval is exactly as before.
+   */
+  excludeVerifiedQueryIds?: string[];
   /** Overrides `dataAgent.businessOntology.enabled` (BO.13). */
   businessOntology?: boolean;
 }

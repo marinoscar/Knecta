@@ -447,8 +447,9 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
 
 ### Ontologies
-- `GET /api/ontologies` - List ontologies (paginated)
+- `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
 - `GET /api/ontologies/:id` - Get ontology by ID
+- `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
 - `POST /api/ontologies` - Create ontology from semantic model
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
@@ -555,6 +556,41 @@ MCP (MCP access token only, not a web JWT):
 
 Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide).
 
+### Benchmarks
+- `GET /api/benchmarks/suites` - Built-in suites with install status and state, then ontology suites `ontology:<id>` (active verified query count, available from 5; listed with `ontologies:read` only) (`benchmarks:read`; `?kind=built_in|ontology`)
+- `GET /api/benchmarks/suites/:key` - Layers, counts, install, factory or modified, ontology out of date, value index counts (`benchmarks:read`)
+- `GET /api/benchmarks/suites/:key/changes` - Differences from factory per model property, dataset, field, relationship, metric or verified example, plus "ontology out of date" (`benchmarks:read`)
+- `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
+- `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
+- `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; `benchmarks:run` and `ontologies:write`; 409 while a benchmark is live)
+- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
+- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept
+- `GET /api/benchmarks/suites/:key/generated` - Generated semantics variant: status, run tokens, cost, stale, score against gold (`benchmarks:read`)
+- `POST /api/benchmarks/suites/:key/generated` - Generate the suite semantic model with Knecta's agent, build its ontology (switched off) and score it (202; `benchmarks:run` and `ontologies:write`; spends tokens; cached per suite version, data and settings, `reused: true`, unless `{ regenerate: true }`)
+- `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology (`benchmarks:run`)
+- `GET /api/benchmarks/public-packs` and `GET /api/benchmarks/public-packs/:key` - Downloadable public packs (BIRD Mini-Dev, LiveSQLBench Base-Lite): source, licence, files with host, size and checksum status, blockers, grading rule, install state (`benchmarks:read`)
+- `POST /api/benchmarks/public-packs/:key/install` - Download from the publisher, verify the pinned SHA-256 (a mismatch aborts), load into the pack's own database, check the gold SQL (202; `benchmarks:run`; body `{ acknowledgeSourceAndLicence: true, sampleSize? }`; 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`). Nothing downloads at build or start time; the built-in suite routes answer 409 `PUBLIC_PACK` for a public pack
+- `DELETE /api/benchmarks/public-packs/:key` - Uninstall a public pack (`benchmarks:run`; `?deleteFiles=true` also deletes the downloads)
+- `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches, semantic model against gold (scores the cached generated variant; `skipped` without one). A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
+- `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
+- `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which; a separate `generation` line when an arm uses generated semantics)
+- `GET /api/benchmarks` - List benchmarks, newest first (`benchmarks:read`; `page`, `pageSize`)
+- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, semantics?: gold|generated, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, hints? }`; `hints` gives a public pack's per-question hints to every arm or, by default, to none). `suite` may be `ontology:<id>` (also needs `ontologies:read`; no `schema_only` or `generated` arms): the ontology's active verified queries are the questions, each held out of its own trial's verified examples; reference SQL runs read-only through `runValidatedQuery`, rows are compared in memory and never stored. Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
+- `GET /api/benchmarks/:id` - Settings, status, progress, spend (`benchmarks:read`)
+- `GET /api/benchmarks/:id/trials` - Trials in run order (`benchmarks:read`; filters `status`, `verdict`, `arm`, `category`, `question`; paginated)
+- `GET /api/benchmarks/:id/trials/:trialId` - One trial: checks, final SQL, row counts (never result rows), metrics; `trace` (chat and message of the LLM trace) only when the caller also has `data_agent:read`
+- `GET /api/benchmarks/:id/trials/:trialId/traces` - The full LLM trace of one trial (`benchmarks:read` and `data_agent:read`; same shape as the Data Agent traces route, which stays owner-only; 404 when the trial has no chat or its chat is not a chat of this benchmark; audited `benchmark.trace_viewed`, ids only)
+- `GET /api/benchmarks/:id/scorecard` - Scorecard, live while running, cached once ended (`benchmarks:read`)
+- `GET /api/benchmarks/:id/compare?baseline=` - Compare with a baseline (`benchmarks:read`; default the stored baseline; 409 `BENCHMARK_SUITE_MISMATCH` across suite keys or versions). Arms matched by ref, then label, with unmatched arms listed. Deltas per arm, overall and per category, carry `direction` and `withinNoise` (Wilson intervals overlap for rates, under 5% relative change otherwise). Also: fixed and broken questions with trial ids, both sides' commit and semantics state, and the settings-snapshot keys that differ
+- `PATCH /api/benchmarks/:id` - Remember a baseline (`{ baselineId }` or `null`; `benchmarks:run`; same suite and version; audited `benchmark.baseline_set`)
+- `GET /api/benchmarks/:id/export?format=json|csv` - Scorecard download (`benchmarks:read`; 20 per user per minute, 429; audited `benchmark.exported`)
+- `POST /api/benchmarks/:id/cancel` - Cancel a live benchmark (`benchmarks:run`; 409 `BENCHMARK_NOT_LIVE` once ended)
+- `DELETE /api/benchmarks/:id` - Delete an ended benchmark (`benchmarks:run`; 204; 409 `BENCHMARK_LIVE` while queued or running; `?deleteChats=true` also deletes its trial chats; audited `benchmark.deleted`)
+
+No MCP tool reaches a benchmark (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
+
+Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
+
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
 
@@ -584,6 +620,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `data_imports:read/write/delete` - Data import management
 - `llm_providers:read/write/delete` - LLM provider management
 - `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
+- `benchmarks:read/run` - View benchmarks and suites; start and manage them (Admin only; `run` because a benchmark spends LLM budget)
 
 ## Database Tables
 
@@ -602,15 +639,15 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress)
-- `ontologies` - Graph ontology metadata (status, counts, link to semantic model)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run)
+- `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
 - `ontology_business_models` - Business layer root per ontology (Ossie 0.3.0.dev0: name, description, ai_context, prefixes, rules, annotations, layer version; cascade with the ontology)
 - `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
 - `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)
 - `ontology_concept_mappings` - One Ossie concept mapping per concept (object and link mappings over `dataset.field` of the semantic model)
-- `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)
+- `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
@@ -625,6 +662,10 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `oauth_grants` - A user's approved scopes per client (one row per user and client)
 - `oauth_refresh_tokens` - Hashed, rotating refresh tokens per grant
 - `mcp_sessions` - MCP sessions (user, client, grant, idle expiry)
+- `benchmark_suite_installs` - One row per installed benchmark suite (status, links to connection, semantic model and ontology, factory hashes; the generated variant: status, model, ontology and run, cache key, settings and cost, score)
+- `benchmarks` - One benchmark (config, status, settings snapshot, spend, cached scorecard, baseline)
+- `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
+- `benchmark_check_runs` - Component-check runs (per check and per question results)
 
 ## MCP and OAuth rules
 
@@ -669,19 +710,39 @@ Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/dat
 - **Value-index values follow the ontology's access rules and are never logged or audited.** Log ids, field names, counts and timings only. `GET /api/ontologies/:id/values` never returns values. Traces store prompts and so can hold them; treat them as sensitive.
 - **Every answer-time guard has a `dataAgent.guards.<name>.enabled` switch and records its outcome in message metadata.** A guard that cannot run is `inconclusive` or `checked: false`, never a pass; with the switch off the agent behaves as before the guard.
 - **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
+- **The benchmark's schema-only control arm is benchmark-only** (`apps/api/src/benchmarks/control/`, `docs/specs/BENCHMARKS.md` §14): one model call on the question and the suite's frozen schema dump (no tools, ontology, semantic model, verified examples or value index), its SQL through `runValidatedQuery`, traces in `llm_traces`; only the trial executor calls it, and no chat, SSE route or MCP tool reaches it (`apps/api/test/architecture/benchmark-control-arm.spec.ts`). Output rules shared with the agent live in `prompts/output-rules.prompt.ts`.
 - **Business concepts describe meaning, never structure** (BO.13, `dataAgent.businessOntology.enabled`, default off). Grounding reads them read-only (`BusinessTermsReader`: Cypher filtered by `ontologyId`, never the write service); a matched concept brings in the datasets it `MAPS_TO` (reason `concept:<name>`), but a business relationship never becomes a join. No tool lists concepts and no model navigates them. A concept with no data mapped yet is refused with `no_data_yet`, never answered from another dataset. With the switch off the pack and every prompt are byte-identical (`business-terms-off.spec.ts`).
 - **Charts are built in code** from the result rows (`charts/build-chart-spec.ts`). The model chooses a chart type and columns; it never re-types numbers.
-- **A change to prompts, routing, grounding or verification runs the benchmark before merge** and the PR states the result (accuracy by category, LLM calls, latency). No category may fall below the last accepted run without an explanation.
+- **A change to prompts, routing, grounding or verification is measured before merge, and the PR says how.** The component checks (no chat-model call: `app benchmarks checks --wait`, or Administration > Benchmarks) and the offline specs (`apps/api/test/benchmark/__tests__/`) always run, and the PR gives their result. A paid answer benchmark runs when the owner provides for it (an LLM key and budget); the PR then states accuracy by category, LLM calls and latency, and no category may fall below the last accepted run without an explanation. Otherwise the PR states that the answer benchmark was **not run** and why; it never implies a result.
 
-Benchmark (needs a running PostgreSQL and Neo4j, and an LLM key; it spends tokens; details in `docs/TESTING.md`, "Data Agent Benchmark"):
+## Benchmarks rules
+
+Read `docs/specs/BENCHMARKS.md` before changing anything under `apps/api/src/benchmarks/`, the developer runner (`apps/api/test/benchmark/`), `app benchmarks` (`tools/app/src/commands/benchmarks.ts`) or the benchmark screens.
+
+- **Grading is deterministic.** A trial passes when its named checks pass (`outcome`, `rows`, `no_sql`, `declared_joins`; `grading/trial-grade.ts`): outcome, result rows compared with the reference SQL's, declared joins. **No model judges another model's answer**; do not add an LLM call to grading, the scorecard or compare.
+- **No MCP tool** starts, reads or changes a benchmark or a suite: it spends money and is an administrator's feature (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
+- **The schema-only control path is benchmark-only** (see the Data Agent rules): only the trial executor reaches it.
+- **No values in logs or audit.** Logs and audit meta hold ids, names, counts, outcomes and timings: never a result row, a value-index value, a prompt, SQL or a customer suite's question text. Check results name `dataset.field`, never the value; a trial's `resultSummary` has row counts and the mismatch kind only.
+- **The headline is withheld on an unhealthy run.** When more than `benchmarks.healthMaxErrorRate` of trials are `error`, the scorecard sets `headlineWithheld` and every surface (web, export, CLI, runner report) shows "Headline withheld" in place of an accuracy figure. A trial that cannot be graded is an `error`, never a pass.
+- **One scorecard code.** Figures come only from the pure functions in `apps/api/src/benchmarks/scorecard/` (the API, and the developer runner for its report). The web, the export and the CLI render the object the API returns; none recomputes a figure.
+- **A suite change raises its version.** Any change to a pack that can change a result (a question, a reference answer, the data, the schema dump, the grading rule) raises the pack's `version`, adds a changelog line and stores the new fingerprint (`src/benchmarks/suites/pack-fingerprint.spec.ts` fails otherwise). Benchmarks compare only within one suite key and version.
+
+Two ways to run it (details in `docs/TESTING.md`, "Benchmarks"):
 
 ```bash
+# The product feature: a running API, an admin session (`app auth login`), benchmarks:run
+app benchmarks install --wait                      # install the built-in suite (knecta-fixture)
+app benchmarks checks --wait                       # component checks: no chat-model call, no spend
+app benchmarks run --arm openai --control --estimate   # trials, spend range and time; starts nothing
+app benchmarks run --arm openai --category join_2 --wait   # spends tokens; exit 1 if it fails or is cancelled
+
+# The developer runner: no running API; PostgreSQL, Neo4j and an LLM key; spends tokens
 cd apps/api
-npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
-npm run benchmark:data-agent -- --runs 1                    # all 76 questions, once (default is 3 runs)
-npm run benchmark:data-agent -- --runs 1 --category join_2  # one category (--id and --limit also narrow)
+npm run benchmark:data-agent -- --runs 1 --category join_2  # report JSON gains the product scorecard object
 npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
 ```
+
+The `Data Agent benchmark` GitHub workflow runs the developer runner on `workflow_dispatch` only; without the provider key it ends with a "Not run" summary.
 
 ## Access Control: Email Allowlist
 
@@ -766,6 +827,10 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 
 `APP_URL` is also the OAuth issuer for MCP clients: it must be the exact public address. MCP settings (on/off, dynamic registration, client documents, redirect host allowlist, session idle, ask-question timeout) live in the `mcp` block of system settings.
 
+**Benchmarks:**
+- `BENCHMARK_DB_NAME` - Database on the PostgreSQL server that holds the built-in fixture suite's data (default: knecta_benchmark; passed to the API container by `base.compose.yml`); the scale suite uses `<BENCHMARK_DB_NAME>_scale`, the public packs `<BENCHMARK_DB_NAME>_bird` and `_livesql`. Settings are in the `benchmarks` block of system settings (`docs/specs/SETTINGS.md`)
+- `BENCHMARK_PACKS_DIR` - Where public packs are downloaded (default `data/benchmark-packs` under the API's working directory); `BENCHMARK_PACK_SHA256_<PACK>_<ARTIFACT>` overrides a pack file's pinned checksum (`docs/specs/BENCHMARKS.md` §4.6)
+
 **Encryption:**
 - `ENCRYPTION_KEY` - 32-byte key for AES-256-GCM encryption of connection credentials
 
@@ -795,6 +860,12 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
+
+**Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
+- `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`
+- `benchmarks.defaultTrials` (3, 1-10), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180, 10-3600), `maxArms` (6, 1-20) - Start defaults and limits
+- `benchmarks.healthMaxErrorRate` (0.05) - Error share above which the headline is withheld
+- `benchmarks.prices` - Price overrides for models the built-in table (`apps/api/src/llm/pricing.ts`) lacks or prices differently
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".

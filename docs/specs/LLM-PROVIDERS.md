@@ -9,12 +9,13 @@
 5. [RBAC Permissions](#rbac-permissions)
 6. [API Endpoints](#api-endpoints)
 7. [Provider Integration](#provider-integration)
-8. [Agent Configuration (agentConfigs)](#agent-configuration-agentconfigs)
-9. [Frontend Components](#frontend-components)
-10. [Caching](#caching)
-11. [File Inventory](#file-inventory)
-12. [Testing](#testing)
-13. [Configuration](#configuration)
+8. [Prices and cost](#prices-and-cost)
+9. [Agent Configuration (agentConfigs)](#agent-configuration-agentconfigs)
+10. [Frontend Components](#frontend-components)
+11. [Caching](#caching)
+12. [File Inventory](#file-inventory)
+13. [Testing](#testing)
+14. [Configuration](#configuration)
 
 ---
 
@@ -594,6 +595,65 @@ const TYPE_ALIASES: Record<string, ProviderType> = {
 
 ---
 
+## Prices and cost
+
+`apps/api/src/llm/pricing.ts` turns the token counts in `llm_traces` into US dollars for benchmarks: cost per answer, spend estimates and budgets (`docs/specs/BENCHMARKS.md` §8.3). It is a pure module with no database access. Embedding calls are not counted.
+
+### Price table
+
+`PRICE_TABLE` holds one entry per provider type and model pattern: USD per million input tokens, cached input tokens and output tokens, an optional effective date, the date the price was checked, and the source page. Built-in prices are the providers' public standard-tier list prices, checked on 2026-12-21:
+
+| Provider type | Source | Models listed |
+|---|---|---|
+| `anthropic` | https://platform.claude.com/docs/en/about-claude/pricing ("Cache hits and refreshes" is the cached price) | Claude Fable and Mythos 5 / 5.1 / 5.2, Opus 5.5 / 5 / 4.8 / 4.7 / 4.6 / 4.5 / 4.1 / 4, Sonnet 5.5 / 5 / 4.6 / 4.5 / 4, Haiku 5.5 / 4.5 (dated snapshots such as `claude-sonnet-4-5-20250929` through `*` patterns) |
+| `openai` | https://developers.openai.com/api/docs/pricing (Standard tier) | GPT-6.x (Astra, Sol, Terra, Luna), GPT-5.6 (Sol, Terra, Luna), GPT-5.5 / 5.4 (and `-pro`, `-mini`, `-nano`), GPT-5.3 Codex, GPT-5.2 (and `-pro`), GPT-5.1, GPT-4.1 (and `-mini`), GPT-4o (and `-mini`) |
+| `azure_openai`, `snowflake_cortex`, `databricks` | none | Not listed: deployment and endpoint names are the customer's own, and prices depend on region, deployment type or credit contract. Add them with `benchmarks.prices`. |
+
+Long-context tiers are part of the table: Claude Haiku 5.5 charges its higher rates for every token of a request whose prompt is over 100,000 tokens, and OpenAI's newer models (GPT-6.x, GPT-5.6, GPT-5.5, GPT-5.4) over 272,000 input tokens.
+
+Models the table does not list (for example `gpt-5`, `gpt-5-mini`, `o3`, or Claude 3.x) have no price: the public pages checked did not list them, and the table never guesses. Add them as overrides if needed.
+
+### Matching rules
+
+- **Provider**: the trace's provider type, lower-cased; the legacy `azure` alias resolves to `azure_openai`.
+- **Model pattern**: case-insensitive on the trimmed model name. A pattern without `*` matches that name exactly; `*` matches any run of characters. When several patterns match, an exact pattern wins over a wildcard, and among wildcards the one with the most literal characters wins. `gpt-5.4` therefore never prices `gpt-5.4-nano`.
+- **Effective date**: among the entries of the winning pattern, the latest `effectiveDate` on or before the call's start time applies. An entry without a date applies to any time and gives way to a dated entry once that one takes effect. Built-in entries have no `effectiveDate` because the price pages do not say when each price started.
+- **Unknown**: no matching entry means `known: false` and `usd: 0`.
+
+### Functions
+
+| Function | Returns |
+|---|---|
+| `priceOf(provider, model, at?, overrides?)` | The entry in effect at `at` (default now) with `origin: 'table' \| 'override'`, or `null` |
+| `costOfCall({ provider, model, promptTokens, completionTokens, cachedTokens?, at? }, overrides?)` | `{ usd, known }` |
+| `costOfAnswer(traces, overrides?)` | `{ usd, known, calls, unpricedCalls, unpricedModels }` for the `llm_traces` rows of one message (`provider`, `model`, `promptTokens`, `completionTokens`, `startedAt`); `known` is false when any call had no price, and `usd` is then a lower bound ("at least") |
+
+Cost of one call: `promptTokens` is the whole prompt, cached part included (as OpenAI's `prompt_tokens` and LangChain's `input_tokens` report it). `cachedTokens` of them (capped at `promptTokens`) are billed at the cached-input price, or at the input price when the entry has none; the rest at the input price; `completionTokens` (reasoning tokens included) at the output price. `llm_traces` has no cached-token column today, so `costOfAnswer` bills every prompt token at the input price unless the rows carry `cachedTokens`. Cache writes, batch discounts, fast mode and data-residency multipliers are not modelled.
+
+### Overrides (`benchmarks.prices`)
+
+The system setting `benchmarks.prices` is an array of overrides; `priceOverrideSchema` (and `priceOverridesSchema` for the array) in `pricing.ts` validates each entry:
+
+```json
+[
+  { "provider": "azure_openai", "model": "prod-gpt-4o", "inputPerMTok": 2.5, "cachedInputPerMTok": 1.25, "outputPerMTok": 10 },
+  { "provider": "databricks", "model": "databricks-claude-*", "inputPerMTok": 3, "outputPerMTok": 15, "effectiveDate": "2026-12-01" },
+  { "provider": "openai", "model": "gpt-4o", "inputPerMTok": 2, "outputPerMTok": 8 }
+]
+```
+
+| Field | Rule |
+|---|---|
+| `provider` | One of `openai`, `anthropic`, `azure_openai`, `snowflake_cortex`, `databricks` |
+| `model` | Exact name or `*` pattern, as in the table (1-200 characters) |
+| `inputPerMTok`, `outputPerMTok` | USD per million tokens, `>= 0` |
+| `cachedInputPerMTok` | Optional; absent bills cached tokens at the input price |
+| `effectiveDate` | Optional `YYYY-MM-DD` (UTC) |
+
+Overrides are searched first: any override that matches the provider and model wins over the built-in table, so they set negotiated prices and add models the table does not list (Azure deployments, Snowflake Cortex models, Databricks endpoints). Overrides are flat: they have no long-context tier.
+
+---
+
 ## Agent Configuration (agentConfigs)
 
 Per-agent, per-provider tuning is stored in `system_settings.value.agentConfigs` (JSONB). This is Layer 2 of the two-layer architecture.
@@ -862,6 +922,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/llm.service.ts` | DB-first model creation, env var fallback, provider list |
 | `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
+| `apps/api/src/llm/pricing.ts` | Price table, `priceOf`, `costOfCall`, `costOfAnswer`, `priceOverrideSchema` (`benchmarks.prices`) |
 | `apps/api/src/llm/types/provider-config.types.ts` | TypeScript interfaces, `PROVIDER_TYPES`, `SENSITIVE_FIELDS`, `DEFAULT_MODELS`, `PROVIDER_DISPLAY_NAMES`, `TYPE_ALIASES` |
 | `apps/api/src/llm/dto/create-llm-provider.dto.ts` | Zod schema + DTO for create, per-type config schemas, `CONFIG_SCHEMAS` map |
 | `apps/api/src/llm/dto/update-llm-provider.dto.ts` | Zod schema + DTO for update |
@@ -898,6 +959,8 @@ Unit tests should cover:
   - `getEnabledProviders()`: cache hit path, returns `LLMProviderInfo` shape with resolved model
   - `maskConfig()`: replaces sensitive fields with `'********'`, passes through non-sensitive fields
   - `invalidateCache()`: clears both caches after each mutation
+
+- `pricing.ts` (`pricing.spec.ts`): known and unknown models, wildcard and exact precedence, overrides, cached tokens, long-context tier, effective-date selection, mixed known and unknown calls in `costOfAnswer`, override schema
 
 - `LlmService`:
   - `getChatModel()`: DB provider path constructs correct `ChatOpenAI`/`ChatAnthropic`, env fallback path activated when DB returns `null`

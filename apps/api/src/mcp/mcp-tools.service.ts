@@ -6,6 +6,7 @@ import * as yaml from 'js-yaml';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
 import { DataAgentService } from '../data-agent/data-agent.service';
+import { isOntologyAvailableForAgent } from '../data-agent/ontology-availability';
 import {
   AgentStreamEvent,
   DataAgentAgentService,
@@ -63,7 +64,7 @@ export const MCP_TOOL_DEFINITIONS = {
     description:
       'List the Knecta ontologies (business data models) the user can ask questions about. ' +
       'Use this first to find the ontology id for get_ontology, list_concepts, get_dataset_schema or ask_question. ' +
-      'Returns ready ontologies unless includeAll is true.',
+      'Returns ready ontologies unless includeAll is true. Ontologies switched off for the Data Agent are never listed.',
   },
   get_ontology: {
     scope: 'ontologies:read' as McpScope,
@@ -473,7 +474,10 @@ export class McpToolsService {
 
   private async listOntologies(args: { includeAll?: boolean }) {
     const rows = await this.prisma.ontology.findMany({
-      where: args.includeAll ? {} : { status: 'ready' },
+      // Switched-off ontologies are never listed, includeAll or not (BM.2)
+      where: args.includeAll
+        ? { dataAgentEnabled: true }
+        : { status: 'ready', dataAgentEnabled: true },
       orderBy: { name: 'asc' },
       take: 500,
       include: {
@@ -511,7 +515,8 @@ export class McpToolsService {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: ontologyId },
     });
-    if (!ontology) {
+    // A switched-off ontology answers exactly like an unknown one (BM.2)
+    if (!ontology || !isOntologyAvailableForAgent(ontology)) {
       throw new McpToolFailure(
         'not_found',
         'No ontology has this id. Use list_ontologies.',

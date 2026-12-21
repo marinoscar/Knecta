@@ -21,7 +21,7 @@ import { BusinessSeedService } from '../src/ontologies/business/business-seed.se
 import { validateBusinessModel } from '../src/ontologies/business/business-validator';
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
-import { buildOsiModel } from './benchmark/fixture/osi-model';
+import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;

@@ -7,6 +7,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AgentService } from './agent/agent.service';
 import { SemanticModelsService } from './semantic-models.service';
+import { RunUsageCounter } from './utils/run-usage';
 
 /**
  * Step labels for UI display
@@ -234,6 +235,20 @@ export class AgentStreamController {
       };
 
       let keepAlive: ReturnType<typeof setInterval> | null = null;
+      // BM.19: every LLM call of the run, recorded on the run row when it ends
+      const usage = new RunUsageCounter();
+      const recordUsage = async () => {
+        try {
+          const llm = await this.agentService.describeLlm();
+          await this.semanticModelsService.recordRunUsage(runId, {
+            ...usage.totals(),
+            llmProvider: llm.provider,
+            llmModel: llm.model,
+          });
+        } catch (usageError: any) {
+          this.logger.warn(`Could not record the token usage of run ${runId}: ${usageError?.message ?? usageError}`);
+        }
+      };
 
       try {
         // 5. Create agent graph — pass semanticModelsService and emit for per-table progress
@@ -271,7 +286,7 @@ export class AgentStreamController {
 
         const stream = await graph.stream(initialState, {
           streamMode: 'updates',
-          callbacks: [sseHandler],
+          callbacks: [sseHandler, usage],
         });
 
         // Track the last node output for failedTables
@@ -324,6 +339,8 @@ export class AgentStreamController {
           duration,
         });
 
+        await recordUsage();
+
         // 12. Emit run_complete with failedTables and duration
         emit({
           type: 'run_complete',
@@ -343,6 +360,7 @@ export class AgentStreamController {
         if (keepAlive) clearInterval(keepAlive);
 
         this.logger.error(`Agent execution failed for run ${runId}`, error.stack);
+        await recordUsage();
 
         try {
           await this.semanticModelsService.updateRunStatus(

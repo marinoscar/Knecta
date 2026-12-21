@@ -2,6 +2,7 @@
  * The SSE route for Data Agent answers (DA2.10): unbuffered, and every agent
  * event (including message_chunk and step_result) is written as it happens.
  */
+import { OntologyNotAvailableException } from './ontology-availability';
 import { AgentStreamController } from './agent-stream.controller';
 
 function fakeReply() {
@@ -24,7 +25,8 @@ describe('AgentStreamController', () => {
 
   it('disables proxy buffering and forwards streamed events in order', async () => {
     const dataAgentService = {
-      findChatById: jest.fn().mockResolvedValue({ id: chatId, llmProvider: null }),
+      findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
       claimMessage: jest.fn().mockResolvedValue(true),
       getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
     };
@@ -51,5 +53,29 @@ describe('AgentStreamController', () => {
     expect(events.map((e) => e.type)).toEqual(['step_result', 'message_chunk', 'message_chunk', 'text', 'message_complete']);
     expect(writes.every((w) => w.endsWith('\n\n'))).toBe(true);
     expect(raw.end).toHaveBeenCalled();
+  });
+
+  it('refuses a switched-off ontology before the stream opens', async () => {
+    const dataAgentService = {
+      findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      assertOntologyAvailableForAgent: jest
+        .fn()
+        .mockRejectedValue(new OntologyNotAvailableException()),
+      claimMessage: jest.fn(),
+      getLastUserMessage: jest.fn(),
+    };
+    const agentService = { executeAgent: jest.fn() };
+    const settings = { getSettings: jest.fn() };
+    const controller = new AgentStreamController(dataAgentService as any, agentService as any, settings as any);
+    const { reply, raw } = fakeReply();
+
+    await expect(controller.streamResponse(chatId, messageId, 'user-1', reply)).rejects.toBeInstanceOf(
+      OntologyNotAvailableException,
+    );
+    expect(dataAgentService.assertOntologyAvailableForAgent).toHaveBeenCalledWith('ont-1');
+    expect(reply.hijack).not.toHaveBeenCalled();
+    expect(raw.writeHead).not.toHaveBeenCalled();
+    expect(dataAgentService.claimMessage).not.toHaveBeenCalled();
+    expect(agentService.executeAgent).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,177 @@
+/**
+ * BM.19 (#256): the generated-semantics service with mocks: cache reuse,
+ * permissions and readiness, staleness, the estimate, restart recovery; and
+ * the trial executor's choice of ontology per arm.
+ */
+import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { GeneratedSemanticsService, generationCacheKey, GENERATED_INTERRUPTED } from '../generated-semantics.service';
+import { SuiteRegistry } from '../../suites/suite-registry';
+import { ontologyForArm } from '../../trials/trial-executor.service';
+import { SuiteInstallService } from '../../suites/suite-install.service';
+
+const KEY = 'knecta-fixture';
+const registry = new SuiteRegistry();
+const VERSION = String(registry.load(KEY).manifest.version);
+const admin = { id: 'u1', email: 'a@x', roles: ['Admin'], isActive: true, permissions: ['benchmarks:run', 'ontologies:write'] };
+
+function settingsFor(model = 'claude-sonnet-5-5') {
+  return { suiteKey: KEY, suiteVersion: VERSION, dataFingerprint: 'data-1', provider: 'anthropic', model, agentConfig: null };
+}
+
+function make(row: any, opts: { model?: string; lastRun?: any } = {}) {
+  const prisma = {
+    benchmarkSuiteInstall: {
+      findUnique: jest.fn().mockResolvedValue(row),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      update: jest.fn(),
+    },
+    ontology: { findUnique: jest.fn().mockResolvedValue({ id: 'gen-onto', status: 'ready', dataAgentEnabled: false, updatedAt: new Date() }) },
+    semanticModel: { findUnique: jest.fn().mockResolvedValue({ model: { semantic_model: [] } }) },
+    semanticModelRun: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(opts.lastRun ?? null) },
+    auditEvent: { create: jest.fn() },
+  };
+  const suites = { isBusy: jest.fn().mockReturnValue(false), assertNoLiveBenchmark: jest.fn(), assertNotGenerating: jest.fn() };
+  const semanticModels = { createRun: jest.fn() };
+  const agent = { describeLlm: jest.fn().mockResolvedValue({ provider: 'anthropic', model: opts.model ?? 'claude-sonnet-5-5' }) };
+  const systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {}, benchmarks: { prices: [] } }) };
+  const service = new GeneratedSemanticsService(
+    prisma as any,
+    registry,
+    suites as any,
+    semanticModels as any,
+    agent as any,
+    {} as any,
+    {} as any,
+    systemSettings as any,
+  );
+  return { service, prisma, suites, semanticModels };
+}
+
+const readyRow = (over: any = {}) => ({
+  id: 'r1',
+  suiteKey: KEY,
+  suiteVersion: VERSION,
+  status: 'ready',
+  connectionId: 'c1',
+  databaseName: 'knecta_benchmark',
+  dataFingerprint: 'data-1',
+  generatedStatus: 'ready',
+  generatedOntologyId: 'gen-onto',
+  generatedSemanticModelId: 'gen-model',
+  generatedRunId: 'run-1',
+  generatedCacheKey: generationCacheKey(settingsFor()),
+  generatedSettings: { ...settingsFor(), cost: { usd: 0.25, known: true, unpricedModels: [] } },
+  generatedScore: null,
+  ...over,
+});
+
+describe('generationCacheKey', () => {
+  it('changes with any of its inputs and ignores key order', () => {
+    const base = settingsFor();
+    expect(generationCacheKey(base)).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(generationCacheKey({ ...base, agentConfig: { b: 1, a: 2 } })).toBe(generationCacheKey({ ...base, agentConfig: { a: 2, b: 1 } }));
+    expect(generationCacheKey({ ...base, model: 'other' })).not.toBe(generationCacheKey(base));
+    expect(generationCacheKey({ ...base, dataFingerprint: 'data-2' })).not.toBe(generationCacheKey(base));
+    expect(generationCacheKey({ ...base, suiteVersion: '99' })).not.toBe(generationCacheKey(base));
+  });
+});
+
+describe('GeneratedSemanticsService', () => {
+  it('reuses a variant generated with the current settings: no agent run, nothing spent', async () => {
+    const { service, semanticModels, prisma } = make(readyRow());
+    const res = await service.generate(KEY, admin);
+    expect(res).toMatchObject({ reused: true, status: 'ready', stale: false });
+    expect(semanticModels.createRun).not.toHaveBeenCalled();
+    expect(prisma.benchmarkSuiteInstall.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses without ontologies:write (403) and on a suite that is not ready (409)', async () => {
+    await expect(make(readyRow()).service.generate(KEY, { ...admin, permissions: ['benchmarks:run'] })).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(make(readyRow({ status: 'restoring' })).service.generate(KEY, admin)).rejects.toMatchObject({
+      response: { code: 'SUITE_NOT_READY' },
+    });
+    await expect(make(readyRow({ suiteVersion: '0' })).service.generate(KEY, admin)).rejects.toMatchObject({
+      response: { code: 'SUITE_VERSION_MISMATCH' },
+    });
+  });
+
+  it('requireCurrent: not generated, stale, or ready', async () => {
+    await expect(make(readyRow({ generatedStatus: 'none', generatedOntologyId: null })).service.requireCurrent(KEY)).rejects.toMatchObject({
+      response: { code: 'GENERATED_SEMANTICS_NOT_READY' },
+    });
+    await expect(make(readyRow(), { model: 'claude-opus-5-5' }).service.requireCurrent(KEY)).rejects.toMatchObject({
+      response: { code: 'GENERATED_SEMANTICS_STALE' },
+    });
+    const ok = await make(readyRow()).service.requireCurrent(KEY);
+    expect(ok).toMatchObject({ ontologyId: 'gen-onto', semanticModelId: 'gen-model', cacheKey: readyRow().generatedCacheKey });
+    expect(ok.modelHash).toMatch(/^sha256:/);
+  });
+
+  it('status reports a variant made with other settings as stale', async () => {
+    const status = await make(readyRow(), { model: 'claude-opus-5-5' }).service.status(KEY);
+    expect(status).toMatchObject({ status: 'ready', stale: true, cost: { usd: 0.25, known: true } });
+  });
+
+  it('estimate: zero when cached, else the last run priced today, else unknown', async () => {
+    expect(await make(readyRow()).service.estimate(KEY)).toMatchObject({ cached: true, usd: 0, basis: 'cached', lastCost: { usd: 0.25 } });
+
+    const lastRun = { promptTokens: 1_000_000, completionTokens: 100_000, llmProvider: 'anthropic', llmModel: 'claude-sonnet-5-5' };
+    const priced = await make(readyRow(), { model: 'claude-opus-5-5', lastRun }).service.estimate(KEY);
+    expect(priced).toMatchObject({ cached: false, needsGeneration: true, basis: 'last_generation', known: true });
+    expect(priced.usd).toBeCloseTo(2 + 1, 6); // $2/M in, $10/M out
+
+    const unpriced = await make(readyRow(), { model: 'x', lastRun: { ...lastRun, llmModel: 'no-such-model' } }).service.estimate(KEY);
+    expect(unpriced).toMatchObject({ known: false, basis: 'last_generation' });
+
+    const none = await make(readyRow({ generatedStatus: 'none', generatedRunId: null, generatedSettings: null })).service.estimate(KEY);
+    expect(none).toMatchObject({ cached: false, needsGeneration: true, usd: null, known: false, basis: 'none', lastCost: null });
+  });
+
+  it('marks a generation cut off by a restart failed', async () => {
+    const { service, prisma } = make(readyRow());
+    await service.onApplicationBootstrap();
+    expect(prisma.benchmarkSuiteInstall.updateMany).toHaveBeenCalledWith({
+      where: { generatedStatus: 'generating' },
+      data: { generatedStatus: 'failed', generatedErrorMessage: GENERATED_INTERRUPTED },
+    });
+  });
+});
+
+describe('ontologyForArm', () => {
+  const suite = { connectionId: 'c', ontologyId: 'gold-onto', generatedOntologyId: 'gen-onto' };
+  it('answers a generated arm on the generated ontology, others on the suite ontology', () => {
+    expect(ontologyForArm({ semantics: 'generated' }, suite)).toBe('gen-onto');
+    expect(ontologyForArm({ semantics: 'gold' }, suite)).toBe('gold-onto');
+    expect(ontologyForArm({}, suite)).toBe('gold-onto');
+  });
+  it('never falls back to gold for a generated arm', () => {
+    expect(() => ontologyForArm({ semantics: 'generated' }, { ...suite, generatedOntologyId: null })).toThrow(/no generated ontology/);
+  });
+});
+
+describe('SuiteInstallService while generating', () => {
+  const service = new SuiteInstallService(
+    {
+      benchmarkSuiteInstall: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'r', suiteKey: KEY, status: 'ready', ontologyId: 'o', semanticModelId: 's', connectionId: 'c', generatedStatus: 'generating' }),
+      },
+      benchmark: { count: jest.fn().mockResolvedValue(0) },
+    } as any,
+    { get: jest.fn() } as any,
+    registry,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    { getProvider: () => ({}) } as any,
+    {} as any,
+  );
+  it('refuses restore, reload and uninstall with 409 SUITE_BUSY', async () => {
+    for (const op of [() => service.restore(KEY, admin), () => service.reloadData(KEY, admin), () => service.uninstall(KEY, admin)]) {
+      await expect(op()).rejects.toBeInstanceOf(ConflictException);
+      await expect(op()).rejects.toMatchObject({ response: { code: 'SUITE_BUSY' } });
+    }
+  });
+});

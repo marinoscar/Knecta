@@ -43,6 +43,17 @@ export const BRAND = {
   },
 } as const;
 
+/**
+ * Categorical series for charts that compare a handful of things (benchmark
+ * arms), in the fixed order they are assigned: petrol, copper, then four hues
+ * apart from both and from the status colours. Each reads at 3:1 or better on
+ * the surface of its mode. `neutral` is the grey of a control series.
+ */
+export const BRAND_SERIES = {
+  light: { series: ['#155e95', '#c2410c', '#0f766e', '#7c3aed', '#be185d', '#4d7c0f'], neutral: '#6b7280' },
+  dark: { series: ['#6cb4e8', '#fb923c', '#2dd4bf', '#a78bfa', '#f472b6', '#a3e635'], neutral: '#94a3b8' },
+} as const;
+
 /** The wordmark and heading face; body text stays Inter. */
 export const DISPLAY_FONT = '"Space Grotesk", "Inter", "Helvetica Neue", Arial, sans-serif';
 

@@ -169,6 +169,16 @@ export const mockPermissions = {
     name: 'oauth_clients:write',
     description: 'Create and manage OAuth clients for AI apps (MCP)',
   },
+  benchmarksRead: {
+    id: randomUUID(),
+    name: 'benchmarks:read',
+    description: 'View benchmarks, suites and scorecards',
+  },
+  benchmarksRun: {
+    id: randomUUID(),
+    name: 'benchmarks:run',
+    description: 'Start and manage benchmarks and suites (spends LLM budget)',
+  },
 };
 
 export const mockRoles = {
@@ -482,6 +492,8 @@ export const rolePermissionsMap = {
     mockPermissions.llmProvidersDelete,
     mockPermissions.oauthClientsRead,
     mockPermissions.oauthClientsWrite,
+    mockPermissions.benchmarksRead,
+    mockPermissions.benchmarksRun,
   ],
   contributor: [
     mockPermissions.userSettingsRead,
@@ -734,6 +746,7 @@ export interface CreateMockOntologyOptions {
   status?: 'creating' | 'ready' | 'failed';
   nodeCount?: number | null;
   relationshipCount?: number | null;
+  dataAgentEnabled?: boolean;
   errorMessage?: string | null;
   createdByUserId?: string | null;
   createdAt?: Date;
@@ -752,6 +765,7 @@ export function createMockOntology(
     nodeCount = 25,
     relationshipCount = 30,
     errorMessage = null,
+    dataAgentEnabled = true,
     createdByUserId = null,
     createdAt = new Date(),
     updatedAt = new Date(),
@@ -766,6 +780,7 @@ export function createMockOntology(
     nodeCount,
     relationshipCount,
     errorMessage,
+    dataAgentEnabled,
     createdByUserId,
     createdAt,
     updatedAt,

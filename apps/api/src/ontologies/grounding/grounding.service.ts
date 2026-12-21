@@ -185,7 +185,14 @@ export class GroundingService {
     }
 
     const vector = await this.vectorSearch(ontologyId, queryEmbedding, mode, catalog, warnings);
-    const verifiedExamples = await this.retrieveVerifiedExamples(ontologyId, queryEmbedding, catalog, settings, warnings);
+    const verifiedExamples = await this.retrieveVerifiedExamples(
+      ontologyId,
+      queryEmbedding,
+      catalog,
+      settings,
+      warnings,
+      options.excludeVerifiedQueryIds,
+    );
 
     // ── Business concepts (BO.13): only with dataAgent.businessOntology.enabled ──
     const business = settings.businessOntology
@@ -557,6 +564,7 @@ export class GroundingService {
    * ontology's active verified queries, in process. Each example carries the
    * datasets its SQL references, which join the candidate set. A failure is
    * a warning, never an error: the pack is built without examples.
+   * `excludeIds` (BM.20 hold-out) leaves those queries out of this call only.
    */
   private async retrieveVerifiedExamples(
     ontologyId: string,
@@ -564,12 +572,14 @@ export class GroundingService {
     catalog: GroundingCatalog,
     settings: ResolvedGroundingSettings,
     warnings: string[],
+    excludeIds?: string[],
   ): Promise<VerifiedExample[]> {
     if (!this.verifiedQueriesService || !embedding || settings.maxVerifiedExamples <= 0) return [];
     try {
       const similar = await this.verifiedQueriesService.findSimilar(ontologyId, embedding, {
         threshold: settings.verifiedQueryThreshold,
         limit: settings.maxVerifiedExamples,
+        ...(excludeIds?.length ? { excludeIds } : {}),
       });
       return similar.map((e) => ({ ...e, datasets: datasetsReferencedBySql(e.sql, catalog.datasets) }));
     } catch (error) {

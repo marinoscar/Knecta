@@ -76,6 +76,8 @@ export interface SystemSettings {
   mcp?: McpSystemSettings;
   /** Data Agent settings (epic #108); the API fills defaults. */
   dataAgent?: DataAgentSystemSettings;
+  /** Benchmarks (epic #237); the API fills defaults. */
+  benchmarks?: BenchmarksSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -87,6 +89,27 @@ export interface ValueIndexSettings {
   maxValuesPerField: number;
   maxFieldsPerOntology: number;
   denyPatterns: string[];
+}
+
+export interface BenchmarkPriceOverride {
+  provider: string;
+  model: string;
+  /** USD per million tokens. */
+  inputPerMTok: number;
+  cachedInputPerMTok?: number;
+  outputPerMTok: number;
+  /** YYYY-MM-DD; the override applies from this date. */
+  effectiveDate?: string;
+}
+
+export interface BenchmarksSystemSettings {
+  enabled: boolean;
+  defaultTrials: number;
+  defaultBudgetUsd: number;
+  trialTimeoutSeconds: number;
+  healthMaxErrorRate: number;
+  maxArms: number;
+  prices?: BenchmarkPriceOverride[];
 }
 
 export interface DataAgentSystemSettings {
@@ -395,6 +418,13 @@ export interface Ontology {
   nodeCount: number;
   relationshipCount: number;
   errorMessage: string | null;
+  /** Offered in the Data Agent (chat picker, new messages, MCP). Absent on older APIs: treat as on. */
+  dataAgentEnabled?: boolean;
+  /**
+   * Key of the benchmark suite that owns the ontology (its gold ontology or its
+   * generated variant; BM.29, #300); null when none does. Absent on older APIs.
+   */
+  benchmarkSuiteKey?: string | null;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -571,6 +601,8 @@ export interface DataChat {
     status: string;
     datasetCount: number;
     semanticModelId: string;
+    /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
+    dataAgentEnabled?: boolean;
   };
   ownerId: string;
   createdAt: string;

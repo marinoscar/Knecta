@@ -191,3 +191,13 @@ npm run prisma:migrate
 - `src/config/configuration.ts` - Runtime configuration (constructs DATABASE_URL for the app)
 - `infra/compose/.env.example` - Environment variables template
 - `infra/compose/base.compose.yml` - Docker Compose configuration
+
+## verify-benchmark-packs.js
+
+Loads every built-in benchmark suite pack (`src/benchmarks/packs/`) from the built output in `dist` and checks its counts and content fingerprint against its manifest. It proves that `nest build` copied the pack's `.sql` and `.yaml` files (the `assets` entry in `nest-cli.json`).
+
+```bash
+npm run build && npm run benchmark:verify-dist
+```
+
+The API Dockerfile runs it in the build stage, so an image without the pack files fails to build. Exit code 0 when every pack loads and matches, 1 otherwise.

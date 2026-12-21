@@ -13,6 +13,7 @@ import {
 import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
+import { OntologyNotAvailableException } from './ontology-availability';
 
 describe('DataAgentService', () => {
   let service: DataAgentService;
@@ -26,6 +27,7 @@ describe('DataAgentService', () => {
     id: mockOntologyId,
     name: 'Test Ontology',
     status: 'ready',
+    dataAgentEnabled: true,
     createdByUserId: mockUserId,
     semanticModelId: 'model-123',
     semanticModel: {
@@ -164,6 +166,67 @@ describe('DataAgentService', () => {
 
       expect(mockPrisma.dataChat.create).not.toHaveBeenCalled();
     });
+
+    it('should refuse a switched-off ontology with 409 ONTOLOGY_NOT_AVAILABLE', async () => {
+      mockPrisma.ontology.findUnique.mockResolvedValue({
+        ...mockOntology,
+        dataAgentEnabled: false,
+      } as any);
+
+      const error = await service
+        .createChat({ name: 'New Chat', ontologyId: mockOntologyId }, mockUserId)
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(OntologyNotAvailableException);
+      expect(error.getStatus()).toBe(409);
+      expect(error.getResponse()).toEqual(
+        expect.objectContaining({ code: 'ONTOLOGY_NOT_AVAILABLE' }),
+      );
+      expect(mockPrisma.dataChat.create).not.toHaveBeenCalled();
+    });
+
+    it('should let the benchmark bypass create a chat on a switched-off ontology', async () => {
+      mockPrisma.ontology.findUnique.mockResolvedValue({
+        ...mockOntology,
+        dataAgentEnabled: false,
+      } as any);
+      mockPrisma.dataChat.create.mockResolvedValue(mockChat as any);
+
+      // Only src/benchmarks/ may pass this (architecture test)
+      await expect(
+        service.createChat(
+          { name: 'New Chat', ontologyId: mockOntologyId },
+          mockUserId,
+          { allowDisabled: true },
+        ),
+      ).resolves.toEqual(mockChat);
+    });
+  });
+
+  describe('assertOntologyAvailableForAgent', () => {
+    it('returns the ontology when it is switched on', async () => {
+      mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
+      await expect(
+        service.assertOntologyAvailableForAgent(mockOntologyId),
+      ).resolves.toEqual(mockOntology);
+    });
+
+    it('throws NotFoundException for an unknown ontology', async () => {
+      mockPrisma.ontology.findUnique.mockResolvedValue(null);
+      await expect(
+        service.assertOntologyAvailableForAgent(mockOntologyId),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws OntologyNotAvailableException when switched off', async () => {
+      mockPrisma.ontology.findUnique.mockResolvedValue({
+        ...mockOntology,
+        dataAgentEnabled: false,
+      } as any);
+      await expect(
+        service.assertOntologyAvailableForAgent(mockOntologyId),
+      ).rejects.toThrow(OntologyNotAvailableException);
+    });
   });
 
   describe('findChats', () => {
@@ -199,6 +262,7 @@ describe('DataAgentService', () => {
       expect(mockPrisma.dataChat.findMany).toHaveBeenCalledWith({
         where: {
           ownerId: mockUserId,
+          benchmarkId: null,
           name: { contains: 'test', mode: 'insensitive' },
         },
         skip: 0,
@@ -209,6 +273,7 @@ describe('DataAgentService', () => {
             select: {
               name: true,
               status: true,
+              dataAgentEnabled: true,
             },
           },
         },
@@ -255,6 +320,24 @@ describe('DataAgentService', () => {
         }),
       );
     });
+
+    it('never lists or counts benchmark chats (BM.8)', async () => {
+      const query: ChatQueryDto = {
+        page: 1,
+        pageSize: 20,
+        sortBy: 'updatedAt',
+        sortOrder: 'desc',
+      };
+      mockPrisma.dataChat.findMany.mockResolvedValue([]);
+      mockPrisma.dataChat.count.mockResolvedValue(0);
+
+      await service.findChats(query, mockUserId);
+
+      const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
+      const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
+      expect(listWhere.benchmarkId).toBeNull();
+      expect(countWhere.benchmarkId).toBeNull();
+    });
   });
 
   describe('findChatById', () => {
@@ -285,6 +368,7 @@ describe('DataAgentService', () => {
             select: {
               name: true,
               status: true,
+              dataAgentEnabled: true,
             },
           },
         },
@@ -482,6 +566,7 @@ describe('DataAgentService', () => {
       };
 
       mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
+      mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
       mockPrisma.$transaction.mockResolvedValue([
         userMessage,
         assistantMessage,
@@ -505,6 +590,7 @@ describe('DataAgentService', () => {
 
     it('should touch chat updatedAt', async () => {
       mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
+      mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
       mockPrisma.$transaction.mockResolvedValue([{}, {}] as any);
       mockPrisma.dataChat.update.mockResolvedValue(mockChat as any);
 
@@ -514,6 +600,25 @@ describe('DataAgentService', () => {
         where: { id: mockChatId },
         data: { updatedAt: expect.any(Date) },
       });
+    });
+  });
+
+  describe('createMessagePair on a switched-off ontology', () => {
+    it('refuses with 409 ONTOLOGY_NOT_AVAILABLE and writes nothing', async () => {
+      mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
+      mockPrisma.ontology.findUnique.mockResolvedValue({
+        ...mockOntology,
+        dataAgentEnabled: false,
+      } as any);
+
+      await expect(
+        service.createMessagePair(mockChatId, 'Test', mockUserId),
+      ).rejects.toThrow(OntologyNotAvailableException);
+      expect(mockPrisma.ontology.findUnique).toHaveBeenCalledWith({
+        where: { id: mockOntologyId },
+      });
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(mockPrisma.dataChat.update).not.toHaveBeenCalled();
     });
   });
 

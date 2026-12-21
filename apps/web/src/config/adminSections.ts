@@ -6,6 +6,7 @@
 import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import FlagOutlinedIcon from '@mui/icons-material/FlagOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
@@ -77,6 +78,15 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         path: '/admin/settings/ai-clients',
         // `oauth_clients:read` is what GET /api/oauth/clients enforces.
         permission: 'oauth_clients:read',
+      },
+      {
+        title: 'Benchmarks',
+        description: 'Measure the Data Agent and the ontology behind it.',
+        Icon: FactCheckOutlinedIcon,
+        path: '/admin/settings/benchmarks',
+        // `benchmarks:read` is what GET /api/benchmarks and /api/benchmarks/suites enforce;
+        // starting checks and benchmarks needs `benchmarks:run` (the page hides those actions).
+        permission: 'benchmarks:read',
       },
     ],
   },

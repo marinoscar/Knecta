@@ -7,7 +7,7 @@ import { createMockContributorUser, createMockViewerUser, authHeader } from './h
 import { installBusinessStore, BusinessStore } from './helpers/business-store.fake';
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
-import { buildOsiModel } from './benchmark/fixture/osi-model';
+import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
 
 /**
  * BO.5: the seed at ontology creation, POST /business/seed, and what a rebuild

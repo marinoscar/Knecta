@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
@@ -100,6 +101,38 @@ export const mcpSettingsPatchSchema = mcpSettingsSchema.partial();
 export function resolveMcpSettings(raw: unknown): McpSettings {
   const parsed = mcpSettingsSchema.safeParse(raw ?? {});
   return parsed.success ? parsed.data : mcpSettingsSchema.parse({});
+}
+
+/**
+ * Benchmark settings (epic #237, docs/specs/BENCHMARKS.md section 13). Optional
+ * block with defaults so settings rows written before it existed still parse.
+ */
+/** One price override; same shape as the price table entries (apps/api/src/llm/pricing.ts). */
+export const benchmarkPriceSchema = priceOverrideSchema;
+
+export type BenchmarkPrice = z.infer<typeof benchmarkPriceSchema>;
+
+export const benchmarksSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  defaultTrials: z.number().int().min(1).max(10).default(3),
+  defaultBudgetUsd: z.number().min(0).max(100000).default(20),
+  trialTimeoutSeconds: z.number().int().min(10).max(3600).default(180),
+  /** Share of errored trials above which a run is reported unhealthy (0 to 1). */
+  healthMaxErrorRate: z.number().min(0).max(1).default(0.05),
+  maxArms: z.number().int().min(1).max(20).default(6),
+  /** Price overrides; the built-in price table covers the rest. */
+  prices: z.array(benchmarkPriceSchema).max(200).optional(),
+});
+
+export type BenchmarksSettings = z.infer<typeof benchmarksSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const benchmarksSettingsPatchSchema = benchmarksSettingsSchema.partial();
+
+/** Resolve a stored (possibly missing or partial) `benchmarks` block to full settings. */
+export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
+  const parsed = benchmarksSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : benchmarksSettingsSchema.parse({});
 }
 
 /**
@@ -295,6 +328,7 @@ export const systemSettingsSchema = z.object({
     .optional(),
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
+  benchmarks: benchmarksSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

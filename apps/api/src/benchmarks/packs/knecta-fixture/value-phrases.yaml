@@ -1,0 +1,123 @@
+# Labelled value phrases for the value-index component check (BM.3, #240;
+# docs/specs/BENCHMARKS.md §7).
+#
+# Each entry is a question as a person types it, the phrase in it that names a
+# stored value, and the dataset, field and exact stored value the value index
+# (ValueIndexService.matchQuestion) should return for that phrase. Every
+# field is a value-index candidate of the gold model, and every value exists
+# in the seeded data; `value-phrases.spec.ts` (beside this file) checks both.
+#
+# Fields: id, question, phrase, dataset, field, value
+
+valuePhrases:
+  - id: vp_state_california
+    question: What was revenue from customers in California last year?
+    phrase: California
+    dataset: states
+    field: state_name
+    value: California
+
+  - id: vp_state_texas
+    question: How many orders came from Texas?
+    phrase: Texas
+    dataset: states
+    field: state_name
+    value: Texas
+
+  - id: vp_state_code_ny
+    question: List customers with state code NY
+    phrase: NY
+    dataset: customers
+    field: state_code
+    value: NY
+
+  - id: vp_region_west
+    question: Total sales in the West region by month
+    phrase: West
+    dataset: regions
+    field: region_name
+    value: West
+
+  - id: vp_category_electronics
+    question: Which Electronics products sold best?
+    phrase: Electronics
+    dataset: categories
+    field: category_name
+    value: Electronics
+
+  - id: vp_category_home_kitchen
+    question: Average discount on Home & Kitchen items
+    phrase: Home & Kitchen
+    dataset: categories
+    field: category_name
+    value: Home & Kitchen
+
+  - id: vp_status_cancelled
+    question: How many cancelled orders were there in 2024?
+    phrase: cancelled
+    dataset: orders
+    field: status
+    value: Cancelled
+
+  - id: vp_status_shipped
+    question: Show shipped orders that took more than five days
+    phrase: shipped
+    dataset: orders
+    field: status
+    value: Shipped
+
+  - id: vp_segment_corporate
+    question: Revenue from Corporate customers by quarter
+    phrase: Corporate
+    dataset: customers
+    field: segment
+    value: Corporate
+
+  - id: vp_segment_home_office
+    question: How many Home Office customers signed up in 2023?
+    phrase: Home Office
+    dataset: customers
+    field: segment
+    value: Home Office
+
+  - id: vp_city_seattle
+    question: Who are our biggest customers in Seattle?
+    phrase: Seattle
+    dataset: customers
+    field: city
+    value: Seattle
+
+  - id: vp_store_chicago_loop
+    question: What did the Chicago Loop store sell in December?
+    phrase: Chicago Loop
+    dataset: stores
+    field: store_name
+    value: Chicago Loop
+
+  - id: vp_promotion_summer_sale
+    question: Which products were part of the Summer Sale?
+    phrase: Summer Sale
+    dataset: promotions
+    field: promotion_name
+    value: Summer Sale
+
+  - id: vp_job_store_manager
+    question: When was each store manager hired?
+    phrase: store manager
+    dataset: employees
+    field: job_title
+    value: Store Manager
+
+  - id: vp_product_camping_tent
+    question: Units of camping tent on hand at each store
+    phrase: camping tent
+    dataset: products
+    field: product_name
+    value: Camping Tent
+
+  - id: vp_month_march
+    question: Orders placed in March, by year
+    phrase: March
+    dataset: dim_date
+    field: month_name
+    value: March

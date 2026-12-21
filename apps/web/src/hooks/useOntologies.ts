@@ -24,6 +24,8 @@ interface UseOntologiesResult {
   }) => Promise<void>;
   createOntology: (data: CreateOntologyPayload) => Promise<Ontology>;
   deleteOntology: (id: string) => Promise<void>;
+  /** Put an ontology the API returned (after a PATCH) in place in the list. */
+  replaceOntology: (updated: Ontology) => void;
 }
 
 export function useOntologies(): UseOntologiesResult {
@@ -100,6 +102,10 @@ export function useOntologies(): UseOntologiesResult {
     [fetchOntologies, page, pageSize],
   );
 
+  const replaceOntology = useCallback((updated: Ontology) => {
+    setOntologies((prev) => prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o)));
+  }, []);
+
   return {
     ontologies,
     total,
@@ -111,5 +117,6 @@ export function useOntologies(): UseOntologiesResult {
     fetchOntologies,
     createOntology,
     deleteOntology,
+    replaceOntology,
   };
 }

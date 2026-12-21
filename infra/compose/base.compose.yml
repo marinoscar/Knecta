@@ -46,6 +46,10 @@ services:
       - APP_URL=${APP_URL:-http://localhost:8319}
       # Encryption (for connection credentials at rest)
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      # Benchmarks: database that holds the built-in suite's warehouse data
+      - BENCHMARK_DB_NAME=${BENCHMARK_DB_NAME:-knecta_benchmark}
+      # Benchmarks: folder for downloaded public packs (empty: data/benchmark-packs)
+      - BENCHMARK_PACKS_DIR=${BENCHMARK_PACKS_DIR:-}
       # Warehouse connection pool (Data Agent queries)
       - WAREHOUSE_POOL_MAX_PER_KEY=${WAREHOUSE_POOL_MAX_PER_KEY:-4}
       - WAREHOUSE_POOL_IDLE_MS=${WAREHOUSE_POOL_IDLE_MS:-300000}

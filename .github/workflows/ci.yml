@@ -116,6 +116,72 @@ jobs:
         env:
           NODE_ENV: test
 
+  # The whole benchmark feature on real PostgreSQL and Neo4j, through the HTTP
+  # API, with a fake chat model: no provider key, no network, no token spent.
+  benchmarks-e2e:
+    name: Benchmarks End to End (fake model)
+    needs: changes
+    if: needs.changes.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: appdb_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/knecta-neo4j
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "cypher-shell -u neo4j -p knecta-neo4j 'RETURN 1'"
+          --health-interval 10s
+          --health-timeout 10s
+          --health-retries 20
+          --health-start-period 20s
+    env:
+      NODE_ENV: test
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: '5432'
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appdb_e2e
+      NEO4J_HOST: 127.0.0.1
+      NEO4J_PORT: '7687'
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: knecta-neo4j
+      BENCHMARK_DB_NAME: knecta_benchmark_e2e
+      BENCHMARK_E2E_IT: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Apply migrations
+        run: npm run prisma:migrate
+        working-directory: apps/api
+
+      - name: Run the benchmarks end-to-end test
+        run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg -w 1
+        working-directory: apps/api
+
   web:
     name: Web Tests (${{ matrix.shard }}/3)
     needs: changes
@@ -214,7 +280,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, api, web, docker-api, docker-web]
+    needs: [changes, scripts, api, benchmarks-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

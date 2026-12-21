@@ -394,7 +394,9 @@ export type DataAgentPhase =
   | 'sql_builder'
   | 'executor'
   | 'verifier'
-  | 'explainer';
+  | 'explainer'
+  /** Benchmark only (BM.18): the schema-only control arm's call and its one repair (`apps/api/src/benchmarks/control/`). */
+  | 'control';
 
 export type DataAgentEventType =
   | 'message_start'

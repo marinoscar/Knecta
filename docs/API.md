@@ -2044,7 +2044,32 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
+
+Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### PATCH /ontologies/:id
+Switch the ontology on or off for the Data Agent. Off keeps it out of new chats, new messages and MCP; existing chats stay readable, share links keep working, and the ontology pages, graph, rebuild, value index and verified queries are unchanged. Audited as `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <value> }`.
+
+**Permission:** `ontologies:write`
+
+**Request Body** (strict; no other key):
+```json
+{ "dataAgentEnabled": false }
+```
+
+**Response (200):** the ontology object (same shape as the rebuild response below) with the new `dataAgentEnabled`.
+
+**Error Cases:**
+- 400 Bad Request - Missing or non-boolean `dataAgentEnabled`, an unknown key, or an id that is not a UUID
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Ontology not found
+
+**Data Agent on a switched-off ontology:** `POST /data-agent/chats`, `POST /data-agent/chats/:id/messages` and `POST /data-agent/chats/:chatId/messages/:messageId/stream` answer 409 with body code `ONTOLOGY_NOT_AVAILABLE`:
+```json
+{ "statusCode": 409, "code": "ONTOLOGY_NOT_AVAILABLE", "message": "This ontology is not available in the Data Agent", "timestamp": "...", "path": "/api/data-agent/chats" }
+```
+`GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
 
 #### POST /ontologies/:id/rebuild
 Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is deleted and loaded again (datasets, fields, relationships, metrics and model context, as graph version 2), then dataset embeddings are regenerated. The ontology keeps its id, so its chats and preferences are kept. Synchronous: the response carries the final status. Audited as `ontology.rebuilt`.
@@ -2065,6 +2090,7 @@ Rebuild an ontology's Neo4j graph from its linked semantic model. The graph is d
     "status": "ready",
     "nodeCount": 152,
     "relationshipCount": 171,
+    "dataAgentEnabled": true,
     "errorMessage": null,
     "createdByUserId": "uuid",
     "createdAt": "2026-02-09T00:00:00.000Z",
@@ -2479,6 +2505,449 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 ---
 
+### Benchmarks
+
+Specification: [`docs/specs/BENCHMARKS.md`](specs/BENCHMARKS.md). Reads need `benchmarks:read`; operations need `benchmarks:run` (Admin by default). Install, reload-data and restore also need `ontologies:write`, because they write the suite's verified examples and rebuild its value index as the signed-in user (403 otherwise).
+
+#### Suites
+
+A suite is installed once per deployment. Its state is one of `not_installed`, `installing`, `reloading`, `restoring`, `failed`, `factory` (semantics as shipped) or `modified`.
+
+##### GET /benchmarks/suites?kind=built_in|ontology
+Built-in suites with their install and state, then (BM.20) ontology suites. `kind` narrows the list (400 for another value).
+
+**Response (200):**
+```json
+{
+  "data": [
+    {
+      "key": "knecta-fixture",
+      "version": 1,
+      "title": "Knecta fixture",
+      "description": "...",
+      "kind": "built_in",
+      "counts": { "questions": 83, "categories": 12, "verifiedQueries": 8, "tables": 13, "rows": 3700, "datasets": 13, "relationships": 18, "metrics": 7, "valuePhrases": 16 },
+      "changelog": [{ "version": 1, "date": "2026-12-21", "changes": "..." }],
+      "install": null,
+      "state": "not_installed"
+    },
+    {
+      "key": "ontology:4f1c…",
+      "kind": "ontology",
+      "ontologyId": "4f1c…",
+      "title": "Sales",
+      "description": "",
+      "version": "vq:9b2e…",
+      "category": "verified",
+      "verifiedQueries": 7,
+      "minVerifiedQueries": 5,
+      "available": true,
+      "state": "available",
+      "dataAgentEnabled": false
+    }
+  ]
+}
+```
+
+**Ontology suites (BM.20).** Listed only for a caller who also has `ontologies:read`: one entry per `ready` ontology that is not a built-in suite's. `verifiedQueries` counts its active verified queries; the ontology is `available` from `minVerifiedQueries` (5) up. `state` is `available`, `too_few_verified_queries` or `ontology_out_of_date` (the build recorded a model hash that differs from the model now). `version` hashes the active queries (a benchmark of a subset records the hash of its selection). Counts and hashes only: never a question or SQL. A switched-off ontology (`dataAgentEnabled: false`) can be benchmarked. The `:key` routes below are for built-in suites only.
+
+##### GET /benchmarks/suites/:key
+The suite's layers, counts, install and state. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt`, `restoredAt` and `generated` (`{ status, semanticModelId, ontologyId, generatedAt, errorMessage }`, the generated variant, spec §4.3). `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack.
+
+**Error Cases:** 400 malformed key (lower-case letters, digits and hyphens); 404 unknown suite.
+
+##### GET /benchmarks/suites/:key/changes
+Differences from factory settings, one entry per differing element. Elements are matched by name (verified examples by question) and compared as canonical JSON, so key order and the order of unordered lists never count.
+
+**Response (200):**
+```json
+{
+  "data": {
+    "key": "knecta-fixture",
+    "state": "modified",
+    "ontologyOutOfDate": true,
+    "ontologyOutOfDateReason": "model_changed",
+    "changes": [
+      { "kind": "dataset", "name": "orders", "change": "changed", "factory": { "name": "orders", "description": "..." }, "current": { "name": "orders", "description": "Edited" } },
+      { "kind": "metric", "name": "total_revenue", "change": "removed", "factory": { "name": "total_revenue" }, "current": null },
+      { "kind": "verified_example", "name": "How many orders were placed?", "change": "changed", "factory": { "status": "active" }, "current": { "status": "disabled" } }
+    ]
+  }
+}
+```
+`kind` is `model` (model-level name, description or AI context), `dataset` (without its fields), `field` (named `dataset.field`), `relationship`, `metric` or `verified_example`; `change` is `added`, `removed` or `changed`.
+
+**Error Cases:** 404 unknown or not installed suite.
+
+##### GET /benchmarks/suites/:key/questions
+Questions, categories and reference SQL of the pack: `{ key, version, categories, total, questions: [{ id, question, category, referenceSql, expect, followUpOf, orderMatters, tolerance }] }`.
+
+##### POST /benchmarks/suites/:key/install
+Starts the install in the background and answers **202** with `{ key, status, install }`; poll `GET /benchmarks/suites/:key`. Steps (spec §4.2): create the database `BENCHMARK_DB_NAME`, run `schema.sql`, load the data and record its fingerprint; create a read-only login and a system connection that uses it; insert the gold semantic model (`ready`); create the ontology through the ontology service and switch it off in the Data Agent; wait for the value index; sync the verified examples; write the factory hashes. Audited as `benchmark.suite_installed` (ids and outcome).
+
+- Idempotent: on a `ready` suite it changes nothing; on a `failed` one it runs again (Retry).
+- If the Knecta database user may not create the database or the login, nothing is created and the install ends `failed` with `adminSql`. There is no fallback to a read-write login.
+- Without an embedding provider the install ends `failed` with the reason (the ontology and verified examples need embeddings); it never reports `ready` with missing embeddings. A value index that indexes no field also fails it.
+- An install interrupted by an API restart is marked `failed` with a Retry at startup.
+
+**Error Cases:** 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown suite; 409 `SUITE_BUSY`.
+
+##### POST /benchmarks/suites/:key/reload-data
+**202.** Re-creates schema and data from the pack, re-grants the read-only login, records the data fingerprint and rebuilds the value index. Semantics are not touched.
+
+**Error Cases:** 403; 404 not installed; 409 `BENCHMARK_RUNNING` (a benchmark on the suite is queued or running) or `SUITE_BUSY`.
+
+##### POST /benchmarks/suites/:key/restore
+**202.** Restore factory settings: the gold semantic model and the pack's verified examples replace the current ones, the data is reloaded, the ontology is rebuilt in place (same id; past benchmarks stay linked) and the value index rebuilt. The **Available in the Data Agent** switch is left as set. Nothing outside the suite changes. Audited as `benchmark.suite_restored` (with `generatedRemoved`).
+
+Optional body: `{ "removeGenerated": true }` also deletes the generated variant (its semantic model and ontology). Without it the generated variant is kept.
+
+**Error Cases:** 400 invalid body; 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` (also while the semantic model is being generated) or `SUITE_INCOMPLETE` (the install never finished: Retry the install).
+
+##### DELETE /benchmarks/suites/:key
+Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model, the generated variant's semantic model and ontology, and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
+
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated).
+
+#### Public packs
+
+Downloadable public benchmarks (spec §4.6): BIRD Mini-Dev (`bird-minidev`) and LiveSQLBench Base-Lite (`livesqlbench-base-lite`). Knecta ships none of their data; an administrator downloads a pack from its publisher with the install route below, after the page has shown the source, the licence and the size. Nothing is downloaded at build or start time. Once installed, a pack is listed by `GET /benchmarks/suites` with `kind: "public"`, its semantics are generated with `POST /benchmarks/suites/:key/generated`, and benchmarks run on it with `semantics: "generated"` arms. The built-in suite routes `install`, `reload-data`, `restore`, `DELETE /benchmarks/suites/:key` and `POST /benchmarks/checks` answer **409 `PUBLIC_PACK`** for a public pack.
+
+##### GET /benchmarks/public-packs
+Every public pack with its source and install state (`benchmarks:read`). `GET /benchmarks/public-packs/:key` returns one (404 for an unknown key).
+
+**Response (200):**
+```json
+{
+  "data": [
+    {
+      "key": "bird-minidev",
+      "version": 1,
+      "title": "BIRD Mini-Dev (PostgreSQL)",
+      "description": "...",
+      "source": {
+        "publisher": "BIRD team (HKU and Alibaba DAMO)",
+        "homepage": "https://github.com/bird-bench/mini_dev",
+        "licence": { "name": "CC-BY-SA-4.0", "url": "https://creativecommons.org/licenses/by-sa/4.0/", "note": "..." },
+        "verifiedOn": "2026-12-21"
+      },
+      "artifacts": [
+        {
+          "id": "archive", "fileName": "minidev.zip", "description": "...",
+          "url": "https://bird-bench.oss-cn-beijing.aliyuncs.com/minidev.zip", "host": "bird-bench.oss-cn-beijing.aliyuncs.com",
+          "sizeBytes": 800943648, "sha256": "cc48ba16838204e4e214512030cb572eeb5f7bcdd999bae4b9b6ff12ec13b92f",
+          "checksum": { "known": true, "source": "pinned", "envVar": "BENCHMARK_PACK_SHA256_BIRD_MINIDEV_ARCHIVE" },
+          "downloaded": false
+        }
+      ],
+      "downloadBytes": 800943648,
+      "suppliedFiles": [],
+      "folder": "/app/data/benchmark-packs/bird-minidev",
+      "gradingRule": { "name": "bird_ex", "title": "BIRD execution accuracy (EX)", "description": "..." },
+      "hints": { "available": true, "description": "BIRD's per-question evidence (expert-written external knowledge)." },
+      "sampling": { "defaultSize": 150, "strata": "difficulty" },
+      "expected": { "questions": 500, "usableQuestions": 498, "databases": 11, "tables": 75 },
+      "databaseName": "knecta_benchmark_bird",
+      "blockers": [],
+      "state": "not_installed",
+      "install": null,
+      "installed": null
+    }
+  ]
+}
+```
+`state` is `not_installed`, `installing`, `ready` or `failed`. `checksum.source` is `pinned` (the adapter's value), `override` (the `envVar` environment variable) or `null` (unknown: the install is refused). `suppliedFiles` lists files the publisher does not serve publicly (LiveSQLBench's ground truth), each with `howToObtain`, `present` and `path`. `blockers` says, in words, why an install cannot start yet. `install` (or `null`) holds `status`, `suiteVersion`, `databaseName`, `connectionId`, `dataFingerprint`, `errorMessage`, `adminSql`, `installedAt` and `generatedStatus`; `installed` (once ready) holds `questions`, `sourceQuestions`, `sampleSize`, `excluded`, `excludedQuestions` (`[{ sourceId, reason }]`), `tables`, `rows` and `files` (name, SHA-256 and whether the checksum was `pinned`, `override` or `supplied`).
+
+##### POST /benchmarks/public-packs/:key/install
+Download, verify and install a pack in the background (`benchmarks:run`; **202**). Body:
+
+```json
+{ "acknowledgeSourceAndLicence": true, "sampleSize": 150 }
+```
+`acknowledgeSourceAndLicence` must be `true`: the administrator saw the source, the licence and the size. `sampleSize` (10-5000) installs a stratified sample (BIRD: by difficulty, default 150); `null` installs every question; omitted uses the pack's default. Each file is downloaded from the publisher to `BENCHMARK_PACKS_DIR/<key>/` and its SHA-256 checked: **a mismatch deletes the file and fails the install** before anything is read. The pack then loads into its own database with a read-only login, and each gold SQL runs once; questions whose gold SQL fails or returns more than 10,000 rows are excluded. A refused download fails the install with the blocked host in `errorMessage`. Audited as `benchmark.public_pack_installed` (`outcome`, and the error class on failure).
+
+**Response (202):** `{ "data": { "key": "bird-minidev", "status": "installing", "started": true, "sampleSize": 150 } }` (`started: false` when already ready).
+
+**Error Cases:** 400 `VALIDATION_ERROR` (no acknowledgement, bad `sampleSize`) or `INVALID_SAMPLE` (the pack has no sample option); 403; 404 unknown pack; 409 `CHECKSUM_UNKNOWN` (names the variable that sets it), `SUPPLIED_FILE_MISSING` (names the file and how to obtain it), `SUITE_BUSY`. Nothing is downloaded on any of these.
+
+##### DELETE /benchmarks/public-packs/:key?deleteFiles=true
+Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`.
+
+#### Generated semantics
+
+Knecta's semantic-model agent can generate the suite's semantic model itself; the benchmark then answers on an ontology built from it (arms with `semantics: "generated"`) and scores the model against the gold one (spec §4.3). Generation spends LLM tokens on the default provider; the result is cached per suite version, data fingerprint and generation settings (provider, model, `agentConfigs.semanticModel`).
+
+##### GET /benchmarks/suites/:key/generated
+`benchmarks:read`. The generated variant.
+
+**Response (200):**
+```json
+{
+  "data": {
+    "key": "knecta-fixture",
+    "status": "ready",
+    "semanticModelId": "uuid",
+    "ontology": { "id": "uuid", "status": "ready", "dataAgentEnabled": false, "builtAt": "2026-12-21T10:00:00Z" },
+    "run": { "id": "uuid", "status": "completed", "promptTokens": 48210, "completionTokens": 9120, "totalTokens": 57330, "llmCalls": 15, "llmProvider": "anthropic", "llmModel": "claude-sonnet-5-5", "startedAt": "...", "completedAt": "..." },
+    "generatedAt": "2026-12-21T10:00:00Z",
+    "errorMessage": null,
+    "stale": false,
+    "cacheKey": "sha256:...",
+    "currentCacheKey": "sha256:...",
+    "settings": { "suiteVersion": "3", "dataFingerprint": "sha256:...", "provider": "anthropic", "model": "claude-sonnet-5-5" },
+    "usage": { "promptTokens": 48210, "completionTokens": 9120, "totalTokens": 57330, "llmCalls": 15 },
+    "cost": { "usd": 0.18762, "known": true, "unpricedModels": [] },
+    "score": {
+      "relationships": { "gold": 18, "generated": 18, "matched": 17, "precision": 0.9444, "recall": 0.9444, "f1": 0.9444, "missed": ["dim_date.date_key = orders.ship_date"], "extra": ["employees.employee_id = orders.store_id"] },
+      "primaryKeys": { "gold": 13, "generated": 12, "matched": 12, "precision": 1, "recall": 0.9231, "f1": 0.96, "missed": ["promotions(promotion_id)"], "extra": [] },
+      "metrics": { "status": "scored", "gold": 7, "generated": 3, "matched": 2, "precision": 0.6667, "recall": 0.2857, "f1": 0.4, "missed": ["average_order_value", "..."], "extra": ["average_stock"], "unevaluated": [], "pairs": [{ "gold": "units_sold", "generated": "units" }] }
+    }
+  }
+}
+```
+`status` is `none`, `generating`, `ready` or `failed`. `stale` is true when the variant was generated with other settings, suite version or data: a benchmark will not use it until it is regenerated. `cost.known` is false when a model had no price (the figure is then a lower bound). Relationships match on unordered `table.column` endpoint pairs, primary keys on table and key columns, metrics on the result of their expression on the suite data (never on text); `score` holds names and counts, never a warehouse value. `metrics.status` is `inconclusive` (with `reason`) when a gold metric could not be evaluated.
+
+**Error Cases:** 404 unknown or not installed suite.
+
+##### POST /benchmarks/suites/:key/generated
+`benchmarks:run` and `ontologies:write`. **202** with the variant (as above) plus `reused`. Optional body `{ "regenerate": true }`.
+
+- When a `ready` variant was generated with the current settings, it is reused: `reused: true`, nothing runs and nothing is spent.
+- Otherwise the generation runs in the background (`status: "generating"`): a semantic-model run on the suite's read-only connection (its tokens recorded on the run), an ontology built from the model and switched off in the Data Agent, its value index, and the score against gold. Poll `GET .../generated`. The previous variant is replaced only when the new one is ready; a failed regeneration keeps it and shows `errorMessage`.
+- Audited as `benchmark.suite_generated` (ids, call and token counts, outcome; never a prompt or SQL). A generation interrupted by an API restart is marked `failed` at startup.
+
+**Error Cases:** 400 invalid body; 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown or not installed suite; 409 `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `SUITE_BUSY` or `BENCHMARK_RUNNING`.
+
+##### DELETE /benchmarks/suites/:key/generated
+`benchmarks:run`. **200** `{ key, removed }`: deletes the generated semantic model and its ontology (Neo4j graph included). The run row stays, with its tokens. Audited as `benchmark.suite_generated_removed`.
+
+**Error Cases:** 404 not installed; 409 `SUITE_BUSY` (generating) or `BENCHMARK_RUNNING`.
+
+#### Component checks
+
+Checks of the stages that feed the Data Agent, with no chat-model call (spec §7). Grounding embeds each question, so an embedding provider is needed; no LLM provider is. A run is stored in `benchmark_check_runs`.
+
+| Check (`name`) | What it measures | Metrics |
+|---|---|---|
+| `context_pack_recall` | For each question with reference SQL: are all its tables in the pack `GroundingService.buildContextPack` returns? A question passes at recall 1 | `meanRecall`, `strictRecall` (share of questions fully covered), `meanPackDatasets`, `meanPackTokens` (dataset YAML after trimming) |
+| `join_paths` | For each multi-table question: does `JoinPathResolverService.resolve` over the SQL's tables return exactly the joins of the reference SQL, each pointing the way the suite's gold relationships do (many side to one side, the fan-out direction)? An `ambiguous` answer passes when the reference joins are one of its alternatives | `exactMatchRate`, `wrongDirection`, `notDerivable` |
+| `value_index_matches` | For each labelled value phrase of the pack: does `ValueIndexService.matchQuestion` return the labelled dataset, field and value? | `recall` (phrases found), `precision` (correct matches / all matches) |
+| `semantic_model_vs_gold` | The suite's generated semantic model (see Generated semantics) against the gold model, one entry each for `relationships`, `metrics` and `primary_keys` (passed at F1 1); `skipped` with `no_generated_semantics` when there is no generated variant. Calls no model | `relationshipsPrecision`, `relationshipsRecall`, `relationshipsF1`, and the same for `metrics` and `primaryKeys`; each entry's `data` lists `missed` and `extra` |
+
+Outcomes per check and per question: `passed`, `failed`, `inconclusive` or `skipped`. A check passes only when every graded question passed; any failed question fails it; otherwise any question that could not be checked makes it `inconclusive`. A check that cannot run is `inconclusive` with a `reason`, never `passed`: `suite_not_installed`, `suite_not_ready`, `ontology_not_ready`, `suite_version_mismatch`, `embeddings_unavailable` (context pack only), `value_index_off`, `value_index_building`, `value_index_empty` (value index only). Join questions are `skipped` when they read one table, or when the reference SQL joins through a CTE or subquery or joins a table twice in different roles (its joins cannot be compared with a dataset-level resolution).
+
+Results hold ids, table, dataset and field names, edge keys (`orders(customer_id)>customers(customer_id)`), counts and timings: never a warehouse value (the value check names the expected `dataset.field`, not the value).
+
+##### POST /benchmarks/checks
+Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and starts it in the background; answers **202** with the run. A suite that is not installed still gets a run, whose checks are all `inconclusive`. A run interrupted by an API restart is marked `failed` at startup. Audited as `benchmark.checks_run` when the run ends (ids, status, per-check outcome and counts).
+
+**Response (202):**
+```json
+{
+  "data": {
+    "id": "5172a59c-c4f3-4392-9df6-894ca8113aef",
+    "suiteKey": "knecta-fixture",
+    "suiteVersion": "2",
+    "semanticsFingerprint": "sha256:fd3c...",
+    "status": "running",
+    "commit": null,
+    "startedAt": "2026-12-21T08:00:50.202Z",
+    "completedAt": null,
+    "results": null
+  }
+}
+```
+`semanticsFingerprint` hashes the suite key and version, the current semantic model hash, the verified examples hash and the data fingerprint (the same value a benchmark records, `computeSemanticsFingerprint` in `apps/api/src/benchmarks/suites/semantics-fingerprint.ts`); `commit` is `KNECTA_GIT_SHA` (null when not recorded).
+
+**Error Cases:** 400 missing or malformed `suite`; 403 missing `benchmarks:run`; 404 unknown suite; 409 `CHECKS_RUNNING` (a run of the suite is going).
+
+##### GET /benchmarks/checks/latest?suite=
+The most recent run of a suite (`benchmarks:read`). Once `status` is `completed`, `results` holds:
+
+```json
+{
+  "ontologyId": "…",
+  "durationMs": 8174,
+  "checks": [
+    {
+      "name": "join_paths",
+      "outcome": "passed",
+      "total": 43,
+      "passed": 43,
+      "metrics": { "questions": 43, "exactMatchRate": 1, "wrongDirection": 0, "notDerivable": 5, "inconclusive": 0 },
+      "durationMs": 9,
+      "perQuestion": [
+        {
+          "questionId": "j2_revenue_by_category",
+          "outcome": "passed",
+          "detail": "2 edge(s) match",
+          "data": { "tables": ["categories", "order_items", "products"], "expectedEdges": ["order_items(product_id)>products(product_id)", "products(category_id)>categories(category_id)"], "status": "ok", "expectedFanOut": false, "resolvedFanOut": false }
+        }
+      ]
+    }
+  ]
+}
+```
+A `failed` run has `results.error` and no checks.
+
+**Error Cases:** 400 missing `suite`; 404 unknown suite or no run yet.
+
+##### GET /benchmarks/checks/:id
+One run, same shape (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404 not found.
+
+#### Answer benchmarks
+
+A benchmark runs every selected question through the product Data Agent once per arm and trial (spec §8), one trial at a time in the background, and grades each trial (`pass`, `fail`, `error`, `skipped`). Shares are fractions between 0 and 1; a Wilson 95% interval is `[low, high]` in the list and `{ low, high }` in the scorecard; money is USD; times are ISO 8601. `costKnown: false` (or `cost.atLeast: true`) means a model had no price, so the figure is a lower bound. No MCP tool reaches any of these routes (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
+
+##### POST /benchmarks/estimate
+Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; **200**; no model is called). Body: the start body below; `name` is optional.
+
+- `trials` = questions (follow-up parents included) × arms × `trialsPerQuestion` (default `benchmarks.defaultTrials`).
+- **Basis**: the median (low end) and 90th percentile (high end) per trial of prompt tokens, completion tokens, model calls and duration of the last `completed` benchmark on the suite (a schema-only arm uses that benchmark's schema-only trials when it had some). With none, the pack defaults (the fixture's reference run). `basis.source` is `last_benchmark` or `pack_defaults`, with `description` in words.
+- **Spend**: per arm, the tokens priced with the price table and `benchmarks.prices` for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
+- **Time**: trials × median (low) and × p90 (high) duration.
+- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced with `benchmarks.prices` (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`). `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
+
+**Response (200):**
+```json
+{
+  "data": {
+    "trials": 498,
+    "questions": 83,
+    "trialsPerQuestion": 3,
+    "spendUsd": { "low": 41.2, "high": 63.9 },
+    "costKnown": true,
+    "durationSeconds": { "low": 26139, "high": 38112 },
+    "budgetUsd": 50,
+    "mayExceedBudget": true,
+    "perArm": [{ "ref": "arm-1", "label": "openai · gpt-5.5", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "semantics": "gold", "trials": 249, "spendUsd": { "low": 20.6, "high": 31.9 }, "priced": true }],
+    "basis": { "source": "pack_defaults", "benchmarkId": null, "benchmarkName": null, "completedAt": null, "description": "...", "profile": { "median": { "promptTokens": 13610, "completionTokens": 4835, "llmCalls": 7, "durationMs": 52488 }, "p90": { "...": 0 }, "sampleTrials": 0 }, "schemaOnlyProfile": null },
+    "generation": null
+  }
+}
+```
+
+With a generated arm, `generation` is for example:
+```json
+{ "cached": false, "needsGeneration": true, "usd": 0.84, "known": true, "basis": "last_generation", "lastCost": { "usd": 0.84, "known": true }, "arms": ["arm-2"] }
+```
+
+**Error Cases:** 400 invalid body (including a `schema_only` arm with `semantics: "generated"`), unknown question id or category (`INVALID_BENCHMARK`); 403 (an ontology suite also needs `ontologies:read`); 404 unknown suite or ontology.
+
+##### GET /benchmarks?page=&pageSize=
+Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ items, total, page, pageSize, totalPages }`. Each item:
+
+```json
+{
+  "id": "…", "name": "Nightly", "status": "completed",
+  "suiteKey": "knecta-fixture", "suiteVersion": "2", "semanticsState": "factory",
+  "arms": [{ "ref": "arm-1", "label": "GPT", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "semantics": "gold" }],
+  "progress": { "total": 166, "done": 166, "byVerdict": { "pass": 140, "fail": 20, "error": 2, "skipped": 4 } },
+  "budgetUsd": 20, "spentUsd": 12.4, "costKnown": true,
+  "topArm": { "ref": "arm-1", "label": "GPT", "accuracy": 0.875, "interval": [0.81, 0.92], "provisional": false },
+  "headlineWithheld": false, "headlineWithheldReason": null,
+  "ontologyLift": { "points": 23.5 },
+  "startedAt": "…", "completedAt": "…", "createdAt": "…"
+}
+```
+`semanticsState` is `factory`, `modified` or `generated` (every ontology arm used the generated variant). `arms[].semantics` is `gold` or `generated` for an ontology arm and `null` for `schema_only`. `arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
+
+##### POST /benchmarks
+Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
+
+```json
+{
+  "name": "Release check",
+  "suite": "knecta-fixture",
+  "categories": ["join_2"],
+  "arms": [
+    { "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "label": "GPT" },
+    { "providerId": "<llm_providers id>", "model": "claude-sonnet-4-5", "mode": "schema_only" }
+  ],
+  "trialsPerQuestion": 3,
+  "budgetUsd": 20,
+  "trialTimeoutSeconds": 180
+}
+```
+`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+
+**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
+
+##### GET /benchmarks/:id
+The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `hints` (a public pack's hints setting as the config records it, else `null`), `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
+
+##### GET /benchmarks/:id/trials
+Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd`, `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
+
+##### GET /benchmarks/:id/trials/:trialId
+One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts), `grounding` and `traceAvailable`. `grounding` (BM.27) is `{ datasets: [{ name, needed }], neededKnown, joinPath: [{ from, to, relationship }] | null } | null`: the context pack's datasets with the ones the reference SQL reads marked `needed` (`neededKnown` is `false` when there is no reference SQL, as on an ontology suite), and the join path the resolver returned (`from` the many side; `[]` when every step reads one dataset, `null` when no join plan was recorded). It is read from the trial's stored message metadata only (no LLM call, no warehouse query), holds names only (never a value), and is `null` when nothing was recorded, the trial has no message, or the arm is schema-only (spec §11.5). On an ontology suite `question` is `null` (the text and SQL stay on the ontology's Verified queries tab); a reference SQL that failed is verdict `error`, `failureReason` `reference_error`, with the dry-run or (redacted) execution error in the `reference` check. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
+
+##### GET /benchmarks/:id/trials/:trialId/traces
+The full LLM trace of one trial (BM.25, #281). Needs both `benchmarks:read` and `data_agent:read`. Benchmark chats belong to the benchmark system user, so the owner-only `GET /data-agent/chats/:chatId/messages/:messageId/traces` cannot serve them; that route stays owner-only. Returns the same JSON array as that route (ordered by `callIndex`, same fields), for the trial's own chat and message only. Prompts can hold value-index values: treat the response as sensitive; it is never logged. Audited as `benchmark.trace_viewed` (`trialId`, `chatId`, `messageId`, `traceCount`: ids and a count only). **Error Cases:** 400 not a UUID; 403 missing either permission; 404 unknown benchmark or trial, a trial with no chat or message (for example a control trial, or one that never ran), or a chat whose `benchmark_id` is not `:id`.
+
+##### GET /benchmarks/:id/scorecard
+The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark is queued or running, cached in `benchmarks.summary` when it ends (recomputed when the cached one is of another format version). `{ format: "benchmark-scorecard", version, computedAt, trialsPerQuestion, progress, health, arms, categories, matrix, notAlwaysPassed, ontologyLift }`; Optional `gradingRule` (`{ name, title, description }`: `knecta`, or a public pack's `bird_ex` or `livesqlbench_soft_ex`) and `hints` (`true`/`false` for a public pack, else `null`) name how the `rows` check graded and whether hints were given. `arms` are in ranking order, each with accuracy, all-trials-pass, reliability score, cost, latency, model calls, recall, guards, failure and error reasons, ranking and per-category figures.
+
+##### GET /benchmarks/:id/export?format=json|csv
+Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachment (`Content-Disposition: attachment; filename="benchmark-<id>.<ext>"`), not in the `{ data }` envelope.
+
+- `json`: `{ format: "benchmark-export", version: 1, exportedAt, benchmark, scorecard }`; `scorecard` is exactly `GET /benchmarks/:id/scorecard`, `benchmark` exactly `GET /benchmarks/:id`.
+- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`.
+
+Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
+
+##### GET /benchmarks/:id/compare?baseline=:otherId
+Compare a benchmark with a baseline (`benchmarks:read`; spec §10). Without `baseline`, the benchmark's stored `baselineId` is used.
+
+- Both benchmarks must have the same suite key and version, else **409** `BENCHMARK_SUITE_MISMATCH` (`details` gives both).
+- Arms are matched by `ref`, then by label (trimmed, case-insensitive). Arms left over on either side are listed in `unmatchedArms`.
+- Each matched arm has deltas overall (`deltas`) and per category (`categories[]`, with `inCurrent` and `inBaseline`). The metrics are `accuracy`, `allTrialsPass`, `reliabilityScore`, `costPerCorrectUsd`, `latencyMedianMs`, `medianLlmCalls` and `contextPackRecall`.
+- A delta is `{ kind, higherIsBetter, baseline, current, delta, relativeChange, direction, withinNoise }`:
+  - `direction` is `better`, `worse`, `same`, or `not_comparable` when a side has no value.
+  - For rates (`kind: "rate"`: accuracy, all trials pass), `withinNoise` means the two Wilson 95% intervals overlap. Both intervals are included.
+  - For the other metrics (`kind: "value"`), `withinNoise` means the relative change is under 5%. A change from 0 is never noise.
+  - The cost delta also carries `atLeast` for each side.
+  - `direction` is the raw sign: show a delta within noise as neutral.
+- `flipped.fixed` lists questions that were not all-pass in the baseline and are all-pass now; `flipped.broken` lists the reverse. Each entry is `{ questionId, category, currentTrialId, baselineTrialId }`. Only questions judged on both sides count (`comparedQuestions`).
+- `current` and `baseline` each give the id, name, status, suite, `commit`, `semanticsState`, `semanticsFingerprint`, times and `headlineWithheld`.
+- `sameCommit` and `sameSemantics` are `null` when a side lacks the value.
+- `settingsDifferences` lists the dotted keys of the settings snapshot whose values differ (keys only, never values).
+
+```json
+{
+  "data": {
+    "format": "benchmark-compare", "version": 1,
+    "current": { "id": "...", "commit": "def5678", "semanticsState": "modified", "...": "..." },
+    "baseline": { "id": "...", "commit": "abc1234", "semanticsState": "factory", "...": "..." },
+    "sameCommit": false, "sameSemantics": false,
+    "settingsDifferences": ["dataAgent.fastPath.enabled"],
+    "arms": [{
+      "current": { "ref": "a1", "label": "GPT", "mode": "ontology" },
+      "baseline": { "ref": "a1", "label": "GPT", "mode": "ontology" },
+      "matchedBy": "ref",
+      "deltas": { "accuracy": { "kind": "rate", "baseline": 0.75, "current": 0.9, "delta": 0.15, "direction": "better", "withinNoise": true, "...": "..." }, "...": "..." },
+      "categories": [{ "category": "join_2", "inCurrent": true, "inBaseline": true, "deltas": { "...": "..." } }],
+      "comparedQuestions": 76,
+      "flipped": { "fixed": [{ "questionId": "q12", "category": "join_2", "currentTrialId": "...", "baselineTrialId": "..." }], "broken": [] }
+    }],
+    "unmatchedArms": { "current": [], "baseline": [] }
+  }
+}
+```
+
+**Error Cases:** 400 not a UUID, `NO_BASELINE` (none given or stored), `INVALID_BASELINE` (the benchmark itself); 404 unknown benchmark or baseline; 409 `BENCHMARK_SUITE_MISMATCH`.
+
+##### PATCH /benchmarks/:id
+Remember a baseline: `{ "baselineId": "<uuid>" }`, or `null` to clear it (`benchmarks:run`; **200**, the benchmark as `GET /benchmarks/:id`). The baseline must exist, be another benchmark, and have the same suite key and version. No other field is accepted. Audited as `benchmark.baseline_set` with `baselineId` and `previousBaselineId` only. **Error Cases:** 400 invalid body or `INVALID_BASELINE` (unknown, or the benchmark itself); 404 unknown benchmark; 409 `BENCHMARK_SUITE_MISMATCH`.
+
+##### POST /benchmarks/:id/cancel
+Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark). Pending and running trials become `skipped` (`cancelled`), the running trial is stopped and the scorecard cached. Idempotent on a cancelled benchmark. Audited as `benchmark.cancelled`. **Error Cases:** 404; 409 `BENCHMARK_NOT_LIVE` (it completed or failed).
+
+##### DELETE /benchmarks/:id?deleteChats=true
+Delete an ended benchmark and its trials (`benchmarks:run`; **204**). With `deleteChats=true` the chats its trials ran in (owned by the benchmark system user) are deleted too; otherwise they stay, unlinked. Audited as `benchmark.deleted` (status, trials, `deleteChats`, `deletedChats`). **Error Cases:** 404; 409 `BENCHMARK_LIVE` (queued or running: cancel it first).
+
+---
+
 ### Health
 
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.
@@ -2612,6 +3081,19 @@ Deployed version information. The git commit is the version; there is no product
 | `CONFLICT` | 409 | Resource already exists or version mismatch |
 | `NOT_AUTHORIZED` | 403 | Email not in allowlist |
 | `VERSION_MISMATCH` | 409 | Optimistic concurrency conflict (If-Match header) |
+| `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
+| `SUITE_BUSY` | 409 | The benchmark suite is being installed, reloaded or restored |
+| `BENCHMARK_LIVE` | 409 | The benchmark is queued or running (delete) |
+| `BENCHMARK_NOT_LIVE` | 409 | The benchmark already completed or failed (cancel) |
+| `SUITE_NOT_READY` | 409 | The suite is not installed and ready (start) |
+| `SUITE_VERSION_MISMATCH` | 409 | The installed suite version differs from the pack: restore it (start) |
+| `ONTOLOGY_OUT_OF_DATE` | 409 | The suite's ontology was not built from its current semantic model: rebuild it (start) |
+| `GENERATED_SEMANTICS_NOT_READY` | 409 | An arm uses generated semantics and the suite has no ready generated variant (start) |
+| `GENERATED_SEMANTICS_STALE` | 409 | The generated variant was made with another suite version, data or settings: regenerate it (start) |
+| `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
+| `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
+| `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 
@@ -2620,6 +3102,8 @@ Deployed version information. The git commit is the version; there is no product
 ## Rate Limits
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
+
+Two routes are limited in the API process today: `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); both answer 429 with `Retry-After`.
 
 **Recommended limits:**
 

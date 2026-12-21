@@ -28,7 +28,9 @@ import {
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
 import { usePermissions } from '../hooks/usePermissions';
+import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
+import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import {
   EmptyState,
   ErrorBanner,
@@ -59,6 +61,7 @@ export default function OntologiesPage() {
     error,
     fetchOntologies,
     deleteOntology,
+    replaceOntology,
   } = useOntologies();
 
   const { hasPermission } = usePermissions();
@@ -125,6 +128,24 @@ export default function OntologiesPage() {
     }
   };
 
+  const availabilitySwitch = (o: Ontology) => (
+    <OntologyAvailabilitySwitch
+      ontology={o}
+      canWrite={canWrite}
+      onChanged={(updated) => {
+        replaceOntology(updated);
+        setSnackbar({
+          open: true,
+          message: updated.dataAgentEnabled === false
+            ? `"${o.name}" is off for the Data Agent`
+            : `"${o.name}" is available in the Data Agent`,
+          severity: 'success',
+        });
+      }}
+      onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
+    />
+  );
+
   const rowActions = (ontology: Ontology) => (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
       <Tooltip title="View details">
@@ -153,9 +174,12 @@ export default function OntologiesPage() {
       header: 'Name',
       render: (o) => (
         <Box>
-          <Typography variant="body2" sx={{ fontWeight: 500 }}>
-            {o.name}
-          </Typography>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <Typography variant="body2" sx={{ fontWeight: 500 }}>
+              {o.name}
+            </Typography>
+            <BenchmarkSuiteChip ontology={o} />
+          </Stack>
           {o.description && (
             <Typography variant="caption" color="text.secondary">
               {o.description}
@@ -168,6 +192,7 @@ export default function OntologiesPage() {
     { key: 'status', header: 'Status', render: (o) => <StatusChip status={o.status} /> },
     { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => o.nodeCount },
     { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => o.relationshipCount },
+    { key: 'dataAgent', header: AVAILABILITY_LABEL, render: availabilitySwitch },
     { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => formatDate(o.createdAt) },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
   ];
@@ -180,7 +205,10 @@ export default function OntologiesPage() {
             <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
               {o.name}
             </Typography>
-            <StatusChip status={o.status} />
+            <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              <BenchmarkSuiteChip ontology={o} />
+              <StatusChip status={o.status} />
+            </Stack>
           </Stack>
           {o.description && (
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
@@ -195,7 +223,15 @@ export default function OntologiesPage() {
           </Typography>
         </CardContent>
       </CardActionArea>
-      <CardActions sx={{ justifyContent: 'flex-end', pt: 0 }}>{rowActions(o)}</CardActions>
+      <CardActions sx={{ justifyContent: 'space-between', pt: 0, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Typography variant="caption" color="text.secondary">
+            {AVAILABILITY_LABEL}
+          </Typography>
+          {availabilitySwitch(o)}
+        </Box>
+        {rowActions(o)}
+      </CardActions>
     </Card>
   );
 

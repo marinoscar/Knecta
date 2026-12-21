@@ -543,6 +543,8 @@ export async function getOntologies(params?: {
   status?: string;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+  /** Only ontologies switched on (true) or off (false) for the Data Agent. */
+  dataAgentEnabled?: boolean;
 }): Promise<OntologiesResponse> {
   const searchParams = new URLSearchParams();
   if (params?.page) searchParams.set('page', String(params.page));
@@ -551,12 +553,18 @@ export async function getOntologies(params?: {
   if (params?.status) searchParams.set('status', params.status);
   if (params?.sortBy) searchParams.set('sortBy', params.sortBy);
   if (params?.sortOrder) searchParams.set('sortOrder', params.sortOrder);
+  if (params?.dataAgentEnabled !== undefined) searchParams.set('dataAgentEnabled', String(params.dataAgentEnabled));
   const query = searchParams.toString();
   return api.get<OntologiesResponse>(`/ontologies${query ? `?${query}` : ''}`);
 }
 
 export async function getOntology(id: string): Promise<Ontology> {
   return api.get<Ontology>(`/ontologies/${id}`);
+}
+
+/** Switch an ontology on or off for the Data Agent (`ontologies:write`). */
+export async function updateOntology(id: string, data: { dataAgentEnabled: boolean }): Promise<Ontology> {
+  return api.patch<Ontology>(`/ontologies/${id}`, data);
 }
 
 export async function createOntology(data: CreateOntologyPayload): Promise<Ontology> {

@@ -9,6 +9,7 @@ import {
   Snackbar,
   Tab,
   Tabs,
+  Typography,
   useTheme,
 } from '@mui/material';
 import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
@@ -17,6 +18,7 @@ import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
+import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import { usePermissions } from '../hooks/usePermissions';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
@@ -313,6 +315,17 @@ export default function OntologyDetailPage() {
               onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
             />
           )}
+          <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+            <Typography variant="body2" color="text.secondary">
+              {AVAILABILITY_LABEL}
+            </Typography>
+            <OntologyAvailabilitySwitch
+              ontology={ontology}
+              canWrite={canWrite}
+              onChanged={(updated) => setOntology((prev) => (prev ? { ...prev, ...updated } : updated))}
+              onError={(message) => setSnackbar({ open: true, message, severity: 'error' })}
+            />
+          </Box>
         </Stack>
       </PageHeader>
 

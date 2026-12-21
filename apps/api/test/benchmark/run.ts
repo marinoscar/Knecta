@@ -1,10 +1,13 @@
 /**
- * Data Agent benchmark runner (epic #108, DA2.1).
+ * Data Agent benchmark runner, the developer path (epic #108, DA2.1; BM.23).
  *
  *   npm run benchmark:data-agent -- [--runs 3] [--category join_2] [--compare old.json]
  *
- * Needs PostgreSQL, Neo4j and a real LLM key (see docs/TESTING.md). It does not
- * run in the default CI job; use the manual "Data Agent benchmark" workflow.
+ * Needs PostgreSQL, Neo4j and a real LLM key, but no running API (see
+ * docs/TESTING.md). It shares the pack, the grading rules and the scorecard
+ * with the product feature (src/benchmarks/); the report carries the same
+ * scorecard object as GET /api/benchmarks/:id/scorecard. It does not run in the
+ * default CI job; use the manual "Data Agent benchmark" workflow.
  */
 import 'dotenv/config';
 import 'reflect-metadata';
@@ -13,11 +16,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CliOptions, parseArgs, USAGE } from './lib/cli';
 import { checkEnvironment, benchmarkProvider } from './lib/env';
-import { loadQuestions, selectQuestions } from './lib/questions';
+import { loadQuestions, selectQuestions } from '../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH, VERIFIED_QUERIES_PATH } from './lib/pack';
 import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } from './lib/report';
-import { computeRunMetrics, countQueryCalls } from './lib/metrics';
-import { gradeRun } from './lib/grade';
-import { extractReferenceTables, retrievalRecall } from './lib/retrieval';
+import { computeRunMetrics, countQueryCalls } from '../../src/benchmarks/grading/metrics';
+import { gradeRun } from '../../src/benchmarks/grading/grade';
+import { extractReferenceTables, retrievalRecall } from '../../src/benchmarks/grading/retrieval';
+import { costOfAnswer, type TraceUsage } from '../../src/llm/pricing';
 import { BenchmarkQuestion, BenchmarkReport, QuestionResult, ResultSet, RunResult, TimedEvent, TraceRow } from './lib/types';
 
 function readReport(file: string): BenchmarkReport {
@@ -56,7 +61,7 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const questionsAll = loadQuestions();
+  const questionsAll = loadQuestions(QUESTIONS_PATH);
   const selected = selectQuestions(questionsAll, {
     category: opts.category ?? undefined,
     ids: opts.ids,
@@ -71,7 +76,7 @@ async function main(): Promise<number> {
   if (!env.ok) {
     console.error('The benchmark cannot start: the environment is incomplete.\n');
     for (const m of env.messages) console.error(`  - ${m}`);
-    console.error('\nSee docs/TESTING.md, "Data Agent benchmark", for the full list.');
+    console.error('\nSee docs/TESTING.md, "Benchmarks", for the full list.');
     return 2;
   }
 
@@ -110,7 +115,7 @@ async function main(): Promise<number> {
     // DA2.15: with --verified-queries the benchmark ontology holds the file's
     // verified queries; without it, none (the with/without comparison).
     const { VerifiedQueriesController } = await import('../../src/ontologies/verified-queries/verified-queries.controller');
-    const { loadVerifiedQueries, syncVerifiedQueries, VERIFIED_QUERIES_PATH } = await import('./lib/verified-queries');
+    const { loadVerifiedQueries, syncVerifiedQueries } = await import('../../src/benchmarks/suites/verified-queries');
     const verifiedEntries =
       opts.verifiedQueries === null
         ? []
@@ -192,12 +197,23 @@ async function main(): Promise<number> {
 
         // Traces are persisted fire-and-forget: wait briefly for them.
         const expectedCalls = events.filter((e) => e.event.type === 'llm_call_end').length;
-        let traces: TraceRow[] = [];
+        let traces: Array<TraceRow & TraceUsage> = [];
         for (let attempt = 0; attempt < 20; attempt++) {
           traces = (await prisma.llmTrace.findMany({
             where: { messageId: assistantMessage.id },
-            select: { phase: true, purpose: true, promptTokens: true, completionTokens: true, totalTokens: true, durationMs: true, error: true },
-          })) as unknown as TraceRow[];
+            select: {
+              phase: true,
+              purpose: true,
+              provider: true,
+              model: true,
+              promptTokens: true,
+              completionTokens: true,
+              totalTokens: true,
+              durationMs: true,
+              startedAt: true,
+              error: true,
+            },
+          })) as unknown as Array<TraceRow & TraceUsage>;
           if (traces.length >= expectedCalls) break;
           await sleep(250);
         }
@@ -220,7 +236,16 @@ async function main(): Promise<number> {
             ? { correct: false, failureReason: ref }
             : gradeRun(q, metrics, { reference: ref, actual, actualError, queryCalls: countQueryCalls(events) });
 
-        const result: RunResult = { run, correct: grade.correct, failureReason: grade.failureReason, metrics };
+        // Priced with the built-in price table (no `benchmarks.prices` overrides).
+        const cost = costOfAnswer(traces);
+        const result: RunResult = {
+          run,
+          correct: grade.correct,
+          failureReason: grade.failureReason,
+          metrics,
+          costUsd: cost.usd,
+          costKnown: cost.known,
+        };
         runsByQuestion.get(q.id)!.push(result);
         fs.appendFileSync(checkpointPath, JSON.stringify({ id: q.id, result }) + '\n');
         log(

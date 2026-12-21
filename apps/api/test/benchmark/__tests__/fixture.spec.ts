@@ -1,8 +1,9 @@
 import { DuckFixture } from '../fixture/duckdb-fixture';
-import { FIXTURE_SCHEMA, TABLE_ORDER, buildFixtureData, insertStatements, sqlLiteral } from '../fixture/data';
-import { buildOsiModel, osiModelFingerprint } from '../fixture/osi-model';
-import { loadQuestions } from '../lib/questions';
-import { compareResultSets } from '../lib/compare';
+import { FIXTURE_SCHEMA, TABLE_ORDER, buildFixtureData, insertStatements, sqlLiteral } from '../../../src/benchmarks/packs/knecta-fixture/data';
+import { buildOsiModel, osiModelFingerprint } from '../../../src/benchmarks/packs/knecta-fixture/osi-model';
+import { loadQuestions } from '../../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH } from '../lib/pack';
+import { compareResultSets } from '../../../src/benchmarks/grading/compare';
 import { looksNonText, selectFieldCandidates } from '../../../src/ontologies/value-index/field-selection';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../src/common/schemas/settings.schema';
 
@@ -96,7 +97,7 @@ describe('fixture warehouse and reference queries (DuckDB)', () => {
     }
   });
 
-  const questions = loadQuestions().filter((q) => q.referenceSql);
+  const questions = loadQuestions(QUESTIONS_PATH).filter((q) => q.referenceSql);
 
   it.each(questions.map((q) => [q.id, q.referenceSql!] as const))('reference query %s runs and returns rows', async (_id, sql) => {
     const res = await db.query(sql);

@@ -11,7 +11,7 @@ This document describes the testing strategy, frameworks, and conventions used i
 5. [Mocking Strategies](#mocking-strategies)
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
-8. [Data Agent Benchmark](#data-agent-benchmark)
+8. [Benchmarks](#benchmarks)
 9. [Business Ontology Tests](#business-ontology-tests-epic-202)
 10. [Test Configuration](#test-configuration)
 11. [Best Practices](#best-practices)
@@ -619,26 +619,67 @@ To add a job:
 2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`.
 3. Add the job to the `needs` list of "CI Result".
 
-## Data Agent Benchmark
+## Benchmarks
 
-The command-line benchmark below stays as it is. The product feature is specified in [specs/BENCHMARKS.md](specs/BENCHMARKS.md) and tracked in epic [#237](https://github.com/marinoscar/Knecta/issues/237).
+Benchmarks measure whether the Data Agent answers correctly, what the ontology adds, and whether a change made things better or worse. They are a product feature in **Administration > Benchmarks** (`/admin/settings/benchmarks`), with the same operations in the CLI (`app benchmarks`) and the API (`/api/benchmarks`, [API.md](API.md), "Benchmarks"). Specification: [specs/BENCHMARKS.md](specs/BENCHMARKS.md) (epic [#237](https://github.com/marinoscar/Knecta/issues/237)). Rules for changing them: `AGENTS.md`, "Benchmarks rules".
 
-The Data Agent benchmark (epic #108) measures accuracy, LLM call count and latency per question category against a fixed, invented retail warehouse. Every change to the agent's prompts, routing or grounding should be compared against an earlier report. It lives in `apps/api/test/benchmark/`.
+There are three levels, from free to paid:
 
-### What is in it
+| Level | What it measures | Cost | Where |
+|---|---|---|---|
+| Offline specs | Pack validity, reference SQL, grading, scorecard, compare, trial executor, guards | None | `npm test` (CI) |
+| Component checks | Context-pack recall, join paths, value index matches, generated semantic model against gold | No chat-model call (embeddings only) | Administration > Benchmarks, `app benchmarks checks`, `POST /api/benchmarks/checks` |
+| Answer benchmark | Accuracy (Wilson 95% interval), all-trials-pass, reliability, cost, latency, model calls per arm and category; ontology lift against a schema-only control arm | Spends LLM tokens under a budget | Administration > Benchmarks, `app benchmarks run`, `POST /api/benchmarks`; the developer runner |
 
-| Path | Purpose |
-|---|---|
-| `fixture/schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
-| `fixture/data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
-| `fixture/osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
-| `questions.yaml` | 83 questions in 12 categories with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3 and `information` has 4) |
-| `lib/` | Result comparator, metrics from events and `LlmTrace`, grading, report and comparison, CLI parsing |
-| `run.ts` | The runner |
+A benchmark never runs in the default CI job and is never a merge gate. A change to prompts, routing, grounding or verification states the component-check result in its PR, and either the answer-benchmark result or that it was **not run** and why (`AGENTS.md`, "Data Agent rules").
 
-### Running it
+### The product feature
 
-The runner needs PostgreSQL, Neo4j and a real LLM key, so it never runs in the default CI job. It stops with a list of what is missing if the environment is incomplete.
+Everything runs against the API; reading needs `benchmarks:read`, operations need `benchmarks:run` (Admin by default), and install, reload and restore also `ontologies:write`.
+
+1. **Install a suite.** The built-in suite `knecta-fixture` (13 tables, 83 questions in 12 categories) ships in the API image. Install creates its database (`BENCHMARK_DB_NAME`, default `knecta_benchmark`), a read-only login, a connection, the gold semantic model, an ontology (switched off in the Data Agent), the value index and the verified examples. A missing PostgreSQL privilege ends the install as `failed` with the SQL an administrator runs before retrying.
+2. **Run the component checks.** No chat model; seconds. A check that cannot run is `inconclusive` with a reason, never passed.
+3. **Estimate, then start an answer benchmark.** Choose arms (provider, model, mode `ontology` or `schema_only`, semantics `gold` or `generated`), categories or questions, trials per question and a budget. The estimate gives trials, a spend range and time before anything is spent; the budget is checked before every trial.
+4. **Read the scorecard.** Live while running, cached when it ends. When more than `benchmarks.healthMaxErrorRate` (5%) of trials are `error`, the headline is withheld: every surface shows "Headline withheld" instead of an accuracy figure.
+5. **Compare with a baseline** of the same suite key and version: deltas with "within noise", fixed and broken questions, commit and settings differences. Export the scorecard as JSON or CSV.
+6. **Edit and restore.** Edit the suite's semantic model or verified examples to see what improves the score; **Restore factory settings** puts it back exactly as shipped.
+
+From the command line (log in first with `app auth login`; the CLI prints the API's objects and computes nothing):
+
+```bash
+app benchmarks suites                                   # suites and their state
+app benchmarks install --wait                           # install knecta-fixture (or: install <key>)
+app benchmarks restore --wait [--remove-generated]      # factory settings
+app benchmarks checks --wait                            # component checks; --latest shows the last run
+app benchmarks run --arm openai --control --estimate    # trials, spend, time; starts nothing
+app benchmarks run --arm openai:gpt-5.5 --control --category join_2 --trials 1 --budget 5 --wait
+app benchmarks list                                     # newest first, with the headline
+app benchmarks show <id>                                # status, progress, spend, scorecard
+app benchmarks compare <id> [--baseline <id>]           # default: the stored baseline
+app benchmarks export <id> --format csv [-o file|-]     # the API's file, unchanged
+app benchmarks cancel <id>
+```
+
+- `--arm` is `provider[:model]` (an ontology arm) or `key=value` pairs: `provider`, `providerId`, `model`, `mode` (`ontology`, `schema_only`), `semantics` (`gold`, `generated`), `label`, `ref`. Repeat it for more arms. `--control` adds a `schema_only` twin for each ontology arm, so the scorecard shows the ontology lift.
+- `run --wait` polls (`--interval`, default 5 seconds) and exits **1** when the benchmark ends `failed` or `cancelled`, 0 when it `completed`. `install`, `restore` and `checks` with `--wait` exit 1 when the operation fails.
+- Every command takes `--json` for the raw API object. Errors print the API's message and code (for example `[BENCHMARK_RUNNING]`) and exit 1.
+- Code: `tools/app/src/commands/benchmarks.ts`; tests against a fake API: `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
+
+### End-to-end test (fake model)
+
+`apps/api/test/benchmarks-e2e.pg.integration.spec.ts` runs the whole feature through the HTTP API on a real PostgreSQL and Neo4j with a fake chat model and fake embeddings (install, component checks, a two-arm benchmark, scorecard, compare, edit and restore). It spends nothing and needs no key. Opt-in:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NAME=knecta_benchmark_e2e \
+  NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... npx jest --config ./test/jest.config.js benchmarks-e2e.pg -w 1
+```
+
+CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
+
+### The developer runner
+
+`npm run benchmark:data-agent` (`apps/api/test/benchmark/run.ts`) runs the same pack through `DataAgentAgentService.executeAgent` without a running API, for a developer measuring an agent change locally. It needs PostgreSQL, Neo4j and a real LLM key, and spends tokens. It shares the pack (`src/benchmarks/packs/`), the grading code (`src/benchmarks/grading/`) and the scorecard code (`src/benchmarks/scorecard/`) with the product. It runs one configuration (one arm, ontology mode) and stops with a list of what is missing if the environment is incomplete.
 
 ```bash
 cd apps/api
@@ -656,12 +697,12 @@ npm run prisma:migrate
 # 3. Load the fixture warehouse (the runner also does this unless --skip-fixture)
 npm run benchmark:fixture
 
-# 4. Run the benchmark (default: all questions, 3 runs each)
+# 4. Run (default: all questions, 3 runs each)
 npm run benchmark:data-agent
 npm run benchmark:data-agent -- --runs 1 --category join_2
 npm run benchmark:data-agent -- --id st_customer_count,fu_corporate_share
 npm run benchmark:data-agent -- --compare path/to/earlier/benchmark-report.json
-npm run benchmark:data-agent -- --verified-queries   # load test/benchmark/verified-queries.yaml first (DA2.15)
+npm run benchmark:data-agent -- --verified-queries   # load the pack's verified-queries.yaml first (DA2.15)
 
 # Compare two existing reports without running anything
 npm run benchmark:data-agent -- --compare old.json --current new.json
@@ -669,13 +710,42 @@ npm run benchmark:data-agent -- --compare old.json --current new.json
 
 The first run creates a benchmark user, a connection to the fixture database, a semantic model and an ontology (all named "Benchmark Retail Fixture"). Later runs reuse the ontology while the model file is unchanged.
 
-`--verified-queries [FILE]` (DA2.15) makes the ontology's verified queries match the file (default `test/benchmark/verified-queries.yaml`) before running; without the flag the benchmark ontology's verified queries are removed, so a run with and a run without are comparable. The file holds paraphrases only: a unit test fails if a question equals a benchmark question or an SQL equals a reference SQL. The report records the number loaded.
+`--verified-queries [FILE]` (DA2.15) makes the ontology's verified queries match the file (default `src/benchmarks/packs/knecta-fixture/verified-queries.yaml`) before running; without the flag the benchmark ontology's verified queries are removed, so a run with and a run without are comparable. The file holds paraphrases only: a unit test fails if a question equals a benchmark question or an SQL equals a reference SQL. The report records the number loaded.
 
-Output goes to `benchmark-results/` (change with `--out`): `benchmark-report.json` (every run of every question) and `benchmark-report.md` (summary). The summary has accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, plus tokens, mean revisions, fallback rate, verifier bypass rate, retrieval recall and median time per phase.
+Output goes to `benchmark-results/` (change with `--out`):
 
-The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent-benchmark.yml`, `workflow_dispatch`) starts PostgreSQL and Neo4j, runs the benchmark and uploads the report as an artifact. It needs the `OPENAI_API_KEY` repository secret (and `ANTHROPIC_API_KEY` for Anthropic).
+- `benchmark-report.json`: every run of every question, statistics per category and overall, and **`scorecard`**, the product's scorecard object (`format: "benchmark-scorecard"`, the same shape as `GET /api/benchmarks/:id/scorecard`) computed from the runs with `computeScorecard`: one arm `arm-1`, health with `benchmarks.healthMaxErrorRate` at its default 0.05. Each run is priced with the built-in price table (`src/llm/pricing.ts`, no `benchmarks.prices` overrides); a model without a price marks the cost "at least". Reports written before the scorecard have no `scorecard` key and still load for `--compare`.
+- `benchmark-report.md`: the scorecard headline (accuracy with its 95% interval, or "Headline withheld"; all-runs-pass, reliability, cost, errors), then accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, tokens, mean revisions, fallback rate, verifier bypass rate, retrieval recall and median time per phase.
 
-### How a run is graded
+How the runner's grades map to the scorecard (`runVerdict` in `test/benchmark/lib/report.ts`): the runner grades with `gradeRun`, which has no `declared_joins` check and no timeout or provider error. A correct run is `pass`. A reference that failed to run, or a result that was not available, is `error` (`grader_error`). An agent error is `fail` (`agent_error`). A wrong outcome, or SQL on an information question, is `fail` (`wrong_outcome`). Any other failure is `fail` (`wrong_result`). The product's trial grading (`grading/trial-grade.ts`) is stricter, so the two accuracies can differ on the same answers.
+
+#### The GitHub workflow
+
+"Data Agent benchmark" (`.github/workflows/data-agent-benchmark.yml`) runs the developer runner on `workflow_dispatch` only: never on a push, a pull request or a schedule. Its first step checks for the provider key (`OPENAI_API_KEY`; for Anthropic also `ANTHROPIC_API_KEY`, with `OPENAI_API_KEY` for embeddings). Without it the job skips every other step and ends green with a **"Data Agent benchmark: not run"** job summary that names the missing secret: there is no result, neither a pass nor a fail. With it, the workflow starts PostgreSQL and Neo4j, runs the benchmark, writes the Markdown report to the job summary and uploads both reports as an artifact. The inputs (runs, category, provider, model, limit) reach the script through environment variables.
+
+### The pack
+
+The built-in suite is the pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, so the API image carries it. A second built-in pack, `knecta-scale`, is generated in memory (spec §4.4).
+
+Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
+
+| Path | Purpose |
+|---|---|
+| `pack.ts` | Manifest: key `knecta-fixture`, `version`, title, description, counts, changelog and the stored content fingerprint |
+| `schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
+| `data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
+| `osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
+| `questions.yaml` | 83 questions in 12 categories with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3 and `information` has 4) |
+| `verified-queries.yaml` | 8 verified examples, paraphrases of benchmark questions (DA2.15) |
+| `value-phrases.yaml` | 16 labelled phrases (phrase in a question, field and stored value) for the value-index component check |
+
+Shared code, `apps/api/src/benchmarks/`: `suites/` (question schema, categories and selection, verified examples, value phrases, `pack-fingerprint.ts`, `SuiteRegistry`, install), `grading/` (comparator, metrics, retrieval recall, `gradeRun` for the developer runner, `trial-grade.ts` for the product's named checks and `pass` / `fail` / `error` verdicts), `scorecard/` (pure scorecard functions), `compare/`, `checks/` (component checks), `control/` (schema-only arm), `trials/` (trial executor), `runner/` (order, budget, health, crash safety).
+
+Developer runner, `apps/api/test/benchmark/`: `run.ts`; `lib/` (report and scorecard, comparison, CLI parsing, environment checks, fixture warehouse and ontology bootstrap); `fixture/` (in-memory DuckDB copy of the pack for the offline specs, `npm run benchmark:fixture`).
+
+### How the developer runner grades a run
+
+The product grades a trial with named checks (`outcome`, `rows`, `no_sql`, `declared_joins`) and `pass` / `fail` / `error` verdicts (`grading/trial-grade.ts`, spec §8.2); the result comparison below is the same code. The developer runner:
 
 - Each question runs `--runs N` times (default 3). Accuracy is the share of correct runs. A question that follows another (`followUpOf`) runs in the same chat as its parent, for each run number.
 - The runner calls `DataAgentAgentService.executeAgent`, takes the SQL behind the final answer from the event stream (the last full `query_database` call that succeeded; for multi-step plans, the last step), runs it on the fixture and compares it to `referenceSql`.
@@ -683,21 +753,49 @@ The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent
 - `expect: cannot_answer` and `expect: clarification` check the outcome type instead of rows.
 - `expect: information` (category `information`) is graded on the outcome `information`: `routing.tier` or `plan.complexity` is `information`, there is no `cannotAnswer`, `finalSql` is null and there were 0 `query_database` calls.
 - Warehouse time in a report includes the empty-result probe (`probeMs`). The runner does not record `metadata.requirements`.
+- Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
+- Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `src/benchmarks/grading/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
 
-### New categories (epic #166)
+Categories added by epic #166:
 
 | Category | Questions | What it checks |
 |---|---|---|
 | `empty_result` | 3: `er_promo_code_uppercase` (promotion code `HOLIDAY24`; `promotions.promo_code` is a unique key and not value-indexed), `er_postal_code_number` (postal code `2108`; `customers.postal_code` is zero-padded and skipped by the index as non-text), `er_genuinely_empty` (cancelled orders from Corporate customers in Florida; the count is 0) | The empty-result probe repairs a literal that matches nothing, and reports a genuinely empty result as such |
 | `information` | 4: `info_net_revenue_meaning`, `info_customer_datasets`, `info_orders_stores_link`, `info_aov_definition` | The information route answers from the ontology with no query |
 
-The fixture data is otherwise unchanged, but the model fingerprint changes, so the next run rebuilds the benchmark ontology. The minimum is 6 questions per category, except `information` (4) and `empty_result` (3).
-- Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
-- Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `lib/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
+The minimum is 6 questions per category, except `information` (4) and `empty_result` (3).
 
-### Grounding against a live Neo4j (optional)
+### Component checks in detail
 
-`apps/api/test/integration/grounding-neo4j.spec.ts` checks ontology-scoped retrieval and the context pack on a real Neo4j 5.18+. It is skipped unless `GROUNDING_NEO4J_URL` is set (CI has no Neo4j). It creates two throwaway ontologies (`da26-test-<random>-a/-b`) with a deterministic fake embedding, and deletes only their nodes afterwards:
+- **Context-pack recall**: `GroundingService.buildContextPack` against the tables of each reference SQL.
+- **Join paths**: `JoinPathResolverService.resolve` against the joins of each multi-table reference SQL, with the fan-out direction of the gold relationships. Questions that join through a CTE or a subquery, or join a table twice in different roles, are `skipped` and counted in `notDerivable`.
+- **Value index matches**: `ValueIndexService.matchQuestion` against `value-phrases.yaml`.
+- **Semantic model against gold**: the suite's generated variant against the gold model (precision, recall, F1 for relationships, metrics and primary keys); `skipped` without a generated variant.
+
+Run them after any change to grounding, retrieval, the join path resolver or the value index (`apps/api/src/ontologies/grounding/`, `join-paths/`, `value-index/`) and state the outcomes in the PR; after editing the suite's semantics; and before a paid benchmark, since a failing check usually explains the wrong answers that follow. On the 13-dataset fixture the default pack size (`dataAgent.grounding.maxDatasets` 12) holds nearly every dataset, so context-pack recall is close to 1 by construction; it is more telling on the scale pack or a lower `maxDatasets`.
+
+Tests:
+
+- Graders, with hand-computed expectations: `apps/api/src/benchmarks/checks/__tests__/` (CI).
+- Routes with a mocked database (inconclusive when not installed or the ontology is not ready, 409, restart): `apps/api/test/benchmark-checks.integration.spec.ts` (CI).
+- On a real install (PostgreSQL and Neo4j, fake embeddings, no LLM provider), opt-in:
+
+```bash
+cd apps/api
+BENCHMARK_CHECKS_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=<throwaway migrated db> \
+  BENCHMARK_DB_NAME=<db the test may create and drop> NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  BENCHMARK_CHECKS_OUT=/tmp/check-run.json \
+  npx jest --config ./test/jest.config.js benchmark-checks.pg -w 1
+```
+
+### Offline specs
+
+The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchmarks/`) need no database, Neo4j or LLM key. `src/benchmarks/trials/__tests__/trial-executor.spec.ts` runs the trial executor against a fake `executeAgent` (events and trace rows a fake provider would produce) for every verdict: pass, wrong result, wrong outcome, agent error, no model output, provider error, timeout, warehouse unreachable; follow-ups reuse the parent chat. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
+
+`test/benchmark/__tests__/report.spec.ts` checks the developer runner's report, including its `scorecard` (valid against `scorecardSchema`, cost, headline withheld, the verdict mapping). The CLI's `app benchmarks` commands run against a fake API in `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
+
+
+Grounding against a live Neo4j (optional): `apps/api/test/integration/grounding-neo4j.spec.ts` checks ontology-scoped retrieval and the context pack on a real Neo4j 5.18+. It is skipped unless `GROUNDING_NEO4J_URL` is set (CI has no Neo4j). It creates two throwaway ontologies (`da26-test-<random>-a/-b`) with a deterministic fake embedding, and deletes only their nodes afterwards:
 
 ```bash
 cd apps/api
@@ -707,14 +805,21 @@ GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_N
 
 ### Adding a question
 
-1. Add an entry to `apps/api/test/benchmark/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
+1. Add an entry to `apps/api/src/benchmarks/packs/knecta-fixture/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
 2. Avoid ties where a question asks for "top N" or "the highest", and say "rounded to 2 decimals" (or set `tolerance`) where rounding could differ.
 3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id.
-4. Run `npm test -- test/benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
+4. Raise the suite version (see "Suite version" below).
+5. Run `npm test -- benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
 
-To change the fixture, edit `fixture/schema.sql`, `fixture/data.ts` and `fixture/osi-model.ts` together; a test checks the model against the schema columns and relationships. Changing the model changes its fingerprint, so the next run rebuilds the ontology.
+To change the fixture, edit the pack's `schema.sql`, `data.ts` and `osi-model.ts` together; a test checks the model against the schema columns and relationships. Changing the model changes its fingerprint, so the next run rebuilds the ontology.
 
-The benchmark tests (`npm test -- test/benchmark`) need no database, Neo4j or LLM key. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
+#### Suite version
+
+Any change to the pack that can change a result (a question, a reference SQL, the data, the DDL, the gold model, the verified examples, the value phrases, or the grading rule) raises `version` in `pack.ts` and adds a changelog line (newest first). `pack.ts` also stores the content fingerprint (`computePackFingerprint`: SHA-256 over the parsed questions, verified queries and value phrases, the DDL, the generated data and the gold model; YAML comments and key order do not count). `src/benchmarks/suites/pack-fingerprint.spec.ts` fails when the content no longer matches the stored fingerprint and prints the new value: raise the version, add the changelog line and store the printed fingerprint. A change to the grading code is not hashed; raise the version by hand. Keep `counts` in `pack.ts` in step; `suite-registry.spec.ts` and the dist check compare them with the content.
+
+#### The pack in the production build
+
+`nest-cli.json` copies `benchmarks/packs/**/*.{sql,yaml}` into `dist` beside the compiled pack (swc builder, `assets`), and the registry reads files relative to the pack's directory. `npm run build && npm run benchmark:verify-dist` (`scripts/verify-benchmark-packs.js`) loads every pack from `dist` and checks its counts and fingerprint; the API Dockerfile runs the same check in its build stage, so an image without the pack files fails to build.
 
 ### Unit specs for the answer-time guards (epic #166)
 

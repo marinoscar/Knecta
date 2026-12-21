@@ -10,6 +10,8 @@
 //   npm -w apps/web run build
 //   xvfb-run -a node scripts/ux-screens/web.mjs            # every shot
 //   xvfb-run -a node scripts/ux-screens/web.mjs home agent # only these
+//   UX_SCREENS_AXE=/path/to/axe-core/axe.min.js xvfb-run -a node scripts/ux-screens/web.mjs benchmarks-list
+//     # also audits each shot: axe violations and horizontal overflow
 //
 // Output: docs/ux/screenshots/web-*.png
 import { execSync, spawn } from 'node:child_process';
@@ -21,6 +23,7 @@ import { scaleRespond } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
+import { benchmarkFixtures } from './benchmark-fixtures.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
@@ -28,6 +31,8 @@ const outDir = join(root, 'docs/ux/screenshots');
 mkdirSync(outDir, { recursive: true });
 // Another checkout may already be previewing on the default port: set UX_SCREENS_PORT.
 const PORT = Number(process.env.UX_SCREENS_PORT ?? 4319);
+// Optional: path to axe-core's axe.min.js; each shot is then audited before it is taken.
+const AXE = process.env.UX_SCREENS_AXE ?? null;
 const BASE = `http://localhost:${PORT}`;
 
 // ---------------------------------------------------------------------------
@@ -43,7 +48,7 @@ const ADMIN_PERMISSIONS = [
   'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write',
   'ontologies:delete', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete',
   'llm_providers:read', 'llm_providers:write', 'llm_providers:delete', 'storage:read', 'storage:write',
-  'oauth_clients:read', 'oauth_clients:write',
+  'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run',
 ];
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
@@ -234,6 +239,9 @@ const askStreamingQuestion = async (p) => {
   await p.waitForTimeout(600);
 };
 
+// Benchmarks (epic #237): sample figures, computed from seeded sample trials.
+const BENCH = benchmarkFixtures({ root, ago, now });
+const BENCH_TRIAL = `/admin/settings/benchmarks/${BENCH.ids.release}/trials/${BENCH.ids.trial}`;
 // BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
 const concept = (name, displayName, summary, status, sources, extra = {}) => ({
   name, displayName, domain: 'Sales', kindOf: [], summary, linkCount: 1, attributeCount: 4, status, calculated: false, sources, ...extra,
@@ -405,6 +413,8 @@ const CONCEPT_MAPPINGS = {
 
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
+  const bench = BENCH.respond(method, path);
+  if (bench !== undefined) return bench;
   const p = path.replace(/^\/api/, '').split('?')[0];
   const q = new URLSearchParams(path.split('?')[1] ?? '');
   if (method !== 'GET') {
@@ -531,6 +541,18 @@ const SHOTS = [
   { name: 'phone-more-sheet', path: '/', viewports: ['phone'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /more destinations/i }).click(); await p.waitForTimeout(400); } },
   { name: 'user-menu', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: 'Account menu' }).click(); await p.waitForTimeout(400); } },
   { name: 'confirm-dialog', path: '/connections', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /^delete connection/i }).first().click(); await p.waitForTimeout(400); } },
+  // Benchmarks (epic #237, docs/specs/BENCHMARKS.md §11): sample numbers, no real run.
+  { name: 'benchmarks-list', path: '/admin/settings/benchmarks', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  {
+    name: 'benchmarks-new', path: `/admin/settings/benchmarks/new?from=${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500,
+    // The "Prefilled from" notice is dismissed: the shot shows the form and its estimate.
+    action: async (p) => { await p.getByRole('alert').filter({ hasText: 'Prefilled from' }).getByRole('button', { name: /close/i }).click(); await p.waitForTimeout(400); },
+  },
+  // The detail page runs on through every trial: the shot stops after the questions that did not always pass begin.
+  { name: 'benchmarks-detail', path: `/admin/settings/benchmarks/${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 2600, phone: 7200 }, settle: 2000 },
+  { name: 'benchmarks-compare', path: `/admin/settings/benchmarks/${BENCH.ids.release}/compare/${BENCH.ids.baseline}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'benchmarks-trial', path: BENCH_TRIAL, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'benchmarks-suite', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
 ];
 const VIEWPORTS = {
@@ -558,7 +580,7 @@ try {
 } catch (err) {
   if (err instanceof Error && err.message.startsWith('port ')) throw err;
 }
-// Its own process group, so stopping it also stops the vite process npx starts.
+// Its own process group, so the stop below also ends vite (killing npx alone leaves vite serving).
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore', detached: true });
 try {
   await waitForServer(BASE);
@@ -598,6 +620,34 @@ try {
         if (VIEWPORTS[vp].width < DESKTOP.width) {
           const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
           if (scrollWidth > innerWidth) overflowing.push(`${file}: page is ${scrollWidth}px wide in a ${innerWidth}px window`);
+        }
+        if (AXE) {
+          // Optional audit (UX_SCREENS_AXE=<path to axe.min.js>): accessibility violations and horizontal overflow.
+          await p.addScriptTag({ path: AXE });
+          const audit = await p.evaluate(async () => {
+            const result = await window.axe.run(document, { resultTypes: ['violations'] });
+            return {
+              overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              // The innermost elements that reach past the right edge, to find what overflows.
+              wide: [...document.body.querySelectorAll('*')]
+                .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1
+                  && ![...el.children].some((c) => c.getBoundingClientRect().right > document.documentElement.clientWidth + 1))
+                .slice(0, 3)
+                .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].slice(0, 2).join('.')} "${(el.textContent ?? '').trim().slice(0, 40)}"`),
+              violations: result.violations.map((v) => `${v.impact} ${v.id} (${v.nodes.length}): ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`),
+            };
+          });
+          console.log(`audit ${shot.name}-${vp}-${mode}: overflow ${audit.overflow}px, ${audit.violations.length} violation(s)`);
+          if (audit.overflow > 0) for (const w of audit.wide) console.log(`  overflows: ${w}`);
+          for (const v of audit.violations) console.log(`  ${v}`);
+        }
+        if (shot.tall) {
+          // The whole page in one window: grow the window to the page's height, so a
+          // fixed bar (the phone's bottom navigation) sits at the bottom, not mid-page.
+          const height = await p.evaluate(() => document.documentElement.scrollHeight);
+          const cap = shot.maxHeight?.[vp] ?? Infinity;
+          await p.setViewportSize({ width: VIEWPORTS[vp].width, height: Math.min(cap, Math.max(VIEWPORTS[vp].height, height)) });
+          await p.waitForTimeout(400);
         }
         await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
         console.log(`wrote docs/ux/screenshots/${file}`);

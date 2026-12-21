@@ -1,5 +1,5 @@
 import { dump } from 'js-yaml';
-import { buildOsiModel } from '../../../test/benchmark/fixture/osi-model';
+import { buildOsiModel } from '../../benchmarks/packs/knecta-fixture/osi-model';
 import {
   builtInFor,
   conceptNameFor,

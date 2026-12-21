@@ -26,7 +26,7 @@ This is a research record. It compares two products released in December 2026 wi
 - **Improve semantic-model generation with three small ports from NVIDIA:** prove an inferred join by running it, date-format inference by rules, and table families so joins never cross copies of a schema. Query-history mining is valuable but large; schedule it last.
 - **Follow Apache Ossie deliberately, and pin releases.** Both vendors name Ossie as the interchange format. Knecta builds on OSI 0.1.x, which is the only tagged release. Do not track Ossie `main` (a `0.3.0.dev0` draft with a different root structure). Plan Ossie import and export and RDF/OWL interoperability (epic IOP) after Ossie 0.3 is released; issue #163 is the first step and is fixed in the same pull request as this record.
 - **Do not run Unity Catalog OSS as a dependency, and do not move the ontology store to Postgres/pgvector.** The Unity branch is a prototype ("coming in 1.0") on a Java server with its own permission model. The Neo4j decision stands (`data-agent-v2.md` section 7).
-- **Treat every vendor accuracy number as unverified.** NVIDIA's leaderboard badges and Databricks' 91% have no methodology Knecta can reproduce. Compare by running Knecta's own 76-question benchmark, not by quoting theirs.
+- **Treat every vendor accuracy number as unverified.** NVIDIA's leaderboard badges and Databricks' 91% have no methodology Knecta can reproduce. Compare by running Knecta's own 83-question benchmark, not by quoting theirs.
 
 ## 2. Method and limits
 
@@ -484,7 +484,7 @@ Verified against the code at commit `4e355fa` plus the #163 fix.
 | Empty results | `verification/checks.ts` records "The query returned no rows." as a finding; no filter probing | `data-agent/agent/verification/checks.ts` |
 | Preferences | Per-user preferences with an `auto_capture_mode` (`auto` or `ask`) | `data-agent/agent/agent.service.ts` |
 | MCP | OAuth 2.1, scopes; tools `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question` (can return `status: "clarification_needed"`) | `apps/api/src/mcp/`, `docs/specs/MCP.md` |
-| Benchmark | 76 questions in 10 categories | `apps/api/test/benchmark/`, `docs/TESTING.md` |
+| Benchmark | 83 questions in 12 categories (the built-in `knecta-fixture` suite) | `apps/api/src/benchmarks/packs/knecta-fixture/`, runner in `apps/api/test/benchmark/`, `docs/TESTING.md` |
 
 Benchmark figures (`docs/research/data-agent-v2.md`): accuracy 71.1% (54/76) to 86.8% (66/76); total time p50 54.4 s to 6.9 s; LLM calls p50 7 to 2. Every category reached 100% except `ambiguous_join` (baseline 75.0%, final 62.5%) and `cannot_answer` (baseline 14.3%, final 0.0%). Open follow-ups: #146, #147, #148.
 
@@ -510,7 +510,7 @@ Benchmark figures (`docs/research/data-agent-v2.md`): accuracy 71.1% (54/76) to 
 | MCP | 4 tools including `ask_question`, OAuth scopes | 8 read-only tools including `ask_question` | 5 tools including draft page and feedback, no SQL |
 | Permissions on knowledge | Ontology-level RBAC | User identity forwarded; weak internal boundary | Per-reader link filtering tied to table grants |
 | Standards | OSI 0.1.x model, RDF export | Ossie YAML import and export | RDF and OWL now; Ossie and OKF planned |
-| Evaluation | 76-question harness, per category | Separate eval repo; public leaderboards (vendor claim) | Demo eval with and without ontology (8 questions) |
+| Evaluation | 83-question harness, per category | Separate eval repo; public leaderboards (vendor claim) | Demo eval with and without ontology (8 questions) |
 | Stack | NestJS and TypeScript, Postgres, Neo4j | Python, FastAPI, Postgres with pgvector | Java server, Python tooling |
 | Overlap with Knecta | n/a | High | Low |
 | Licence | n/a | Apache-2.0 | Apache-2.0 (OSS branch) |
@@ -658,7 +658,7 @@ Ideas are ordered by the recommended build order (section 12): 1, 2, 3, 4 in epi
 | 6 | Interoperability: Ossie spec drift (#163), no import of external ontologies, export not aligned to standard vocabularies | `osi-spec.service.ts`, `rdf-exporter.util.ts` | 19, 20 |
 | 7 | No domains or authority ranking as ontologies grow | Ontologies of about 1,000 nodes today (`data-agent-v2.md`) | 15, 17 |
 | 8 | No PII tagging of catalog metadata | Only value-index deny patterns | 10 |
-| 9 | No comparability with public benchmarks (BIRD, BEAVER) | Own 76-question harness only; optional | none proposed |
+| 9 | No comparability with public benchmarks (BIRD, BEAVER) | Own 83-question harness only; optional | none proposed |
 
 ## 12. Proposed epics and order
 

@@ -43,6 +43,12 @@ const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
 const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
 const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
 const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettingsPage'));
+const BenchmarksPage = lazy(() => import('./pages/admin/BenchmarksPage'));
+const BenchmarkSuitePage = lazy(() => import('./pages/admin/BenchmarkSuitePage'));
+const BenchmarkDetailPage = lazy(() => import('./pages/admin/BenchmarkDetailPage'));
+const NewBenchmarkPage = lazy(() => import('./pages/admin/NewBenchmarkPage'));
+const BenchmarkComparePage = lazy(() => import('./pages/admin/BenchmarkComparePage'));
+const BenchmarkTrialPage = lazy(() => import('./pages/admin/BenchmarkTrialPage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -117,6 +123,14 @@ function AppRoutes() {
                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
                   <Route path="/admin/settings/agents" element={<AgentConfigPage />} />
                   <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />
+                  <Route path="/admin/settings/benchmarks" element={<BenchmarksPage />} />
+                  <Route path="/admin/settings/benchmarks/suites/:key" element={<BenchmarkSuitePage />} />
+                  <Route path="/admin/settings/benchmarks/new" element={<NewBenchmarkPage />} />
+                  {/* Benchmark detail (#253). React Router ranks static segments first, so `/new` and `/suites/…` are never taken as an :id. */}
+                  <Route path="/admin/settings/benchmarks/:id" element={<BenchmarkDetailPage />} />
+                  {/* Trial drill-down and compare with a baseline (#254). */}
+                  <Route path="/admin/settings/benchmarks/:id/trials/:trialId" element={<BenchmarkTrialPage />} />
+                  <Route path="/admin/settings/benchmarks/:id/compare/:baseline" element={<BenchmarkComparePage />} />
                   <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
                   <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
                   <Route path="/admin/settings/value-index" element={<ValueIndexSettingsPage />} />

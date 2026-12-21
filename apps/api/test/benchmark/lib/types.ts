@@ -1,92 +1,14 @@
 /** Shared types for the Data Agent benchmark harness. */
 
-export const CATEGORIES = [
-  'single_table',
-  'join_2',
-  'join_3_4',
-  'metric',
-  'filter_literal',
-  'time',
-  'fan_out',
-  'ambiguous_join',
-  'follow_up',
-  'cannot_answer',
-  /** DA3.2 (#169): the first query returns no rows; a wrong literal or a genuinely empty slice. */
-  'empty_result',
-  /** DA3.6: questions about the data itself, answered from the ontology's definitions without SQL. */
-  'information',
-] as const;
-export type Category = (typeof CATEGORIES)[number];
+// The question shape lives with the suite packs in the product (BM.3, #240).
+export { CATEGORIES } from '../../../src/benchmarks/suites/questions';
+export type { BenchmarkQuestion, Category, Expectation } from '../../../src/benchmarks/suites/questions';
+import type { BenchmarkQuestion, Category, Expectation } from '../../../src/benchmarks/suites/questions';
 
-export type Expectation = 'cannot_answer' | 'clarification' | 'information';
-
-export interface BenchmarkQuestion {
-  id: string;
-  question: string;
-  category: Category;
-  referenceSql?: string;
-  orderMatters?: boolean;
-  followUpOf?: string;
-  expect?: Expectation;
-  tolerance?: number;
-}
-
-/** What the agent did with the question, derived from the event stream. */
-/** `information` (DA3.6): answered from the ontology's definitions (routing tier `information`), no SQL. */
-export type OutcomeType = 'answer' | 'clarification' | 'cannot_answer' | 'information' | 'error';
-
-/** A tabular result: column names plus rows of plain values. */
-export interface ResultSet {
-  columns: string[];
-  rows: unknown[][];
-}
-
-/** One agent event as received by the runner, with its arrival time. */
-export interface TimedEvent {
-  at: number; // epoch ms
-  event: { type: string; [key: string]: any };
-}
-
-/** Row of the `llm_traces` table, reduced to what the harness reads. */
-export interface TraceRow {
-  phase: string;
-  purpose?: string;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  durationMs: number;
-  error?: string | null;
-}
-
-export interface RunMetrics {
-  durationMs: number;
-  /** ms from the start of the run to the first `text` or `message_chunk` event; null if none. */
-  timeToFirstTextMs: number | null;
-  llmCalls: number;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  /**
-   * wall-clock ms per phase (discovery, planner, ...), summed over revisions; `warehouse`
-   * is the time spent in the warehouse (dry runs, connect, execute) inside the executor
-   */
-  phaseDurationsMs: Record<string, number>;
-  revisionsUsed: number;
-  /** a phase ended without producing its artifact (its error path), or an LLM call failed */
-  fallbackOccurred: boolean;
-  fallbackReasons: string[];
-  /** verification was skipped or bypassed (`simple_query_bypass`, `error_bypass`) */
-  verifierBypass: boolean;
-  verifierBypassChecks: string[];
-  outcome: OutcomeType;
-  /** SQL the agent ran for its final answer, if any */
-  finalSql: string | null;
-  errorMessage: string | null;
-  /** Tables the grounding step put in the context pack (DA2.6); absent in older reports. */
-  retrievedTables?: string[];
-  /** Share of the reference SQL's tables among `retrievedTables`; null without reference SQL. */
-  retrievalRecall?: number | null;
-}
+// Grading types live in the product with the grading rules (BM.8, #245).
+export type { OutcomeType, ResultSet, TimedEvent, TraceRow, RunMetrics } from '../../../src/benchmarks/grading/types';
+import type { RunMetrics } from '../../../src/benchmarks/grading/types';
+import type { Scorecard } from '../../../src/benchmarks/scorecard';
 
 export interface RunResult {
   run: number;
@@ -94,6 +16,10 @@ export interface RunResult {
   /** why the run was graded incorrect; null when correct */
   failureReason: string | null;
   metrics: RunMetrics;
+  /** BM.23: cost of the run's LLM calls with the price table; absent in older reports. */
+  costUsd?: number | null;
+  /** False when a model of the run had no price (costUsd is then a lower bound). */
+  costKnown?: boolean | null;
 }
 
 export interface QuestionResult {
@@ -148,4 +74,9 @@ export interface BenchmarkReport {
   overall: CategoryStats;
   categories: Partial<Record<Category, CategoryStats>>;
   questions: QuestionResult[];
+  /**
+   * BM.23: the product scorecard (`src/benchmarks/scorecard`, docs/specs/BENCHMARKS.md §9)
+   * computed from the runs, one arm. Absent in reports written before it.
+   */
+  scorecard?: Scorecard;
 }

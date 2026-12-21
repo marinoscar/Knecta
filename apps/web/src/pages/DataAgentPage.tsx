@@ -11,6 +11,7 @@ import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
+import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -78,6 +79,7 @@ export default function DataAgentPage() {
     preferenceSuggestions,
     autoSavedPreferences,
     error: chatError,
+    ontologyUnavailable,
     loadChat,
     sendMessage,
     toggleWebSearch,
@@ -363,10 +365,11 @@ export default function DataAgentPage() {
                   onDismiss={clearPreferenceSuggestions}
                 />
               )}
+              {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} />}
               <ChatInput
                 onSend={sendMessage}
                 isStreaming={isStreaming}
-                disabled={chatLoading || !chat}
+                disabled={chatLoading || !chat || ontologyUnavailable}
                 webSearchEnabled={chat?.webSearchEnabled === true}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}

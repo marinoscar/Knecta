@@ -224,6 +224,40 @@ describe('MCP Integration', () => {
         const read = await allowed.readResource({ uri: 'knecta://ontologies' });
         expect(read.contents[0].uri).toBe('knecta://ontologies');
       });
+
+      it('resources leave a switched-off ontology out and read it like an unknown one', async () => {
+        prismaMock.ontology.findMany.mockResolvedValue([]);
+        prismaMock.ontology.count.mockResolvedValue(0);
+        const { client } = await open(token('all'));
+        await client.readResource({ uri: 'knecta://ontologies' });
+        expect(prismaMock.ontology.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { dataAgentEnabled: true } }),
+        );
+
+        t.neoOntologyMock.listDatasets.mockClear();
+        t.neoOntologyMock.getDatasetsByNames.mockClear();
+        const off = {
+          id: ONTOLOGY_ID,
+          name: 'Sales',
+          status: 'ready',
+          dataAgentEnabled: false,
+          semanticModel: { name: 'M', status: 'ready' },
+        };
+        const reads = [
+          `knecta://ontologies/${ONTOLOGY_ID}`,
+          `knecta://ontologies/${ONTOLOGY_ID}/datasets/orders`,
+        ];
+        for (const uri of reads) {
+          prismaMock.ontology.findUnique.mockResolvedValueOnce(null);
+          const unknown = await client.readResource({ uri }).catch((e: Error) => e.message);
+          prismaMock.ontology.findUnique.mockResolvedValueOnce(off);
+          const switchedOff = await client.readResource({ uri }).catch((e: Error) => e.message);
+          expect(typeof switchedOff).toBe('string');
+          expect(switchedOff).toEqual(unknown);
+        }
+        expect(t.neoOntologyMock.listDatasets).not.toHaveBeenCalled();
+        expect(t.neoOntologyMock.getDatasetsByNames).not.toHaveBeenCalled();
+      });
     });
 
     describe('read tools', () => {
@@ -286,6 +320,48 @@ describe('MCP Integration', () => {
           { name: 'status', type: 'text', description: '', nullable: null },
         ]);
         expect(JSON.stringify(result)).not.toContain('VISIBLE_SAMPLE');
+      });
+
+      it('leaves a switched-off ontology out of list_ontologies, even with includeAll', async () => {
+        prismaMock.ontology.findMany.mockResolvedValue([]);
+        const { client } = await open(token('all'));
+        await client.callTool({ name: 'list_ontologies', arguments: {} });
+        await client.callTool({ name: 'list_ontologies', arguments: { includeAll: true } });
+        const wheres = prismaMock.ontology.findMany.mock.calls.map((c: any[]) => c[0].where);
+        expect(wheres).toEqual([
+          { status: 'ready', dataAgentEnabled: true },
+          { dataAgentEnabled: true },
+        ]);
+      });
+
+      it('answers a switched-off ontology like an unknown one (get_ontology, get_dataset_schema, ask_question)', async () => {
+        const dataAgent = t.module.get(DataAgentService);
+        const createChat = jest.spyOn(dataAgent, 'createChat');
+        t.neoOntologyMock.getDatasetsByNames.mockClear();
+        t.neoOntologyMock.listDatasets.mockClear();
+        const { client } = await open(token('all'));
+        const calls = [
+          { name: 'get_ontology', arguments: { ontologyId: ONTOLOGY_ID } },
+          { name: 'get_dataset_schema', arguments: { ontologyId: ONTOLOGY_ID, dataset: 'orders' } },
+          { name: 'ask_question', arguments: { ontologyId: ONTOLOGY_ID, question: 'Revenue?' } },
+        ];
+        for (const call of calls) {
+          prismaMock.ontology.findUnique.mockResolvedValueOnce(null);
+          const unknown: any = await client.callTool(call);
+          prismaMock.ontology.findUnique.mockResolvedValueOnce({
+            id: ONTOLOGY_ID,
+            name: 'Sales',
+            status: 'ready',
+            dataAgentEnabled: false,
+          });
+          const off: any = await client.callTool(call);
+          expect(off).toEqual(unknown);
+          expect(off.isError).toBe(true);
+          expect(off.content[0].text).toMatch(/^not_found:/);
+        }
+        expect(createChat).not.toHaveBeenCalled();
+        expect(t.neoOntologyMock.getDatasetsByNames).not.toHaveBeenCalled();
+        expect(t.neoOntologyMock.listDatasets).not.toHaveBeenCalled();
       });
     });
 

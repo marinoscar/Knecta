@@ -13,8 +13,27 @@ import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
-import { DataChat, DataChatMessage, DataChatShare, Prisma } from '@prisma/client';
+import {
+  DataChat,
+  DataChatMessage,
+  DataChatShare,
+  Ontology,
+  Prisma,
+} from '@prisma/client';
 import { CollectedTrace } from './agent/types';
+import {
+  OntologyAvailabilityOptions,
+  OntologyNotAvailableException,
+  isOntologyAvailableForAgent,
+} from './ontology-availability';
+
+/**
+ * Options of `createChat`. `benchmarkId` marks a chat the benchmark runner
+ * creates (BM.8): such a chat never appears in a chat list or its counts.
+ */
+export interface CreateChatOptions extends OntologyAvailabilityOptions {
+  benchmarkId?: string;
+}
 
 @Injectable()
 export class DataAgentService {
@@ -26,24 +45,46 @@ export class DataAgentService {
   ) {}
 
   /**
-   * Create a new chat (validates ontology exists and is ready)
+   * The Data Agent's availability guard ("Available in the Data Agent",
+   * BM.2). Loads the ontology and throws 404 when it does not exist and 409
+   * `ONTOLOGY_NOT_AVAILABLE` when it is switched off. Every Data Agent entry
+   * point (chat creation, message creation, the stream endpoint) calls it.
+   * The options are passed through untouched: only the benchmark runner may
+   * set the bypass (see `ontology-availability.ts`).
+   */
+  async assertOntologyAvailableForAgent(
+    ontologyId: string,
+    options: OntologyAvailabilityOptions = {},
+  ): Promise<Ontology> {
+    const ontology = await this.prisma.ontology.findUnique({
+      where: { id: ontologyId },
+    });
+
+    if (!ontology) {
+      throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    }
+
+    if (!isOntologyAvailableForAgent(ontology, options)) {
+      throw new OntologyNotAvailableException();
+    }
+
+    return ontology;
+  }
+
+  /**
+   * Create a new chat (validates the ontology exists, is available in the
+   * Data Agent and is ready)
    */
   async createChat(
     data: CreateChatDto,
     userId: string,
+    options: CreateChatOptions = {},
   ): Promise<DataChat> {
-    // Validate the ontology exists and is ready (system-level, no ownership check)
-    const ontology = await this.prisma.ontology.findUnique({
-      where: {
-        id: data.ontologyId,
-      },
-    });
-
-    if (!ontology) {
-      throw new NotFoundException(
-        `Ontology with ID ${data.ontologyId} not found`,
-      );
-    }
+    // System-level ontology, no ownership check
+    const ontology = await this.assertOntologyAvailableForAgent(
+      data.ontologyId,
+      options,
+    );
 
     if (ontology.status !== 'ready') {
       throw new ConflictException('Ontology must be in ready status');
@@ -57,6 +98,7 @@ export class DataAgentService {
         ownerId: userId,
         llmProvider: data.llmProvider || null,
         ...(data.webSearchEnabled !== undefined && { webSearchEnabled: data.webSearchEnabled }),
+        ...(options.benchmarkId ? { benchmarkId: options.benchmarkId } : {}),
       },
     });
 
@@ -71,9 +113,10 @@ export class DataAgentService {
     const { page, pageSize, search, ontologyId, sortBy, sortOrder } = query;
     const skip = (page - 1) * pageSize;
 
-    // Build where clause
+    // Build where clause. Benchmark chats (BM.8) are never listed or counted.
     const where: any = {
       ownerId: userId,
+      benchmarkId: null,
     };
 
     if (search) {
@@ -96,6 +139,7 @@ export class DataAgentService {
             select: {
               name: true,
               status: true,
+              dataAgentEnabled: true,
             },
           },
         },
@@ -134,6 +178,7 @@ export class DataAgentService {
           select: {
             name: true,
             status: true,
+            dataAgentEnabled: true,
           },
         },
       },
@@ -224,6 +269,7 @@ export class DataAgentService {
     chatId: string,
     content: string,
     userId: string,
+    options: OntologyAvailabilityOptions = {},
   ): Promise<{ userMessage: DataChatMessage; assistantMessage: DataChatMessage }> {
     // Verify chat ownership
     const chat = await this.prisma.dataChat.findFirst({
@@ -236,6 +282,9 @@ export class DataAgentService {
     if (!chat) {
       throw new NotFoundException(`Chat with ID ${chatId} not found`);
     }
+
+    // A chat on a switched-off ontology stays readable but takes no messages
+    await this.assertOntologyAvailableForAgent(chat.ontologyId, options);
 
     // Create both messages in a transaction
     const [userMessage, assistantMessage] = await this.prisma.$transaction([
@@ -399,6 +448,17 @@ export class DataAgentService {
     });
     if (!message) throw new NotFoundException('Message not found');
 
+    return this.listTracesForMessage(messageId);
+  }
+
+  /**
+   * The LLM traces of one message in call order, with no access check.
+   * Callers check access first: `getMessageTraces` (chat owner) and the
+   * benchmark trial traces route (`benchmarks:read` + `data_agent:read`, chat
+   * of that benchmark). Traces hold prompts, which can hold value-index
+   * values: never log them.
+   */
+  async listTracesForMessage(messageId: string) {
     return this.prisma.llmTrace.findMany({
       where: { messageId },
       orderBy: { callIndex: 'asc' },

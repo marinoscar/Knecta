@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import { Client, ClientConfig, types } from 'pg';
-import { SCHEMA_SQL_PATH } from '../fixture/duckdb-fixture';
-import { allInsertStatements, buildFixtureData } from '../fixture/data';
+import { allInsertStatements, buildFixtureData } from '../../../src/benchmarks/packs/knecta-fixture/data';
+import { SCHEMA_SQL_PATH } from './pack';
 import { ResultSet } from './types';
 
 export interface WarehouseConfig {

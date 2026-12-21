@@ -20,8 +20,34 @@ import {
 } from './business/business-seed.service';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
+import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
+import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { BusinessProjectionService } from './business/business-projection.service';
+
+/**
+ * What the list, get and availability routes load with an ontology: its
+ * semantic model's name and status, and the benchmark suite install that owns
+ * it (BM.29, #300), as its gold ontology or its generated variant.
+ */
+const ONTOLOGY_VIEW_INCLUDE = {
+  semanticModel: { select: { name: true, status: true } },
+  benchmarkSuiteInstalls: { select: { suiteKey: true }, take: 1 },
+  benchmarkGeneratedInstalls: { select: { suiteKey: true }, take: 1 },
+} as const;
+
+/**
+ * The key of the benchmark suite that owns the ontology (its gold ontology or
+ * its generated variant), null when none does; undefined when the install
+ * relations were not loaded, so the field is left out rather than reported wrong.
+ */
+export function benchmarkSuiteKeyOf(ontology: {
+  benchmarkSuiteInstalls?: { suiteKey: string }[];
+  benchmarkGeneratedInstalls?: { suiteKey: string }[];
+}): string | null | undefined {
+  if (!ontology.benchmarkSuiteInstalls && !ontology.benchmarkGeneratedInstalls) return undefined;
+  return ontology.benchmarkSuiteInstalls?.[0]?.suiteKey ?? ontology.benchmarkGeneratedInstalls?.[0]?.suiteKey ?? null;
+}
 
 @Injectable()
 export class OntologiesService {
@@ -42,7 +68,8 @@ export class OntologiesService {
    * List ontologies with pagination and filtering
    */
   async list(query: OntologyQueryDto) {
-    const { page, pageSize, search, status, sortBy, sortOrder } = query;
+    const { page, pageSize, search, status, dataAgentEnabled, sortBy, sortOrder } =
+      query;
     const skip = (page - 1) * pageSize;
 
     // Build where clause
@@ -59,6 +86,10 @@ export class OntologiesService {
       where.status = status;
     }
 
+    if (dataAgentEnabled !== undefined) {
+      where.dataAgentEnabled = dataAgentEnabled;
+    }
+
     // Execute query
     const [items, total] = await Promise.all([
       this.prisma.ontology.findMany({
@@ -66,14 +97,7 @@ export class OntologiesService {
         skip,
         take: pageSize,
         orderBy: { [sortBy]: sortOrder },
-        include: {
-          semanticModel: {
-            select: {
-              name: true,
-              status: true,
-            },
-          },
-        },
+        include: ONTOLOGY_VIEW_INCLUDE,
       }),
       this.prisma.ontology.count({ where }),
     ]);
@@ -93,14 +117,7 @@ export class OntologiesService {
   async getById(id: string) {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id },
-      include: {
-        semanticModel: {
-          select: {
-            name: true,
-            status: true,
-          },
-        },
-      },
+      include: ONTOLOGY_VIEW_INCLUDE,
     });
 
     if (!ontology) {
@@ -162,13 +179,15 @@ export class OntologiesService {
           semanticModel.model,
         );
 
-      // Update PG record with success
+      // Update PG record with success. The model hash marks what the graph
+      // was built from ("ontology out of date" when the model changes, BM.6).
       ontology = await this.prisma.ontology.update({
         where: { id: ontology.id },
         data: {
           status: 'ready',
           nodeCount,
           relationshipCount,
+          sourceModelHash: hashSemanticModel(semanticModel.model),
         },
         include: {
           semanticModel: {
@@ -240,6 +259,44 @@ export class OntologiesService {
     return businessSeed
       ? { ...this.mapOntology(ontology), businessSeed }
       : this.mapOntology(ontology);
+  }
+
+  /**
+   * Switch the ontology on or off for the Data Agent ("Available in the Data
+   * Agent", BM.2). Off keeps it out of new chats, new messages and MCP; the
+   * ontology pages, graph, rebuild, value index and verified queries are not
+   * affected. Audited as `ontology.data_agent_availability_changed` with the
+   * new value.
+   */
+  async update(id: string, dto: UpdateOntologyDto, userId: string) {
+    const existing = await this.prisma.ontology.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Ontology with ID ${id} not found`);
+    }
+
+    const ontology = await this.prisma.ontology.update({
+      where: { id },
+      data: { dataAgentEnabled: dto.dataAgentEnabled },
+      include: ONTOLOGY_VIEW_INCLUDE,
+    });
+
+    await this.createAuditEvent(
+      userId,
+      'ontology.data_agent_availability_changed',
+      'ontology',
+      id,
+      { dataAgentEnabled: dto.dataAgentEnabled },
+    );
+
+    this.logger.log(
+      `Ontology ${id} dataAgentEnabled=${dto.dataAgentEnabled} set by user ${userId}`,
+    );
+
+    return this.mapOntology(ontology);
   }
 
   /**
@@ -359,6 +416,7 @@ export class OntologiesService {
           nodeCount,
           relationshipCount,
           errorMessage: null,
+          sourceModelHash: hashSemanticModel(semanticModel.model),
         },
         include,
       });
@@ -400,6 +458,8 @@ export class OntologiesService {
       name: existing.name,
       semanticModelId: existing.semanticModelId,
       status: ontology.status,
+      dataAgentEnabled: ontology.dataAgentEnabled,
+      ...this.benchmarkSuiteField(ontology),
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       ...(verifiedQueries
@@ -467,6 +527,12 @@ export class OntologiesService {
   /**
    * Map Prisma ontology to API response
    */
+  /** `benchmarkSuiteKey` (BM.29), only when the install relations were loaded. */
+  private benchmarkSuiteField(ontology: any): { benchmarkSuiteKey?: string | null } {
+    const key = benchmarkSuiteKeyOf(ontology);
+    return key === undefined ? {} : { benchmarkSuiteKey: key };
+  }
+
   private mapOntology(ontology: any) {
     return {
       id: ontology.id,
@@ -480,6 +546,8 @@ export class OntologiesService {
           }
         : null,
       status: ontology.status,
+      dataAgentEnabled: ontology.dataAgentEnabled,
+      ...this.benchmarkSuiteField(ontology),
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,

@@ -11,7 +11,7 @@ import { NeoOntologyService } from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
-import { buildOsiModel } from '../../test/benchmark/fixture/osi-model';
+import { buildOsiModel } from '../benchmarks/packs/knecta-fixture/osi-model';
 
 const EMBEDDING_DIMENSIONS = 1536;
 const MAX_NUMERIC_ARRAY = 64;
