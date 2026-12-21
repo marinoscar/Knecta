@@ -33,7 +33,7 @@ vi.mock('../../hooks/usePermissions', () => ({
   }),
 }));
 
-// Mock OntologyGraph component (uses canvas/force-graph)
+// Mock OntologyGraph component (draws on a canvas)
 vi.mock('../../components/ontologies/OntologyGraph', () => ({
   OntologyGraph: () => <div data-testid="mock-graph">Mock Graph</div>,
 }));

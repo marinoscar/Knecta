@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -18,11 +18,15 @@ import {
 import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon } from '@mui/icons-material';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
-import { OntologyGraph as OntologyGraphComponent } from '../components/ontologies/OntologyGraph';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { usePermissions } from '../hooks/usePermissions';
+
+// The graph library is a separate chunk, loaded when the Graph tab first opens.
+const OntologyGraphComponent = lazy(() =>
+  import('../components/ontologies/OntologyGraph').then((m) => ({ default: m.OntologyGraph })),
+);
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -330,7 +334,15 @@ export default function OntologyDetailPage() {
                 </Box>
               ) : graph ? (
                 <Box sx={{ position: 'absolute', inset: 0 }}>
-                  <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} showMetrics={showMetrics} />
+                  <Suspense
+                    fallback={
+                      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                        <CircularProgress />
+                      </Box>
+                    }
+                  >
+                    <OntologyGraphComponent graph={graph} onNodeClick={handleNodeClick} showFields={showFields} showMetrics={showMetrics} />
+                  </Suspense>
                 </Box>
               ) : (
                 <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
