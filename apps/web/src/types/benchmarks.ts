@@ -94,6 +94,101 @@ export interface BenchmarkSuiteOperationResponse {
   install: BenchmarkSuiteInstall;
 }
 
+// ─── One suite (GET /api/benchmarks/suites/:key, .../changes, .../questions) ──
+// Shapes copied from `get`, `changes` and `questions` in
+// apps/api/src/benchmarks/suites/suite-install.service.ts (BM.6, #243; spec §5).
+
+/** Why the ontology is out of date: the model changed after the last build, or the build did not record its model. */
+export type BenchmarkOntologyOutOfDateReason = 'model_changed' | 'build_not_recorded';
+
+/** `GET /api/benchmarks/suites/:key`: the suite, its install and its four layers. */
+export interface BenchmarkSuiteDetail extends BenchmarkSuite {
+  /** Question count by category. */
+  categories: Record<string, number>;
+  /** The installed version differs from the pack's. */
+  versionMismatch: boolean;
+  /** Null until the semantic model exists. */
+  semantics: {
+    state: 'factory' | 'modified';
+    factoryModelHash: string | null;
+    currentModelHash: string;
+    factoryExamplesHash: string | null;
+    currentExamplesHash: string;
+    /** Entries of `GET .../changes`. */
+    changeCount: number;
+  } | null;
+  /** Null until the ontology exists. */
+  ontology: {
+    id: string;
+    name: string;
+    status: string;
+    dataAgentEnabled: boolean;
+    /** Null when up to date (or unknown). */
+    outOfDate: BenchmarkOntologyOutOfDateReason | null;
+    builtAt: string;
+  } | null;
+  /** Counts only, never a value. */
+  valueIndex: {
+    enabled: boolean;
+    state: string;
+    lastRefreshedAt: string | null;
+    fieldsIndexed: number;
+    fieldsSkipped: number;
+    valuesStored: number;
+  } | null;
+  layers: {
+    data: { editable: false; databaseName: string | null; dataFingerprint: string | null };
+    semanticModel: { editable: true; id: string | null };
+    ontology: { editable: true; id: string | null };
+    questions: { editable: false; count: number };
+  };
+}
+
+export type BenchmarkSuiteChangeKind = 'model' | 'dataset' | 'field' | 'relationship' | 'metric' | 'verified_example';
+
+/** One difference from factory: an element added, removed or changed. */
+export interface BenchmarkSuiteChange {
+  kind: BenchmarkSuiteChangeKind;
+  /** `dataset`, `dataset.field`, a relationship or metric name, or a verified example's question. */
+  name: string;
+  change: 'added' | 'removed' | 'changed';
+  /** Null when the element is not in the factory semantics. */
+  factory: unknown;
+  /** Null when the element was removed. */
+  current: unknown;
+}
+
+/** `GET /api/benchmarks/suites/:key/changes` (404 when not installed). */
+export interface BenchmarkSuiteChanges {
+  key: string;
+  state: 'factory' | 'modified';
+  ontologyOutOfDate: boolean;
+  ontologyOutOfDateReason: BenchmarkOntologyOutOfDateReason | null;
+  changes: BenchmarkSuiteChange[];
+}
+
+export interface BenchmarkSuiteQuestion {
+  id: string;
+  question: string;
+  category: string;
+  /** Null for a question graded by its expected outcome instead. */
+  referenceSql: string | null;
+  /** The expected outcome (`cannot_answer`, `clarification`, …) when there is no reference SQL. */
+  expect: unknown;
+  followUpOf: string | null;
+  orderMatters: boolean;
+  tolerance: unknown;
+}
+
+/** `GET /api/benchmarks/suites/:key/questions`. */
+export interface BenchmarkSuiteQuestions {
+  key: string;
+  version: number;
+  categories: Record<string, number>;
+  total: number;
+  questions: BenchmarkSuiteQuestion[];
+}
+
 // ─── Component checks (§7: POST /api/benchmarks/checks, GET .../checks/latest, GET .../checks/:id) ──
 // Shapes copied from the API (BM.7, #244): `view()` in
 // apps/api/src/benchmarks/checks/component-checks.service.ts and
