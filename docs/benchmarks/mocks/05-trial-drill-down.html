@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knecta benchmarks mock: Trial drill-down</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+.light{--bg:#f5f7fa;--t:#101828;--m:#556070;--d:#e0e5ec;--p:#155e95;--pd:#0e4570;--ac:#c2410c;--g:#6b7280;--ok:#1e7a3c;--okt:#17602f;--wn:#a15c07;--er:#c62828;--ert:#a31f1f;--act:#9a3412;--okb:#e3f1e7;--acb:#fdebd9;--erb:#fbe4e4;--nb:#eef2f6;--nt:#344054;--bd:#aeb6c2;--bd2:#c5ccd6;--s:#fff;--on:#fff}
+.dark{--bg:#0b1220;--t:#e8edf5;--m:#a0aabb;--d:#253047;--p:#6cb4e8;--pd:#9acff2;--ac:#fb923c;--g:#94a3b8;--ok:#4ade80;--okt:#4ade80;--wn:#fbbf24;--er:#f87171;--ert:#f87171;--act:#fdba74;--okb:#12351f;--acb:#3d2410;--erb:#3f1a1a;--nb:#1f2a3d;--nt:#c5cfdd;--bd:#3b4a63;--bd2:#3b4a63;--s:#141d2e;--on:#0b1220;color-scheme:dark}
+.light,.dark{background:var(--bg);color:var(--t)}
+body{margin:0;background:var(--bg);font-family:Inter,Arial,sans-serif;color:var(--t);font-size:14px}
+a{color:var(--p)}a:hover{color:var(--pd)}
+.card{background:var(--s);border:1px solid var(--d);border-radius:12px;padding:20px}
+.lbl{font-size:12px;color:var(--m);margin:0}
+.h2{font-family:"Space Grotesk",Inter,sans-serif;font-size:18px;font-weight:600;margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;padding:0 16px;border-radius:8px;border:1px solid var(--p);font-weight:600;text-decoration:none;background:var(--s);color:var(--p);font-size:14px;font-family:inherit}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--d);vertical-align:top}
+.t thead th{font-size:12px;color:var(--m);font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+</style>
+</head>
+<body>
+<div class="dark" style="min-height: 100vh">
+<div style="background: var(--s); border-bottom: 1px solid var(--d); padding: 0 32px; min-height: 56px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 20px; color: var(--p)">Knecta</span>
+<span style="color: var(--m)"><a href="01-benchmarks-list.html">Administration</a> / <a href="01-benchmarks-list.html">Benchmarks</a> / <a href="03-benchmark-detail.html">DA3 guards, full suite</a> / Trial</span>
+</div>
+<div style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700">How many orders shipped in March 2024?</h1><span class="chip" style="background: var(--erb); color: var(--ert)">Failed · wrong result</span><span class="chip" style="background: var(--acb); color: var(--act)">Sample data</span></div>
+<p class="lbl" style="font-size: 13px">ambiguous_join · arm A, Ontology · gpt-5.5 · trial 2 of 3 · 7.4 s · 2 model calls · 9,912 tokens · $0.051</p></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+<div class="card"><p class="lbl">Check: outcome is an answer</p><p style="margin: 4px 0 0; font-weight: 600; color: var(--okt)">Passed</p></div>
+<div class="card"><p class="lbl">Check: rows match the reference</p><p style="margin: 4px 0 0; font-weight: 600; color: var(--ert)">Failed · 1 row, value 61, expected 57</p></div>
+<div class="card"><p class="lbl">Check: every join is a declared relationship</p><p style="margin: 4px 0 0; font-weight: 600; color: var(--okt)">Passed</p></div>
+<div class="card"><p class="lbl">Context pack held every needed dataset</p><p style="margin: 4px 0 0; font-weight: 600; color: var(--okt)">Passed · 2 of 2</p></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card" style="flex: 1 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center"><h2 class="h2">Reference SQL</h2><p class="lbl">Returns 57</p></div><pre style="margin: 0; background: #0b1220; color: #e8edf5; border-radius: 8px; padding: 14px; font-size: 12.5px; line-height: 1.55; overflow-x: auto; font-family: ui-monospace, Menlo, Consolas, monospace">SELECT COUNT(*)
+FROM knecta_bench.orders o
+JOIN knecta_bench.dim_date d
+  ON d.date_key = o.ship_date_key
+WHERE d.year = 2024 AND d.month = 3</pre></div>
+<div class="card" style="flex: 1 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 10px"><div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center"><h2 class="h2">Generated SQL</h2><p class="lbl">Returns 61</p></div><pre style="margin: 0; background: #0b1220; color: #e8edf5; border-radius: 8px; padding: 14px; font-size: 12.5px; line-height: 1.55; overflow-x: auto; font-family: ui-monospace, Menlo, Consolas, monospace">SELECT COUNT(*) AS orders_shipped
+FROM knecta_bench.orders o
+JOIN knecta_bench.dim_date d
+  ON d.date_key = o.order_date_key
+WHERE d.year = 2024 AND d.month = 3</pre></div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px">
+<div class="card" style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 10px"><h2 class="h2">Grounding</h2>
+<p class="lbl">Datasets in the context pack</p>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><span class="chip" style="background: var(--okb); color: var(--okt)">orders · needed</span><span class="chip" style="background: var(--okb); color: var(--okt)">dim_date · needed</span><span class="chip" style="background: var(--nb); color: var(--nt)">order_items</span><span class="chip" style="background: var(--nb); color: var(--nt)">customers</span><span class="chip" style="background: var(--nb); color: var(--nt)">stores</span></div>
+<p class="lbl" style="margin-top: 6px">Join path the resolver returned</p>
+<p style="margin: 0; font-weight: 500">orders → dim_date by <span style="color: var(--ert)">order date</span> (the question asks about the ship date)</p>
+<p class="lbl" style="margin-top: 6px">Guards</p>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><span class="chip" style="background: var(--erb); color: var(--ert)">Ambiguous date · not raised</span><span class="chip" style="background: var(--okb); color: var(--okt)">Concept coverage · passed</span><span class="chip" style="background: var(--nb); color: var(--nt)">Empty-result probe · not needed</span></div></div>
+<div class="card" style="flex: 2 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center"><h2 class="h2">Model calls</h2><a href="#trace">Open full trace</a></div>
+<div style="overflow-x: auto"><table class="t" style="min-width: 520px"><thead><tr><th scope="col" style="width: 16%">Phase</th><th scope="col" style="width: 22%">Model</th><th scope="col" style="width: 26%">Purpose</th><th scope="col" style="width: 20%">Tokens in · out</th><th scope="col" style="width: 16%">Time</th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500">router</th><td>gpt-5.5</td><td>Route and write SQL</td><td>9,104 · 388</td><td>4.9 s</td></tr><tr><th scope="row" style="font-weight: 500">explainer</th><td>gpt-5.5</td><td>Write the answer</td><td>362 · 58</td><td>1.6 s</td></tr><tr><th scope="row" style="font-weight: 500">warehouse</th><td>Not a model call</td><td>Validate, dry run, execute</td><td>Not applicable</td><td>0.4 s</td></tr></tbody></table></div>
+<p class="lbl">Prompts can hold indexed values, so the full trace needs the same permission as the chat's own trace.</p></div></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 8px"><h2 class="h2">This question across the benchmark</h2>
+<div style="overflow-x: auto"><table class="t" style="min-width: 520px"><thead><tr><th scope="col" style="width: 30%">Arm</th><th scope="col" style="width: 14%">Trial 1</th><th scope="col" style="width: 14%">Trial 2</th><th scope="col" style="width: 14%">Trial 3</th><th scope="col" style="width: 28%">Result</th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500">A · Ontology · gpt-5.5</th><td>Passed</td><td>Failed</td><td>Failed</td><td>1 of 3 · mixed</td></tr><tr><th scope="row" style="font-weight: 500">B · Ontology · sonnet-5.5</th><td>Passed</td><td>Passed</td><td>Failed</td><td>2 of 3 · mixed</td></tr><tr><th scope="row" style="font-weight: 500">C · Schema only · gpt-5.5</th><td>Failed</td><td>Failed</td><td>Failed</td><td>0 of 3</td></tr></tbody></table></div></div>
+</div>
+</div>
+</body>
+</html>
