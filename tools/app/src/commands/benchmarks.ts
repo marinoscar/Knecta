@@ -409,8 +409,22 @@ export interface ArmInput {
   model?: string;
   mode: 'ontology' | 'schema_only';
   semantics?: 'gold' | 'generated';
+  /** Data Agent mode of an ontology arm (`--agent-mode`); never on a schema-only arm. */
+  agentMode?: 'deep_research';
   label?: string;
   ref?: string;
+}
+
+export type AgentMode = 'standard' | 'deep_research';
+export const AGENT_MODES: readonly AgentMode[] = ['standard', 'deep_research'];
+
+/** Parse `--agent-mode`: `standard` or `deep_research`. */
+export function parseAgentMode(value: string): AgentMode {
+  const mode = value.trim();
+  if (!(AGENT_MODES as readonly string[]).includes(mode)) {
+    throw new Error(`--agent-mode must be ${AGENT_MODES.join(' or ')}, not "${value}"`);
+  }
+  return mode as AgentMode;
 }
 
 const ARM_KEYS = new Set(['provider', 'providerId', 'model', 'mode', 'semantics', 'label', 'ref']);
@@ -455,6 +469,11 @@ export interface RunOptions {
   arms: string[];
   /** Add a schema-only control twin for each ontology arm (ontology lift). */
   control?: boolean;
+  /**
+   * Data Agent mode of every ontology arm (`--agent-mode`). `deep_research`
+   * never goes on a schema-only (control) arm, which stays schema-only.
+   */
+  agentMode?: AgentMode;
   categories?: string[];
   questions?: string[];
   trials?: number;
@@ -482,6 +501,14 @@ export function buildStartBody(options: RunOptions): Record<string, unknown> {
       });
     }
   }
+  if (options.agentMode === 'deep_research') {
+    // The control arm is schema-only by design: it has no agent, so Deep research applies to ontology arms only.
+    const ontologyArms = arms.filter((a) => a.mode === 'ontology');
+    if (ontologyArms.length === 0) {
+      throw new Error('--agent-mode deep_research needs an ontology arm: a control (schema_only) arm has no agent and stays schema-only');
+    }
+    for (const arm of ontologyArms) arm.agentMode = 'deep_research';
+  }
   const body: Record<string, unknown> = {
     name: options.name ?? `CLI ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
     suite: options.suite,
@@ -505,7 +532,7 @@ interface Estimate {
   durationSeconds: { low: number; high: number };
   budgetUsd: number;
   mayExceedBudget: boolean;
-  basis: { description: string };
+  basis: { description: string; research?: { description: string } };
 }
 
 function printEstimate(e: Estimate): void {
@@ -515,6 +542,7 @@ function printEstimate(e: Estimate): void {
   output.keyValue('Time', `${Math.round(e.durationSeconds.low / 60)} to ${Math.round(e.durationSeconds.high / 60)} min`);
   output.keyValue('Budget', usd(e.budgetUsd));
   output.dim(e.basis.description);
+  if (e.basis.research) output.dim(e.basis.research.description);
   if (e.mayExceedBudget) output.warn('The spend may reach the budget: the remaining trials are then skipped.');
 }
 
@@ -805,6 +833,11 @@ export function registerBenchmarkCommands(program: Command): void {
       []
     )
     .option('--control', 'Add a schema-only control arm for each ontology arm (ontology lift)')
+    .option(
+      '--agent-mode <mode>',
+      'Data Agent mode of every ontology arm: standard or deep_research (control arms stay schema-only; also with --estimate)',
+      parseAgentMode
+    )
     .option('--category <names>', 'Only these categories (comma separated, repeatable)', list, [])
     .option('--question <ids>', 'Only these question ids (comma separated, repeatable)', list, [])
     .option('--trials <n>', 'Trials per question', positiveNumber('--trials'))
@@ -822,6 +855,7 @@ export function registerBenchmarkCommands(program: Command): void {
           name?: string;
           arm: string[];
           control?: boolean;
+          agentMode?: AgentMode;
           category: string[];
           question: string[];
           trials?: number;
@@ -838,6 +872,7 @@ export function registerBenchmarkCommands(program: Command): void {
             name: options.name,
             arms: options.arm,
             control: options.control,
+            agentMode: options.agentMode,
             categories: options.category,
             questions: options.question,
             trials: options.trials,

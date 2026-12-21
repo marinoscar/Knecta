@@ -13,6 +13,7 @@ import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
+import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined';
 import ManageSearchOutlinedIcon from '@mui/icons-material/ManageSearchOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
@@ -78,6 +79,14 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         description: 'Let the Data Agent match filter terms to the values columns store.',
         Icon: ManageSearchOutlinedIcon,
         path: '/admin/settings/value-index',
+        // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
+        permission: 'system_settings:read',
+      },
+      {
+        title: 'Deep research',
+        description: 'Let people choose a researched report with evidence, and set its limits.',
+        Icon: TravelExploreOutlinedIcon,
+        path: '/admin/settings/deep-research',
         // GET /api/system-settings needs `system_settings:read`; saving needs `system_settings:write`.
         permission: 'system_settings:read',
       },
