@@ -44,7 +44,7 @@ import { SuiteRegistry } from './suite-registry';
 import { SuiteDatabase, SuitePrivilegeError } from './suite-database';
 import { diffSemanticModels, diffVerifiedExamples, type SuiteChange } from './suite-changes';
 import { syncVerifiedQueries, type VerifiedQueriesWriter } from './verified-queries';
-import type { LoadedSuite } from './suite.types';
+import type { BenchmarkPackManifest, LoadedSuite } from './suite.types';
 
 /** System user that owns benchmark chats (same as the command-line runner). */
 export const BENCHMARK_USER_EMAIL = 'benchmark@knecta.local';
@@ -61,6 +61,11 @@ const LIVE_BENCHMARK = ['queued', 'running'];
 /** Separates the message from the administrator SQL in `error_message`. */
 export const ADMIN_SQL_MARKER = '\n\n-- SQL for a PostgreSQL administrator --\n';
 const VALUE_INDEX_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Database of a suite: `base`, or `<base>_<databaseSuffix>` for a pack with a suffix. */
+export function suiteDatabaseName(base: string, manifest?: Pick<BenchmarkPackManifest, 'databaseSuffix'>): string {
+  return manifest?.databaseSuffix ? `${base}_${manifest.databaseSuffix}` : base;
+}
 
 /** Why the ontology no longer matches its semantic model. */
 export type OntologyOutOfDateReason = 'model_changed' | 'build_not_recorded' | null;
@@ -349,7 +354,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     // them the suite cannot be what it claims to be, so stop before creating anything.
     this.assertEmbeddingsAvailable();
 
-    const db = this.database();
+    const db = this.database(undefined, manifest);
     await db.assertPrivileges();
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { databaseName: db.databaseName } });
 
@@ -754,7 +759,12 @@ export class SuiteInstallService implements OnApplicationBootstrap {
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  private database(name?: string): SuiteDatabase {
+  /**
+   * The suite database: the name recorded on the install row, else the name
+   * for the pack (`BENCHMARK_DB_NAME`, plus `_<databaseSuffix>` for a pack
+   * that has one, so suites never share a database or a login).
+   */
+  private database(name?: string, manifest?: BenchmarkPackManifest): SuiteDatabase {
     return new SuiteDatabase({
       host: this.config.get<string>('database.host') ?? 'localhost',
       port: this.config.get<number>('database.port') ?? 5432,
@@ -762,7 +772,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       password: this.config.get<string>('database.password') ?? '',
       ssl: this.config.get<boolean>('database.ssl') ?? false,
       knectaDatabase: this.config.get<string>('database.name') ?? 'appdb',
-      database: name ?? this.config.get<string>('BENCHMARK_DB_NAME') ?? DEFAULT_BENCHMARK_DB_NAME,
+      database: name ?? suiteDatabaseName(this.config.get<string>('BENCHMARK_DB_NAME') ?? DEFAULT_BENCHMARK_DB_NAME, manifest),
     });
   }
 

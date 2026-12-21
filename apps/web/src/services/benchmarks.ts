@@ -14,6 +14,7 @@ import type {
   BenchmarkSuiteOperationResponse,
   BenchmarkSuiteQuestions,
   CreateBenchmarkBody,
+  EstimateBenchmarkBody,
 } from '../types/benchmarks';
 
 const enc = encodeURIComponent;
@@ -102,7 +103,7 @@ export function getBenchmarkScorecard(id: string): Promise<BenchmarkScorecard> {
 }
 
 /** Trials, spend range and time of a benchmark not yet started (`benchmarks:read`). */
-export function estimateBenchmark(body: CreateBenchmarkBody): Promise<BenchmarkEstimate> {
+export function estimateBenchmark(body: EstimateBenchmarkBody): Promise<BenchmarkEstimate> {
   return api.post<BenchmarkEstimate>('/benchmarks/estimate', body);
 }
 

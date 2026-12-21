@@ -314,7 +314,8 @@ export interface BenchmarkArmSummary {
   ref: string;
   label: string;
   provider: string;
-  model: string;
+  /** The arm's model, else the provider model of the settings snapshot; null when neither is known. */
+  model: string | null;
   mode: BenchmarkArmMode;
   /** Gold unless set; null for a schema-only arm (BM.19). Absent from older responses. */
   semantics?: BenchmarkArmSemantics | null;
@@ -387,33 +388,118 @@ export interface BenchmarkDetail extends BenchmarkListItem {
   cancelledAt: string | null;
 }
 
-/** `POST /api/benchmarks` body (201, status `queued`; 409 `BENCHMARK_RUNNING` while one is live). */
+// ─── New benchmark form (BM.15, #252): start body and estimate ──
+// Shapes copied from apps/api/src/benchmarks/api/dto/benchmarks.dto.ts and
+// apps/api/src/benchmarks/api/estimate.ts (docs/API.md, "Answer benchmarks").
+
+/** One arm of the start body: a provider (type or name) or an `llm_providers` id, a model and a mode. */
+export interface CreateBenchmarkArm {
+  /** Provider type or name (`openai`, `anthropic`, ...). One of `provider` or `providerId` is required. */
+  provider?: string;
+  /** An `llm_providers` id, resolved to its type by the API. */
+  providerId?: string;
+  /** Omitted: the provider's saved Data Agent model. */
+  model?: string;
+  mode: BenchmarkArmMode;
+  /** Default "<provider> · <model>" (plus " (control)" for schema_only). Unique within the benchmark. */
+  label?: string;
+  /** Ontology arms only; default `gold` (BM.19). `generated` needs a current generated variant (409 otherwise). */
+  semantics?: BenchmarkArmSemantics;
+}
+
+/**
+ * `POST /api/benchmarks` body (201, status `queued`). Errors: 409
+ * `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`,
+ * `ONTOLOGY_OUT_OF_DATE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`;
+ * 403 `BENCHMARKS_DISABLED`. Omitted values take the `benchmarks` settings.
+ */
 export interface CreateBenchmarkBody {
   name: string;
   suite: string;
-  arms: Array<
-    Omit<BenchmarkArmSummary, 'ref' | 'label' | 'semantics'> & {
-      label?: string;
-      providerId?: string;
-      /** Ontology arms only; default `gold` (BM.19). `generated` needs a current generated variant (409 otherwise). */
-      semantics?: BenchmarkArmSemantics;
-    }
-  >;
-  trialsPerQuestion?: number;
-  budgetUsd?: number;
+  arms: CreateBenchmarkArm[];
+  /** Omitted: the whole suite. */
   categories?: string[];
   questionIds?: string[];
+  /** 1 to 10. */
+  trialsPerQuestion?: number;
+  /** 0 to 100000. */
+  budgetUsd?: number;
+  /** 10 to 3600. */
+  trialTimeoutSeconds?: number;
+}
+
+/** `POST /api/benchmarks/estimate` body: the start body; the name is optional. */
+export type EstimateBenchmarkBody = Omit<CreateBenchmarkBody, 'name'> & { name?: string };
+
+/** Per-trial tokens, model calls and duration the estimate is priced from. */
+export interface BenchmarkTrialProfile {
+  promptTokens: number;
+  completionTokens: number;
+  llmCalls: number;
+  durationMs: number;
+}
+
+export interface BenchmarkProfileRange {
+  /** Median per trial: the low end. */
+  median: BenchmarkTrialProfile;
+  /** 90th percentile per trial: the high end. */
+  p90: BenchmarkTrialProfile;
+  /** Trials the profile came from (0 for pack defaults). */
+  sampleTrials: number;
+}
+
+/** What the estimate rests on: the last completed benchmark on the suite, or the pack defaults. */
+export interface BenchmarkEstimateBasis {
+  source: 'last_benchmark' | 'pack_defaults';
+  benchmarkId: string | null;
+  benchmarkName: string | null;
+  completedAt: string | null;
+  /** In words, for the side panel. */
+  description: string;
+  profile: BenchmarkProfileRange;
+  schemaOnlyProfile: BenchmarkProfileRange | null;
+}
+
+export interface BenchmarkEstimateArm {
+  ref: string;
+  label: string;
+  provider: string;
+  model: string | null;
+  mode: BenchmarkArmMode;
+  trials: number;
+  spendUsd: { low: number; high: number };
+  /** False when the arm's model has no price (it adds 0 to the spend). */
+  priced: boolean;
 }
 
 /** `POST /api/benchmarks/estimate` response: trials, spend range and time. */
 export interface BenchmarkEstimate {
+  /** questions × arms × trials per question. */
   trials: number;
+  /** Questions selected (follow-up parents included). */
+  questions: number;
+  trialsPerQuestion: number;
   spendUsd: { low: number; high: number };
   /** False when a model price is unknown: the range is a lower bound. */
   costKnown: boolean;
   durationSeconds: { low: number; high: number };
+  /** The budget the estimate was compared with (the body's, else the setting). */
+  budgetUsd: number;
+  /** The high end of the spend is above the budget: the run may stop early. */
+  mayExceedBudget: boolean;
+  perArm: BenchmarkEstimateArm[];
+  basis: BenchmarkEstimateBasis;
   /** Null unless an arm uses the generated semantics (BM.19). Absent from older responses. */
   generation?: BenchmarkGenerationEstimate | null;
+}
+
+/** Live: the page polls every 5 seconds while one of these is true. */
+export function isBenchmarkLive(status: BenchmarkStatus): boolean {
+  return status === 'queued' || status === 'running';
+}
+
+export function isCheckRunLive(status: BenchmarkCheckRunStatus): boolean {
+  return status === 'running';
 }
 
 /**
@@ -434,13 +520,4 @@ export interface BenchmarkGenerationEstimate {
   lastCost: { usd: number; known: boolean } | null;
   /** Refs of the arms that use the generated semantics. */
   arms: string[];
-}
-
-/** Live: the page polls every 5 seconds while one of these is true. */
-export function isBenchmarkLive(status: BenchmarkStatus): boolean {
-  return status === 'queued' || status === 'running';
-}
-
-export function isCheckRunLive(status: BenchmarkCheckRunStatus): boolean {
-  return status === 'running';
 }
