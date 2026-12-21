@@ -1,5 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { EMBEDDING_BATCH_SIZE, NeoOntologyService } from './neo-ontology.service';
+import {
+  EMBEDDING_BATCH_SIZE,
+  GRAPH_RESPONSE_HIDDEN_PROPERTIES,
+  NeoOntologyService,
+  toGraphResponseProperties,
+} from './neo-ontology.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../embedding/embedding.service';
@@ -1037,6 +1042,65 @@ describe('NeoOntologyService', () => {
       expect(run.mock.calls[0][0]).toContain('WHERE NOT n:OntologyMeta');
       expect(graph.nodes.map((n) => n.label)).toEqual(['Dataset', 'Field', 'Metric']);
       expect(graph.edges[0]).toMatchObject({ source: 'n3', target: 'n1', type: 'USES' });
+    });
+
+    it('never returns an embedding on a node or an edge (BO.2)', async () => {
+      const vector = Array.from({ length: 1536 }, (_, i) => i / 1536);
+      const run = jest
+        .fn()
+        .mockResolvedValueOnce({
+          records: [
+            mockRecord({
+              id: 'n1',
+              labels: ['Dataset'],
+              props: { name: 'orders', description: 'Orders', yaml: 'name: orders', embedding: vector },
+            }),
+            mockRecord({ id: 'n2', labels: ['Field'], props: { name: 'amount', embedding: vector } }),
+            mockRecord({ id: 'n3', labels: ['Metric'], props: { name: 'revenue', embedding: vector } }),
+          ],
+        })
+        .mockResolvedValueOnce({
+          records: [
+            mockRecord({
+              sourceId: 'n1',
+              targetId: 'n2',
+              type: 'HAS_FIELD',
+              props: { embedding: vector, note: 'kept' },
+              id: 'e1',
+            }),
+          ],
+        });
+      mockNeoGraphService.readTransaction.mockImplementation(async (work: any) => work({ run }));
+
+      const graph = await service.getGraph('ont-1');
+
+      expect(GRAPH_RESPONSE_HIDDEN_PROPERTIES).toEqual(['embedding']);
+      for (const node of graph.nodes) {
+        expect(node.properties).not.toHaveProperty('embedding');
+      }
+      expect(graph.edges[0].properties).toEqual({ note: 'kept' });
+      // Other properties are untouched
+      expect(graph.nodes[0].properties).toEqual({
+        name: 'orders',
+        description: 'Orders',
+        yaml: 'name: orders',
+      });
+      // The Cypher still reads the whole property map; filtering is in code
+      expect(run.mock.calls[0][0]).toContain('properties(n)');
+    });
+  });
+
+  describe('toGraphResponseProperties', () => {
+    it('drops hidden properties and copies the rest', () => {
+      expect(toGraphResponseProperties({ name: 'x', embedding: [1, 2, 3], synonyms: ['a'] })).toEqual({
+        name: 'x',
+        synonyms: ['a'],
+      });
+    });
+
+    it('returns an empty object for null or undefined', () => {
+      expect(toGraphResponseProperties(null)).toEqual({});
+      expect(toGraphResponseProperties(undefined)).toEqual({});
     });
   });
 
