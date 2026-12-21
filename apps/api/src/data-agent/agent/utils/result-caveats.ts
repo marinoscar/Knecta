@@ -1,5 +1,6 @@
 import { AnswerCheckMetadata, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
+import { ambiguousDateCaveats } from './ambiguous-date';
 
 /** Maximum rows fetched by a step's full query */
 export const FULL_QUERY_ROW_CAP = 500;
@@ -40,6 +41,8 @@ export function buildResultCaveats(
       'The first query failed its checks and was repaired automatically before it ran; the repaired query may not match the original intent exactly.',
     );
   }
+  // Ambiguous date or join answered at the clarification round limit (#147)
+  caveats.push(...ambiguousDateCaveats(routing?.ambiguousDate));
   if (routing?.escalated) {
     caveats.push(
       `The fast path could not answer this question with one checked query, so it was answered with the multi-step pipeline (${truncate(routing.escalationReason ?? 'reason not recorded', 300)}).`,

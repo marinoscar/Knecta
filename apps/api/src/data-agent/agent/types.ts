@@ -479,6 +479,8 @@ export interface RoutingInfo {
    * when the dry run failed on an unknown table or column. Names only.
    */
   repairSuggestions?: string[];
+  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
 }
 
 // ─── Discovery Result ───
