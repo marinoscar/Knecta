@@ -2,7 +2,7 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
+import { AuthenticatedUser, RequestUser, toRequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { HomeService } from './home.service';
 import { HOME_SUMMARY_SCHEMA, HomeSummary } from './dto/home-summary.dto';
 
@@ -33,7 +33,10 @@ export class HomeController {
       },
     },
   })
-  async getSummary(@CurrentUser() user: RequestUser): Promise<HomeSummary> {
-    return this.homeService.getSummary(user);
+  async getSummary(@CurrentUser() user: RequestUser | AuthenticatedUser): Promise<HomeSummary> {
+    // With `@Auth()` and no permission guard only `request.user` (the JWT user, with
+    // `userRoles`) is set; `request.requestUser` is not. Build the simple user then.
+    const requestUser: RequestUser = 'permissions' in user ? user : toRequestUser(user);
+    return this.homeService.getSummary(requestUser);
   }
 }
