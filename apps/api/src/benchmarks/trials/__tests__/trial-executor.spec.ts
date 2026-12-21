@@ -106,7 +106,7 @@ function setup(opts: {
       findUnique: jest.fn().mockResolvedValue({ status: 'ready', ...SUITE }),
     },
     benchmarkTrial: {
-      update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findFirst: jest.fn().mockResolvedValue(opts.parentTrial ?? null),
     },
     dataChat: {
@@ -163,7 +163,7 @@ const ctx = (question: BenchmarkQuestion = ANSWER_Q, timeoutMs = 5_000) => ({
 });
 
 const savedData = (prisma: any) => {
-  const calls = prisma.benchmarkTrial.update.mock.calls;
+  const calls = prisma.benchmarkTrial.updateMany.mock.calls;
   return calls[calls.length - 1][0].data;
 };
 
