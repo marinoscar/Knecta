@@ -8,6 +8,9 @@
  * menu; each switch takes a full row with equal buttons (44 px high), so the
  * toolbar wraps the same way at every phone width. Every button has an accessible name and a tooltip, and is reachable
  * by keyboard with the theme's focus ring.
+ *
+ * Inside the graph panel the last button enters full screen (#467); in full
+ * screen the same tools float over the canvas (`FullscreenToolbar`).
  */
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -35,6 +38,8 @@ import {
   Search as SearchIcon,
 } from '@mui/icons-material';
 import { useBreakpoint } from '../../../ui';
+import { EnterFullscreenButton, FullscreenToolbar } from './FullscreenToolbar';
+import { useGraphFullscreenContext } from './graphFullscreen';
 
 export type GraphViewMode = 'business' | 'mapping' | 'physical';
 /** Where the Graph tab starts; `overview` (every concept as a dot) is reached from Explore or Domains (BO.12). */
@@ -129,6 +134,7 @@ export function GraphToolbar({
   countText,
 }: GraphToolbarProps) {
   const { isPhone } = useBreakpoint();
+  const fullscreen = useGraphFullscreenContext();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
 
   const fit: ToolbarAction | null = onFit ? { key: 'fit', label: 'Fit to screen', Icon: FitIcon, onClick: onFit } : null;
@@ -169,6 +175,27 @@ export function GraphToolbar({
     </ToggleButtonGroup>
   );
 
+  if (fullscreen?.active) {
+    const isZoom = (a: ToolbarAction) => a.key === 'relayout';
+    return (
+      <FullscreenToolbar
+        isPhone={isPhone}
+        entrySwitch={entrySwitch}
+        search={search ?? <InertSearch />}
+        viewSwitch={viewSwitch}
+        actions={actions.filter((a) => !isZoom(a))}
+        zoomActions={[zoomIn, zoomOut, fit, ...actions.filter(isZoom)].filter((a): a is ToolbarAction => a !== null)}
+        countText={countText}
+        entry={entry}
+        entries={entry ? SWITCH_ENTRIES.map((e) => ({ value: e, label: ENTRY_LABELS[e], disabled: !availableEntries.includes(e) })) : []}
+        onEntryChange={onEntryChange}
+        view={view}
+        views={views.map((v) => ({ value: v, label: VIEW_LABELS[v] }))}
+        onViewChange={onViewChange}
+      />
+    );
+  }
+
   const frame = {
     flex: 'none',
     display: 'flex',
@@ -203,6 +230,7 @@ export function GraphToolbar({
             </IconButton>
           </Tooltip>
           )}
+          <EnterFullscreenButton />
         </Box>
         <Menu anchorEl={menuAnchor} open={!!menuAnchor} onClose={() => setMenuAnchor(null)}>
           {overflow.map((a) => (
@@ -248,6 +276,13 @@ export function GraphToolbar({
         <Typography variant="body2" color="text.secondary" aria-live="polite" sx={{ ml: 'auto', pl: 1, whiteSpace: 'nowrap' }}>
           {countText}
         </Typography>
+      )}
+      {fullscreen && (
+        <>
+          {!countText && <Box sx={{ ml: 'auto' }} />}
+          <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+          <EnterFullscreenButton />
+        </>
       )}
     </Box>
   );
