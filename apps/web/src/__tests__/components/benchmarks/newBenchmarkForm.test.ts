@@ -4,6 +4,9 @@ import {
   effectiveArmLabel,
   formatSpendRange,
   formatTimeRange,
+  formFromBenchmark,
+  FALLBACK_DEFAULTS,
+  generatedUnavailableReason,
   isValid,
   newArm,
   toCreateBody,
@@ -11,6 +14,7 @@ import {
   type BenchmarkFormState,
 } from '../../../components/benchmarks/new/form';
 import type { LLMProviderInfo } from '../../../types';
+import type { BenchmarkDetail, BenchmarkGeneratedSemantics } from '../../../types/benchmarks';
 
 const providers: LLMProviderInfo[] = [{ id: 'p1', type: 'openai', name: 'OpenAI', enabled: true, isDefault: true, model: 'gpt-5.5' }];
 
@@ -60,5 +64,80 @@ describe('new benchmark form helpers', () => {
     expect(formatSpendRange(0.42, 1.1)).toBe('$0.42 to $1.10');
     expect(formatTimeRange(6600, 6600)).toBe('About 1 h 50 min');
     expect(formatTimeRange(1800, 3600)).toBe('30 min to 1 h');
+  });
+});
+
+// ─── BM.28 (#295): semantics per arm and ontology suites ─────────────────────
+
+function variant(over: Partial<BenchmarkGeneratedSemantics> = {}): BenchmarkGeneratedSemantics {
+  return {
+    key: 'knecta-fixture',
+    status: 'ready',
+    semanticModelId: 'gm1',
+    ontology: null,
+    run: null,
+    generatedAt: null,
+    errorMessage: null,
+    stale: false,
+    cacheKey: 'k',
+    currentCacheKey: 'k',
+    settings: null,
+    usage: null,
+    cost: null,
+    score: null,
+    ...over,
+  };
+}
+
+describe('semantics and ontology suites', () => {
+  it('generatedUnavailableReason: null only for a ready, current variant of a built-in suite', () => {
+    expect(generatedUnavailableReason('knecta-fixture', variant())).toBeNull();
+    expect(generatedUnavailableReason('knecta-fixture', variant({ stale: true }))).toMatch(/Out of date/);
+    expect(generatedUnavailableReason('knecta-fixture', variant({ status: 'none' }))).toMatch(/Not generated yet/);
+    expect(generatedUnavailableReason('knecta-fixture', variant({ status: 'generating' }))).toMatch(/Being generated/);
+    expect(generatedUnavailableReason('knecta-fixture', variant({ status: 'failed' }))).toMatch(/failed/);
+    expect(generatedUnavailableReason('knecta-fixture', undefined)).toMatch(/Checking/);
+    expect(generatedUnavailableReason('knecta-fixture', null)).toMatch(/could not be read/);
+    expect(generatedUnavailableReason('ontology:33333333-3333-4333-8333-333333333333', variant())).toMatch(/own semantics only/);
+  });
+
+  it('a generated arm sends semantics and gets a "(generated)" default label; schema only sends none', () => {
+    const generated = { ...newArm('p1'), semantics: 'generated' as const };
+    const control = { ...newArm('p1', 'schema_only'), semantics: 'generated' as const };
+    expect(effectiveArmLabel(generated, providers)).toBe('openai · gpt-5.5 (generated)');
+    const body = toCreateBody(state({ arms: [generated, control] }), ['a', 'b']);
+    expect(body.arms).toEqual([
+      { providerId: 'p1', mode: 'ontology', semantics: 'generated' },
+      { providerId: 'p1', mode: 'schema_only' },
+    ]);
+  });
+
+  it('refuses a generated arm while the variant is unavailable, and a schema-only arm on an ontology suite', () => {
+    const generated = { ...newArm('p1'), semantics: 'generated' as const };
+    const e = validateForm(state({ arms: [generated] }), providers, 6, 'Not generated yet: generate it on the suite page.');
+    expect(e.armErrors[0].semantics).toBe('Not generated yet: generate it on the suite page.');
+    expect(isValid(e)).toBe(false);
+    expect(isValid(validateForm(state({ arms: [generated] }), providers, 6, null))).toBe(true);
+
+    const onOntology = validateForm(state({ suite: 'ontology:33333333-3333-4333-8333-333333333333', arms: [newArm('p1', 'schema_only')] }), providers, 6);
+    expect(onOntology.armErrors[0].mode).toMatch(/no schema dump/);
+  });
+
+  it('formFromBenchmark keeps each arm\'s semantics', () => {
+    const source = {
+      name: 'Nightly',
+      suiteKey: 'knecta-fixture',
+      arms: [
+        { ref: 'a1', label: 'Gen', provider: 'openai', model: 'gpt-5.5', mode: 'ontology', semantics: 'generated' },
+        { ref: 'a2', label: 'Gold', provider: 'openai', model: 'gpt-5.5', mode: 'ontology' },
+        { ref: 'a3', label: 'Control', provider: 'openai', model: 'gpt-5.5', mode: 'schema_only', semantics: null },
+      ],
+      trialsPerQuestion: 3,
+      budgetUsd: 20,
+      trialTimeoutSeconds: 180,
+      questionFilter: null,
+    } as unknown as BenchmarkDetail;
+    const result = formFromBenchmark(source, providers, FALLBACK_DEFAULTS, 'knecta-fixture');
+    expect(result.state.arms.map((a) => a.semantics)).toEqual(['generated', 'gold', 'gold']);
   });
 });

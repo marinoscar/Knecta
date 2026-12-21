@@ -8,8 +8,12 @@ import type {
   BenchmarkCheckRun,
   BenchmarkDetail,
   BenchmarkEstimate,
+  BenchmarkGenerateSemanticsResponse,
+  BenchmarkGeneratedSemantics,
+  BenchmarkGenerationEstimate,
   BenchmarkListResponse,
   BenchmarkOntologySuite,
+  BenchmarkRemoveGeneratedResponse,
   BenchmarkSuite,
   BenchmarkSuiteChanges,
   BenchmarkSuiteDetail,
@@ -66,6 +70,43 @@ export function reloadBenchmarkSuiteData(key: string): Promise<BenchmarkSuiteOpe
 /** Restore factory settings (202; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`). Past results are kept. */
 export function restoreBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperationResponse> {
   return api.post<BenchmarkSuiteOperationResponse>(`/benchmarks/suites/${enc(key)}/restore`);
+}
+
+// ─── Generated semantics (BM.19, #256; spec §4.3) ───────────────────────────
+
+/** The suite's generated-semantics variant: status, cost, stale, score (`benchmarks:read`; 404 while not installed). */
+export function getGeneratedSemantics(key: string): Promise<BenchmarkGeneratedSemantics> {
+  return api.get<BenchmarkGeneratedSemantics>(`/benchmarks/suites/${enc(key)}/generated`);
+}
+
+/**
+ * Generate the suite's semantic model with Knecta's agent in the background
+ * (202; `benchmarks:run` and `ontologies:write`; spends tokens). A current
+ * variant is reused (`reused: true`) unless `regenerate`. Poll {@link getGeneratedSemantics}.
+ */
+export function generateSemantics(key: string, options?: { regenerate?: boolean }): Promise<BenchmarkGenerateSemanticsResponse> {
+  return api.post<BenchmarkGenerateSemanticsResponse>(`/benchmarks/suites/${enc(key)}/generated`, options?.regenerate ? { regenerate: true } : {});
+}
+
+/** Remove the generated model and its ontology (`benchmarks:run`; 409 `SUITE_BUSY` while generating). */
+export function removeGeneratedSemantics(key: string): Promise<BenchmarkRemoveGeneratedResponse> {
+  return api.delete<BenchmarkRemoveGeneratedResponse>(`/benchmarks/suites/${enc(key)}/generated`);
+}
+
+/**
+ * What generating the suite's semantic model would cost (`benchmarks:read`).
+ * The API has no route of its own for it: the benchmark estimate carries it as
+ * its `generation` line when an arm uses generated semantics, whatever the arm's
+ * provider, so this asks for a one-arm estimate and returns only that line.
+ * Null when the API returned none.
+ */
+export async function estimateGeneratedSemantics(key: string): Promise<BenchmarkGenerationEstimate | null> {
+  const estimate = await estimateBenchmark({
+    suite: key,
+    arms: [{ provider: 'generation', label: 'Generated semantics', mode: 'ontology', semantics: 'generated' }],
+    trialsPerQuestion: 1,
+  });
+  return estimate.generation ?? null;
 }
 
 // ─── Component checks ────────────────────────────────────────────────────────

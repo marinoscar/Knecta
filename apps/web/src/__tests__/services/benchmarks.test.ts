@@ -2,7 +2,7 @@
 // the export download (an attachment, not the `{ data }` envelope).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { api, ApiError } from '../../services/api';
-import { exportBenchmark, getBenchmarkTrials } from '../../services/benchmarks';
+import { estimateGeneratedSemantics, exportBenchmark, generateSemantics, getBenchmarkTrials, removeGeneratedSemantics } from '../../services/benchmarks';
 
 describe('benchmark detail services', () => {
   const fetchMock = vi.fn();
@@ -39,5 +39,46 @@ describe('benchmark detail services', () => {
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(429);
     expect(err.message).toBe('Too many exports; try again in a minute');
+  });
+});
+
+describe('generated semantics services (BM.28, #295)', () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+    api.setAccessToken('token-1');
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    api.setAccessToken(null);
+  });
+
+  const ok = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200 });
+
+  it('generateSemantics posts regenerate only when asked', async () => {
+    fetchMock.mockImplementation(async () => ok({ key: 'knecta-fixture', status: 'generating', reused: false }));
+    await generateSemantics('knecta-fixture');
+    await generateSemantics('knecta-fixture', { regenerate: true });
+    expect(String(fetchMock.mock.calls[0][0]).endsWith('/api/benchmarks/suites/knecta-fixture/generated')).toBe(true);
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({});
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ regenerate: true });
+  });
+
+  it('removeGeneratedSemantics sends DELETE', async () => {
+    fetchMock.mockResolvedValue(ok({ key: 'knecta-fixture', removed: true }));
+    await removeGeneratedSemantics('knecta-fixture');
+    expect(fetchMock.mock.calls[0][1].method).toBe('DELETE');
+  });
+
+  it('estimateGeneratedSemantics asks for a one-arm generated estimate and returns its generation line', async () => {
+    const generation = { cached: false, needsGeneration: true, usd: 0.4, known: true, basis: 'last_generation', lastCost: null, arms: ['arm-1'] };
+    fetchMock.mockResolvedValue(ok({ trials: 1, generation }));
+    expect(await estimateGeneratedSemantics('knecta-fixture')).toEqual(generation);
+    expect(String(fetchMock.mock.calls[0][0]).endsWith('/api/benchmarks/estimate')).toBe(true);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.suite).toBe('knecta-fixture');
+    expect(body.arms).toEqual([expect.objectContaining({ mode: 'ontology', semantics: 'generated' })]);
   });
 });

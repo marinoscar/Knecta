@@ -1,12 +1,14 @@
 // "Before you start": the new benchmark form's side panel (BM.15, #252; spec §11.2).
 // Trials, spend range, time and the basis of the estimate, a warning when the
-// high end may pass the budget, and the Start and Cancel buttons.
+// high end may pass the budget, and the Start and Cancel buttons. When an arm
+// uses generated semantics (BM.19), the generation line, kept apart from the spend.
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { Alert, Box, Button, CircularProgress, Divider, LinearProgress, Paper, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
-import type { BenchmarkEstimate } from '../../../types/benchmarks';
+import type { BenchmarkEstimate, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
+import { formatUsdSmall } from '../format';
 import { formatSpendRange, formatTimeRange, trialsText } from './form';
 
 export interface EstimatePanelProps {
@@ -41,6 +43,18 @@ function Figure({ label, value, note }: { label: string; value: ReactNode; note?
       )}
     </Box>
   );
+}
+
+/** The generation line in words: cached, or what generating would cost. */
+export function generationText(g: BenchmarkGenerationEstimate): { value: string; note: string } {
+  if (g.cached) return { value: 'Ready', note: 'A current generated model exists: nothing to generate, nothing spent.' };
+  const cost = g.usd !== null ? formatUsdSmall(g.usd, !g.known) : null;
+  return {
+    value: cost ? (g.known ? `About ${cost}` : cost.charAt(0).toUpperCase() + cost.slice(1)) : 'No estimate',
+    note: `Generate it on the suite page before you start; it is not part of the spend or the budget.${
+      g.basis === 'none' ? ' No generation has run yet, so there is no figure to base it on.' : " From the last generation, at today's prices."
+    }`,
+  };
 }
 
 export function EstimatePanel({ estimate, loading, error, arms, incomplete, budgetUsd, canStart, starting, onStart, cancelTo }: EstimatePanelProps) {
@@ -82,6 +96,9 @@ export function EstimatePanel({ estimate, loading, error, arms, incomplete, budg
               value={`${estimate.costKnown ? '' : 'At least '}${formatSpendRange(estimate.spendUsd.low, estimate.spendUsd.high)}`}
               note={estimate.basis.description}
             />
+            {estimate.generation && (
+              <Figure label="Generated semantics" value={generationText(estimate.generation).value} note={generationText(estimate.generation).note} />
+            )}
             {!estimate.costKnown && (
               <Alert severity="info" sx={{ overflowWrap: 'anywhere' }}>
                 {unpriced.length > 0 ? `No price is known for ${unpriced.join(', ')}` : 'A model has no known price'}: those trials add nothing to the
