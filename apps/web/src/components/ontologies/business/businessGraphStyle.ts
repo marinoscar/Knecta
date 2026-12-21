@@ -16,6 +16,7 @@ import type { ElementDefinition, StylesheetJson } from 'cytoscape';
 import { canvasMeasure, wrapText } from '../graph/graphLabel';
 import type { MeasureText } from '../graph/graphLabel';
 import { graphFontFamily } from '../graph/graphStyle';
+import { highlightStyles } from '../graph/graphHighlight';
 import type { GraphLegendItem, LegendSwatch } from '../graph/GraphCanvas';
 import type { BusinessElement, BusinessLegendEntry } from './businessGraphModel';
 import type { MappingStatus } from '../../../services/businessOntology';
@@ -266,6 +267,8 @@ export function buildBusinessStylesheet(theme: Theme): StylesheetJson {
     },
     { selector: 'edge.status-none', style: { 'line-style': 'dashed' } },
     { selector: 'edge:selected', style: { width: 2.6 } },
+    // Neighbour highlight (BO.17): last, so a faded element wins over its kind.
+    ...(highlightStyles(2.2) as object[]),
   ] as StylesheetJson;
 }
 
