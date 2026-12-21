@@ -19,6 +19,7 @@ import { McpAuthContext } from './mcp-auth.types';
 import { McpMetricsService, McpToolOutcome } from './mcp-metrics.service';
 import { McpSettingsService } from './mcp-settings.service';
 import { insufficientScopeChallenge, McpScope } from './mcp-scopes';
+import { knectaValue } from '../semantic-models/agent/osi/knecta-extensions';
 import {
   capText,
   errorResult,
@@ -669,9 +670,10 @@ export class McpToolsService {
         field.ai_context && typeof field.ai_context === 'object'
           ? (field.ai_context as Record<string, unknown>)
           : {};
+      const dataType = knectaValue(field, 'data_type');
       const type =
-        typeof ctx.data_type === 'string' && ctx.data_type
-          ? ctx.data_type
+        typeof dataType === 'string' && dataType
+          ? dataType
           : field.dimension?.is_time === true
             ? 'time'
             : 'unknown';

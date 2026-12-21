@@ -570,6 +570,11 @@ model SemanticModel {
   fieldCount        Int                 @default(0) @map("field_count")
   relationshipCount Int                 @default(0) @map("relationship_count")
   metricCount       Int                 @default(0) @map("metric_count")
+  // Ossie schema result of the stored document (SMQ.4); null until first validated
+  specVersion       String?             @map("spec_version")
+  specValid         Boolean?            @map("spec_valid")
+  specProblems      Json?               @map("spec_problems") // [{ pointer, message }], capped; never values
+  specValidatedAt   DateTime?           @map("spec_validated_at") @db.Timestamptz
   createdByUserId   String?             @map("created_by_user_id") @db.Uuid
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz

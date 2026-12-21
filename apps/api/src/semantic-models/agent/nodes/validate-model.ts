@@ -5,7 +5,15 @@ import { SemanticModelsService } from '../../semantic-models.service';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { buildQualityReviewPrompt } from '../prompts/validate-prompt';
 import { extractTokenUsage } from '../utils';
-import { REVIEW_SKIPPED, RunReviewReport, truncateMessage } from '../report/run-report';
+import { checkOssieDocument } from '../osi/ossie-document';
+import { summarizeOssieProblems } from '../osi/ossie-schema-validator';
+import {
+  capList,
+  MAX_REPORT_LIST,
+  REVIEW_SKIPPED,
+  RunReviewReport,
+  truncateMessage,
+} from '../report/run-report';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('ValidateModel');
@@ -69,11 +77,51 @@ export function createValidateModelNode(
       };
     }
 
+    // Step 1b: Ossie conformance (SMQ.4). Knecta-only values move into the
+    // extensions block, the root gets its version, and the document must match
+    // the vendored official schema. A failure is fatal: it becomes entries of
+    // validation.fatal and the graph routes to fail_run with a report (SMQ.2).
+    const checked = checkOssieDocument(state.semanticModel);
+    const { normalization } = checked;
+    if (normalization.versionAdded || normalization.knectaValuesMoved.values > 0) {
+      logger.log(
+        `Ossie normalization of run ${runId}: versionAdded=${normalization.versionAdded}, ` +
+          `knectaValuesMoved=${normalization.knectaValuesMoved.values} on ${normalization.knectaValuesMoved.elements} elements`,
+      );
+    }
+    const specValidation = {
+      specVersion: checked.schema.specVersion,
+      valid: checked.schema.valid,
+      problems: checked.schema.problems,
+      validatedAt: new Date().toISOString(),
+    };
+    if (!checked.schema.valid) {
+      // Counts only in logs; pointers and messages go on the run report
+      logger.error(
+        `Ossie schema validation of run ${runId} failed with ${checked.schema.problems.length} problem(s)`,
+      );
+      const ossieFatal = capList(
+        checked.schema.problems.map((p) =>
+          truncateMessage(`Ossie schema: ${p.pointer || '/'} ${p.message}`),
+        ),
+        MAX_REPORT_LIST,
+        'Ossie schema problems',
+      );
+      return {
+        semanticModel: checked.document,
+        specValidation,
+        validation: { ...validation, fatal: [...validation.fatal, ...ossieFatal] },
+        review: { ran: false, skippedReason: REVIEW_SKIPPED.fatalIssues, findings: [] } as RunReviewReport,
+        error: `The generated model does not match the Ossie ${checked.schema.specVersion} schema: ${summarizeOssieProblems(checked.schema, 3)}`,
+      };
+    }
+    const semanticModel = checked.document;
+
     // Step 2: LLM quality review (1 call max). Its outcome is recorded on the
     // run report; it never blocks the model.
     let tokensUsed = state.tokensUsed;
     let review: RunReviewReport;
-    const modelJson = JSON.stringify(state.semanticModel, null, 2);
+    const modelJson = JSON.stringify(semanticModel, null, 2);
     if (modelJson.length >= QUALITY_REVIEW_MAX_CHARS) {
       review = { ran: false, skippedReason: REVIEW_SKIPPED.modelTooLarge, findings: [] };
       logger.log(`Quality review of run ${runId} skipped: model too large (${modelJson.length} characters)`);
@@ -112,8 +160,11 @@ export function createValidateModelNode(
       steps: [],
     }).catch(() => {});
 
+    logger.log(`Validation of run ${runId} complete`);
+
     return {
-      semanticModel: state.semanticModel,
+      semanticModel,
+      specValidation,
       validation,
       review,
       tokensUsed,

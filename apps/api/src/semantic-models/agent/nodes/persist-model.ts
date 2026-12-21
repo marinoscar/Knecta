@@ -42,6 +42,14 @@ export function createPersistNode(prisma: PrismaService) {
         relationshipCount: stats.relationshipCount,
         metricCount: stats.metricCount,
         createdByUserId: state.userId,
+        ...(state.specValidation
+          ? {
+              specVersion: state.specValidation.specVersion,
+              specValid: state.specValidation.valid,
+              specProblems: state.specValidation.problems as unknown as object,
+              specValidatedAt: new Date(state.specValidation.validatedAt),
+            }
+          : {}),
       },
     });
 

@@ -478,6 +478,7 @@ describe('createAssembleModelNode', () => {
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -519,6 +520,7 @@ describe('createAssembleModelNode', () => {
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -560,6 +562,7 @@ describe('createAssembleModelNode', () => {
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -602,6 +605,7 @@ describe('createAssembleModelNode', () => {
       semanticModel: null,
       tokensUsed: { prompt: 100, completion: 50, total: 150 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -649,6 +653,7 @@ describe('createAssembleModelNode', () => {
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -752,6 +757,7 @@ describe('createDiscoverAndGenerateNode (parallel processing)', () => {
     semanticModel: null,
     tokensUsed: { prompt: 0, completion: 0, total: 0 },
     semanticModelId: null,
+    specValidation: null,
     osiSpecText: '',
     error: null,
   });

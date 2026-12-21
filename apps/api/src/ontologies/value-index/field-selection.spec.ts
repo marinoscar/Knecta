@@ -6,6 +6,7 @@ import {
   selectFieldCandidates,
 } from './field-selection';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
+import { prepareOssieDocument } from '../../semantic-models/agent/osi/ossie-document';
 
 const text = (name: string, extra: Record<string, unknown> = {}) => ({
   name,
@@ -118,6 +119,14 @@ describe('value index field selection', () => {
     expect(isMarkedSensitive({ ai_context: 'plain text' })).toBe(false);
     const model = { semantic_model: [{ datasets: [{ name: 'hr', source: 'a.b.hr', ai_context: { sensitive: true }, fields: [text('dept')] }] }] };
     expect(selectFieldCandidates(model, 'a', { denyPatterns: [] }).skipped).toEqual([{ dataset: 'hr', field: 'dept', reason: 'sensitive' }]);
+  });
+
+  it('reads data_type and is_primary_key from the Knecta extension too (SMQ.4): same selection', () => {
+    const { document, normalization } = prepareOssieDocument(MODEL);
+    expect(normalization.knectaValuesMoved.values).toBeGreaterThan(0);
+    const moved = (document as any).semantic_model[0].datasets[0].fields.find((f: any) => f.name === 'age');
+    expect(moved.ai_context).toEqual({});
+    expect(selectFieldCandidates(document, 'shopdb', { denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS })).toEqual({ candidates, skipped });
   });
 
   it('parses one-, two- and three-part sources', () => {

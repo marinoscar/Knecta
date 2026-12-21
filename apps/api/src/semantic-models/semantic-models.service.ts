@@ -13,6 +13,7 @@ import { validateAndFixModel } from './agent/validation/structural-validator';
 import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
+import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from './agent/osi/ossie-document';
 
 @Injectable()
 export class SemanticModelsService {
@@ -125,6 +126,7 @@ export class SemanticModelsService {
     if (dto.description !== undefined) data.description = dto.description;
 
     let validationResult: { isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] } | undefined;
+    let checked: CheckedOssieDocument | undefined;
 
     if (dto.model !== undefined) {
       // Deep clone for mutation (validator mutates in-place)
@@ -141,12 +143,32 @@ export class SemanticModelsService {
         });
       }
 
-      // Use the auto-fixed model
-      data.model = modelCopy;
+      // Ossie conformance (SMQ.4): normalize, then the vendored official schema
+      checked = checkOssieDocument(modelCopy);
+      if (!checked.schema.valid) {
+        this.logger.warn(
+          `Semantic model ${id} update refused: ${checked.schema.problems.length} Ossie schema problem(s)`,
+        );
+        throw new UnprocessableEntityException({
+          code: 'OSSIE_SCHEMA_INVALID',
+          message: `The model does not match the Ossie ${checked.schema.specVersion} schema`,
+          details: {
+            specVersion: checked.schema.specVersion,
+            problems: checked.schema.problems,
+            truncated: checked.schema.truncated,
+            fatalIssues: [],
+            warnings: validationResult.warnings,
+          },
+        });
+      }
+
+      // Use the auto-fixed, normalized model
+      data.model = checked.document;
       data.modelVersion = (existing.modelVersion || 1) + 1;
+      Object.assign(data, ossieSpecColumns(checked));
 
       // Recompute stats
-      const stats = computeModelStats(modelCopy);
+      const stats = computeModelStats(checked.document);
       data.tableCount = stats.tableCount;
       data.fieldCount = stats.fieldCount;
       data.relationshipCount = stats.relationshipCount;
@@ -187,6 +209,7 @@ export class SemanticModelsService {
         validation: {
           fixedIssues: validationResult.fixedIssues,
           warnings: validationResult.warnings,
+          normalization: checked?.normalization,
         },
       };
     }
@@ -200,11 +223,19 @@ export class SemanticModelsService {
   async validateModel(model: Record<string, unknown>) {
     const modelCopy = JSON.parse(JSON.stringify(model));
     const result = validateAndFixModel(modelCopy);
+    // The schema runs on the structurally fixed and normalized copy, the same
+    // document a save would store.
+    const checked = checkOssieDocument(modelCopy);
     return {
-      isValid: result.isValid,
+      isValid: result.isValid && checked.schema.valid,
       fatalIssues: result.fatalIssues,
       fixedIssues: result.fixedIssues,
       warnings: result.warnings,
+      specVersion: checked.schema.specVersion,
+      specValid: checked.schema.valid,
+      problems: checked.schema.problems,
+      truncated: checked.schema.truncated,
+      normalization: checked.normalization,
     };
   }
 
@@ -249,12 +280,21 @@ export class SemanticModelsService {
       throw new BadRequestException('Semantic model has no data to export');
     }
 
-    // Convert JSON to YAML
-    const yamlString = toYaml(model.model as any);
+    // Export the normalized document (Knecta values in the extension, root
+    // version) and say whether it conforms. Not refused when it does not: the
+    // web editor loads a model through this export to fix it.
+    const checked = checkOssieDocument(model.model);
+    if (!checked.schema.valid) {
+      this.logger.warn(`Semantic model ${id} exported with ${checked.schema.problems.length} Ossie schema problem(s)`);
+    }
+    const yamlString = toYaml(checked.document as any);
 
     return {
       yaml: yamlString,
       name: model.name,
+      specVersion: checked.schema.specVersion,
+      specValid: checked.schema.valid,
+      problems: checked.schema.problems,
     };
   }
 
@@ -605,11 +645,17 @@ export class SemanticModelsService {
       fieldCount: model.fieldCount,
       relationshipCount: model.relationshipCount,
       metricCount: model.metricCount,
+      // Ossie schema result of the stored document (SMQ.4); null before the first validation
+      specVersion: model.specVersion ?? null,
+      specValid: model.specValid ?? null,
+      specProblems: model.specProblems ?? null,
+      specValidatedAt: model.specValidatedAt ?? null,
       createdByUserId: model.createdByUserId,
       createdAt: model.createdAt,
       updatedAt: model.updatedAt,
     };
   }
+
 
   /**
    * Map Prisma semantic model run to API response

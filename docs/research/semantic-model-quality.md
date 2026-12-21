@@ -111,7 +111,7 @@ The fix is not a better sentence in the prompt. It is a different structure (sec
 | `ai_context` | string or object | string, or object with `instructions`, `synonyms[]`, `examples[]` |
 | Strictness | | every object has `additionalProperties: false` |
 
-**Vendor data placement.** Ossie gives vendor data one home, the extensions block. Knecta values belong there under `vendor_name: "knecta"` (SMQ.4), not inside `ai_context`, which is read by AI consumers as instructions. Review state and evidence do not belong in the Ossie document at all: they live in a table beside it (section 5.4), so an exported model stays a clean Ossie file.
+**Vendor data placement.** Ossie gives vendor data one home, the extensions block. Knecta values belong there (SMQ.4) as `vendor_name: "COMMON"` with `data: '{"knecta":{...}}'`: the 0.1.1 schema accepts only its vendor list (COMMON, SNOWFLAKE, SALESFORCE, DBT, DATABRICKS, GOODDATA), so a `knecta` vendor name would fail it and the `knecta` key sits inside the data string. They do not belong inside `ai_context`, which is read by AI consumers as instructions. Review state and evidence do not belong in the Ossie document at all: they live in a table beside it (section 5.4), so an exported model stays a clean Ossie file.
 
 **What Ossie offers for conformance.**
 
