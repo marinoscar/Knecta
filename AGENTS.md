@@ -438,7 +438,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 ### Semantic Models
 - `GET /api/semantic-models` - List semantic models (paginated)
 - `GET /api/semantic-models/:id` - Get semantic model by ID
-- `PATCH /api/semantic-models/:id` - Update semantic model
+- `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`)
 - `DELETE /api/semantic-models/:id` - Delete semantic model
 - `GET /api/semantic-models/:id/yaml` - Export as YAML
 - `GET /api/semantic-models/:id/runs` - List runs for model
@@ -638,7 +638,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
-- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)

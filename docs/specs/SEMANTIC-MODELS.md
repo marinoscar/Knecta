@@ -42,8 +42,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ### Current Limitations
 
-- **PostgreSQL Only**: Discovery driver currently only implemented for PostgreSQL
-- Other database types (MySQL, SQL Server, Databricks, Snowflake) are deferred for future releases
+- **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
 
 ---
 
@@ -76,7 +75,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │         ↓                                                    │
 │  Discovery Service (schema introspection)                   │
 │         ↓                                                    │
-│  Database Drivers (PostgreSQL only)                         │
+│  Database Drivers (PostgreSQL, Snowflake, S3, Azure)                        │
 └────────────────────────────┬────────────────────────────────┘
                              │ Prisma ORM
                              ▼
@@ -171,6 +170,10 @@ model SemanticModel {
   fieldCount          Int                  @default(0) @map("field_count")
   relationshipCount   Int                  @default(0) @map("relationship_count")
   metricCount         Int                  @default(0) @map("metric_count")
+  specVersion         String?              @map("spec_version")
+  specValid           Boolean?             @map("spec_valid")
+  specProblems        Json?                @map("spec_problems")
+  specValidatedAt     DateTime?            @map("spec_validated_at") @db.Timestamptz
   createdByUserId     String?              @map("created_by_user_id") @db.Uuid
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
@@ -203,6 +206,10 @@ model SemanticModel {
 | `fieldCount` | Integer | Yes | Number of fields across all datasets (default: 0) |
 | `relationshipCount` | Integer | Yes | Number of relationships discovered (default: 0) |
 | `metricCount` | Integer | Yes | Number of metrics defined (default: 0) |
+| `specVersion` | String | No | Ossie specification version the document was validated against (`0.1.1`); null before the first validation (SMQ.4) |
+| `specValid` | Boolean | No | Whether the stored document passed the vendored Ossie JSON Schema at its last validation; null before the first |
+| `specProblems` | JSONB | No | `[{ pointer, message }]` (JSON Pointer into the document), capped; messages never carry field values |
+| `specValidatedAt` | Timestamp | No | When the last validation ran |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
 | `createdAt` | Timestamp | Yes | Record creation time |
 | `updatedAt` | Timestamp | Yes | Last update time |
@@ -383,7 +390,7 @@ PATCH /api/semantic-models/:id
 
 **Response (404):** Model not found
 
-**Note:** Only name and description can be updated. Model JSON is immutable after generation.
+**Ossie conformance (SMQ.4):** when `model` is sent, the structural validator runs, the document is normalized (see [Ossie schema validation](#ossie-schema-validation-smq4)) and checked against the official Ossie 0.1.1 JSON Schema. A document that does not conform is refused with **422** `OSSIE_SCHEMA_INVALID` and `details.problems = [{ pointer, message }]` (plus `specVersion`, `truncated`); nothing is saved. On success the normalized document is stored and `spec_*` columns are refreshed.
 
 ---
 
@@ -413,7 +420,7 @@ GET /api/semantic-models/:id/yaml
 
 **Permission:** `semantic_models:read`
 
-**Response (200):**
+**Response (200):** `{ yaml, name, specVersion, specValid, problems }`. The YAML is the normalized document (root `version: "0.1.1"`, Knecta values in `custom_extensions`). An export is not refused when the stored model does not conform: the web editor loads a model through it to fix it, so `specValid: false` and `problems` say so instead.
 ```yaml
 version: "1.0"
 datasets:
@@ -1124,7 +1131,7 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 `injectFieldDataTypes()` utility (`apps/api/src/semantic-models/agent/utils/inject-field-data-types.ts`):
 - Runs after each table's LLM generation in `discover-and-generate` node
 - Matches each field to discovered `ColumnInfo` (case-insensitive)
-- Injects into field's `ai_context` object:
+- Injects into field's `ai_context` object (until SMQ.4 stores them in `custom_extensions`; see [Ossie schema validation](#ossie-schema-validation-smq4)):
   - `data_type` — Generic type (e.g., "integer", "varchar", "timestamp")
   - `is_primary_key` — Boolean from schema
   - `sample_data` — Array of distinct representative values (eligible columns only, see rules below)
@@ -1190,6 +1197,34 @@ To ensure 100% accuracy of database field metadata, the agent uses a hybrid appr
 - **Preserves LLM-generated** semantic context
 - **Downstream SQL correctness** (Data Agent sees accurate types)
 - **Improved column understanding** (Data Agent sees real sample values for short text columns, improving filter and WHERE clause generation)
+
+### Ossie schema validation (SMQ.4)
+
+Issue #312, epic #308. Every write of a semantic model is checked against the official Ossie JSON Schema.
+
+**Schema source.** The pinned schema `osi-0.1.1-rc1` (no final `0.1.1` tag exists; the repository lists only this one) is vendored at `apps/api/src/semantic-models/agent/osi/schema/osi-schema-0.1.1.json` with its tag, commit and SHA-256 recorded in the `README.md` beside it and in `OSSIE_SCHEMA_SOURCE` (`ossie-schema-validator.ts`); a test fails if the file changes without them. Nothing fetches it at validation time (`OsiSpecService` still fetches the spec text for prompts only). Ossie `main` (0.3.0.dev0) has a different shape; the 0.3 export is SMQ.17 (#325).
+
+**Validator.** `OssieSchemaValidator` (ajv, draft 2020-12) returns `{ valid, specVersion, problems: [{ pointer, message }], truncated }`. Problems are capped; messages never include a value from the document.
+
+**Normalization** (`agent/osi/knecta-extensions.ts`, `ossie-document.ts`) runs before every write and before validation:
+- adds the root `version: "0.1.1"`;
+- moves Knecta-only values out of `ai_context` into `custom_extensions`: field `data_type`, `is_primary_key`, `sample_data`; relationship `column_types`, `source`, `confidence`, `overlap_ratio`; and the dataset `label` (0.1.1 has no key for it). The entry is `{ vendor_name: "COMMON", data: '{"knecta":{...}}' }`. The vendor name is `COMMON` because 0.1.1 accepts only its list (COMMON, SNOWFLAKE, SALESFORCE, DBT, DATABRICKS, GOODDATA); the `knecta` key inside `data` marks the entry as Knecta's.
+
+**Where it runs:**
+
+| Place | On a non-conforming document |
+|-------|------------------------------|
+| End of generation (`validateModel` node) | The run fails (fatal), with the problems on the run |
+| `PATCH /api/semantic-models/:id` with `model` | 422 `OSSIE_SCHEMA_INVALID`, `details.problems` |
+| `POST /api/semantic-models/validate` | 200 with `specVersion`, `specValid`, `problems`, `truncated`, `normalization`; saves nothing |
+| `GET /api/semantic-models/:id/yaml` | Exports the normalized document and reports `specValid`; does not refuse |
+| Benchmark suite install and restore | The suite's gold model is normalized and validated before it is stored |
+
+The result is stored in `spec_version`, `spec_valid`, `spec_problems` and `spec_validated_at` and returned by `GET /api/semantic-models` and `GET /api/semantic-models/:id`.
+
+**Readers accept both places.** Models stored before SMQ.4 keep the Knecta values inside `ai_context`. Readers use `knectaValue` / `withKnectaInline` (extension first, inline second): the business seed, the value index field selection, the structural validator, the MCP tools (which also strip `sample_data` from what they return) and the ontology graph builder. The graph builder writes the pre-SMQ.4 inline shape to Neo4j, so grounding and the Data Agent prompts are unchanged. The model hash (`semantic-model-hash.ts`) and the benchmark diff compare the pre-SMQ.4 shape, so stored factory hashes stay valid.
+
+**Backfill.** `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]` normalizes and validates stored models once, moving the Knecta values into the extension and filling the `spec_*` columns. It is idempotent; `--dry-run` reports without writing.
 
 ### LangGraph State Graph
 
@@ -1769,7 +1804,7 @@ File: `apps/web/src/pages/NewSemanticModelPage.tsx`
 #### Step 1: Select Connection
 - Dropdown list of user's database connections
 - Shows connection name, database type, host
-- Filters to only show connections with discovery support (PostgreSQL only currently)
+- Filters to only show connections with discovery support (PostgreSQL, Snowflake, S3 and Azure Blob today)
 
 #### Step 2: Select Database
 - Dropdown list of databases from selected connection

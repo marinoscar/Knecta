@@ -2042,6 +2042,21 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Semantic Models (Ossie conformance, SMQ.4)
+
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers what the Ossie schema check adds. Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation |
+| PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body is normalized and validated; 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }` and nothing saved. A success response adds `validation.normalization` |
+| POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
+| GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; exports the normalized document and is not refused when it does not conform |
+
+`pointer` is a JSON Pointer into the document; `message` never contains a value from it. A generation run whose document does not conform fails. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
+
+---
+
 ### Ontologies
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
@@ -3094,6 +3109,7 @@ Deployed version information. The git commit is the version; there is no product
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `OSSIE_SCHEMA_INVALID` | 422 | A semantic model does not conform to the Ossie 0.1.1 JSON Schema; `details.problems` lists `{ pointer, message }` |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 
