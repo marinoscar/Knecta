@@ -15,6 +15,10 @@
  * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
  * "Show graph" action; Domains is a list of domains; the drawer covers the
  * screen and its editors are read-only.
+ *
+ * Full screen (#467, `GraphFullscreenFrame`): the panel can cover the window
+ * with only the graph and its tools. It is not in the URL, and the panel does
+ * not remount, so every view keeps its state on the way in and out.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -56,6 +60,7 @@ import { attachKpis } from './businessGraphModel';
 import { ConceptDrawer } from './ConceptDrawer';
 import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 import { download, type DownloadChoice } from './downloads';
+import { GraphFullscreenFrame } from './GraphFullscreenFrame';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
 // The scale views (BO.12) are chunks of their own as well.
@@ -102,13 +107,28 @@ export interface OntologyGraphPanelProps {
   /** Physical view: select (and centre) this dataset from outside (the inspector's "Related datasets"). */
   physicalSelectedId?: string | null;
   onPhysicalSelectionChange?: (id: string | null) => void;
+  /** Shown first in the full-screen toolbar. */
+  ontologyName?: string;
+  /** Told when full screen starts or ends (the page hides its header and tabs). */
+  onFullscreenChange?: (active: boolean) => void;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
   return <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 2 }}>{children}</Box>;
 }
 
-export function OntologyGraphPanel({
+export function OntologyGraphPanel({ ontologyName, onFullscreenChange, ...props }: OntologyGraphPanelProps) {
+  const [params] = useSearchParams();
+  // The concept drawer is open (business views): the floating tools keep clear of it.
+  const drawerOpen = !!params.get('concept') && parseView(params.get('view')) !== 'physical';
+  return (
+    <GraphFullscreenFrame ontologyName={ontologyName} drawerOpen={drawerOpen} onActiveChange={onFullscreenChange}>
+      <GraphPanelBody {...props} />
+    </GraphFullscreenFrame>
+  );
+}
+
+function GraphPanelBody({
   ontologyId,
   canWrite,
   graph,
@@ -119,7 +139,7 @@ export function OntologyGraphPanel({
   onMetricGroupClick,
   physicalSelectedId,
   onPhysicalSelectionChange,
-}: OntologyGraphPanelProps) {
+}: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
   const { isPhone } = useBreakpoint();
   const view = parseView(params.get('view'));

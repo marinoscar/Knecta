@@ -62,6 +62,8 @@ export interface SearchResultsPanelProps {
   activeKey?: string | null;
   onPick: (result: BusinessSearchResult) => void;
   onClose: () => void;
+  /** Drawn as a popover under the search field (full screen, #467), not as a side panel. */
+  floating?: boolean;
 }
 
 function ResultButton({ result, active, onPick }: { result: BusinessSearchResult; active: boolean; onPick: () => void }) {
@@ -127,7 +129,7 @@ function ResultButton({ result, active, onPick }: { result: BusinessSearchResult
   );
 }
 
-export function SearchResultsPanel({ q, search, conceptCount, activeKey, onPick, onClose }: SearchResultsPanelProps) {
+export function SearchResultsPanel({ q, search, conceptCount, activeKey, onPick, onClose, floating = false }: SearchResultsPanelProps) {
   const { response, loading, error } = search;
   const groups = response ? groupSearchResults(response.results) : [];
 
@@ -135,17 +137,21 @@ export function SearchResultsPanel({ q, search, conceptCount, activeKey, onPick,
     <Box
       component="section"
       aria-label="Search results"
-      sx={{
-        flex: 'none',
-        width: { xs: '100%', md: 340 },
-        maxHeight: { xs: 260, md: 'none' },
-        overflowY: 'auto',
-        borderRight: { xs: 0, md: 1 },
-        borderBottom: { xs: 1, md: 0 },
-        borderColor: 'divider',
-        bgcolor: 'background.paper',
-        p: 1.5,
-      }}
+      sx={
+        floating
+          ? { width: '100%', maxHeight: '100%', overflowY: 'auto', bgcolor: 'background.paper', p: 1.5 }
+          : {
+              flex: 'none',
+              width: { xs: '100%', md: 340 },
+              maxHeight: { xs: 260, md: 'none' },
+              overflowY: 'auto',
+              borderRight: { xs: 0, md: 1 },
+              borderBottom: { xs: 1, md: 0 },
+              borderColor: 'divider',
+              bgcolor: 'background.paper',
+              p: 1.5,
+            }
+      }
     >
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
         <Typography variant="body2" color="text.secondary" aria-live="polite" sx={{ flex: 1 }}>

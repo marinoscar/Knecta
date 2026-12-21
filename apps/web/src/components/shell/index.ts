@@ -4,6 +4,7 @@ export { ShellNavigationRail, RAIL_WIDTH_COLLAPSED, RAIL_WIDTH_EXPANDED } from '
 export { ShellBottomNav, orderForBottomBar } from './ShellBottomNav';
 export { ShellUserMenu } from './ShellUserMenu';
 export { useShellMainVariant, type ShellMainVariant } from './mainVariant';
+export { useShellImmersive } from './immersive';
 export {
   NAVIGATION,
   DESTINATION_GROUP_LABELS,

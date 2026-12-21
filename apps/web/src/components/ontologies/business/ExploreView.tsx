@@ -8,7 +8,8 @@
  * `domain`, `q`, `rel`.
  */
 import { useMemo } from 'react';
-import { Box, Button, Chip, Typography } from '@mui/material';
+import { Box, Button, Chip, Paper, Typography } from '@mui/material';
+import { useGraphFullscreenContext, useHoldTools } from './graphFullscreen';
 import type { BusinessSearchResult, Neighbourhood } from '../../../services/businessOntology';
 import BusinessGraph from './BusinessGraph';
 import type { BusinessGraphProps } from './BusinessGraph';
@@ -63,6 +64,9 @@ export function ExploreView({
   ...graphProps
 }: ExploreViewProps) {
   const search = useBusinessSearch(ontologyId, q);
+  // Full screen (#467): the results are a popover under the search field, and keep the tools open.
+  const floatingResults = !!useGraphFullscreenContext()?.active;
+  useHoldTools('search-results', !!q);
   const drawn = useMemo(
     () => capNeighbourhood(filterNeighbourhoodToDomain(neighbourhood, domain), EXPLORE_CANVAS_CAP),
     [neighbourhood, domain],
@@ -73,8 +77,8 @@ export function ExploreView({
   const centreName = neighbourhood.concepts.find((c) => c.name === neighbourhood.center)?.displayName || neighbourhood.center;
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, width: '100%', height: '100%' }}>
-      {q && (
+    <Box sx={{ position: 'relative', display: 'flex', flexDirection: { xs: 'column', md: 'row' }, width: '100%', height: '100%' }}>
+      {q && !floatingResults && (
         <SearchResultsPanel
           q={q}
           search={search}
@@ -83,6 +87,36 @@ export function ExploreView({
           onPick={onPickResult}
           onClose={onCloseSearch}
         />
+      )}
+      {q && floatingResults && (
+        <Paper
+          elevation={8}
+          data-testid="search-results-popover"
+          sx={{
+            position: 'absolute',
+            top: 4,
+            left: { xs: 8, sm: 12 },
+            right: { xs: 8, sm: 'auto' },
+            width: { sm: 380 },
+            maxHeight: 'calc(100% - 24px)',
+            display: 'flex',
+            zIndex: 4,
+            border: 1,
+            borderColor: 'divider',
+            borderRadius: 2,
+            overflow: 'hidden',
+          }}
+        >
+          <SearchResultsPanel
+            q={q}
+            search={search}
+            conceptCount={conceptCount}
+            activeKey={activeResultKey}
+            onPick={onPickResult}
+            onClose={onCloseSearch}
+            floating
+          />
+        </Paper>
       )}
       <Box sx={{ flex: '1 1 0', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {(domain || neighbourhood.truncated) && (
