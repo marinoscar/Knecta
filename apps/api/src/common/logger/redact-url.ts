@@ -1,9 +1,11 @@
 /**
  * Query parameters that carry text a person typed and must never reach a log
- * or a trace (BO.8: search text is never logged). Keyed by a path pattern.
+ * or a trace (BO.8 and HOME.8: search text is never logged). Keyed by a path pattern.
  */
 const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly string[] }> = [
   { path: /\/ontologies\/[^/]+\/business\/search\/?$/, params: ['q'] },
+  // HOME.8 (#405): the chat list search text is never logged.
+  { path: /\/data-agent\/chats\/?$/, params: ['search'] },
 ];
 
 export const REDACTED = '[redacted]';

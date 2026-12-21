@@ -272,6 +272,7 @@ import type {
   DataImportRunsResponse,
   SheetPreviewResult,
   AboutInfo,
+  HomeSummary,
   AgentMode,
   AnswerNowResponse,
   DataAgentFeatures,
@@ -280,6 +281,11 @@ import type {
 // About API (which commit is deployed; `system_settings:read`)
 export async function getAbout(): Promise<AboutInfo> {
   return api.get<AboutInfo>('/admin/about');
+}
+
+// Home summary (HOME.2): one request for everything home shows
+export async function getHomeSummary(): Promise<HomeSummary> {
+  return api.get<HomeSummary>('/home/summary');
 }
 
 // Allowlist API
@@ -696,6 +702,8 @@ export async function getDataChats(params?: {
   ontologyId?: string;
   sortBy?: string;
   sortOrder?: string;
+  /** `deep_research`: only chats whose last answer is a Deep research run (HOME.10). */
+  mode?: 'deep_research';
 }): Promise<DataChatsResponse> {
   const queryParams = new URLSearchParams();
   if (params?.page) queryParams.set('page', String(params.page));
@@ -704,6 +712,7 @@ export async function getDataChats(params?: {
   if (params?.ontologyId) queryParams.set('ontologyId', params.ontologyId);
   if (params?.sortBy) queryParams.set('sortBy', params.sortBy);
   if (params?.sortOrder) queryParams.set('sortOrder', params.sortOrder);
+  if (params?.mode) queryParams.set('mode', params.mode);
   const qs = queryParams.toString();
   return api.get<DataChatsResponse>(`/data-agent/chats${qs ? `?${qs}` : ''}`);
 }

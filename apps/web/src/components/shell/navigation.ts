@@ -11,8 +11,8 @@ import type { SvgIconComponent } from '@mui/icons-material';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import AdminPanelSettingsOutlinedIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
-import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
@@ -20,6 +20,12 @@ import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 import { settingsPageTitle, type SettingsSectionDef } from '../settings/registry';
 import { ADMIN_HUB_PATH, ADMIN_HUB_TITLE, ADMIN_SECTIONS } from '../../config/adminSections';
 import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS } from '../../config/userSettingsSections';
+
+/** A named group of destinations, drawn under its label (`DESTINATION_GROUP_LABELS`). */
+export type DestinationGroup = 'build';
+
+/** The label each group is drawn under: a group label, never a link. */
+export const DESTINATION_GROUP_LABELS: Record<DestinationGroup, string> = { build: 'Build' };
 
 /** One place the app can go. */
 export interface ShellDestination {
@@ -37,6 +43,8 @@ export interface ShellDestination {
   adminOnly?: boolean;
   /** Drawn at the foot of the rail (and last on the phone), apart from the everyday destinations. */
   pinned?: boolean;
+  /** Drawn under this group's label (a divider in the collapsed rail). Ungrouped destinations come first. */
+  group?: DestinationGroup;
 }
 
 /** A settings hub and its card pages: below `sm` the app bar drills down on its routes. */
@@ -72,20 +80,29 @@ export interface ShellNavigation {
 
 export const NAVIGATION: ShellNavigation = {
   destinations: [
-    { key: 'home', label: 'Home', compactLabel: 'Home', Icon: DashboardOutlinedIcon, path: '/' },
-    { key: 'agent', label: 'Data Agent', compactLabel: 'Agent', Icon: ChatBubbleOutlineIcon, path: '/agent', permission: 'data_agent:read' },
-    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections' },
+    { key: 'home', label: 'Home', compactLabel: 'Home', Icon: HomeOutlinedIcon, path: '/' },
+    { key: 'agent', label: 'Chats', compactLabel: 'Chats', Icon: ChatBubbleOutlineIcon, path: '/agent', permission: 'data_agent:read' },
+    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', group: 'build' },
     {
       key: 'semantic-models',
-      label: 'Semantic Models',
+      label: 'Semantic models',
       compactLabel: 'Models',
       Icon: AccountTreeOutlinedIcon,
       path: '/semantic-models',
       permission: 'semantic_models:read',
+      group: 'build',
     },
-    { key: 'ontologies', label: 'Ontologies', compactLabel: 'Ontologies', Icon: HubOutlinedIcon, path: '/ontologies', permission: 'ontologies:read' },
-    { key: 'data-imports', label: 'Data Import', compactLabel: 'Import', Icon: FileUploadOutlinedIcon, path: '/data-imports', permission: 'data_imports:read' },
-    { key: 'settings', label: 'Settings', compactLabel: 'Settings', Icon: SettingsOutlinedIcon, path: '/settings' },
+    { key: 'ontologies', label: 'Ontologies', compactLabel: 'Ontologies', Icon: HubOutlinedIcon, path: '/ontologies', permission: 'ontologies:read', group: 'build' },
+    {
+      key: 'data-imports',
+      label: 'Data import',
+      compactLabel: 'Import',
+      Icon: FileUploadOutlinedIcon,
+      path: '/data-imports',
+      permission: 'data_imports:read',
+      group: 'build',
+    },
+    { key: 'settings', label: 'Settings', compactLabel: 'Settings', Icon: SettingsOutlinedIcon, path: '/settings', pinned: true },
     { key: 'admin', label: 'Administration', compactLabel: 'Admin', Icon: AdminPanelSettingsOutlinedIcon, path: ADMIN_HUB_PATH, adminOnly: true, pinned: true },
   ],
   destinationRoutes: {
@@ -99,7 +116,7 @@ export const NAVIGATION: ShellNavigation = {
     admin: ['/admin'],
   },
   homePath: '/',
-  bottomBarOrder: ['home', 'agent', 'semantic-models', 'ontologies'],
+  bottomBarOrder: ['home', 'agent', 'ontologies'],
   settingsSurfaces: [
     { sections: ADMIN_SECTIONS, hubPath: ADMIN_HUB_PATH, hubTitle: ADMIN_HUB_TITLE },
     { sections: USER_SETTINGS_SECTIONS, hubPath: USER_SETTINGS_HUB_PATH, hubTitle: USER_SETTINGS_HUB_TITLE },
@@ -135,6 +152,27 @@ export function isDestinationVisible(destination: ShellDestination, hasPermissio
   if (destination.adminOnly && !isAdmin) return false;
   if (destination.permission && !hasPermission(destination.permission)) return false;
   return true;
+}
+
+/** A run of consecutive destinations that share a group (`group` undefined: ungrouped). */
+export interface DestinationSection {
+  group?: DestinationGroup;
+  destinations: ShellDestination[];
+}
+
+/**
+ * Split `destinations` into runs of consecutive destinations with the same
+ * group, keeping their order. A group with no visible destination yields no
+ * section, so its label is never drawn over nothing.
+ */
+export function groupDestinations(destinations: readonly ShellDestination[]): DestinationSection[] {
+  const sections: DestinationSection[] = [];
+  for (const destination of destinations) {
+    const last = sections[sections.length - 1];
+    if (last && last.group === destination.group) last.destinations.push(destination);
+    else sections.push({ group: destination.group, destinations: [destination] });
+  }
+  return sections;
 }
 
 /** The compact app bar's drill-down: the page title and where its back arrow goes. */

@@ -1,48 +1,15 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
-import {
-  Box,
-  Typography,
-  IconButton,
-  Chip,
-  TextField,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  Tooltip,
-  Fade,
-  Menu,
-  MenuItem,
-  ListItemIcon,
-  ListItemText,
-  Divider,
-  Snackbar,
-  Alert,
-  useMediaQuery,
-  useTheme,
-} from '@mui/material';
-import {
-  Delete as DeleteIcon,
-  Edit as EditIcon,
-  Analytics as AnalyticsIcon,
-  Share as ShareIcon,
-  Tune as TuneIcon,
-  Menu as MenuIcon,
-  ChevronLeft as ChevronLeftIcon,
-  KeyboardArrowDown as ArrowDownIcon,
-  MoreVert as MoreVertIcon,
-  AccountTree as AccountTreeIcon,
-  TravelExplore as ResearchIcon,
-} from '@mui/icons-material';
+import { Box, Typography, IconButton, Fade, Snackbar, Alert, Button, useTheme } from '@mui/material';
+import { KeyboardArrowDown as ArrowDownIcon, TravelExplore as ResearchIcon } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
+import { ChatHeader } from './ChatHeader';
+import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 import { AgentProgressFeed } from './AgentProgressFeed';
 import { StepResultPreview } from './StepResultPreview';
 import { FollowUpSuggestions } from './FollowUpSuggestions';
 import { ResearchRunPanel, type AnswerNowState } from './ResearchRunPanel';
 import { canInvestigateFurther, isResearchMessage, questionBefore } from './researchView';
 import type { AgentMode, DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
-import { useConfirm } from '../../ui';
 import { usePermissions } from '../../hooks/usePermissions';
 import { createVerifiedQuery } from '../../services/api';
 import { VerifiedQueryDialog, type VerifiedQueryFormValues } from '../ontologies/VerifiedQueryDialog';
@@ -68,8 +35,6 @@ interface ChatViewProps {
   onMessageSelect?: (messageId: string) => void;
   /** "View SQL" on an answer card (DA4.21): open the Insights panel at the SQL section for that message. */
   onViewSql?: (messageId: string) => void;
-  sidebarOpen: boolean;
-  onToggleSidebar: () => void;
   /** "Investigate further" on a completed Standard data answer (DA4.16): resends its question in Deep research. Hidden without it. */
   onInvestigateFurther?: (question: string) => void;
   /** "Answer now" of the running Deep research answer (DA4.16). */
@@ -96,8 +61,6 @@ export function ChatView({
   selectedMessageId,
   onMessageSelect,
   onViewSql,
-  sidebarOpen,
-  onToggleSidebar,
   onInvestigateFurther,
   onAnswerNow,
   answerNowState,
@@ -116,20 +79,6 @@ export function ChatView({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [userScrolled, setUserScrolled] = useState(false);
-  const [isEditingName, setIsEditingName] = useState(false);
-  const [editNameValue, setEditNameValue] = useState('');
-  const confirm = useConfirm();
-  // Below `sm` the header collapses Preferences, Share and Delete into one menu
-  // and drops the ontology chip so the conversation title keeps its room.
-  const isCompact = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
-  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
-  const closeMore = () => setMoreAnchor(null);
-  // Header buttons are 44 px touch targets on a phone (#357)
-  const touch = { minWidth: { xs: 44, sm: 0 }, minHeight: { xs: 44, sm: 0 } };
-  const runFromMenu = (action: () => void) => () => {
-    closeMore();
-    action();
-  };
 
   // Auto-scroll to bottom on new messages (unless user has scrolled up).
   // While the answer streams in, jump instead of animating: a smooth scroll
@@ -154,30 +103,6 @@ export function ChatView({
     setUserScrolled(false);
   }, []);
 
-  const handleEditName = () => {
-    if (chat) {
-      setEditNameValue(chat.name);
-      setIsEditingName(true);
-    }
-  };
-
-  const handleSaveNameEdit = async () => {
-    if (editNameValue.trim()) {
-      await onRename(editNameValue.trim());
-      setIsEditingName(false);
-    }
-  };
-
-  const handleDeleteClick = async () => {
-    const ok = await confirm({
-      title: 'Delete conversation?',
-      body: chat ? `“${chat.name}” and its messages will be deleted. This cannot be undone.` : 'This cannot be undone.',
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (ok) await onDelete();
-  };
-
   if (!chat) {
     return (
       <Box
@@ -195,178 +120,17 @@ export function ChatView({
     );
   }
 
-  // The full title, plus the knowledge graph name (the chip is hidden on phones).
-  const titleTooltip = chat.ontology ? `${chat.name} · ${chat.ontology.name}` : chat.name;
-
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {/* Header */}
-      <Box
-        sx={{
-          px: { xs: 1, sm: 2 },
-          py: { xs: 0.5, sm: 1.5 },
-          gap: 1,
-          borderBottom: 1,
-          borderColor: 'divider',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          bgcolor: 'background.paper',
-          flexShrink: 0,
-        }}
-      >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 1 }, flex: 1, minWidth: 0 }}>
-          <IconButton
-            size="small"
-            onClick={onToggleSidebar}
-            aria-label={sidebarOpen ? 'Hide conversations' : 'Show conversations'}
-            sx={{ flexShrink: 0, ...touch }}
-          >
-            {sidebarOpen ? <ChevronLeftIcon /> : <MenuIcon />}
-          </IconButton>
-          <Tooltip title={titleTooltip} enterDelay={500}>
-            <Typography
-              variant="h6"
-              data-testid="chat-title"
-              sx={{
-                // The title is the most important text: the chip (flexShrink 100)
-                // gives way long before it, then it truncates with an ellipsis.
-                // On a phone it wraps to two lines first (#357).
-                flex: '0 1 auto',
-                minWidth: '3rem',
-                overflow: 'hidden',
-                display: '-webkit-box',
-                WebkitBoxOrient: 'vertical',
-                WebkitLineClamp: { xs: 2, sm: 1 },
-                overflowWrap: 'anywhere',
-                lineHeight: { xs: 1.3, sm: 1.6 },
-                fontSize: { xs: '1.05rem', sm: '1.25rem' },
-                cursor: 'pointer',
-                '&:hover': { color: 'primary.main' },
-              }}
-              onClick={handleEditName}
-            >
-              {chat.name}
-            </Typography>
-          </Tooltip>
-          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation" sx={{ flexShrink: 0, ...touch }}>
-            <EditIcon fontSize="small" />
-          </IconButton>
-          {chat.ontology && !isCompact && (
-            <Tooltip title={chat.ontology.name}>
-              <Chip
-                label={chat.ontology.name}
-                aria-label={`Knowledge graph: ${chat.ontology.name}`}
-                size="small"
-                variant="outlined"
-                sx={{
-                  ml: 1,
-                  minWidth: 56,
-                  flexShrink: 100,
-                  maxWidth: { sm: 160, md: 220, lg: 280 },
-                  '& .MuiChip-label': { overflow: 'hidden', textOverflow: 'ellipsis' },
-                }}
-              />
-            </Tooltip>
-          )}
-        </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0, sm: 0.5 }, flexShrink: 0 }}>
-          {onOpenPreferences && !isCompact && (
-            <Tooltip title="Agent Preferences">
-              <IconButton onClick={onOpenPreferences} size="small" aria-label="Agent Preferences">
-                <TuneIcon />
-              </IconButton>
-            </Tooltip>
-          )}
-          <IconButton
-            onClick={onToggleInsightsPanel}
-            color={insightsPanelOpen ? 'primary' : 'default'}
-            title={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
-            aria-label={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
-            aria-expanded={insightsPanelOpen}
-            size="small"
-            sx={touch}
-          >
-            <AnalyticsIcon />
-          </IconButton>
-          {isCompact ? (
-            <>
-              <IconButton
-                size="small"
-                aria-label="More actions"
-                aria-haspopup="menu"
-                aria-controls={moreAnchor ? 'chat-more-actions' : undefined}
-                aria-expanded={moreAnchor ? 'true' : undefined}
-                onClick={(e) => setMoreAnchor(e.currentTarget)}
-                sx={touch}
-              >
-                <MoreVertIcon />
-              </IconButton>
-              <Menu
-                id="chat-more-actions"
-                anchorEl={moreAnchor}
-                open={Boolean(moreAnchor)}
-                onClose={closeMore}
-                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-              >
-                {chat.ontology && (
-                  <MenuItem disabled dense sx={{ maxWidth: 280 }}>
-                    <ListItemIcon>
-                      <AccountTreeIcon fontSize="small" />
-                    </ListItemIcon>
-                    <ListItemText
-                      primary={chat.ontology.name}
-                      secondary="Knowledge graph"
-                      primaryTypographyProps={{ noWrap: true, title: chat.ontology.name }}
-                    />
-                  </MenuItem>
-                )}
-                {chat.ontology && <Divider />}
-                {onOpenPreferences && (
-                  <MenuItem onClick={runFromMenu(onOpenPreferences)} aria-label="Agent Preferences">
-                    <ListItemIcon>
-                      <TuneIcon fontSize="small" />
-                    </ListItemIcon>
-                    <ListItemText primary="Agent Preferences" />
-                  </MenuItem>
-                )}
-                {onShare && (
-                  <MenuItem onClick={runFromMenu(onShare)} aria-label="Share">
-                    <ListItemIcon>
-                      <ShareIcon fontSize="small" />
-                    </ListItemIcon>
-                    <ListItemText primary="Share" />
-                  </MenuItem>
-                )}
-                <MenuItem
-                  onClick={runFromMenu(() => void handleDeleteClick())}
-                  aria-label="Delete conversation"
-                  sx={{ color: 'error.main' }}
-                >
-                  <ListItemIcon sx={{ color: 'error.main' }}>
-                    <DeleteIcon fontSize="small" />
-                  </ListItemIcon>
-                  <ListItemText primary="Delete conversation" />
-                </MenuItem>
-              </Menu>
-            </>
-          ) : (
-            <>
-              {onShare && (
-                <Tooltip title="Share">
-                  <IconButton onClick={onShare} size="small" aria-label="Share">
-                    <ShareIcon />
-                  </IconButton>
-                </Tooltip>
-              )}
-              <IconButton onClick={() => void handleDeleteClick()} color="error" aria-label="Delete conversation">
-                <DeleteIcon />
-              </IconButton>
-            </>
-          )}
-        </Box>
-      </Box>
+      <ChatHeader
+        chat={chat}
+        insightsOpen={insightsPanelOpen}
+        onToggleInsights={onToggleInsightsPanel}
+        onShare={onShare}
+        onOpenPreferences={onOpenPreferences}
+        onRename={onRename}
+        onDelete={onDelete}
+      />
 
       {/* Messages */}
       <Box sx={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -377,7 +141,7 @@ export function ChatView({
             flex: 1,
             minHeight: 0,
             overflowY: 'auto',
-            px: { xs: 2, sm: 3 },
+            px: CHAT_COLUMN_PX,
             pt: 3,
             // The composer sits below the thread (not over it), so only the fade needs clearing.
             pb: 3,
@@ -398,7 +162,7 @@ export function ChatView({
               </Typography>
             </Box>
           ) : (
-            <Box sx={{ maxWidth: 900, mx: 'auto' }}>
+            <Box sx={{ maxWidth: CHAT_COLUMN_MAX_WIDTH, mx: 'auto' }}>
               {messages.map((message, index) => {
                 const isSelectable = message.role === 'assistant' && message.status === 'complete' && onMessageSelect;
                 const isSelected = message.id === selectedMessageId;
@@ -591,38 +355,6 @@ export function ChatView({
           </IconButton>
         </Fade>
       </Box>
-
-      {/* Edit Name Dialog */}
-      <Dialog open={isEditingName} onClose={() => setIsEditingName(false)}>
-        <DialogTitle>Rename Conversation</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            value={editNameValue}
-            onChange={(e) => setEditNameValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleSaveNameEdit();
-              } else if (e.key === 'Escape') {
-                setIsEditingName(false);
-              }
-            }}
-            sx={{ mt: 1 }}
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setIsEditingName(false)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={handleSaveNameEdit}
-            disabled={!editNameValue.trim()}
-          >
-            Save
-          </Button>
-        </DialogActions>
-      </Dialog>
 
       {chat && (
         <VerifiedQueryDialog

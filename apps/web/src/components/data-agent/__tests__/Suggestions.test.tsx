@@ -6,8 +6,8 @@ import { server } from '../../../__tests__/mocks/server';
 import { render } from '../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../__tests__/utils/viewport';
 import { FollowUpSuggestions } from '../FollowUpSuggestions';
-import { StarterQuestions } from '../StarterQuestions';
-import { WelcomeScreen } from '../WelcomeScreen';
+// #356's starter questions moved to home with the welcome screen's removal (HOME.10)
+import { StarterQuestions } from '../../home/StarterQuestions';
 import { ChatView } from '../ChatView';
 import type { DataChat, DataChatMessage, FollowUp, StarterQuestion } from '../../../types';
 
@@ -43,28 +43,6 @@ function starterHandler(items: StarterQuestion[] | 'error', seen?: string[]) {
     }
     return HttpResponse.json({ ontologyId: String(params.id), questions: items });
   });
-}
-
-const ontology = (id: string, name: string, description: string | null = null) => ({
-  id,
-  name,
-  description,
-  semanticModelId: 'm-1',
-  semanticModel: { name: 'Sales and customers', status: 'ready' },
-  status: 'ready',
-  nodeCount: 232,
-  relationshipCount: 268,
-  errorMessage: null,
-  dataAgentEnabled: true,
-  createdByUserId: 'u-1',
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
-});
-
-function ontologiesHandler(items: ReturnType<typeof ontology>[]) {
-  return http.get('*/api/ontologies', () =>
-    HttpResponse.json({ items, total: items.length, page: 1, pageSize: 100, totalPages: 1 }),
-  );
 }
 
 describe('FollowUpSuggestions', () => {
@@ -110,95 +88,69 @@ describe('FollowUpSuggestions', () => {
   });
 });
 
-describe('StarterQuestions', () => {
-  it('shows the API questions in order, capped at max, and asks the chosen one', async () => {
-    server.use(starterHandler(STARTERS));
-    const onAsk = vi.fn();
-    render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" max={3} onAsk={onAsk} />);
+describe('StarterQuestions on home', () => {
+  const FIVE: StarterQuestion[] = [...STARTERS, { text: 'Orders by sales channel', source: 'template' }];
 
-    const list = await screen.findByRole('list', { name: 'Suggested questions for Sales' });
-    const buttons = within(list).getAllByRole('button');
-    expect(buttons.map((b) => b.textContent)).toEqual(STARTERS.slice(0, 3).map((q) => q.text));
-    expect(buttons[0]).toHaveAttribute('data-source', 'verified_query');
-    expect(buttons[2]).toHaveAttribute('data-source', 'template');
+  it('shows at most four of the API questions in order, "Verified" on verified ones, and hands over the chosen one', async () => {
+    const seen: string[] = [];
+    server.use(starterHandler(FIVE, seen));
+    const onChoose = vi.fn();
+    render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onChoose={onChoose} />);
+
+    const section = await screen.findByRole('region', { name: 'Questions Sales answers well' });
+    expect(seen).toEqual(['o-1']);
+    const buttons = within(section).getAllByRole('button');
+    expect(buttons).toHaveLength(4);
+    expect(buttons.map((b) => b.getAttribute('data-source'))).toEqual(['verified_query', 'verified_query', 'template', 'template']);
+    expect(buttons[0]).toHaveTextContent('Net revenue by region for a quarterVerified');
+    expect(buttons[3]).toHaveTextContent(/^Return rate by product$/);
     expect(buttons[0]).toHaveStyle({ minHeight: '44px' });
 
     await userEvent.click(buttons[1]);
-    expect(onAsk).toHaveBeenCalledWith('Average order value per customer segment');
+    expect(onChoose).toHaveBeenCalledWith('Average order value per customer segment');
+  });
+
+  it('lays the buttons out in two columns from sm, one below it', async () => {
+    server.use(starterHandler(STARTERS));
+    const wide = render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onChoose={vi.fn()} />);
+    const section = await screen.findByRole('region', { name: 'Questions Sales answers well' });
+    expect(within(section).getByRole('list')).toHaveStyle({ display: 'grid', gridTemplateColumns: '1fr 1fr' });
+    wide.unmount();
+
+    const restore = mockViewportWidth(390);
+    try {
+      render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onChoose={vi.fn()} />);
+      const narrow = await screen.findByRole('region', { name: 'Questions Sales answers well' });
+      expect(within(narrow).getByRole('list')).toHaveStyle({ gridTemplateColumns: '1fr' });
+    } finally {
+      restore();
+    }
   });
 
   it('renders nothing when the list is empty (suggestions switched off)', async () => {
-    server.use(starterHandler([]));
-    render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onAsk={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByTestId('starter-questions-loading')).not.toBeInTheDocument());
-    expect(screen.queryByRole('list')).not.toBeInTheDocument();
-  });
-
-  it('renders nothing when the ontology is not available (409)', async () => {
-    server.use(starterHandler('error'));
-    render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onAsk={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByTestId('starter-questions-loading')).not.toBeInTheDocument());
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-  });
-});
-
-describe('WelcomeScreen', () => {
-  it('shows name and description first, counts on a secondary line, and starter questions as buttons', async () => {
-    server.use(
-      ontologiesHandler([
-        ontology('o-1', 'Sales knowledge graph', 'Customers, orders, products and territories'),
-        ontology('o-2', 'Asset maintenance graph', 'Wells, equipment and work orders'),
-      ]),
-      starterHandler(STARTERS),
-    );
-    render(<WelcomeScreen onOntologySelect={vi.fn()} />);
-
-    const card = await screen.findByTestId('ontology-card-o-1');
-    const texts = Array.from(card.querySelectorAll('h6, p, span'))
-      .map((el) => el.textContent)
-      .filter(Boolean);
-    const nameAt = texts.indexOf('Sales knowledge graph');
-    const descAt = texts.indexOf('Customers, orders, products and territories');
-    expect(nameAt).toBeGreaterThanOrEqual(0);
-    expect(descAt).toBeGreaterThan(nameAt);
-    expect(within(card).getByTestId('ontology-card-counts')).toHaveTextContent('232 nodes · 268 links');
-    // No count chips any more
-    expect(within(card).queryByText('232 nodes')).not.toBeInTheDocument();
-
-    const list = await within(card).findByRole('list', { name: 'Suggested questions for Sales knowledge graph' });
-    // Several ontologies: three questions per card
-    expect(within(list).getAllByRole('button')).toHaveLength(3);
-  });
-
-  it('starts a chat on the ontology with the chosen starter question', async () => {
-    server.use(ontologiesHandler([ontology('o-1', 'Sales knowledge graph', 'Customers')]), starterHandler(STARTERS));
-    const onSelect = vi.fn();
-    render(<WelcomeScreen onOntologySelect={onSelect} />);
-
-    const list = await screen.findByRole('list', { name: 'Suggested questions for Sales knowledge graph' });
-    // A single ontology shows every question the API returned (at most six)
-    expect(within(list).getAllByRole('button')).toHaveLength(4);
-    await userEvent.click(within(list).getByRole('button', { name: 'Total revenue by territory' }));
-    expect(onSelect).toHaveBeenCalledWith('o-1', 'Sales knowledge graph', 'Total revenue by territory');
-  });
-
-  it('still starts an empty chat from the card itself', async () => {
-    server.use(ontologiesHandler([ontology('o-1', 'Sales knowledge graph')]), starterHandler([]));
-    const onSelect = vi.fn();
-    render(<WelcomeScreen onOntologySelect={onSelect} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: 'Start a chat on Sales knowledge graph' }));
-    expect(onSelect).toHaveBeenCalledWith('o-1', 'Sales knowledge graph', undefined);
-  });
-
-  it('fetches starter questions per ontology card', async () => {
     const seen: string[] = [];
+    server.use(starterHandler([], seen));
+    const { container } = render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onChoose={vi.fn()} />);
+    await waitFor(() => expect(seen).toEqual(['o-1']));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('renders nothing when the ontology is not available (409) or unknown (404)', async () => {
+    server.use(starterHandler('error'));
+    const { container, unmount } = render(<StarterQuestions ontologyId="o-1" ontologyName="Sales" onChoose={vi.fn()} />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+
     server.use(
-      ontologiesHandler([ontology('o-1', 'Sales'), ontology('o-2', 'Assets')]),
-      starterHandler(STARTERS, seen),
+      http.get('*/api/data-agent/ontologies/:id/starter-questions', () =>
+        HttpResponse.json({ code: 'NOT_FOUND', message: 'Not found' }, { status: 404 }),
+      ),
     );
-    render(<WelcomeScreen onOntologySelect={vi.fn()} />);
-    await waitFor(() => expect(seen.sort()).toEqual(['o-1', 'o-2']));
+    const second = render(<StarterQuestions ontologyId="o-404" ontologyName="Gone" onChoose={vi.fn()} />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(second.container).toBeEmptyDOMElement();
   });
 });
 

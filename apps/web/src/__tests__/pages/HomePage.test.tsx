@@ -1,94 +1,153 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../utils/test-utils';
-import HomePage from '../../pages/HomePage';
-import type { HomeDashboardData } from '../../hooks/useHomeDashboard';
+import { render, mockUser, type MockUser } from '../utils/test-utils';
+import HomePage, { HOME_ONTOLOGY_STORAGE_KEY } from '../../pages/HomePage';
+import { NotificationContext } from '../../contexts/NotificationContext';
+import type { HomeSummary } from '../../types';
+import type { UseHomeSummaryResult } from '../../hooks/useHomeSummary';
 
 // ---------------------------------------------------------------------------
 // Module mocks
 // ---------------------------------------------------------------------------
 
-vi.mock('../../hooks/useHomeDashboard');
+vi.mock('../../hooks/useHomeSummary');
 vi.mock('../../hooks/useLlmProviders');
 vi.mock('../../hooks/useUserSettings');
-vi.mock('../../contexts/NotificationContext');
 vi.mock('../../services/api', () => ({
   createDataChat: vi.fn(),
+  // Deep research off and no starter questions unless a test says otherwise (HOME.10).
+  getDataAgentFeatures: vi.fn(() =>
+    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
+  ),
+  getStarterQuestions: vi.fn(() => Promise.resolve({ ontologyId: 'ont-1', questions: [] })),
 }));
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
-  return {
-    ...actual,
-    useNavigate: vi.fn(),
-  };
+  return { ...actual, useNavigate: vi.fn() };
 });
 
-// ---------------------------------------------------------------------------
-// Typed imports after mocking
-// ---------------------------------------------------------------------------
-
-import { useHomeDashboard } from '../../hooks/useHomeDashboard';
+import { useHomeSummary } from '../../hooks/useHomeSummary';
 import { useLlmProviders } from '../../hooks/useLlmProviders';
 import { useUserSettings } from '../../hooks/useUserSettings';
-import { useNotifications } from '../../contexts/NotificationContext';
 import * as api from '../../services/api';
 import { useNavigate } from 'react-router-dom';
 
 // ---------------------------------------------------------------------------
-// Default mock return values
+// Fixtures
 // ---------------------------------------------------------------------------
 
 const mockNavigate = vi.fn();
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
-const baseDashboard: HomeDashboardData = {
-  mode: 'active',
-  connectionsTotal: 2,
-  modelsTotal: 3,
-  readyModelsCount: 2,
-  ontologiesTotal: 2,
-  readyOntologiesCount: 2,
-  chatsTotal: 5,
-  totalDatasets: 12,
-  totalRelationships: 18,
-  providerCount: 1,
-  readyOntologies: [
-    {
-      id: 'ont-1',
-      name: 'Sales Ontology',
-      status: 'ready',
-      nodeCount: 8,
-      relationshipCount: 10,
-      semanticModelId: 'sm-1',
-      createdAt: '2026-01-01T00:00:00Z',
-      updatedAt: '2026-01-02T00:00:00Z',
-    },
-  ],
-  recentModels: [],
-  recentOntologies: [],
-  recentChats: [],
-  providers: [],
-  isLoading: false,
-  error: null,
-  refresh: vi.fn(),
+const builder: MockUser = {
+  ...mockUser,
+  displayName: 'María López',
+  email: 'maria.lopez@example.com',
+  roles: [{ name: 'admin' }],
+  permissions: [...mockUser.permissions, 'connections:write', 'llm_providers:write', 'ontologies:write', 'semantic_models:read', 'semantic_models:generate'],
 };
 
-const baseNotifications = {
-  notify: vi.fn().mockResolvedValue(undefined),
-  browserPermission: 'granted' as const,
-  requestBrowserPermission: vi.fn().mockResolvedValue(true),
-  isSupported: true,
-};
+function readySummary(overrides: Partial<HomeSummary> = {}): HomeSummary {
+  return {
+    state: 'ready',
+    defaultOntologyId: 'ont-sales',
+    ontologies: [
+      {
+        id: 'ont-sales',
+        name: 'Sales',
+        description: 'Orders, customers and revenue',
+        conceptCount: 214,
+        datasetCount: 42,
+        verifiedAnswerCount: 18,
+        valuesRefreshedAt: minutesAgo(120),
+        outOfDate: false,
+      },
+      {
+        id: 'ont-field',
+        name: 'Field operations',
+        description: null,
+        conceptCount: null,
+        datasetCount: 12,
+        verifiedAnswerCount: 0,
+        valuesRefreshedAt: null,
+        outOfDate: true,
+      },
+    ],
+    recentChats: [
+      {
+        id: 'chat-1',
+        name: 'Top customers by revenue',
+        ontologyId: 'ont-sales',
+        ontologyName: 'Sales',
+        updatedAt: minutesAgo(25),
+        lastAnswer: { status: 'answered', mode: 'standard', verified: true, caveatCount: 0 },
+      },
+      {
+        id: 'chat-2',
+        name: 'Why did returns rise in the third quarter?',
+        ontologyId: 'ont-sales',
+        ontologyName: 'Sales',
+        updatedAt: minutesAgo(40),
+        lastAnswer: { status: 'running', mode: 'deep_research', verified: false, caveatCount: 0 },
+      },
+      {
+        id: 'chat-3',
+        name: 'Overdue work orders by field',
+        ontologyId: 'ont-field',
+        ontologyName: 'Field operations',
+        updatedAt: minutesAgo(180),
+        lastAnswer: { status: 'answered', mode: 'standard', verified: false, caveatCount: 1 },
+      },
+      {
+        id: 'chat-4',
+        name: 'A fourth chat that is not shown',
+        ontologyId: 'ont-sales',
+        ontologyName: 'Sales',
+        updatedAt: minutesAgo(600),
+        lastAnswer: null,
+      },
+    ],
+    attention: [
+      { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'ont-field', entityName: 'Field operations', at: minutesAgo(60 * 24), count: null },
+      { kind: 'semantic_model_run_failed', severity: 'error', entityId: 'sm-9', entityName: 'Inventory', at: minutesAgo(40), count: null },
+      { kind: 'draft_concepts', severity: 'info', entityId: 'ont-sales', entityName: 'Sales', at: minutesAgo(90), count: 14 },
+    ],
+    counts: { connections: 3, semanticModels: 4, ontologies: 3 },
+    setup: null,
+    sectionErrors: [],
+    ...overrides,
+  };
+}
 
-function setupDefaultMocks() {
-  vi.mocked(useHomeDashboard).mockReturnValue({ ...baseDashboard, refresh: vi.fn() });
+function mockSummary(summary: HomeSummary | null, extra: Partial<UseHomeSummaryResult> = {}) {
+  vi.mocked(useHomeSummary).mockReturnValue({
+    summary,
+    isLoading: false,
+    error: null,
+    refresh: vi.fn().mockResolvedValue(undefined),
+    ...extra,
+  });
+}
+
+function mockProviders(count: number) {
   vi.mocked(useLlmProviders).mockReturnValue({
-    providers: [],
-    defaultProvider: 'openai',
+    providers: Array.from({ length: count }, (_, i) => ({ type: `p${i}`, enabled: true }) as any),
+    defaultProvider: count > 0 ? 'openai' : null,
     isLoading: false,
     error: null,
     refresh: vi.fn(),
   });
+}
+
+/** The setup file's Notification mock; home must never call it on load. */
+const requestPermission = () => (window.Notification as unknown as { requestPermission: ReturnType<typeof vi.fn> }).requestPermission;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.localStorage.clear();
+  mockSummary(readySummary());
+  mockProviders(1);
   vi.mocked(useUserSettings).mockReturnValue({
     settings: { theme: 'system', profile: { displayName: null, useProviderImage: true, customImageUrl: null }, defaultProvider: undefined, version: 1 } as any,
     isLoading: false,
@@ -100,396 +159,581 @@ function setupDefaultMocks() {
     updateDefaultProvider: vi.fn(),
     refresh: vi.fn(),
   });
-  vi.mocked(useNotifications).mockReturnValue({ ...baseNotifications });
   vi.mocked(useNavigate).mockReturnValue(mockNavigate);
-}
+});
+
+const renderAs = (user: MockUser = builder) => render(<HomePage />, { wrapperOptions: { user } });
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-describe('HomePage', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    setupDefaultMocks();
+describe('HomePage, ready to ask', () => {
+  it('has one h1, "What do you want to know?", under a greeting with the first name', () => {
+    renderAs();
+
+    const headings = screen.getAllByRole('heading', { level: 1 });
+    expect(headings).toHaveLength(1);
+    expect(headings[0]).toHaveTextContent('What do you want to know?');
+    expect(screen.getByText(/^Good (morning|afternoon|evening), María$/)).toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  describe('Section rendering', () => {
-    it('greets the user by first name in the page heading', () => {
-      render(<HomePage />);
+  it('shows the hero composer with the default ontology selected and focused', () => {
+    renderAs();
 
-      const heading = screen.getByRole('heading', { level: 1 });
-      expect(heading).toHaveTextContent(/^Good (morning|afternoon|evening), Test$/);
-    });
+    const composer = screen.getByTestId('ask-composer');
+    expect(composer).toHaveAttribute('data-variant', 'hero');
+    expect(within(composer).getByRole('button', { name: /change the data/i })).toHaveTextContent('Sales');
+    expect(screen.getByLabelText('Your question')).toHaveFocus();
+  });
 
-    it('renders HeroBanner section in active mode', () => {
-      render(<HomePage />);
+  it('shows the status line of the selected ontology', () => {
+    renderAs();
 
-      // HeroBanner ActiveMode shows this heading
-      expect(screen.getByText('Ask anything about your data')).toBeInTheDocument();
-    });
+    const status = screen.getByTestId('home-ontology-status');
+    expect(status).toHaveTextContent('Sales is ready');
+    expect(status).toHaveTextContent('214 business concepts');
+    expect(status).toHaveTextContent('42 datasets');
+    expect(status).toHaveTextContent('18 verified answers');
+    expect(status).toHaveTextContent('Values refreshed 2h ago');
+    expect(within(status).getByRole('link', { name: "Explore what's in Sales" })).toHaveAttribute('href', '/ontologies/ont-sales');
+  });
 
-    it('renders PipelineStatusStrip with count labels', () => {
-      render(<HomePage />);
+  it('says an out-of-date ontology may be out of date and omits missing figures', () => {
+    mockSummary(readySummary({ defaultOntologyId: 'ont-field' }));
+    renderAs();
 
-      expect(screen.getByText('databases connected')).toBeInTheDocument();
-      expect(screen.getByText('models ready')).toBeInTheDocument();
-      expect(screen.getByText('ontologies ready')).toBeInTheDocument();
-      expect(screen.getByText('conversations')).toBeInTheDocument();
-    });
+    const status = screen.getByTestId('home-ontology-status');
+    expect(status).toHaveTextContent('Field operations may be out of date');
+    expect(status).toHaveTextContent('12 datasets');
+    expect(status).not.toHaveTextContent('business concepts');
+    expect(status).not.toHaveTextContent('verified answers');
+    expect(status).not.toHaveTextContent('Values refreshed');
+  });
 
-    it('renders SetupStepper when not all steps are complete', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        chatsTotal: 0,
-        mode: 'active',
-        refresh: vi.fn(),
+  it('lists at most three recent chats with their outcome', () => {
+    renderAs();
+
+    const recent = screen.getByTestId('home-recent-chats');
+    const links = within(recent).getAllByRole('link');
+    expect(within(recent).getByRole('link', { name: 'All chats' })).toHaveAttribute('href', '/agent');
+    const chatLinks = links.filter((l) => l.getAttribute('href')?.startsWith('/agent/'));
+    expect(chatLinks).toHaveLength(3);
+    expect(chatLinks[0]).toHaveAttribute('href', '/agent/chat-1');
+    expect(chatLinks[0]).toHaveTextContent('Verified answer');
+    expect(chatLinks[1]).toHaveTextContent('Deep research running');
+    expect(chatLinks[2]).toHaveTextContent('Answered, 1 caveat');
+    expect(within(recent).queryByText('A fourth chat that is not shown')).not.toBeInTheDocument();
+  });
+
+  it('lists what needs attention, with the problem in words and a link to fix it', () => {
+    renderAs();
+
+    const attention = screen.getByTestId('home-attention');
+    expect(within(attention).getByRole('link', { name: /Field operations is out of date/ })).toHaveAttribute('href', '/ontologies/ont-field');
+    expect(within(attention).getByRole('link', { name: /Semantic model run failed/ })).toHaveAttribute('href', '/semantic-models/sm-9');
+    expect(within(attention).getByRole('link', { name: /14 draft concepts wait for review/ })).toHaveAttribute('href', '/ontologies/ont-sales?view=business');
+    expect(screen.queryByText(/shown to people who build/i)).not.toBeInTheDocument();
+  });
+
+  it('shows the data counts and "Add data" in the footer', () => {
+    renderAs();
+
+    const footer = screen.getByTestId('home-your-data');
+    expect(within(footer).getByRole('link', { name: '3 connections' })).toHaveAttribute('href', '/connections');
+    expect(within(footer).getByRole('link', { name: '4 semantic models' })).toHaveAttribute('href', '/semantic-models');
+    expect(within(footer).getByRole('link', { name: '3 ontologies' })).toHaveAttribute('href', '/ontologies');
+    expect(within(footer).getByRole('link', { name: 'Add data' })).toHaveAttribute('href', '/connections');
+  });
+
+  it('omits a count that is null', () => {
+    mockSummary(readySummary({ counts: { connections: null, semanticModels: 2, ontologies: 1 } }));
+    renderAs();
+
+    const footer = screen.getByTestId('home-your-data');
+    expect(within(footer).queryByText(/connections?$/)).not.toBeInTheDocument();
+    expect(within(footer).getByRole('link', { name: '2 semantic models' })).toBeInTheDocument();
+    expect(within(footer).getByRole('link', { name: '1 ontology' })).toBeInTheDocument();
+  });
+
+  it('has none of the removed parts: counter band, quick actions, notification banner', () => {
+    renderAs();
+
+    expect(screen.queryByText(/databases connected/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/quick actions/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/enable notifications/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('HomePage, sections', () => {
+  it('shows "Your chats will appear here." when there are no recent chats', () => {
+    mockSummary(readySummary({ recentChats: [] }));
+    renderAs();
+
+    expect(within(screen.getByTestId('home-recent-chats')).getByText('Your chats will appear here.')).toBeInTheDocument();
+  });
+
+  it('renders no attention section for a Viewer (empty list) and gives recent chats the full width', () => {
+    mockSummary(readySummary({ attention: [] }));
+    renderAs(mockUser);
+
+    expect(screen.queryByTestId('home-attention')).not.toBeInTheDocument();
+    expect(screen.queryByText('Needs your attention')).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-recent-chats').closest('.MuiGrid-item')).toHaveClass('MuiGrid-grid-md-12');
+  });
+
+  it('renders no attention section when attention is null', () => {
+    mockSummary(readySummary({ attention: null }));
+    renderAs();
+
+    expect(screen.queryByTestId('home-attention')).not.toBeInTheDocument();
+  });
+
+  it('says a failed section could not load, with a retry, and never shows a zero for it', async () => {
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    mockSummary(readySummary({ recentChats: null, attention: null, counts: null, sectionErrors: ['recentChats', 'attention', 'counts'] }), { refresh });
+    renderAs();
+
+    const recent = screen.getByTestId('home-recent-chats');
+    expect(within(recent).getByText('Could not load.')).toBeInTheDocument();
+    expect(within(recent).queryByText('Your chats will appear here.')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('home-attention')).getByText('Could not load.')).toBeInTheDocument();
+    const footer = screen.getByTestId('home-your-data');
+    expect(within(footer).getByText('Could not load.')).toBeInTheDocument();
+    expect(within(footer).queryByText(/^0 /)).not.toBeInTheDocument();
+
+    await userEvent.click(within(recent).getByRole('button', { name: 'Try again' }));
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it('shows skeletons while the summary loads', () => {
+    mockSummary(null, { isLoading: true });
+    renderAs();
+
+    expect(screen.getByTestId('home-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('ask-composer')).not.toBeInTheDocument();
+  });
+
+  it('shows an error with a retry when the summary request fails', async () => {
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    mockSummary(null, { error: 'Network error', refresh });
+    renderAs();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Network error');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it('keeps the composer usable when a refresh fails after the summary loaded', () => {
+    mockSummary(readySummary(), { error: 'Network error' });
+    renderAs();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Network error');
+    expect(screen.getByLabelText('Your question')).not.toBeDisabled();
+  });
+});
+
+describe('HomePage, the scope', () => {
+  it('uses the stored ontology when it is still offered', () => {
+    window.localStorage.setItem(HOME_ONTOLOGY_STORAGE_KEY, 'ont-field');
+    renderAs();
+
+    expect(screen.getByRole('button', { name: /change the data/i })).toHaveTextContent('Field operations');
+  });
+
+  it('falls back to the default when the stored ontology is no longer offered', () => {
+    window.localStorage.setItem(HOME_ONTOLOGY_STORAGE_KEY, 'ont-gone');
+    renderAs();
+
+    expect(screen.getByRole('button', { name: /change the data/i })).toHaveTextContent('Sales');
+  });
+
+  it('never selects an ontology switched off for the Data Agent, even from a stored id', async () => {
+    // The summary never offers a switched-off ontology; its id may still be in storage.
+    window.localStorage.setItem(HOME_ONTOLOGY_STORAGE_KEY, 'ont-disabled');
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-new' } as any);
+    renderAs();
+
+    const scope = screen.getByRole('button', { name: /change the data/i });
+    expect(scope).toHaveTextContent('Sales');
+    await userEvent.click(scope);
+    const items = screen.getAllByRole('menuitemradio').map((i) => i.textContent);
+    expect(items).toEqual(['Sales', 'Field operations']);
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.type(screen.getByLabelText('Your question'), 'Revenue by region');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(api.createDataChat).toHaveBeenCalledWith(expect.objectContaining({ ontologyId: 'ont-sales' })));
+  });
+
+  it('remembers the ontology the user picks', async () => {
+    renderAs();
+
+    await userEvent.click(screen.getByRole('button', { name: /change the data/i }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Field operations' }));
+
+    expect(window.localStorage.getItem(HOME_ONTOLOGY_STORAGE_KEY)).toBe('ont-field');
+    expect(screen.getByTestId('home-ontology-status')).toHaveTextContent('Field operations may be out of date');
+  });
+});
+
+describe('HomePage, asking', () => {
+  it('creates a chat and opens it with the question and mode', async () => {
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-99' } as any);
+    renderAs();
+
+    await userEvent.type(screen.getByLabelText('Your question'), 'How many orders last month?');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+    await waitFor(() => {
+      expect(api.createDataChat).toHaveBeenCalledWith({
+        name: 'How many orders last month?',
+        ontologyId: 'ont-sales',
+        llmProvider: 'openai',
       });
-
-      render(<HomePage />);
-
-      // SetupStepper step labels (getAllByText because active step renders label twice)
-      expect(screen.getAllByText('Connect a database').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText('Ask a question').length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('does not render SetupStepper when all four steps are complete', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        connectionsTotal: 1,
-        readyModelsCount: 1,
-        readyOntologiesCount: 1,
-        chatsTotal: 1,
-        refresh: vi.fn(),
+      expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-99', {
+        state: { initialQuestion: 'How many orders last month?', initialMode: 'standard' },
       });
-
-      render(<HomePage />);
-
-      expect(screen.queryByText('Connect a database')).not.toBeInTheDocument();
-    });
-
-    it('renders HomeQuickActions section', () => {
-      render(<HomePage />);
-
-      // HomeQuickActions renders navigation links to /connections, /semantic-models etc.
-      // It is present in the sidebar column — confirmed by its container being in the DOM
-      expect(screen.getByText('databases connected')).toBeInTheDocument(); // page fully rendered
     });
   });
 
-  // -------------------------------------------------------------------------
-  describe('Props passed from useHomeDashboard to child components', () => {
-    it('passes connectionsTotal to PipelineStatusStrip', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        connectionsTotal: 7,
-        refresh: vi.fn(),
+  it('names the chat with the first 60 characters of the question', async () => {
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-100' } as any);
+    renderAs();
+
+    await userEvent.type(screen.getByLabelText('Your question'), 'A'.repeat(80));
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+    await waitFor(() => expect(api.createDataChat).toHaveBeenCalledWith(expect.objectContaining({ name: 'A'.repeat(60) })));
+  });
+
+  it('shows a failed ask in the composer with "Try again" and keeps the text', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(api.createDataChat).mockRejectedValueOnce(new Error('The chat could not be created.'));
+    renderAs();
+
+    const input = screen.getByLabelText('Your question');
+    await userEvent.type(input, 'Show me top customers');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The chat could not be created.');
+    expect(input).toHaveValue('Show me top customers');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
+
+    vi.mocked(api.createDataChat).mockResolvedValueOnce({ id: 'chat-retry' } as any);
+    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-retry', expect.anything()));
+    consoleError.mockRestore();
+  });
+
+  it('disables the composer with the reason when no AI provider is configured', () => {
+    mockProviders(0);
+    renderAs(mockUser);
+
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
+    expect(screen.getByText(/No AI provider is configured.*Ask an administrator to add one\./)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add a provider' })).not.toBeInTheDocument();
+  });
+
+  it('gives someone who manages providers a link to add one', () => {
+    mockProviders(0);
+    renderAs();
+
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'Add a provider' })).toHaveAttribute('href', '/admin/settings/llm-providers');
+  });
+});
+
+describe('HomePage, permissions and setup', () => {
+  it('requests no browser permission on load', () => {
+    renderAs();
+
+    expect(requestPermission()).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /enable/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the first-run page for a new workspace, with no ready composer', () => {
+    mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
+    renderAs();
+
+    expect(screen.getByTestId('home-first-run')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Three steps before you can ask' })).toBeInTheDocument();
+    expect(screen.getByText('Welcome, María')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect a database' })).toHaveAttribute('href', '/connections');
+    expect(screen.queryByText('What do you want to know?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Set up Knecta' })).not.toBeInTheDocument();
+  });
+
+  it('shows the first-run page while setup is under way', () => {
+    mockSummary(
+      readySummary({
+        state: 'setup',
+        ontologies: [],
+        defaultOntologyId: null,
+        setup: { step: 'ontology', connection: { id: 'c-1', name: 'Warehouse' }, run: null },
+      }),
+    );
+    renderAs();
+
+    expect(screen.getByRole('heading', { level: 1, name: 'One step left before you can ask' })).toBeInTheDocument();
+    expect(screen.getByText('Done. Warehouse.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create the ontology' })).toHaveAttribute('href', '/ontologies');
+  });
+
+  it('requests no browser permission on load of the first-run page', () => {
+    mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
+    renderAs();
+
+    expect(requestPermission()).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Notify me in this browser when it is ready' })).not.toBeChecked();
+  });
+
+  it('polls while a run is active and switches to the ready home without a reload', () => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      const running = readySummary({
+        state: 'setup',
+        ontologies: [],
+        defaultOntologyId: null,
+        setup: {
+          step: 'model',
+          connection: { id: 'c-1', name: 'Warehouse' },
+          run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: { done: 14, total: 23 } },
+        },
       });
+      mockSummary(running, { refresh });
+      const { rerender } = renderAs();
 
-      render(<HomePage />);
-
-      expect(screen.getByText('7')).toBeInTheDocument();
-    });
-
-    it('passes chatsTotal to PipelineStatusStrip', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        chatsTotal: 42,
-        refresh: vi.fn(),
+      expect(screen.getByText('14 of 23 tables described')).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(10_000);
       });
+      expect(refresh).toHaveBeenCalledTimes(1);
 
-      render(<HomePage />);
+      // The next summary says the workspace is ready: the same page now shows the ready home.
+      mockSummary(readySummary(), { refresh });
+      rerender(<HomePage />);
 
-      expect(screen.getByText('42')).toBeInTheDocument();
-    });
+      expect(screen.queryByTestId('home-first-run')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'What do you want to know?' })).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-    it('passes readyOntologies to HeroBanner for ontology chips', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        readyOntologies: [
-          {
-            id: 'ont-a',
-            name: 'Finance Graph',
-            status: 'ready',
-            nodeCount: 5,
-            relationshipCount: 8,
-            semanticModelId: 'sm-a',
-            createdAt: '2026-01-01T00:00:00Z',
-            updatedAt: '2026-01-01T00:00:00Z',
+  it('shows a Viewer the steps without buttons', () => {
+    mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
+    renderAs(mockUser);
+
+    expect(screen.queryByRole('link', { name: 'Connect a database' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ask an administrator to finish the setup.')).toBeInTheDocument();
+  });
+  it('polls in the background for a user who opted in, and notifies when it becomes ready', () => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      const notify = vi.fn().mockResolvedValue(undefined);
+      const notifications = { notify, browserPermission: 'granted' as const, requestBrowserPermission: vi.fn(), isSupported: true };
+      const page = () => (
+        <NotificationContext.Provider value={notifications}>
+          <HomePage />
+        </NotificationContext.Provider>
+      );
+      mockSummary(
+        readySummary({
+          state: 'setup',
+          ontologies: [],
+          defaultOntologyId: null,
+          setup: {
+            step: 'model',
+            connection: { id: 'c-1', name: 'Warehouse' },
+            run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: { done: 20, total: 23 } },
           },
-        ],
-        refresh: vi.fn(),
+        }),
+        { refresh },
+      );
+      const { rerender } = render(page(), { wrapperOptions: { user: builder } });
+      expect(screen.getByText('You will be notified here when it is ready.')).toBeInTheDocument();
+
+      hidden = true;
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
       });
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(notify).not.toHaveBeenCalled();
 
-      render(<HomePage />);
+      // That refresh says the workspace is ready, while the tab is still hidden.
+      mockSummary(readySummary(), { refresh });
+      rerender(page());
 
-      expect(screen.getByText('Finance Graph')).toBeInTheDocument();
-    });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Knecta is ready', clickUrl: '/' }));
+      act(() => {
+        vi.advanceTimersByTime(180_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      hidden = false;
+    }
   });
 
-  // -------------------------------------------------------------------------
-  describe('Notification permission banner', () => {
-    it('shows info banner when browser permission is default', () => {
-      vi.mocked(useNotifications).mockReturnValue({
-        ...baseNotifications,
-        browserPermission: 'default',
-        isSupported: true,
+  it('does not poll while hidden, nor notify, for a user who did not opt in', () => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      mockSummary(
+        readySummary({
+          state: 'setup',
+          ontologies: [],
+          defaultOntologyId: null,
+          setup: {
+            step: 'model',
+            connection: { id: 'c-1', name: 'Warehouse' },
+            run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: null },
+          },
+        }),
+        { refresh },
+      );
+      renderAs();
+
+      hidden = true;
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
       });
-
-      render(<HomePage />);
-
-      expect(
-        screen.getByText(/enable notifications to know when your models and analyses complete/i),
-      ).toBeInTheDocument();
-    });
-
-    it('shows Enable button in the notification banner', () => {
-      vi.mocked(useNotifications).mockReturnValue({
-        ...baseNotifications,
-        browserPermission: 'default',
-        isSupported: true,
+      act(() => {
+        vi.advanceTimersByTime(180_000);
       });
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      hidden = false;
+    }
+  });
+});
 
-      render(<HomePage />);
+// ---------------------------------------------------------------------------
+// HOME.10 (#452): the parts that waited on epic #333
+// ---------------------------------------------------------------------------
 
-      expect(screen.getByRole('button', { name: /enable/i })).toBeInTheDocument();
-    });
+function researchSwitch(enabled: boolean) {
+  vi.mocked(api.getDataAgentFeatures).mockResolvedValue({
+    webSearch: { enabled: false },
+    research: { enabled },
+    suggestions: { enabled: true },
+  });
+}
 
-    it('hides banner when permission is already granted', () => {
-      vi.mocked(useNotifications).mockReturnValue({
-        ...baseNotifications,
-        browserPermission: 'granted',
-        isSupported: true,
-      });
+const STARTERS = [
+  { text: 'Net revenue by region for a quarter', source: 'verified_query' as const },
+  { text: 'Average order value per customer segment', source: 'verified_query' as const },
+  { text: 'Total revenue by sales territory', source: 'template' as const },
+  { text: 'Return rate by product line', source: 'template' as const },
+  { text: 'A fifth question that is not shown', source: 'template' as const },
+];
 
-      render(<HomePage />);
-
-      expect(
-        screen.queryByText(/enable notifications to know when your models and analyses complete/i),
-      ).not.toBeInTheDocument();
-    });
-
-    it('hides banner when permission is denied', () => {
-      vi.mocked(useNotifications).mockReturnValue({
-        ...baseNotifications,
-        browserPermission: 'denied',
-        isSupported: true,
-      });
-
-      render(<HomePage />);
-
-      expect(
-        screen.queryByText(/enable notifications/i),
-      ).not.toBeInTheDocument();
-    });
-
-    it('hides banner when notifications are not supported', () => {
-      vi.mocked(useNotifications).mockReturnValue({
-        ...baseNotifications,
-        browserPermission: 'default',
-        isSupported: false,
-      });
-
-      render(<HomePage />);
-
-      expect(
-        screen.queryByText(/enable notifications/i),
-      ).not.toBeInTheDocument();
-    });
-
-    it('calls requestBrowserPermission when Enable button is clicked', async () => {
-      const requestBrowserPermission = vi.fn().mockResolvedValue(true);
-      vi.mocked(useNotifications).mockReturnValue({
-        ...baseNotifications,
-        browserPermission: 'default',
-        isSupported: true,
-        requestBrowserPermission,
-      });
-
-      render(<HomePage />);
-
-      await userEvent.click(screen.getByRole('button', { name: /enable/i }));
-
-      expect(requestBrowserPermission).toHaveBeenCalled();
-    });
+describe('HomePage, Deep research in the composer (HOME.10)', () => {
+  it('offers no mode control while Deep research is off', async () => {
+    researchSwitch(false);
+    renderAs();
+    await waitFor(() => expect(api.getDataAgentFeatures).toHaveBeenCalled());
+    expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  describe('Dashboard error state', () => {
-    it('shows warning alert when dashboard.error is set', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        error: 'Failed to load dashboard data',
-        refresh: vi.fn(),
-      });
+  it('offers Standard and Deep research when it is on, and opens the chat with the chosen mode', async () => {
+    researchSwitch(true);
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-research' } as any);
+    renderAs();
 
-      render(<HomePage />);
+    const group = await screen.findByRole('group', { name: 'Answer mode' });
+    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.click(within(group).getByRole('button', { name: 'Deep research' }));
+    await userEvent.type(screen.getByLabelText('Your question'), 'Why did returns rise?');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
 
-      expect(screen.getByText('Failed to load dashboard data')).toBeInTheDocument();
-      expect(screen.getByRole('alert')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-research', {
+        state: { initialQuestion: 'Why did returns rise?', initialMode: 'deep_research' },
+      }),
+    );
+  });
+});
 
-    it('does not show error alert when dashboard.error is null', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        error: null,
-        refresh: vi.fn(),
-      });
+describe('HomePage, starter questions (HOME.10)', () => {
+  it('shows at most four under the status line, with "Verified" on verified ones', async () => {
+    vi.mocked(api.getStarterQuestions).mockResolvedValue({ ontologyId: 'ont-sales', questions: STARTERS });
+    renderAs();
 
-      render(<HomePage />);
-
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    });
+    const section = await screen.findByRole('region', { name: 'Questions Sales answers well' });
+    expect(api.getStarterQuestions).toHaveBeenCalledWith('ont-sales');
+    const buttons = within(section).getAllByRole('button');
+    expect(buttons).toHaveLength(4);
+    expect(within(section).queryByText('A fifth question that is not shown')).not.toBeInTheDocument();
+    expect(buttons[0]).toHaveTextContent('Net revenue by region for a quarter');
+    expect(buttons[0]).toHaveTextContent('Verified');
+    expect(buttons[2]).toHaveTextContent('Total revenue by sales territory');
+    expect(buttons[2]).not.toHaveTextContent('Verified');
+    // Under the status line of the selected ontology
+    const status = screen.getByTestId('home-ontology-status');
+    expect(status.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  // -------------------------------------------------------------------------
-  describe('handleAskQuestion — creates chat and navigates', () => {
-    it('calls createDataChat with the trimmed question and navigates to /agent/:id', async () => {
-      vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-99' } as any);
+  it('fills the composer and focuses it when one is chosen, and never sends', async () => {
+    vi.mocked(api.getStarterQuestions).mockResolvedValue({ ontologyId: 'ont-sales', questions: STARTERS });
+    renderAs();
 
-      render(<HomePage />);
+    await userEvent.click(await screen.findByRole('button', { name: /Total revenue by sales territory/ }));
 
-      const input = screen.getByPlaceholderText(/what would you like to know about your data/i);
-      await userEvent.type(input, 'How many orders last month?');
-      await userEvent.click(screen.getByRole('button', { name: /submit question/i }));
-
-      await waitFor(() => {
-        expect(api.createDataChat).toHaveBeenCalledWith(
-          expect.objectContaining({
-            name: 'How many orders last month?',
-            ontologyId: 'ont-1',
-            llmProvider: 'openai',
-          }),
-        );
-        expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-99', {
-          state: { initialQuestion: 'How many orders last month?' },
-        });
-      });
-    });
-
-    it('truncates question name to 60 characters when creating chat', async () => {
-      vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-100' } as any);
-
-      const longQuestion = 'A'.repeat(80);
-
-      render(<HomePage />);
-
-      const input = screen.getByPlaceholderText(/what would you like to know about your data/i);
-      await userEvent.type(input, longQuestion);
-      await userEvent.click(screen.getByRole('button', { name: /submit question/i }));
-
-      await waitFor(() => {
-        expect(api.createDataChat).toHaveBeenCalledWith(
-          expect.objectContaining({
-            name: 'A'.repeat(60),
-          }),
-        );
-      });
-    });
-
-    it('does not navigate when createDataChat throws', async () => {
-      vi.mocked(api.createDataChat).mockRejectedValue(new Error('Network error'));
-
-      render(<HomePage />);
-
-      const input = screen.getByPlaceholderText(/what would you like to know about your data/i);
-      await userEvent.type(input, 'Show me top customers');
-      await userEvent.click(screen.getByRole('button', { name: /submit question/i }));
-
-      await waitFor(() => {
-        expect(api.createDataChat).toHaveBeenCalled();
-      });
-
-      expect(mockNavigate).not.toHaveBeenCalled();
-    });
+    const input = screen.getByLabelText('Your question');
+    expect(input).toHaveValue('Total revenue by sales territory');
+    expect(input).toHaveFocus();
+    expect(api.createDataChat).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------------------------------------
-  describe('SetupStepper visibility based on mode', () => {
-    it('shows SetupStepper in new mode (no connections)', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        mode: 'new',
-        connectionsTotal: 0,
-        readyModelsCount: 0,
-        readyOntologiesCount: 0,
-        chatsTotal: 0,
-        refresh: vi.fn(),
-      });
+  it('asks again for the ontology the user switches to', async () => {
+    vi.mocked(api.getStarterQuestions).mockImplementation(async (id: string) => ({
+      ontologyId: id,
+      questions: id === 'ont-field' ? [{ text: 'Overdue work orders by region', source: 'template' }] : STARTERS,
+    }));
+    renderAs();
+    await screen.findByRole('region', { name: 'Questions Sales answers well' });
 
-      render(<HomePage />);
+    await userEvent.click(screen.getByRole('button', { name: /change the data/i }));
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Field operations' }));
 
-      // SetupStepper renders each step label; getAllByText handles duplicates from the
-      // active-step button that also carries the same label text.
-      expect(screen.getAllByText('Connect a database').length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('shows SetupStepper in setup mode (has connections, no ontologies)', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        mode: 'setup',
-        connectionsTotal: 1,
-        readyModelsCount: 0,
-        readyOntologiesCount: 0,
-        chatsTotal: 0,
-        refresh: vi.fn(),
-      });
-
-      render(<HomePage />);
-
-      expect(screen.getAllByText('Connect a database').length).toBeGreaterThanOrEqual(1);
-      expect(screen.getAllByText('Generate a semantic model').length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('shows HeroBanner new-mode content when mode is new', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        mode: 'new',
-        connectionsTotal: 0,
-        readyOntologiesCount: 0,
-        readyOntologies: [],
-        refresh: vi.fn(),
-      });
-
-      render(<HomePage />);
-
-      expect(screen.getByText('Welcome to Knecta')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /connect your first database/i })).toBeInTheDocument();
-    });
-
-    it('shows HeroBanner setup-mode content when mode is setup', () => {
-      vi.mocked(useHomeDashboard).mockReturnValue({
-        ...baseDashboard,
-        mode: 'setup',
-        connectionsTotal: 1,
-        readyModelsCount: 0,
-        readyOntologiesCount: 0,
-        readyOntologies: [],
-        refresh: vi.fn(),
-      });
-
-      render(<HomePage />);
-
-      expect(screen.getByText("You're almost there")).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /continue setup/i })).toBeInTheDocument();
-    });
+    const section = await screen.findByRole('region', { name: 'Questions Field operations answers well' });
+    expect(within(section).getAllByRole('button')).toHaveLength(1);
   });
 
-  // -------------------------------------------------------------------------
-  describe('Layout structure', () => {
-    it('renders inside a Container with maxWidth lg', () => {
-      const { container } = render(<HomePage />);
+  it('is hidden when there are none (suggestions switched off)', async () => {
+    vi.mocked(api.getStarterQuestions).mockResolvedValue({ ontologyId: 'ont-sales', questions: [] });
+    renderAs();
+    await waitFor(() => expect(api.getStarterQuestions).toHaveBeenCalled());
+    expect(screen.queryByTestId('home-starter-questions')).not.toBeInTheDocument();
+  });
 
-      const muiContainer = container.querySelector('.MuiContainer-maxWidthLg');
-      expect(muiContainer).toBeInTheDocument();
-    });
-
-    it('renders a two-column Grid layout', () => {
-      const { container } = render(<HomePage />);
-
-      const gridContainers = container.querySelectorAll('.MuiGrid-container');
-      expect(gridContainers.length).toBeGreaterThan(0);
-    });
+  it('is hidden when the endpoint answers 404 or 409', async () => {
+    vi.mocked(api.getStarterQuestions).mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }));
+    renderAs();
+    await waitFor(() => expect(api.getStarterQuestions).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId('home-starter-questions')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeInTheDocument();
   });
 });

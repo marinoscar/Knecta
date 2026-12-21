@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
+import { deriveLastAnswer } from './utils/derive-last-answer';
 import { CreatePreferenceDto } from './dto/create-preference.dto';
 import { UpdatePreferenceDto } from './dto/update-preference.dto';
 import {
@@ -172,10 +173,12 @@ export class DataAgentService {
   }
 
   /**
-   * List chats with pagination, search, filters
+   * List chats with pagination, search, filters. Only the caller's own chats,
+   * never benchmark chats. Each item carries `lastAnswer` (HOME.8, #405). The
+   * search text is never logged (`redactUrl` covers the request URL).
    */
   async findChats(query: ChatQueryDto, userId: string) {
-    const { page, pageSize, search, ontologyId, sortBy, sortOrder } = query;
+    const { page, pageSize, search, ontologyId, sortBy, sortOrder, mode } = query;
     const skip = (page - 1) * pageSize;
 
     // Build where clause. Benchmark chats (BM.8) are never listed or counted.
@@ -192,8 +195,12 @@ export class DataAgentService {
       where.ontologyId = ontologyId;
     }
 
+    if (mode === 'deep_research') {
+      where.id = { in: await this.findResearchChatIds(userId) };
+    }
+
     // Execute query
-    const [items, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       this.prisma.dataChat.findMany({
         where,
         skip,
@@ -207,18 +214,55 @@ export class DataAgentService {
               dataAgentEnabled: true,
             },
           },
+          // HOME.8 (#405): the last assistant message of every chat on the page,
+          // in this same query (no query per chat). Status and metadata only;
+          // neither is returned, only the derived `lastAnswer`.
+          messages: {
+            where: { role: 'assistant' },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { status: true, metadata: true },
+          },
         },
       }),
       this.prisma.dataChat.count({ where }),
     ]);
 
     return {
-      items,
+      items: rows.map(({ messages, ...chat }) => ({
+        ...chat,
+        lastAnswer: deriveLastAnswer(messages?.[0] ?? null),
+      })),
       total,
       page,
       pageSize,
       totalPages: Math.ceil(total / pageSize),
     };
+  }
+
+  /**
+   * Ids of the user's chats whose last assistant message is a Deep research run
+   * (HOME.10, #452): its metadata carries `mode: 'deep_research'`, which every
+   * research message has from its creation on (pending, claimed, ended; #348).
+   * The same rule as `deriveLastAnswer`'s mode, in one query; reads ids and the
+   * mode only, never message text.
+   */
+  private async findResearchChatIds(userId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ chat_id: string }>>(Prisma.sql`
+      SELECT last.chat_id
+      FROM (
+        SELECT DISTINCT ON (m.chat_id) m.chat_id, m.metadata
+        FROM data_chat_messages m
+        JOIN data_chats c ON c.id = m.chat_id
+        WHERE c.owner_id = ${userId}::uuid
+          AND c.benchmark_id IS NULL
+          AND m.role = 'assistant'
+        ORDER BY m.chat_id, m.created_at DESC
+      ) last
+      WHERE last.metadata->>'mode' = 'deep_research'
+         OR jsonb_typeof(last.metadata->'research') = 'object'
+    `);
+    return (rows ?? []).map((r) => r.chat_id);
   }
 
   /**

@@ -7,6 +7,7 @@
 // destinations than that, the bar draws the first three (in the navigation's
 // `bottomBarOrder`) and a "More" action that opens a bottom sheet listing the
 // rest. Pinned destinations go last, so with an overflow they land in the sheet.
+// The sheet draws grouped destinations under the same group label as the rail.
 // Active state comes from the destination model, never a path comparison.
 // =============================================================================
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
@@ -14,20 +15,29 @@ import {
   BottomNavigation,
   BottomNavigationAction,
   Box,
+  Divider,
   Drawer,
   List,
   ListItem,
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  ListSubheader,
   Paper,
   Typography,
   useTheme,
 } from '@mui/material';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 
-import { NAVIGATION, resolveActiveDestination, type ShellDestination, type ShellNavigation } from './navigation';
+import {
+  DESTINATION_GROUP_LABELS,
+  NAVIGATION,
+  groupDestinations,
+  resolveActiveDestination,
+  type ShellDestination,
+  type ShellNavigation,
+} from './navigation';
 import { useVisibleDestinations } from './useVisibleDestinations';
 
 /** The value of the "More" action. Not a destination key (a key cannot contain a space). */
@@ -60,6 +70,7 @@ export function ShellBottomNav({ navigation = NAVIGATION, maxItems = DEFAULT_MAX
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const groupIdPrefix = useId();
   const ordered = orderForBottomBar(useVisibleDestinations(navigation), navigation.bottomBarOrder);
 
   const limit = Number.isFinite(maxItems) ? Math.max(2, Math.floor(maxItems)) : DEFAULT_MAX_ITEMS;
@@ -116,28 +127,59 @@ export function ShellBottomNav({ navigation = NAVIGATION, maxItems = DEFAULT_MAX
             <Typography variant="subtitle2" component="h2" sx={{ px: 2, py: 1, color: 'text.secondary' }}>
               More
             </Typography>
-            <List disablePadding>
-              {sheetDestinations.map((destination) => {
-                const { Icon } = destination;
-                const selected = resolved === destination.key;
-                return (
-                  <ListItem key={destination.key} disablePadding>
-                    <ListItemButton
-                      component={RouterLink}
-                      to={destination.path}
-                      selected={selected}
-                      aria-current={selected ? 'page' : undefined}
-                      onClick={() => setSheetOpen(false)}
-                    >
-                      <ListItemIcon sx={{ minWidth: 40 }}>
-                        <Icon />
-                      </ListItemIcon>
-                      <ListItemText primary={destination.label} />
-                    </ListItemButton>
-                  </ListItem>
-                );
-              })}
-            </List>
+            {groupDestinations(sheetDestinations).map((section, index) => {
+              const labelId = section.group ? `${groupIdPrefix}-group-${section.group}` : undefined;
+              return (
+                <Box key={`section-${index}`}>
+                  {/* An ungrouped run after a group (Settings, Administration) is set apart by a divider. */}
+                  {index > 0 && !section.group && <Divider sx={{ my: 1 }} />}
+                  <List
+                    disablePadding
+                    aria-labelledby={labelId}
+                    subheader={
+                      section.group ? (
+                        <ListSubheader
+                          id={labelId}
+                          disableSticky
+                          sx={{
+                            fontSize: '0.65rem',
+                            fontWeight: 700,
+                            letterSpacing: '0.08em',
+                            textTransform: 'uppercase',
+                            color: 'text.disabled',
+                            lineHeight: '2rem',
+                            backgroundColor: 'transparent',
+                          }}
+                        >
+                          {DESTINATION_GROUP_LABELS[section.group]}
+                        </ListSubheader>
+                      ) : undefined
+                    }
+                  >
+                    {section.destinations.map((destination) => {
+                      const { Icon } = destination;
+                      const selected = resolved === destination.key;
+                      return (
+                        <ListItem key={destination.key} disablePadding>
+                          <ListItemButton
+                            component={RouterLink}
+                            to={destination.path}
+                            selected={selected}
+                            aria-current={selected ? 'page' : undefined}
+                            onClick={() => setSheetOpen(false)}
+                          >
+                            <ListItemIcon sx={{ minWidth: 40 }}>
+                              <Icon />
+                            </ListItemIcon>
+                            <ListItemText primary={destination.label} />
+                          </ListItemButton>
+                        </ListItem>
+                      );
+                    })}
+                  </List>
+                </Box>
+              );
+            })}
           </Box>
         </Drawer>
       )}

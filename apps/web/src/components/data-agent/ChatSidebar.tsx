@@ -1,43 +1,51 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useId } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import {
   Box,
-  Drawer,
   TextField,
   Button,
+  Link,
   List,
   ListItem,
   ListItemButton,
+  ListItemIcon,
   ListItemText,
   IconButton,
+  Menu,
+  MenuItem,
   Typography,
-  Chip,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
-  useTheme,
-  useMediaQuery,
 } from '@mui/material';
 import {
   Add as AddIcon,
+  DeleteOutline as DeleteIcon,
   Edit as EditIcon,
-  Delete as DeleteIcon,
+  MoreHoriz as MoreIcon,
   Search as SearchIcon,
 } from '@mui/icons-material';
 import type { DataChat } from '../../types';
 import { useConfirm } from '../../ui';
+import { chatOutcome } from '../../utils/chatOutcome';
 
 interface ChatSidebarProps {
   chats: DataChat[];
   activeChatId?: string;
-  onNewChat: () => void;
   onSelectChat: (chatId: string) => void;
   onDeleteChat: (chatId: string) => Promise<void>;
   onRenameChat: (chatId: string, name: string) => Promise<void>;
   isLoading: boolean;
-  open: boolean;
-  onClose: () => void;
+  /**
+   * `rail` (default): a fixed-width panel beside the thread, from `md` up.
+   * `page`: the whole screen, for `/agent` below `md` where there is no rail.
+   */
+  variant?: 'rail' | 'page';
 }
+
+/** Where "New question" goes: every chat starts from home's composer (epic #397). */
+export const NEW_QUESTION_PATH = '/';
 
 const SIDEBAR_WIDTH = 280;
 
@@ -82,6 +90,24 @@ function groupChatsByDate(chats: DataChat[]): DateGroup[] {
   return groups.filter((group) => group.chats.length > 0);
 }
 
+/** The row's status line: the ontology, then the outcome of the last answer when the list carries it. */
+function ChatStatusLine({ chat }: { chat: DataChat }) {
+  const outcome = chatOutcome(chat.lastAnswer);
+  const ontologyName = chat.ontology?.name;
+  if (!ontologyName && !outcome) return null;
+  return (
+    <>
+      {ontologyName}
+      {ontologyName && outcome && ' · '}
+      {outcome && (
+        <Box component="span" sx={outcome.color ? { color: outcome.color } : undefined}>
+          {outcome.label}
+        </Box>
+      )}
+    </>
+  );
+}
+
 function ChatListItem({
   chat,
   isActive,
@@ -95,61 +121,73 @@ function ChatListItem({
   onRename: () => void;
   onDelete: () => void;
 }) {
-  const theme = useTheme();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const menuId = useId();
+  const close = () => setAnchor(null);
+  const run = (action: () => void) => () => {
+    close();
+    action();
+  };
 
   return (
     <ListItem
       disablePadding
       secondaryAction={
-        <Box
+        <IconButton
+          edge="end"
+          aria-label={`More actions for ${chat.name}`}
+          aria-haspopup="menu"
+          aria-controls={anchor ? menuId : undefined}
+          aria-expanded={anchor ? 'true' : undefined}
+          onClick={(e) => setAnchor(e.currentTarget)}
           sx={{
-            display: 'flex',
-            gap: 0.5,
+            width: 44,
+            height: 44,
             opacity: 0,
-            // Shown on hover, while a control in the row has focus, and always on a touch screen (no hover there).
-            '.MuiListItem-root:hover &, .MuiListItem-root:focus-within &': { opacity: 1 },
+            // Shown on hover, while the row or the button has focus or its menu is open,
+            // and always on a touch screen (no hover there). Reachable by Tab throughout.
+            '.MuiListItem-root:hover &, .MuiListItem-root:focus-within &, &[aria-expanded="true"]': { opacity: 1 },
             '@media (hover: none)': { opacity: 1 },
           }}
         >
-          <IconButton edge="end" size="small" onClick={onRename} aria-label={`Rename ${chat.name}`}>
-            <EditIcon fontSize="small" />
-          </IconButton>
-          <IconButton edge="end" size="small" onClick={onDelete} aria-label={`Delete ${chat.name}`}>
-            <DeleteIcon fontSize="small" />
-          </IconButton>
-        </Box>
+          <MoreIcon fontSize="small" />
+        </IconButton>
       }
     >
       <ListItemButton
         selected={isActive}
         onClick={onSelect}
-        sx={{
-          '&.Mui-selected': {
-            backgroundColor: theme.palette.action.selected,
-            '&:hover': {
-              backgroundColor: theme.palette.action.hover,
-            },
-          },
-        }}
+        aria-current={isActive ? 'page' : undefined}
+        sx={{ minHeight: 44, pr: 7 }}
       >
         <ListItemText
           primary={chat.name}
-          secondary={
-            chat.ontology && (
-              <Chip
-                label={chat.ontology.name}
-                size="small"
-                variant="outlined"
-                sx={{ mt: 0.5, fontSize: '0.7rem', height: 20 }}
-              />
-            )
-          }
-          primaryTypographyProps={{
-            noWrap: true,
-            fontSize: '0.875rem',
-          }}
+          secondary={<ChatStatusLine chat={chat} />}
+          primaryTypographyProps={{ noWrap: true, title: chat.name }}
+          secondaryTypographyProps={{ noWrap: true, variant: 'body2' }}
         />
       </ListItemButton>
+      <Menu
+        id={menuId}
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={close}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        <MenuItem onClick={run(onRename)}>
+          <ListItemIcon>
+            <EditIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText primary="Rename" />
+        </MenuItem>
+        <MenuItem onClick={run(onDelete)}>
+          <ListItemIcon>
+            <DeleteIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText primary="Delete" />
+        </MenuItem>
+      </Menu>
     </ListItem>
   );
 }
@@ -157,16 +195,12 @@ function ChatListItem({
 export function ChatSidebar({
   chats,
   activeChatId,
-  onNewChat,
   onSelectChat,
   onDeleteChat,
   onRenameChat,
   isLoading,
-  open,
-  onClose,
+  variant = 'rail',
 }: ChatSidebarProps) {
-  const theme = useTheme();
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [searchQuery, setSearchQuery] = useState('');
   const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -210,18 +244,20 @@ export function ChatSidebar({
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
       <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', flex: 'none' }}>
         <Button
-          variant="contained"
+          variant="outlined"
           fullWidth
           startIcon={<AddIcon />}
-          onClick={onNewChat}
-          sx={{ mb: 2 }}
+          component={RouterLink}
+          to={NEW_QUESTION_PATH}
+          sx={{ mb: 2, minHeight: 44 }}
         >
-          New Chat
+          New question
         </Button>
         <TextField
           fullWidth
           size="small"
           placeholder="Search conversations..."
+          inputProps={{ 'aria-label': 'Search conversations' }}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           InputProps={{
@@ -243,7 +279,8 @@ export function ChatSidebar({
           groupedChats.map((group) => (
             <Box key={group.label} sx={{ mb: 2 }}>
               <Typography
-                variant="caption"
+                variant="overline"
+                component="h2"
                 sx={{
                   px: 2,
                   py: 1,
@@ -269,15 +306,23 @@ export function ChatSidebar({
             </Box>
           ))
         )}
+        {variant === 'rail' && (
+        <Box sx={{ px: 2, pt: 1, pb: 2 }}>
+          <Link component={RouterLink} to="/agent" underline="hover" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+            All chats
+          </Link>
+        </Box>
+        )}
       </Box>
 
       {/* Rename Dialog */}
-      <Dialog open={renamingChatId !== null} onClose={() => setRenamingChatId(null)}>
-        <DialogTitle>Rename Conversation</DialogTitle>
+      <Dialog open={renamingChatId !== null} onClose={() => setRenamingChatId(null)} aria-labelledby="rename-conversation-title" fullWidth maxWidth="xs">
+        <DialogTitle id="rename-conversation-title">Rename conversation</DialogTitle>
         <DialogContent>
           <TextField
             autoFocus
             fullWidth
+            label="Name"
             value={renameValue}
             onChange={(e) => setRenameValue(e.target.value)}
             onKeyDown={(e) => {
@@ -306,29 +351,12 @@ export function ChatSidebar({
     </Box>
   );
 
-  if (isMobile) {
+  if (variant === 'page') {
     return (
-      <Drawer
-        variant="temporary"
-        open={open}
-        onClose={onClose}
-        sx={{
-          width: SIDEBAR_WIDTH,
-          flexShrink: 0,
-          '& .MuiDrawer-paper': {
-            width: SIDEBAR_WIDTH,
-            boxSizing: 'border-box',
-          },
-        }}
-      >
+      <Box component="nav" aria-label="Conversations" sx={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', bgcolor: 'background.paper' }}>
         {content}
-      </Drawer>
+      </Box>
     );
-  }
-
-  // Desktop: Don't render sidebar at all when closed
-  if (!open) {
-    return null;
   }
 
   return (

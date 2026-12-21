@@ -2650,6 +2650,25 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | DELETE | `/preferences` | write | Clear all (204) |
 | POST | `/api/data-agent/mcp` | MCP access token | Tools for hosted AI clients, see `docs/specs/MCP.md` |
 
+#### GET /data-agent/chats
+The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) and other users' chats never appear, in the items or in `total`.
+
+**Query Parameters:** `page` (default 1), `pageSize` (default 20, at most 100), `search` (chat name, case-insensitive contains), `ontologyId`, `sortBy` (`createdAt`, `updatedAt`, `name`; default `updatedAt`), `sortOrder` (`asc`, `desc`; default `desc`), `mode` (`deep_research`: only chats whose last assistant message is a Deep research run, that is whose metadata carries `mode: "deep_research"`, running or ended; HOME.10, the Chats page's "Deep research" filter). **The search text is never logged**: request URLs of this endpoint are logged and traced with `search=[redacted]`.
+
+**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`) and `lastAnswer`:
+
+```json
+{
+  "id": "c0ffee00-0000-4000-8000-000000000001",
+  "name": "Revenue by region",
+  "ontology": { "name": "Sales", "status": "ready", "dataAgentEnabled": true },
+  "updatedAt": "2026-12-21T10:00:00.000Z",
+  "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
+}
+```
+
+`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+
 #### Deep research (DA4.15)
 
 Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md) (section 2, "Research graph as built"; events in section 5).
@@ -3316,6 +3335,139 @@ Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark).
 
 ##### DELETE /benchmarks/:id?deleteChats=true
 Delete an ended benchmark and its trials (`benchmarks:run`; **204**). With `deleteChats=true` the chats its trials ran in (owned by the benchmark system user) are deleted too; otherwise they stay, unlinked. Audited as `benchmark.deleted` (status, trials, `deleteChats`, `deletedChats`). **Error Cases:** 404; 409 `BENCHMARK_LIVE` (queued or running: cancel it first).
+
+---
+
+### Home
+
+#### GET /home/summary
+Everything the home page shows, in one request. **Any signed-in user** (JWT or personal access token); no query parameters. Each section is returned only when the caller holds its permission, otherwise it is `null`. A section that fails to compute is `null` too and is named in `sectionErrors`; the request still answers **200**. Sections are computed in parallel with grouped queries, so the number of database queries does not grow with the number of ontologies or chats. A read: no audit entry.
+
+**Response:**
+```json
+{
+  "data": {
+    "state": "ready",
+    "defaultOntologyId": "7f1c2d9e-0000-4000-8000-000000000001",
+    "ontologies": [
+      {
+        "id": "7f1c2d9e-0000-4000-8000-000000000001",
+        "name": "Sales",
+        "description": "Orders, customers and revenue",
+        "conceptCount": 214,
+        "datasetCount": 42,
+        "verifiedAnswerCount": 18,
+        "valuesRefreshedAt": "2026-01-01T00:00:00.000Z",
+        "outOfDate": false
+      }
+    ],
+    "recentChats": [
+      {
+        "id": "a3b4c5d6-0000-4000-8000-000000000002",
+        "name": "Revenue by region",
+        "ontologyId": "7f1c2d9e-0000-4000-8000-000000000001",
+        "ontologyName": "Sales",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+        "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
+      }
+    ],
+    "attention": [
+      {
+        "kind": "draft_concepts",
+        "severity": "info",
+        "entityId": "7f1c2d9e-0000-4000-8000-000000000001",
+        "entityName": "Sales",
+        "at": "2026-01-01T00:00:00.000Z",
+        "count": 14
+      }
+    ],
+    "counts": { "connections": 3, "semanticModels": 4, "ontologies": 3 },
+    "setup": null,
+    "sectionErrors": []
+  },
+  "meta": { "timestamp": "2026-01-01T00:00:01.000Z" }
+}
+```
+
+**Fields:**
+
+| Field | Meaning |
+|-------|---------|
+| `state` | `new`: no connection. `setup`: connections exist but no ontology is ready and available in the Data Agent. `ready`: at least one such ontology. Not permission gated |
+| `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
+| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then by name |
+| `ontologies[].conceptCount` | Business concepts; `null` when the ontology has no business model |
+| `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` if the model is gone) |
+| `ontologies[].verifiedAnswerCount` | Verified queries with status `active` |
+| `ontologies[].valuesRefreshedAt` | Newest `refreshed_at` of its value-index stats; `null` when it has none or the value index is off (`dataAgent.valueIndex.enabled`) |
+| `ontologies[].outOfDate` | `true` only when the ontology recorded a `sourceModelHash` and it differs from the hash of its semantic model now; no recorded hash is never out of date |
+| `recentChats` | The caller's own chats, newest first, at most 5; benchmark trial chats (`benchmark_id` set) never appear |
+| `recentChats[].lastAnswer` | Outcome of the chat's last assistant message, or `null` for a chat with no answer yet (see below) |
+| `attention` | At most 5 items, most severe first, then newest (see below) |
+| `counts` | `connections`, `semanticModels`, `ontologies`; each `null` without its read permission |
+| `setup` | Only when `state` is not `ready`, otherwise `null` (see below) |
+| `sectionErrors` | Names of sections that failed to compute; each of those is `null` in the response |
+
+**Section permissions:**
+
+| Section | Permission needed | Without it |
+|---------|-------------------|------------|
+| `state` | none | - |
+| `ontologies` | `data_agent:read` and `ontologies:read` | `null` |
+| `recentChats` | `data_agent:read` | `null` |
+| `attention` | per kind, see below | `[]` when the caller can fix no kind |
+| `counts.connections` | `connections:read` | `null` |
+| `counts.semanticModels` | `semantic_models:read` | `null` |
+| `counts.ontologies` | `ontologies:read` | `null` |
+| `setup.connection` | `connections:read` | `null` |
+| `setup.run` | `semantic_models:read` | `null` |
+
+##### Attention kinds
+
+Each kind is returned only to a caller holding the permission that can fix it, so a Viewer gets `[]`.
+
+| kind | severity | When | Permission |
+|------|----------|------|------------|
+| `no_llm_provider` | `error` | No enabled LLM provider | `llm_providers:write` |
+| `semantic_model_run_failed` | `error` | The latest run of a semantic model is `failed`, and it started within the last 7 days | `semantic_models:generate` |
+| `ontology_failed` | `error` | An ontology has status `failed` | `ontologies:write` |
+| `ontology_out_of_date` | `warning` | A ready ontology is out of date (as `outOfDate` above) | `ontologies:write` |
+| `draft_concepts` | `info` | An ontology has business concepts in review status `draft` | `ontologies:write` |
+
+Item fields: `kind`, `severity`, `entityId` (the semantic model or ontology to fix), `entityName`, `at` (when it happened or last changed) and `count`. `entityId`, `entityName`, `at` and `count` are nullable: `no_llm_provider` has no entity, so all four are `null`; `count` is set only for `draft_concepts` (the number of draft concepts) and is `null` for every other kind.
+
+##### lastAnswer
+
+Derived by `deriveLastAnswer` (`apps/api/src/data-agent/utils/derive-last-answer.ts`) from the last assistant message's `status` and `metadata`. It never reads the message text.
+
+| `status` | Message state |
+|----------|---------------|
+| `running` | The run has not ended (`generating`, `pending`, `streaming`) |
+| `answered` | `complete` with no `cannotAnswer` and no `error` in the metadata |
+| `cannot_answer` | `complete` with `cannotAnswer` in the metadata, or the `no_datasets` end |
+| `clarification` | `clarification_needed`: the agent asked questions |
+| `failed` | `failed`, `complete` with another `error`, or an unknown status |
+
+`mode` is `standard` unless the metadata marks a research run (`deep_research`). `verified` is `true` only for an `answered` message whose metadata records a verified query used. `caveatCount` is the number of caveats recorded in the metadata.
+
+##### setup
+
+Present only while `state` is `new` or `setup`.
+
+- `step`: `connect` (no connection), `model` (a connection but no ready semantic model) or `ontology` (a ready semantic model but no available ontology).
+- `connection`: `{ id, name }` of the newest connection, or `null`.
+- `run`: the newest semantic model run still in progress (`pending`, `planning` or `executing`) as `{ id, semanticModelName, status, progress }`, or `null`. `progress` is `{ "done": completedTables, "total": totalTables }` only when the run stored those counts, otherwise `null`; no percentage is ever invented.
+
+##### sectionErrors
+
+Possible values: `state`, `ontologies`, `recentChats`, `attention`, `counts`, `setup`. A failed section is `null` (`setup` too) and listed; the status stays 200. So `ontologies: []` means "none available" and `ontologies: null` with no entry in `sectionErrors` means "not permitted", never a failure shown as a zero. When `state` itself fails, it falls back to `ready` if the `ontologies` section holds an entry, else `setup`.
+
+##### What is never returned or logged
+
+The response never contains a question, an SQL text, a value-index value or a concept description (`description` is the ontology's own description). Logs and span attributes hold ids, kinds, counts, timings and the error class of a failed section, never an error message. One span `home.summary` with a child span per section carries the counts.
+
+**Error Cases:**
+- 401 Unauthorized - No valid token
 
 ---
 

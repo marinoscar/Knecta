@@ -191,6 +191,7 @@ export class DataAgentController {
   @ApiQuery({ name: 'ontologyId', required: false, type: String })
   @ApiQuery({ name: 'sortBy', required: false, enum: ['createdAt', 'updatedAt', 'name'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
+  @ApiQuery({ name: 'mode', required: false, enum: ['deep_research'], description: 'Only chats whose last answer is a Deep research run' })
   @ApiResponse({ status: 200, description: 'Paginated list of chats' })
   async listChats(
     @Query() query: ChatQueryDto,

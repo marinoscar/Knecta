@@ -167,7 +167,7 @@ MUI's default `info` (`#0288d1`) and `warning` (`#ed6c02`) fail AA with white te
 - Don't write a hex or `rgb()` in a component. Exceptions are listed in §1, rule 1.
 - Don't use copper for a primary action, a warning or an error.
 - Don't use a status colour to decorate.
-- Don't use a gradient. The one sanctioned wash is the Home hero (§3.4).
+- Don't use a gradient or a wash (§3.4).
 
 ### 2.5 Acceptance checks
 
@@ -219,9 +219,9 @@ MUI's default `info` (`#0288d1`) and `warning` (`#ed6c02`) fail AA with white te
 | Phone bottom bar | `Paper elevation={3}` |
 | Menus and dialogs | MUI defaults |
 
-### 3.4 The one wash
+### 3.4 No gradients
 
-No gradients and no left-border "accent" cards. The Home hero is the only wash: a faint diagonal `alpha(primary, ~0.08)` to `alpha(secondary, ~0.06)` on an outlined card (visible in the Home screenshots in §2).
+No gradients, no washes and no left-border "accent" cards. A surface stands out through its border, its background (`background.paper`) and its space.
 
 ### 3.5 Motion and states
 
@@ -516,18 +516,21 @@ export interface ShellDestination {
   permission?: string;    // hidden unless the viewer has it
   adminOnly?: boolean;    // hidden unless the viewer is an admin
   pinned?: boolean;       // foot of the rail, last on the phone
+  group?: 'build';        // drawn under the group's label (DESTINATION_GROUP_LABELS)
 }
 ```
 
+The rail reads top to bottom: **Home** and **Chats** (asking), then the **Build** group (Connections, Semantic models, Ontologies, Data import), then **Settings** and **Administration** at the foot. "Data Agent" is called **Chats** in the navigation only; the feature, its page titles, the API and the docs keep the name Data Agent.
+
 | Key | Label | Compact | Icon (`@mui/icons-material`) | Path | Visible when |
 |---|---|---|---|---|---|
-| `home` | Home | Home | `DashboardOutlined` | `/` | always |
-| `agent` | Data Agent | Agent | `ChatBubbleOutline` | `/agent` | `data_agent:read` |
-| `connections` | Connections | Connections | `StorageOutlined` | `/connections` | always |
-| `semantic-models` | Semantic Models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read` |
-| `ontologies` | Ontologies | Ontologies | `HubOutlined` | `/ontologies` | `ontologies:read` |
-| `data-imports` | Data Import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read` |
-| `settings` | Settings | Settings | `SettingsOutlined` | `/settings` | always |
+| `home` | Home | Home | `HomeOutlined` | `/` | always |
+| `agent` | Chats | Chats | `ChatBubbleOutline` | `/agent` | `data_agent:read` |
+| `connections` *(build)* | Connections | Connections | `StorageOutlined` | `/connections` | always |
+| `semantic-models` *(build)* | Semantic models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read` |
+| `ontologies` *(build)* | Ontologies | Ontologies | `HubOutlined` | `/ontologies` | `ontologies:read` |
+| `data-imports` *(build)* | Data import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read` |
+| `settings` *(pinned)* | Settings | Settings | `SettingsOutlined` | `/settings` | always |
 | `admin` *(pinned)* | Administration | Admin | `AdminPanelSettingsOutlined` | `/admin/settings` | admin (`adminOnly`) |
 
 There is **one** admin destination, **Administration**. Users, allowlist, LLM providers and system settings are cards inside it (§7), not separate navigation items.
@@ -541,7 +544,7 @@ export const NAVIGATION: ShellNavigation = {
     'semantic-models': ['/semantic-models'], ontologies: ['/ontologies'],
     'data-imports': ['/data-imports'], settings: ['/settings'], admin: ['/admin'] },
   homePath: '/',
-  bottomBarOrder: ['home', 'agent', 'semantic-models', 'ontologies'], // phone priority
+  bottomBarOrder: ['home', 'agent', 'ontologies'], // phone priority
   settingsSurfaces: [ /* admin first, then user settings: drill-down titles */ ],
   console: { prefix: '/admin', sections: ADMIN_SECTIONS, back: { label: 'Back to Knecta', path: '/' } },
 };
@@ -552,6 +555,8 @@ export const NAVIGATION: ShellNavigation = {
 `resolveActiveDestination(pathname)` returns the key of the destination whose route prefix is the **longest** owner of the path. `/` owns only itself (`owns('/', p)` is `p === '/'`); any other prefix owns itself and its children on a segment boundary (`/agent` owns `/agent/ch-1`, not `/agents`). Returns `null` for a path no destination owns (nothing is drawn active). Because `admin` owns `/admin`, the Administration item stays active on every admin card page.
 
 Visibility is decided by one function, `isDestinationVisible(destination, hasPermission, isAdmin)`; `useVisibleDestinations()` applies it. Every surface uses it.
+
+Groups are drawn by `groupDestinations(destinations)`, which splits the visible destinations into runs that share a `group`. A group with no visible destination yields no run, so its label is never drawn over nothing.
 
 ### 6.5 App bar
 
@@ -579,7 +584,8 @@ Contract (`ShellNavigationRail.tsx`):
 - Row (`RailRow`): `ListItemButton` as a router link, `selected` when active, `aria-current="page"`, `aria-label` = full label, `borderRadius: 1`. Selected row = MUI `selected` background, primary-coloured icon and caption; other rows use `text.secondary`.
 - Collapsed row: icon (`fontSize="small"`) over a `0.625rem` caption (`compactLabel`), centred; wrapped in a tooltip (`placement="right"`) with the full label. Long captions are ellipsised (visible in the tablet screenshot: "Connec...", "Ontolog...").
 - Expanded row: icon (40 px column) and label (`body2`, no wrap).
-- Pinned destinations (Administration) sit at the foot under a `Divider`, in a list with `aria-label="Administration"`.
+- **Build group.** Expanded: a small group label "Build" (the console rail's subheader style: `0.65rem`, weight 700, uppercase, `text.disabled`) above the first `build` destination. It is a `ListSubheader`, not a link, and names its list (`aria-labelledby`). Collapsed: a `Divider` in its place (56 px cannot hold the label); the list keeps `aria-label="Build"`. No label or divider when the viewer has no build destination.
+- Pinned destinations (Settings, Administration) sit at the foot under a `Divider`, in a list with `aria-label="Settings and administration"`.
 - Toggle (desktop only, `lg`+): a small `IconButton` at the bottom under a divider; `ChevronLeft` when expanded (`aria-label="Collapse navigation"`), `ChevronRight` when collapsed (`aria-label="Expand navigation"`), `aria-expanded` set.
 - Width transition: `shorter`, off under `prefers-reduced-motion`.
 
@@ -596,7 +602,7 @@ Cards are filtered by the same function as the hub (`visibleSettingsSections`), 
 
 <table>
 <tr>
-<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Bottom bar: Home, Agent, Models, More"></td>
+<td align="center"><b>Bar with More active</b><br><img src="ux/screenshots/web-settings-hub-phone-light.png" width="200" alt="Bottom bar: Home, Chats, Ontologies, More"></td>
 <td align="center"><b>More sheet</b><br><img src="ux/screenshots/web-phone-more-sheet-phone-light.png" width="200" alt="The More bottom sheet"></td>
 </tr>
 </table>
@@ -605,12 +611,12 @@ Contract (`ShellBottomNav.tsx`):
 
 - `Paper elevation={3}`, `position: fixed`, bottom, `zIndex: theme.zIndex.appBar`. Inside it a `BottomNavigation` (56 px) with `showLabels`, `aria-label="Main navigation"`.
 - **At most 4 actions** (`DEFAULT_MAX_ITEMS = 4`), including More. Five labelled tabs do not fit at 360 px.
-- Order (`orderForBottomBar`): the keys in `bottomBarOrder` first (`home`, `agent`, `semantic-models`, `ontologies`), then the rest in table order, **pinned items last**.
+- Order (`orderForBottomBar`): the keys in `bottomBarOrder` first (`home`, `agent`, `ontologies`), then the rest in table order, **pinned items last**.
 - If more destinations are visible than the limit, the bar draws the first **3** and a **More** action (`MoreHoriz` icon, `aria-label="More destinations"`, `aria-haspopup="dialog"`). With 4 or fewer visible destinations there is no More.
 - Tab label = `compactLabel`; the accessible name = the full `label`.
-- More opens a bottom `Drawer`: 16 px top corners, `maxHeight: 70vh`, bottom padding `env(safe-area-inset-bottom)`, a "More" subtitle (`subtitle2`, an `h2`), then a list of the remaining destinations (icon, full label, `selected` + `aria-current` when active). Choosing one closes the sheet.
+- More opens a bottom `Drawer`: 16 px top corners, `maxHeight: 70vh`, bottom padding `env(safe-area-inset-bottom)`, a "More" subtitle (`subtitle2`, an `h2`), then the remaining destinations (icon, full label, `selected` + `aria-current` when active), the build ones under the same "Build" group label as the rail (a list named by it) and the pinned ones after a divider. Choosing one closes the sheet.
 - Active state: the destination's tab is selected if it is in the bar; **More** is selected if the active destination is in the sheet; nothing is selected (value `false`) on a route no destination owns.
-- Example for an admin: bar = Home, Agent, Models, More; sheet = Ontologies, Connections, Data Import, Settings, Administration. For a viewer without admin rights the sheet lacks Administration.
+- Example for an admin: bar = Home, Chats, Ontologies, More; sheet = Build: Connections, Semantic models, Data import; then Settings, Administration. For a viewer without admin rights the sheet lacks Administration.
 
 ### 6.8 User menu and full-bleed main
 
@@ -1275,16 +1281,32 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 
 ### 9.5 Chat (Data Agent): full-bleed
 
-`useShellMainVariant('full-bleed')`, window-filling height (§6.8). Left: the conversation list styled as a rail panel (surface, right divider, own scroll, `<nav aria-label="Conversations">`). Right: the thread scrolls; the composer is pinned below it (`flex: none`, never absolutely positioned over the thread). Errors in a collapsing `ErrorBanner` strip.
+`/agent/:id`. `useShellMainVariant('full-bleed')`, window-filling height (§6.8). Left, from `md` up: the chat list as a rail panel (surface, right divider, own scroll, `<nav aria-label="Conversations">`). Right: the header, the thread (which alone scrolls) and the docked composer pinned below it (`flex: none`, never absolutely positioned over the thread), its scope fixed to the chat's ontology (§9.6a). Errors in a collapsing `ErrorBanner` strip. A chat is started from home, never from this screen: "New question" goes to `/`.
+
+**Chat header** (`components/data-agent/ChatHeader.tsx`):
+
+- The chat's title as the page's `<h1>` (two lines, then truncated), then "Asking {ontology} · started {when}"; the ontology name is a link.
+- Labelled **Insights** (a toggle, `aria-pressed`) and **Share** buttons, then a **More** menu (`aria-label="More actions"`): Rename, Preferences, Delete. No delete control sits outside the menu, and Delete confirms through `useConfirm` ("Delete conversation?").
+- Below `sm`, Insights and Share move into the More menu. Below `md`, where there is no rail, a back arrow ("Back to chats") leads to `/agent`.
+
+**Chat list** (`ChatSidebar.tsx`): "New question", a search field over the listed chats, chats grouped by date, and "All chats" at the foot. Each row is the title and one status line: the ontology, then the outcome of the last answer in words (Running, Deep research running, Answered, Answered with its number of caveats, Verified answer, Could not answer, Needs your reply, Failed), coloured only for a failure or running research. The words are shared with home (`utils/chatOutcome.ts`) and never come from the message text. Each row has a menu (Rename, Delete with confirmation) that appears on hover and on keyboard focus, and is always visible on a touch screen.
 
 <table>
 <tr>
-<td align="center"><b>Desktop, light</b><br><img src="ux/screenshots/web-agent-desktop-light.png" width="420" alt="Data Agent, desktop, light"></td>
-<td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-agent-desktop-dark.png" width="420" alt="Data Agent, desktop, dark"></td>
+<td align="center"><b>Chat, desktop, light</b><br><img src="ux/screenshots/web-agent-desktop-light.png" width="420" alt="Chat, desktop, light"></td>
+<td align="center"><b>Chat, desktop, dark</b><br><img src="ux/screenshots/web-agent-desktop-dark.png" width="420" alt="Chat, desktop, dark"></td>
 </tr>
 <tr>
-<td align="center"><img src="ux/screenshots/web-agent-phone-light.png" width="200" alt="Data Agent, phone, light"></td>
-<td align="center"><img src="ux/screenshots/web-agent-phone-dark.png" width="200" alt="Data Agent, phone, dark"></td>
+<td align="center"><b>Chat, phone, light</b><br><img src="ux/screenshots/web-agent-phone-light.png" width="200" alt="Chat, phone, light"></td>
+<td align="center"><b>Chat, phone, dark</b><br><img src="ux/screenshots/web-agent-phone-dark.png" width="200" alt="Chat, phone, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Chat, 360 px, light</b><br><img src="ux/screenshots/web-agent-w360-light.png" width="180" alt="Chat, 360 px, light"></td>
+<td align="center"><b>Chat, 360 px, dark</b><br><img src="ux/screenshots/web-agent-w360-dark.png" width="180" alt="Chat, 360 px, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>More menu, desktop, dark</b><br><img src="ux/screenshots/web-agent-more-menu-desktop-dark.png" width="420" alt="Chat header More menu, desktop, dark"></td>
+<td align="center"><b>More menu, phone, dark</b><br><img src="ux/screenshots/web-agent-more-menu-phone-dark.png" width="200" alt="Chat header More menu, phone, dark"></td>
 </tr>
 </table>
 
@@ -1310,9 +1332,106 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 </tr>
 </table>
 
+### 9.5a Chats page
+
+`/agent` with no chat open (`pages/ChatsPage.tsx`), on every width: an ordinary padded page that scrolls. `PageContainer wide`, `PageHeader` "Chats" with the primary action "New question" (goes to `/`).
+
+- **Search** ("Search your chats"): asks the API 300 ms after the last key and matches chat names.
+- **Chips** (`aria-pressed`): "All", one per ontology (6, the rest under "More"), and a "Deep research" chip that keeps the chats whose last answer is Deep research. Below `md` the chips scroll sideways in their own row.
+- **Day groups** by last update: Today, Yesterday, Earlier this month, then one per month.
+- **Rows:** title, ontology, mode, outcome and time; a table from `md` up, link cards below (`ResponsiveList`).
+- **Load more:** 30 chats a page; the button appends the next page.
+- **States:** list skeleton on first load; `ErrorBanner` with Retry (rows already shown stay); "No chat matches" with "Clear filters"; "No chats yet" with "Ask your first question".
+
+When no ontology is ready, `/agent` shows home's first-run guidance instead (§9.6).
+
+<table>
+<tr>
+<td align="center"><b>Chats, desktop, light</b><br><img src="ux/screenshots/web-chats-desktop-light.png" width="420" alt="Chats, desktop, light"></td>
+<td align="center"><b>Chats, desktop, dark</b><br><img src="ux/screenshots/web-chats-desktop-dark.png" width="420" alt="Chats, desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Chats, phone, light</b><br><img src="ux/screenshots/web-chats-phone-light.png" width="200" alt="Chats, phone, light"></td>
+<td align="center"><b>Chats, phone, dark</b><br><img src="ux/screenshots/web-chats-phone-dark.png" width="200" alt="Chats, phone, dark"></td>
+</tr>
+</table>
+
 ### 9.6 Home
 
-`PageContainer wide`; `PageHeader` title = greeting by time of day + first name ("Good afternoon, Maria"), subtitle one line. Sections in a `Stack spacing={{ xs: 2, sm: 3 }}`; all cards outlined with `h6`-as-`h2` titles. Content: an optional info banner (notifications), the hero ("Ask anything about your data": an input and ontology chips; the one sanctioned wash), a strip of four counters, then Recent conversations and Platform summary. The pipeline steps (Connect → Model → Ontology → Ask) are 2 columns below `md`, 4 from `md`. Screenshots: §2.
+Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question. It has two states, chosen by `state` of `GET /api/home/summary`: **ready** (`ready`) and **first run** (`new` or `setup`). Both are one column, at most 860 px wide, with one left edge, inside `PageContainer`. Home has its own `<h1>` and no `PageHeader`.
+
+#### Ready
+
+| Block, top to bottom | What it shows | Data |
+|---|---|---|
+| Greeting and headline | A muted line "Good afternoon, {first name}", then the `<h1>` "What do you want to know?" | The signed-in user and the local hour |
+| Composer | `AskComposer` `hero` (§9.6a), focused on load. The chosen ontology is remembered in this browser; else `defaultOntologyId`, else the first offered | `ontologies` (only ready ones that are available in the Data Agent) |
+| Mode hint | One line about the selected mode, only when the mode control is shown | Built into the composer |
+| Status line | A dot and "{name} is ready" or "{name} may be out of date", then business concepts, datasets, verified answers (when above 0), "Values refreshed {when}" and "Explore what's in {name}" | The selected entry of `ontologies` |
+| "Questions {ontology} answers well" | Up to 4 starter questions as buttons, marked "Verified" when they come from a verified query. Choosing one fills the composer and **never sends**. Hidden when there is none, when suggestions are switched off and on a 404 | `GET /api/data-agent/ontologies/:id/starter-questions` for the selected ontology |
+| "Pick up where you left off" | The latest chats (3; 2 on a phone): title, then ontology, time and outcome. "All chats" leads to `/agent`. With none: "Your chats will appear here." | `recentChats` |
+| "Needs your attention" | At most 3 problems the user can fix, each a link to where it is fixed. Absent when there is none | `attention` (each kind only with the permission that fixes it) |
+| "Your data" footer | Links with counts to connections, semantic models and ontologies, and "Add data" with `connections:write` | `counts` |
+
+The two lists sit side by side from `md` up and stack below it. A section the caller's role may not see (`null`) is left out.
+
+**Failures.** A section named in `sectionErrors` says "Could not load." with **Try again** in its place. It never shows a zero or an empty list instead. A summary request that fails as a whole shows an `ErrorBanner` with Retry. Without an AI provider, or with no ontology to ask, the composer is disabled and says why; with `llm_providers:write` an "Add a provider" button follows.
+
+While the first summary loads: one skeleton where the composer goes and two list skeletons.
+
+<table>
+<tr>
+<td align="center"><b>Home, desktop, light</b><br><img src="ux/screenshots/web-home-desktop-light.png" width="420" alt="Home, desktop, light"></td>
+<td align="center"><b>Home, desktop, dark</b><br><img src="ux/screenshots/web-home-desktop-dark.png" width="420" alt="Home, desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Home, phone, light</b><br><img src="ux/screenshots/web-home-phone-light.png" width="200" alt="Home, phone, light"></td>
+<td align="center"><b>Home, phone, dark</b><br><img src="ux/screenshots/web-home-phone-dark.png" width="200" alt="Home, phone, dark"></td>
+</tr>
+</table>
+
+#### First run
+
+Shown until one ontology is ready and available in the Data Agent (`components/home/FirstRun.tsx`). `/agent` with no chat open shows the same guidance in that state.
+
+| Block | What it shows | Data |
+|---|---|---|
+| Headline | "Welcome, {first name}", then how many steps are left before the user can ask | `setup.step` |
+| Three steps | Connect a database, describe what the data means, review the business concepts. Done steps have a check, the current one a 2 px primary border and its button (only with the permission for it), later ones a dashed border | `setup` |
+| Live progress | A progress bar and "{done} of {total} tables described", or the run's status in words when it stored no counts (indeterminate bar; no invented percentage) | `setup.run`; polled every 10 s while the tab is visible |
+| "Then you ask here" | The composer, disabled: "Unlocks when your first ontology is ready" | None |
+| Notification checkbox | "Notify me in this browser when it is ready" | Browser permission |
+
+The checkbox is **the only way home asks for the browser's notification permission**: nothing asks on load, and there is no notification banner. When the permission is already granted, a line says the user will be notified. A user who opted in is polled every 60 s while the tab is hidden. When setup ends with the page open, the ready home appears without a reload. A user without the permission for the current step reads "Ask an administrator to finish the setup."
+
+<table>
+<tr>
+<td align="center"><b>First run, desktop, light</b><br><img src="ux/screenshots/web-home-first-run-desktop-light.png" width="420" alt="First run, desktop, light"></td>
+<td align="center"><b>First run, desktop, dark</b><br><img src="ux/screenshots/web-home-first-run-desktop-dark.png" width="420" alt="First run, desktop, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>First run, phone, light</b><br><img src="ux/screenshots/web-home-first-run-phone-light.png" width="200" alt="First run, phone, light"></td>
+<td align="center"><b>First run, phone, dark</b><br><img src="ux/screenshots/web-home-first-run-phone-dark.png" width="200" alt="First run, phone, dark"></td>
+</tr>
+</table>
+
+### 9.6a Ask composer
+
+`AskComposer` (`apps/web/src/components/ask`) is **the only question box in the product**. No screen builds its own.
+
+| Part | Contract |
+|---|---|
+| Variants | `hero` (home): two text rows, controls on a second row. `docked` (chat): one row from `sm` up, controls at the right. Both grow to six rows |
+| Scope picker | "Asking {ontology}". A menu of the offered ontologies, with a search field past 8. Fixed (a label, not a button) in a chat, or when there is only one |
+| Mode control | **Standard** and **Deep research**, shown only when Deep research is available and switched on; otherwise absent. One hint line under the box explains the selected mode. It returns to Standard after every submit. The mode chosen on home applies to the first answer of the new chat. There is no other mode toggle |
+| Options menu | "More options" (tune icon), only when the screen passes options. The chat passes the model selector (with more than one provider) and the web search switch (when the system allows it); home passes none |
+| Ask and Stop | "Ask" is disabled while the text is blank or a send is under way. While an answer streams, it becomes **Stop** (`aria-label="Stop generating"`) and the text field is disabled |
+| Keyboard | Enter sends; Shift+Enter is a new line; Enter while composing text in an input method does not send. The field's label is "Your question" (visually hidden) |
+| Errors | A failed send keeps the text and shows an `ErrorBanner` with **Try again** under the box. Typing clears it. Nothing fails silently |
+| Disabled | The reason is shown under the box and linked with `aria-describedby` |
+| Phone (below `sm`) | Text first, then a row of controls in both variants. The scope button shows the name alone, the mode control is a small menu, "Ask" and "Stop" are 44×44 icon buttons with accessible names. Every target is at least 44 px |
+
+The send of a new question is owned by the screen: home creates the chat, then opens `/agent/:id`, which sends the question.
 
 ### 9.7 Auth pages (outside the shell)
 
@@ -1526,7 +1645,7 @@ The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-sta
 | Search placeholders say what is searched | "Search settings" |
 | The CLI uses the same words (§12.9) | "Not authenticated" |
 
-Navigation names: use the **full label** (Data Agent, Semantic Models, Data Import, Administration) everywhere except the collapsed rail and the phone bar, which use the compact label (Agent, Models, Import, Admin).
+Navigation names: use the **full label** (Chats, Semantic models, Data import, Administration) everywhere except the collapsed rail and the phone bar, which use the compact label (Chats, Models, Import, Admin). The feature itself is still called the Data Agent outside the navigation.
 
 ---
 
@@ -1535,7 +1654,7 @@ Navigation names: use the **full label** (Data Agent, Semantic Models, Data Impo
 - **Contrast:** at least 4.5:1 for text in both modes (§2.3).
 - **Focus:** always visible. Rail rows, the brand button and the rail toggle use a 2 px primary outline. Table rows that open on click are focusable (`tabIndex 0`) and show a 2 px primary outline on `:focus-visible`.
 - **Names:** every icon-only button has an `aria-label`: `toggle theme`, `Account menu`, `Back`, `More`, `More destinations`, `Collapse navigation` / `Expand navigation`, `Clear settings search`, and item-specific ones (`Delete connection {name}`).
-- **Landmarks:** `<nav aria-label="Main navigation">` (rail and bottom bar, never both), `Console navigation` in console mode, `Conversations` in chat. One `<h1>` per page (from `PageHeader` or `AuthCard`); card titles are `<h2>`; hub card names `<h3>`.
+- **Landmarks:** `<nav aria-label="Main navigation">` (rail and bottom bar, never both), `Console navigation` in console mode, `Conversations` in chat. One `<h1>` per page (from `PageHeader` or `AuthCard`; home and a chat draw their own); card titles are `<h2>`; hub card names `<h3>`.
 - **Current page:** rail rows and More-sheet rows carry `aria-current="page"`.
 - **Live regions:** `EmptyState` and loading skeletons use `role="status"`; `ErrorBanner` uses `role="alert"`; the hub's no-match line uses `role="status"`.
 - **Touch targets:** at least 44 px below `sm` (header actions, back link, confirm buttons, list rows min 48 px, the 44×44 icon buttons).
@@ -1756,7 +1875,7 @@ Screenshots are taken in a **real, headful Chromium window** (`chromium.launch({
 
 ### 13.2 Web
 
-Script: `scripts/ux-screens/web.mjs`. It serves the production build with `vite preview` on port 4319, intercepts `**/api/**` with Playwright routes (fixtures: connections, models, ontologies, imports, chats, LLM providers, users, allowlist, user and system settings; shapes follow `apps/web/src/types`), sets `localStorage` `theme_mode` and `knecta.railCollapsed` before load, and photographs at device scale 2.
+Script: `scripts/ux-screens/web.mjs`. It serves the production build with `vite preview` on port 4319, intercepts `**/api/**` with Playwright routes (fixtures: connections, models, ontologies, imports, chats, the home summary, LLM providers, users, allowlist, user and system settings; shapes follow `apps/web/src/types`), sets `localStorage` `theme_mode` and `knecta.railCollapsed` before load, and photographs at device scale 2.
 
 ```bash
 npm -w apps/web run build
@@ -1771,35 +1890,82 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | Name | Path | Viewports | Modes |
 |---|---|---|---|
 | `home` | `/` | desktop, phone | light, dark |
+| `home-research` | `/` (Deep research switched on, full height) | desktop, phone | light, dark |
+| `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `connections` | `/connections` | desktop, phone | light |
 | `semantic-models` | `/semantic-models` | desktop | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light |
+| `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
+| `semantic-model-import` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-validate` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-relationships` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
+| `semantic-model-relationships-list` | `/semantic-models/m-1/relationships` | phone | light, dark |
+| `semantic-model-metrics-list` | `/semantic-models/m-1/metrics` | phone | light, dark |
+| `semantic-model-run-report` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
+| `semantic-model-run-report-regeneration` | `/semantic-models/m-1/run-report?run=r-2` | desktop, phone | light, dark |
+| `semantic-model-run-live` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
+| `semantic-model-runs` | `/semantic-models` | desktop, phone | light, dark |
+| `semantic-model-wizard-tables` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-run-view` | `/semantic-models/new` | desktop, phone | light, dark |
+| `semantic-model-datasets` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-regenerate` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
+| `semantic-model-drift` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-proposal` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.status` | desktop, phone | light, dark |
+| `semantic-model-datasets-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | phone | light, dark |
 | `ontologies` | `/ontologies` | desktop, phone | light |
 | `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
 | `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
 | `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
-| `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
-| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light |
-| `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
 | `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
 | `ontology-overview` | `/ontologies/o-2?entry=overview` | desktop, phone | light, dark |
 | `ontology-explore-search` | `/ontologies/o-2?entry=explore with a search` | desktop, phone | light, dark |
 | `ontology-browse` | `/ontologies/o-2?entry=browse` | desktop, phone | light, dark |
 | `ontology-glossary` | `/ontologies/o-2?section=glossary` | desktop, phone | light, dark |
+| `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
+| `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
 | `ontology-concept` | `/ontologies/o-1?concept=Customer (drawer, Overview)` | desktop, phone | light, dark |
 | `ontology-concept-data` | ...?concept=Customer&tab=data | desktop, phone | light, dark |
 | `ontology-concept-unconnected` | ...?concept=WeatherReading (the unconnected case) | desktop, phone | light, dark |
+| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light |
 | `ontology-concept-yaml` | ...?concept=Customer&tab=yaml | desktop, phone | light, dark |
 | `ontology-concept-download` | the YAML tab with the Download menu open | desktop | light, dark |
 | `ontology-concept-yaml-edit` | the YAML editor with a problem on its line | desktop, phone | light, dark |
+| `chats` | `/agent` (the Chats page, full height) | desktop, phone | light, dark |
+| `agent` | `/agent/ch-1` | desktop, 360 px (`w360`), phone | light, dark |
+| `agent-more-menu` | `/agent/ch-1` (opens "More actions") | desktop, phone | dark |
+| `agent-verified` | `/agent/ch-3` (a verified answer) | desktop, phone | light, dark |
+| `agent-evidence` | `/agent/ch-4` (opens "How this was answered") | desktop, phone | light, dark |
+| `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
+| `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
-| `agent` | `/agent/ch-1` | desktop, phone | light, dark |
+| `verified-query-dialog` | `/agent/ch-3` (opens "Mark as verified") | desktop | light |
+| `agent-insights` | `/agent/ch-6` (opens Insights) | desktop, phone | light, dark |
+| `agent-insights-research` | `/agent/ch-7` (Insights of a research answer) | desktop, phone | light, dark |
+| `agent-research-toggle` | `/agent/ch-6` (chooses Deep research in the composer) | desktop, phone | light, dark |
+| `agent-research-running` | `/agent/ch-8` (a research run under way) | desktop, phone | light, dark |
+| `agent-research-report` | `/agent/ch-9` (the report) | desktop, phone | light, dark |
+| `agent-research-findings` | `/agent/ch-9` (the findings) | desktop, phone | light, dark |
+| `agent-research-queries` | `/agent/ch-9` (the queries of a finding) | desktop | light, dark |
+| `agent-feedback` | `/agent/ch-2` (answer feedback) | desktop, phone | light, dark |
+| `agent-feedback-form` | `/agent/ch-2` (the feedback form) | desktop, phone | light, dark |
+| `ontology-review` | `/ontologies/o-2?section=review` | desktop, phone | light, dark |
+| `agent-streaming` | `/agent/ch-1` (while an answer is written) | 360 px (`w360`), phone, tablet, 900 px, 1024 px, desktop | light, dark |
+| `agent-answered` | `/agent/ch-1` (answered, progress folded) | 360 px (`w360`), phone, tablet, desktop | light, dark |
+| `agent-insights-sheet` | `/agent/ch-6` (Insights as a sheet) | 360 px (`w360`) | light, dark |
 | `data-imports` | `/data-imports` | desktop | light |
 | `settings-hub` | `/settings` | desktop, phone | light |
 | `settings-appearance` | `/settings/appearance` | desktop, phone | light |
 | `admin-hub` | `/admin/settings` | desktop, phone | light, dark |
 | `admin-users` | `/admin/settings/users` | desktop | light |
+| `settings-security` | `/settings/security` | desktop, phone | light, dark |
+| `settings-change-password` | `/settings/security` | desktop, phone | light, dark |
+| `admin-add-user-sso` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-add-user-password` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-set-password` | `/admin/settings/users` | desktop, phone | light, dark |
+| `admin-authentication` | `/admin/settings/authentication` | desktop, phone | light, dark |
 | `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light |
+| `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |
+| `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |
 | `settings-connected-apps` | `/settings/connected-apps` | desktop, phone | light, dark |
 | `admin-ai-clients` | `/admin/settings/ai-clients` (full page) | desktop, phone | light, dark |
@@ -1808,7 +1974,20 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `phone-more-sheet` | `/` (clicks "More destinations") | phone | light |
 | `user-menu` | `/connections` (opens "Account menu") | desktop | light |
 | `confirm-dialog` | `/connections` (clicks "Delete connection …") | desktop | light |
+| `benchmarks-list` | `/admin/settings/benchmarks` | desktop, phone | light, dark |
+| `benchmarks-new` | `/admin/settings/benchmarks/new?from=<id>` | desktop, phone | light, dark |
+| `benchmarks-detail` | `/admin/settings/benchmarks/<id>` | desktop, phone | light, dark |
+| `benchmarks-compare` | `/admin/settings/benchmarks/<id>/compare/<id>` | desktop, phone | light, dark |
+| `benchmarks-trial` | `/admin/settings/benchmarks/<id>/trials/<trialId>` | desktop, phone | light, dark |
+| `benchmarks-suite` | `/admin/settings/benchmarks/suites/knecta-fixture` | desktop, phone | light, dark |
 | `login` | `/login` (signed out) | desktop, phone | light |
+| `login-password` | `/login` | desktop, phone | light, dark |
+| `login-password-only` | `/login` | desktop | dark |
+| `login-wrong-password` | `/login` | desktop | light, dark |
+| `login-locked` | `/login` | desktop, phone | dark |
+| `login-password-changed` | `/login?passwordChanged=1` | desktop | dark |
+| `forgot-password` | `/forgot-password` | desktop, phone | light, dark |
+| `change-password` | `/change-password` | desktop, phone | light, dark |
 
 To add a screen: add an entry to `SHOTS` (and any fixtures its API calls need to `respond()`), rebuild, run the script with its name, then reference `ux/screenshots/web-<name>-…png` here.
 
@@ -1999,6 +2178,9 @@ Reference implementation paths (all verified to exist).
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |
+| Home | `apps/web/src/pages/HomePage.tsx`, `apps/web/src/components/home/`, `apps/web/src/hooks/useHomeSummary.ts` |
+| Ask composer | `apps/web/src/components/ask/AskComposer.tsx` |
+| Chats and chat frame | `apps/web/src/pages/ChatsPage.tsx`, `apps/web/src/components/data-agent/{ChatHeader,ChatSidebar,ChatInput}.tsx`, `apps/web/src/utils/chatOutcome.ts` |
 | Full-bleed examples | `apps/web/src/pages/DataAgentPage.tsx`, `apps/web/src/pages/OntologyDetailPage.tsx` |
 | Web tests | `apps/web/src/__tests__/components/shell/*`, `apps/web/src/__tests__/components/settings/*`, `apps/web/src/__tests__/ui/*`, `apps/web/src/__tests__/utils/viewport.ts` (`mockViewportWidth`), `apps/web/src/__tests__/AppSettingsRoutes.test.tsx` |
 | CLI brand and output | `tools/app/src/utils/brand.ts`, `tools/app/src/utils/brand-mark.ts` (generated), `tools/app/src/utils/output.ts` |
@@ -2017,7 +2199,7 @@ Reference implementation paths (all verified to exist).
 | Status | Mixed colours and wording per page | One `StatusChip`: colour, icon and word ("In progress", "Ready", "Failed") |
 | Titles and logo | System fonts, text-only logo | Space Grotesk titles; the knowledge-graph "K" mark with `knecta` wordmark |
 | Navigation | A drawer or sidebar on every width | A permanent rail on tablet and desktop (collapsible at ≥ 1200 px); a bottom bar on a phone |
-| Phone navigation | Hamburger drawer | Four tabs: Home, Agent, Models, More; More opens a sheet with the rest |
+| Phone navigation | Hamburger drawer | Four tabs: Home, Chats, Ontologies, More; More opens a sheet with the rest |
 | Admin | Separate "Users" and "System Settings" items, tabbed pages | One **Administration** destination: a hub of cards; on desktop a console rail with "Back to Knecta" |
 | Allowlist | A tab on `/admin/users` | A card at `/admin/settings/allowlist` |
 | Settings | One tabbed page | A hub of cards (Profile, Appearance, Default AI provider), each its own page, with search |
