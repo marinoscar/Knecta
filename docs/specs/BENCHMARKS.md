@@ -389,6 +389,20 @@ Top to bottom: status, suite, commit, semantics state; trials, run health, spend
 
 The named checks, reference SQL beside generated SQL with row counts, the context pack and the join path the resolver returned, guard outcomes, the model calls, and the same question across arms and attempts. "Open full trace" shows the existing trace panel and needs `data_agent:read` as well, because prompts can hold indexed values.
 
+The trial detail's `grounding` (BM.27, #293) feeds the context pack and join path sections. It is read only from what the trial already stored, the assistant message metadata the agent wrote; the API makes no LLM call and no warehouse query for it, and it carries dataset and relationship names only, never a value:
+
+```ts
+grounding: {
+  datasets: { name: string; needed: boolean }[]; // pack order: discovery.packDatasets, else datasetsUsed
+  neededKnown: boolean;                           // false without reference SQL (ontology suites, expect questions): nothing marked
+  joinPath: { from: string; to: string; relationship: string }[] | null;
+} | null
+```
+
+- `needed`: the dataset's name or source table is one the question's reference SQL reads (table keys, as context-pack recall in §7).
+- `joinPath`: the edges of each step's join tree from `metadata.joinPlan.steps` (`from` the many side, `to` the one side), de-duplicated in step order; for an ambiguous step, only the alternatives' edges the SQL Builder used (`relationshipsUsed`); a version 1 plan uses `joinPaths`. `[]` when every step reads one dataset; `null` when no join plan was recorded or the plan resolved no step (a grounding error).
+- `grounding` is `null` for a schema-only arm, a trial without a message (none recorded, or its chat deleted), or a message with neither pack datasets nor a join plan. The page then says "Not recorded".
+
 ### 11.6 Suite (`/admin/settings/benchmarks/suites/:key`) and ontology availability
 
 See §5 and §6.
