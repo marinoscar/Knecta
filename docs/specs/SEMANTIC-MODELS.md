@@ -124,24 +124,25 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 - **AgentStreamController**: SSE streaming endpoint via Fastify hijack (POST /api/semantic-models/runs/:runId/stream)
 - **SemanticModelsController**: CRUD operations for semantic models
 - **DiscoveryController**: Schema introspection endpoints (databases, schemas, tables, columns)
-- **LangGraph Agent**: Linear StateGraph with 5 nodes (no tool-calling loop)
+- **LangGraph Agent**: Linear StateGraph (no tool-calling loop)
 - **LLM Service**: Multi-provider LLM abstraction (OpenAI, Anthropic, Azure)
 - **Discovery Service**: Database schema metadata extraction
 
 #### Agent Graph Flow
 
 ```
-START → discoverAndGenerate → discoverRelationships → generateRelationships → assembleModel → validateModel ─┬→ persistModel → END
+START → profile_tables → describe_datasets → discoverRelationships → generateRelationships → assembleModel → validateModel ─┬→ persistModel → END
                                                                                                           └→ failRun (fatal issue or no model) → END
 ```
 
-1. **discoverAndGenerate**: Table-by-table processing - programmatic discovery + focused LLM call per table
-2. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
-3. **generateRelationships**: LLM review of pre-validated candidates + model-level metadata
-4. **assembleModel**: Pure programmatic JSON assembly
-5. **validateModel**: Programmatic structural checks, then the Ossie schema check (SMQ.4: normalize, validate; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then the LLM quality review (skipped when anything is fatal)
-6. **persistModel**: Save model to database with statistics
-7. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+1. **profile_tables** (SMQ.6, #314): deterministic evidence per table, no LLM call (see "profile_tables and describe_datasets" below)
+2. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
+3. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
+4. **generateRelationships**: LLM review of pre-validated candidates + model-level metadata
+5. **assembleModel**: Pure programmatic JSON assembly
+6. **validateModel**: Programmatic structural checks, then the Ossie schema check (SMQ.4: normalize, validate; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then the LLM quality review (skipped when anything is fatal)
+7. **persistModel**: Save model to database with statistics
+8. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
 
 #### Fatal structural checks (SMQ.2)
 
@@ -844,12 +845,16 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "metrics": { "kept": 5, "rejected": 0 },
   "validation": { "fatal": [], "warnings": [], "autoFixes": [] },
   "review": { "ran": true, "skippedReason": null, "findings": [] },
-  "phases": [{ "name": "discover_and_generate", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
+  "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }] }] },
+  "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }] },
+  "phases": [{ "name": "profile_tables", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
 }
 ```
 
 - **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`.
-- **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout), `invalid_response` (the model did not return a JSON object holding a dataset), `unknown_error`.
+- **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
+- **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed` or `no_rows`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
+- **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed) and `needsReview` (`all_empty` or `not_described`), capped like the validation lists.
 - **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`.
 - Validation lists are capped at 200 entries with a closing count line; messages at 500 characters.
 - Later issues add fields; a rewrite keeps the fields it does not know.
@@ -865,7 +870,7 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
-- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `discover_and_generate` to `describe`, `generate_relationships` to `relationships`, `validate_model` to `verifier`. A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
+- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `validate_model` to `verifier`. A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
 - **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners.
 - **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
@@ -1052,7 +1057,7 @@ The agent follows a linear pipeline with programmatic discovery and focused LLM 
 
 ### Parallel Table Processing
 
-The `discover_and_generate` node processes tables in parallel for performance, with configurable concurrency control.
+The `discover_and_generate` node (replaced by `profile_tables` and `describe_datasets`, SMQ.6; the concurrency notes below still describe the per-table parallelism) processes tables in parallel for performance, with configurable concurrency control.
 
 #### Architecture
 
@@ -1271,14 +1276,16 @@ The result is stored in `spec_version`, `spec_valid`, `spec_problems` and `spec_
 
 ```typescript
 const graph = new StateGraph<AgentState>()
-  .addNode('discoverAndGenerate', discoverAndGenerateNode)
+  .addNode('profile_tables', profileTablesNode)
+  .addNode('describe_datasets', describeDatasetsNode)
   .addNode('discoverRelationships', discoverRelationshipsNode)
   .addNode('generateRelationships', generateRelationshipsNode)
   .addNode('assembleModel', assembleModelNode)
   .addNode('validateModel', validateModelNode)
   .addNode('persistModel', persistModelNode)
-  .addEdge(START, 'discoverAndGenerate')
-  .addEdge('discoverAndGenerate', 'discoverRelationships')
+  .addEdge(START, 'profile_tables')
+  .addEdge('profile_tables', 'describe_datasets')
+  .addEdge('describe_datasets', 'discoverRelationships')
   .addEdge('discoverRelationships', 'generateRelationships')
   .addEdge('generateRelationships', 'assembleModel')
   .addEdge('assembleModel', 'validateModel')
@@ -1286,9 +1293,30 @@ const graph = new StateGraph<AgentState>()
   .addEdge('persistModel', END);
 ```
 
+#### profile_tables and describe_datasets (SMQ.6, #314)
+
+These two nodes replace `discover_and_generate`. Design: `docs/research/semantic-model-quality.md` section 5.
+
+**profile_tables** (`agent/nodes/profile-tables.ts`, `agent/profile/table-profile.ts`, `discovery/table-profile-sql.ts`; 0 LLM calls). Per selected table, deterministic and read-only:
+- Per column: distinct count, empty share, `isUnique`, `allEmpty`, min and max, a rule-based date format for text dates, and up to `maxSampleValues` sample values of at most 25 characters, only for low-cardinality text columns. Columns matching `dataAgent.valueIndex.denyPatterns` get no sample values.
+- Table and column comments (`getTableComment`) and declared UNIQUE constraints (`listUniqueConstraints`) from the driver. Both are implemented for PostgreSQL; Snowflake and data lake drivers return `null` and `[]`.
+- Statistics come from one query per 50 columns over a sample of `sampleRows` rows, with a per-column fallback when the batch fails. A column whose query fails is `inconclusive` with `query_failed`; an empty table is `no_rows`. Sample-value omissions carry a reason (`deny_pattern`, `not_text`, `high_cardinality`, `values_query_failed`).
+- `DiscoveryService.profileColumnStats` and `getTopColumnValues` call `validateReadOnly` before any connection.
+
+**describe_datasets** (`agent/nodes/describe-datasets.ts`, `agent/describe/`, `agent/prompts/describe-dataset-prompt.ts`; phase `describe`):
+- One structured-output call per batch of `describe.columnsPerCall` columns per table (default 40). The Zod schema is read from the tool-call arguments, not from free text. Each call gets one retry with the validation error fed back; a table that still fails is `llm_error` or `invalid_response` in the run report.
+- The model returns descriptions, synonyms and per-column hints. It never decides structure: code builds the dataset, fields, primary key, and unique keys. A column the model did not describe is filled by code and listed as `not_described` (needs review); names the model invented are dropped and counted. An all-empty column is listed as `all_empty`.
+- A unique key found from the sample (not declared) needs exact uniqueness, at least 50 sampled rows, a text or integer type, and the column must not be a foreign key source.
+- The prompt says "do not guess, return null", allows zero synonyms, and carries no OSI spec text. Metrics are no longer produced here (SMQ.8).
+- Progress events and the per-table failure isolation of the old node are unchanged (`table_complete`, `table_error`).
+
 ### Graph Flow Explanation
 
-#### 1. discoverAndGenerate Node
+#### 1. profile_tables and describe_datasets (SMQ.6)
+
+See "profile_tables and describe_datasets" above. The text below describes the node they replaced and is kept for the unchanged steps (pre-fetch of foreign keys, concurrency, field data type injection).
+
+#### 1a. discoverAndGenerate Node (replaced)
 
 **Purpose:** Parallel table processing with programmatic discovery + focused LLM generation
 
