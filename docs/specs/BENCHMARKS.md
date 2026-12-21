@@ -81,21 +81,22 @@ P3 is met by the two built-in suites. A deployment with no internet access can i
 
 ### 4.1 The built-in pack moves into the product
 
-Today the fixture lives under `apps/api/test/benchmark/fixture/` and `questions.yaml` beside it; test folders are not in the API image. The pack moves to:
+The fixture used to live under `apps/api/test/benchmark/fixture/` with `questions.yaml` beside it; test folders are not in the API image. The pack now lives in (BM.3, #240):
 
 ```
 apps/api/src/benchmarks/packs/knecta-fixture/
-  pack.ts               # manifest: key, version, title, description, counts, changelog
+  pack.ts               # manifest: key, version, title, description, counts, changelog, fingerprint
   schema.sql            # DDL, schema knecta_bench
   data.ts               # seeded generator (mulberry32, seed 20240607)
   osi-model.ts          # gold semantic model
   questions.yaml        # questions, categories, reference SQL, expected outcomes
   verified-queries.yaml # verified examples
+  value-phrases.yaml    # labelled phrases -> field and stored value (value-index check, §7)
 ```
 
-`schema.sql` and the two YAML files are not TypeScript, and Nest asset copying is **not configured today** (`apps/api/nest-cli.json` has the `swc` builder and no `assets` entry; the production image copies only `dist`). The pack issue adds `compilerOptions.assets` for `benchmarks/packs/**/*.{sql,yaml}` (to confirm at implementation that the swc builder copies them). The DuckDB loader (`fixture/duckdb-fixture.ts`, `fixture/load.ts`) stays under `test/`, because the offline specs use it. The command-line runner and its offline specs import the pack from the new place; nothing is duplicated.
+`schema.sql` and the YAML files are not TypeScript, and Nest asset copying was not configured before the pack moved (`apps/api/nest-cli.json` has the `swc` builder; the production image copies only `dist`). The pack issue adds `compilerOptions.assets` for `benchmarks/packs/**/*.{sql,yaml}` (confirmed: the swc builder copies them; `scripts/verify-benchmark-packs.js` loads the pack from `dist` and runs in the Dockerfile build stage). The DuckDB loader (`fixture/duckdb-fixture.ts`, `fixture/load.ts`) stays under `test/`, because the offline specs use it. The command-line runner and its offline specs import the pack from the new place; nothing is duplicated.
 
-**Suite version.** `pack.ts` carries `version`. Any change that can change a result (a question, a reference answer, the data, the grading rule) raises it, with a changelog line. Two benchmarks are compared only on the same suite key and version.
+**Suite version.** `pack.ts` carries `version`. Any change that can change a result (a question, a reference answer, the data, the grading rule) raises it, with a changelog line. `pack.ts` also stores the content fingerprint of that version; `pack-fingerprint.spec.ts` fails when the content changes and the stored fingerprint, and so the version, does not. Two benchmarks are compared only on the same suite key and version.
 
 ### 4.2 Install
 
