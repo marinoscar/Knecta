@@ -720,6 +720,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
 | AI | AI clients (MCP) | Let ChatGPT, Claude and Copilot connect over MCP, and manage their OAuth clients. | `ExtensionOutlined` | `/admin/settings/ai-clients` | `oauth_clients:read` |
+| AI | Benchmarks | Measure the Data Agent and the ontology behind it. | `FactCheckOutlined` | `/admin/settings/benchmarks` | `benchmarks:read` (Run checks, New benchmark and Install need `benchmarks:run`; Install also `ontologies:write`) |
 | Platform | Interface | Interface options for every user. | `DashboardCustomizeOutlined` | `/admin/settings/interface` | `system_settings:read` |
 | Platform | Feature flags | Switch features on or off for everyone. | `FlagOutlined` | `/admin/settings/feature-flags` | `system_settings:read` |
 | Platform | Advanced (JSON) | Edit the raw system settings object. | `CodeOutlined` | `/admin/settings/advanced` | `system_settings:read` |
@@ -891,6 +892,7 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/admin/settings/llm-providers` | `LlmProvidersPage` | `RequireSettingsCard` | |
 | `/admin/settings/agents` | `AgentConfigPage` | `RequireSettingsCard` | |
 | `/admin/settings/ai-clients` | `AiClientsPage` | `RequireSettingsCard` | Access switches, OAuth clients, Connect a client |
+| `/admin/settings/benchmarks` | `BenchmarksPage` | `RequireSettingsCard` | Component checks, answer benchmarks, suites; polls every 5 s while work is live |
 | `/admin/settings/interface` | `InterfaceSettingsPage` | `RequireSettingsCard` | |
 | `/admin/settings/feature-flags` | `FeatureFlagsPage` | `RequireSettingsCard` | |
 | `/admin/settings/advanced` | `AdvancedSettingsPage` | `RequireSettingsCard` | |
@@ -1259,6 +1261,17 @@ Contract:
 <td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-admin-about-phone-dark.png" width="200" alt="About, phone, dark"></td>
 </tr>
 </table>
+
+### 9.7e Benchmarks (admin card page)
+
+`/admin/settings/benchmarks` (`pages/admin/BenchmarksPage.tsx`, spec `docs/specs/BENCHMARKS.md` §11.1) is a wide admin card page with three outlined sections. The header's primary action **New benchmark** links to `/admin/settings/benchmarks/new` and is hidden without `benchmarks:run`.
+
+- **Component checks** (`components/benchmarks/ComponentChecksSection.tsx`): the last run line ("No chat model calls · last run 21 Dec 2026 on commit 1473ff3 · 48 s"), a **Run checks** button (hidden without `benchmarks:run`, disabled while a run is live), and four tiles in a grid (one column below `sm`, two to `lg`, four from `lg`): Context-pack recall, Join paths, Value index matches, Semantic model against gold. A check that could not run shows an `Inconclusive` chip and its reason, never a figure. The checks are for the first installed suite.
+- **Answer benchmarks** (`components/benchmarks/BenchmarksTable.tsx`): a `ResponsiveList` with name, status (a `StatusChip`; running reads "Running · 212 of 498" with a determinate progress bar; a completed but unhealthy run reads "Headline withheld" in the warning tone), suite and version, arms (count, labels in a tooltip), top accuracy with its interval ("86.7% (81.7 to 90.5)"; "84.9% so far" while running; "Headline withheld" with the reason instead of a figure), ontology lift ("+31.3 pts" or "Not measured"), spend against budget ("at least" when a price was unknown) and start time. Ontology lift and Started are hidden between `md` and `lg`; below `md` each benchmark is a card with the same facts.
+- **Suites** (`components/benchmarks/SuitesSection.tsx`): one outlined card per suite, its title linking to `/admin/settings/benchmarks/suites/:key`, "Built in · v3", a state chip (Not installed, Installing, Install failed, Installed · factory settings, Installed · modified) and **Install** or **Retry** (needs `benchmarks:run` and `ontologies:write`).
+- **Empty states:** no suite installed (Component checks: "No suite installed" with **Install Knecta fixture**); no benchmark yet ("No benchmark yet" with **New benchmark** once a suite is installed).
+- **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading or restoring, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). Each section loads and fails on its own (`ErrorBanner` with Retry).
+- **API contract:** `types/benchmarks.ts` (shares as fractions 0..1, intervals as `[low, high]`); client `services/benchmarks.ts`.
 
 ### 9.8 Do / Don't (all patterns)
 
