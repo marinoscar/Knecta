@@ -8,6 +8,7 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { AgentService } from './agent/agent.service';
 import { SemanticModelsService } from './semantic-models.service';
 import { RunUsageCounter } from './utils/run-usage';
+import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 
 /**
  * Step labels for UI display
@@ -196,6 +197,7 @@ export class AgentStreamController {
   constructor(
     private readonly agentService: AgentService,
     private readonly semanticModelsService: SemanticModelsService,
+    private readonly regenerationService: SemanticModelRegenerationService,
   ) {}
 
   @Post('runs/:runId/stream')
@@ -212,6 +214,8 @@ export class AgentStreamController {
     try {
       // 1. Validate run exists
       const run = await this.semanticModelsService.getRun(runId);
+      // SMQ.16: a run that regenerates part of a model carries its scope in `plan`
+      const regeneration = await this.regenerationService.loadContext(run);
 
       // Atomically claim the run
       const claimed = await this.semanticModelsService.claimRun(runId);
@@ -268,6 +272,7 @@ export class AgentStreamController {
           undefined, // llmProvider
           run.name || undefined,
           run.instructions || undefined,
+          regeneration,
         );
 
         // 6. Start keep-alive heartbeat

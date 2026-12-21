@@ -420,3 +420,31 @@ export function summarizeFragment(kind: ElementKind, fragment: Obj | null | unde
     ...(kind === 'field' && isObj(fragment.dimension) ? { isTime: fragment.dimension.is_time === true } : {}),
   };
 }
+
+/**
+ * SMQ.16: put a regenerated version of an element in place of the current one,
+ * in a copy of the document. A dataset takes the version's own properties and
+ * keeps its fields and metrics (they are elements of their own); any other
+ * element is replaced whole. The element keeps its key.
+ */
+export function replaceElementFragment(doc: unknown, kind: ElementKind, key: string, fragment: Record<string, unknown>): Obj {
+  const copy = clone(doc) as Obj;
+  const def = definitionOf(copy);
+  if (!def) throw new ElementDocumentError('invalid_document', 'The semantic model has no document');
+  const at = locateByKey(def, kind, key);
+  if (!at) throw new ElementDocumentError('not_found', `Element ${kind} "${key}" is not in the document`, [key]);
+  const current = at.list[at.index];
+  const next = clone(fragment) as Obj;
+  if (kind === 'dataset') {
+    const { fields: _f, metrics: _m, ...own } = next;
+    at.list[at.index] = {
+      ...own,
+      name: current.name,
+      ...(current.fields !== undefined ? { fields: current.fields } : {}),
+      ...(current.metrics !== undefined ? { metrics: current.metrics } : {}),
+    };
+  } else {
+    at.list[at.index] = { ...next, name: current.name };
+  }
+  return copy;
+}

@@ -13,6 +13,8 @@ import { createRepairModelNode, routeAfterRepair } from './nodes/repair-model';
 import { isRepairable } from './verify/verify-findings';
 import { createPersistNode } from './nodes/persist-model';
 import { createFailRunNode } from './nodes/fail-run';
+import { createRegenerationPersistNode } from '../regeneration/persist-regeneration';
+import { limitFindingsToRun, scopedNode } from '../regeneration/regeneration-graph';
 import { PhaseTracker } from './report/phase-tracker';
 import type { RunPhaseStatus } from './report/run-report';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -154,11 +156,13 @@ export function buildAgentGraph(
   for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier, models.repair])) tracker.attachTo(model);
   const discovery = tracker.countingProxy(discoveryService);
 
+  // SMQ.16: a regeneration limits each node to the tables in scope (no-op for a new model)
   const phase = (name: string, node: NodeFn) => async (state: AgentStateType) => {
     const started = Date.now();
     tracker.begin(name);
     try {
-      const out = await node(state);
+      let out = await scopedNode(name, node)(state);
+      if (name === 'verify_model') out = limitFindingsToRun(out ?? {}, state);
       const entry = tracker.end(name, phaseStatus(name, state, out ?? {}), Date.now() - started);
       return { ...out, phases: [entry] };
     } catch (error) {
@@ -207,7 +211,9 @@ export function buildAgentGraph(
     .addNode('repair_model', phase('repair_model', createRepairModelNode(
       models.repair, semanticModelsService, runId, emitProgress,
     ) as NodeFn))
-    .addNode('persist_model', createPersistNode(prisma))
+    // SMQ.16: a regeneration merges into its model instead of creating one
+    .addNode('persist_model', (state: AgentStateType) =>
+      state.regeneration ? createRegenerationPersistNode(prisma)(state) : createPersistNode(prisma)(state))
     .addNode('fail_run', createFailRunNode(prisma))
     .addEdge(START, 'profile_tables')
     .addEdge('profile_tables', 'describe_datasets')

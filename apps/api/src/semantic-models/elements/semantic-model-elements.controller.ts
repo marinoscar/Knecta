@@ -9,6 +9,7 @@ import {
   ELEMENT_KIND_VALUES,
   ElementQueryDto,
   REVIEW_STATUS_VALUES,
+  ResolveProposalDto,
   ReviewElementDto,
 } from '../dto/elements.dto';
 import { SemanticModelElementsService, parseModelVersion } from './semantic-model-elements.service';
@@ -104,5 +105,49 @@ export class SemanticModelElementsController {
     @CurrentUser('id') userId: string,
   ) {
     return this.service.review(id, elementId, body.reviewStatus, parseModelVersion(ifMatch), userId);
+  }
+  @Get(':elementId')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'One element with its whole Ossie fragment and any regenerated version',
+    description:
+      '`fragment` is the element as it is in the model (or the fragment of a rejected proposal); `regeneratedProposal` ' +
+      '(`{ runId, fragment }` or null) is the version a regeneration produced for an accepted or edited element (SMQ.16). ' +
+      'Requires `semantic_models:read`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The element' })
+  @ApiResponse({ status: 404, description: 'Model or element not found' })
+  async get(@Param('id', ParseUUIDPipe) id: string, @Param('elementId', ParseUUIDPipe) elementId: string) {
+    return this.service.get(id, elementId);
+  }
+
+  @Post(':elementId/proposal')
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Apply or dismiss the regenerated version of an element',
+    description:
+      '`{ action: apply | dismiss }`. Apply puts the version a regeneration produced in place of the element (a dataset keeps ' +
+      'its fields and metrics) and marks it accepted by you; dismiss keeps the element as it is. 409 NO_PROPOSAL when the ' +
+      'element holds none. Requires `semantic_models:write`; audited `semantic_model.element_reviewed`.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
+  @ApiHeader(IF_MATCH)
+  @ApiResponse({ status: 200, description: '{ action, modelVersion, element }' })
+  @ApiResponse({ status: 404, description: 'Model or element not found' })
+  @ApiResponse({ status: 409, description: 'Stale model version, NO_PROPOSAL or ELEMENT_CONFLICT' })
+  @ApiResponse({ status: 422, description: 'The document would not be valid' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async resolveProposal(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('elementId', ParseUUIDPipe) elementId: string,
+    @Body() body: ResolveProposalDto,
+    @Headers('if-match') ifMatch: string | undefined,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.resolveProposal(id, elementId, body.action, parseModelVersion(ifMatch), userId);
   }
 }

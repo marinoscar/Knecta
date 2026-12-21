@@ -9,6 +9,7 @@ import { buildAgentGraph } from './graph';
 import { OsiSpecService } from './osi/osi-spec.service';
 import { SemanticModelTracer } from './utils/semantic-model-tracer';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import type { RegenerationContext } from '../regeneration/regeneration-types';
 
 /** Provider aliases that share one settings entry ('azure' is the env name). */
 const PROVIDER_ALIASES: Record<string, string> = { azure: 'azure_openai', azure_openai: 'azure' };
@@ -61,6 +62,8 @@ export class AgentService {
     llmProvider?: string,
     modelName?: string,
     instructions?: string,
+    /** SMQ.16: regenerate part of an existing model (merged into it, never a new model) */
+    regeneration?: RegenerationContext | null,
   ) {
     // agentConfigs.semanticModel of the resolved provider; one model per
     // phase (SMQ.3): the phase entry wins over the provider-level values.
@@ -126,8 +129,9 @@ export class AgentService {
       modelAiContext: null,
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
-      semanticModelId: null,
+      semanticModelId: regeneration?.semanticModelId ?? null,
       error: null,
+      regeneration: regeneration ?? null,
     };
 
     // The tracer rides along on every stream/invoke of the graph, so each
