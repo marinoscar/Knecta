@@ -1,6 +1,6 @@
 /**
  * AUTH.11 (#392, epic #381): the upgrade test. A database as it was before
- * this epic (every migration except `20261221100000_add_user_credentials`),
+ * this epic (every migration except `20261221130000_add_user_credentials`),
  * holding a user, a session, an identity and an allowlist entry, is migrated
  * and started with no new variable (AUTH_PASSWORD_ENABLED unset, Google
  * configured, as the old `.env` had it). Users, sessions and the allowlist are
@@ -25,7 +25,7 @@ import {
 } from './helpers/auth-pg.helper';
 
 const DB = databaseName('upgrade');
-const NEW_MIGRATION = '20261221100000_add_user_credentials';
+const NEW_MIGRATION = '20261221130000_add_user_credentials';
 const ADMIN = 'sofia.morales@example.com';
 const MEMBER = 'mateo.rivera@example.com';
 const PENDING = 'lucia.fernandez@example.com';
