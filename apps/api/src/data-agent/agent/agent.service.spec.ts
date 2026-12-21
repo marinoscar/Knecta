@@ -998,6 +998,39 @@ describe('DataAgentAgentService', () => {
     });
 
 
+    it('stores the answer numbers check in the message metadata when present, and omits it otherwise (DA3.4)', async () => {
+      const explainerOutput = {
+        narrative: 'Result of the query:',
+        dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+        caveats: ['The answer text cited figures that did not match the result, so it was replaced with the result rows.'],
+        charts: [],
+        answerCheck: { outcome: 'fallback', cited: 2, supported: 0 },
+      };
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      let metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.answerCheck).toEqual({ outcome: 'fallback', cited: 2, supported: 0 });
+      expect(metadata.caveats).toEqual(explainerOutput.caveats);
+
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      const { answerCheck: _omit, ...withoutCheck } = explainerOutput;
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: withoutCheck,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata).not.toHaveProperty('answerCheck');
+    });
+
     it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {
       const example = {
         id: 'vq-1',

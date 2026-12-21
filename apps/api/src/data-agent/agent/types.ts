@@ -319,6 +319,21 @@ export interface ExplainerOutput {
   dataLineage: DataLineage;
   caveats: string[];
   charts: string[];
+  /** Answer numbers check (DA3.4); set only when `dataAgent.guards.answerNumbers.enabled` and the answer is a data answer */
+  answerCheck?: AnswerCheckMetadata;
+}
+
+/**
+ * Outcome of the answer numbers check (DA3.4, #171): `ok` (the answer cites
+ * supported numbers, or none), `rewritten` (failed, one rewrite passed),
+ * `fallback` (failed twice or the rewrite errored: row-based answer),
+ * `not_applicable` (no numeric rows, truncated or oversized result).
+ * `cited` and `supported` count the numbers of the accepted text's check.
+ */
+export interface AnswerCheckMetadata {
+  outcome: 'ok' | 'rewritten' | 'fallback' | 'not_applicable';
+  cited: number;
+  supported: number;
 }
 
 // ─── Cannot Answer Artifact ───
@@ -509,6 +524,8 @@ export interface DataAgentMessageMetadata {
   verifiedExamples?: Array<{ id: string; score: number }>;
   /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
   routing?: RoutingInfo;
+  /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
+  answerCheck?: AnswerCheckMetadata;
 }
 
 // ─── LLM Tracing ───
