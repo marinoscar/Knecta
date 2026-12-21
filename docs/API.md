@@ -2044,7 +2044,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Semantic Models
 
-Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2) and the Ossie schema check (SMQ.4).
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4) and the Ossie 0.3 export (SMQ.17).
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
 
@@ -2054,6 +2054,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. A success response adds `validation.normalization` |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; exports the normalized document and is not refused when it does not conform |
+| GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; see below |
 
 - `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
@@ -2062,7 +2063,16 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 
 `pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
 
----
+#### GET /semantic-models/:id/export
+
+Export a semantic model as an Ossie document, sent as an attachment. **Permission:** `semantic_models:read`.
+
+| Query | Values | Default |
+|---|---|---|
+| `format` | `yaml`, `json` | `yaml` |
+| `spec` | `0.1.1` (the stored shape), `0.3` (Ossie `0.3.0.dev0`, produced by the export adapter) | `0.1.1` |
+
+Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
 
 ### Ontologies
 
