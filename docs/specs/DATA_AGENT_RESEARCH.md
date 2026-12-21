@@ -2,7 +2,9 @@
 
 This is the specification of the Deep research mode of the Data Agent (epic [#333](https://github.com/marinoscar/Knecta/issues/333), issue #335). It is the contract the other children of the epic build against. The reasoning, the audit and the measurements behind it are in [docs/research/data-agent-deep-research.md](../research/data-agent-deep-research.md). The Standard mode it extends is specified in [DATA_AGENT.md](DATA_AGENT.md); the business layer it reads is specified in [ONTOLOGY.md](ONTOLOGY.md) ("Business layer").
 
-**Status.** Built: the SQL analysis (#336), the concept tools (#341), the research benchmark questions (#350), the stages scope (#342), Locate (#343), investigate (#344), combine (#345), corroborate (#346) and report (#347), and the research graph with the mode on the API, the stream, MCP and benchmark arms (#348, section 2, "Research graph as built"). Not built yet: the web toggle, progress and report view (#349) and "Investigate further" (section 10.2). As each child issue merges it checks this file against the code and fixes any difference (each child lists that in its acceptance criteria). The semantic query compiler (#339, #340) is deferred and is not specified here.
+**Status.** Built (as of #352): the SQL analysis (#336), the evidence receipt (#337), the concept tools (#341), the research benchmark questions (#350), the stages scope (#342), Locate (#343), investigate (#344), combine (#345), corroborate (#346) and report (#347), the research graph with the mode on the API, the stream, MCP and benchmark arms (#348, section 2, "Research graph as built"), the executed-queries record (#353), answer feedback (#351) and suggested questions (#356). The web toggle, progress and report view (#349) is built in a separate issue and is described in the Frontend section of [DATA_AGENT.md](DATA_AGENT.md#frontend). Not built: "Investigate further" with the Standard answer's evidence as context (section 10.2) and the semantic query compiler (#339, #340, deferred and not specified here). As each child issue merged it checked this file against the code.
+
+**Measurement status (#352, 2026-12-21).** Nothing in this file has been measured on answers. The paid answer benchmark was **not run** (the owner does not provide an LLM key for benchmark runs); the component checks and the benchmark estimate were **not run** (they need a running API and an admin session, which the cloud session that did #352 did not have). Offline specs pass (counts in [the Results section of the research record](../research/data-agent-deep-research.md#results-352)). The figures "10 to 30 model calls" and "1 to 4 minutes" in section 1 remain estimates. Every switch that changes answers therefore ships at its safe default (section 6, "Defaults decided in #352").
 
 ## Table of Contents
 
@@ -788,6 +790,21 @@ Notes:
 - Settings changed during a run do not affect it: the values are read once at the start and recorded at `metadata.research.limits`.
 - The semantic query compiler has no settings: it is deferred (#339, #340).
 
+### Defaults decided in #352
+
+Every switch keeps its current default because its effect on answers is unmeasured (no paid run, section 10.4). Nothing in the code defaults changed in #352.
+
+| Setting | Default | Why |
+|---|---|---|
+| `dataAgent.research.enabled` | `false` | The mode has no measured accuracy, cost or latency. Turning it on is a decision after a research arm run |
+| `dataAgent.guards.metricConformance.enabled` | `true` | Detection only: no model call, no change to the SQL or the prompt; it states "not applied as defined" as a caveat |
+| `dataAgent.guards.metricConformance.repair` | `false` | Changes answers and adds a model call; unmeasured |
+| `dataAgent.evidence.inPrompt` | `false` | Changes the Explainer prompt; unmeasured |
+| `dataAgent.suggestions.enabled` | `true` | Built in code, no model call and no prompt change, so answers do not change |
+| Research caps | 8 sub-questions, 20 queries, 40 model calls, 15 concept tool calls, 300 s, 3 parallel, USD 2, 10000 intermediate rows | Chosen from the design, not tuned: no run exists to tune them from |
+
+Conditions to turn `research.enabled` on are in [the research record](../research/data-agent-deep-research.md#results-352).
+
 ---
 
 ## 7. Stopping rules and the partial report
@@ -941,7 +958,7 @@ The three decisions that the research record (section 13) left for the owner, an
 
 ### 10.1 Default caps
 
-**Decided (2026-12-21, coordinator, owner may revisit).** The defaults are those of the settings table in section 6: 8 sub-questions, 20 queries, 40 model calls, 15 concept tool calls, 300 seconds, `maxParallel` 3, USD 2 per run and `intermediateRowCap` 10000. #352 (DA4.19) may tune them once a measurement exists. Nothing is tuned from an estimate.
+**Decided (2026-12-21, coordinator, owner may revisit).** The defaults are those of the settings table in section 6: 8 sub-questions, 20 queries, 40 model calls, 15 concept tool calls, 300 seconds, `maxParallel` 3, USD 2 per run and `intermediateRowCap` 10000. #352 (DA4.19) kept them unchanged because no measurement exists; a run of the `research` category with research arms is what would tune them. Nothing is tuned from an estimate.
 
 ### 10.2 "Investigate further"
 
@@ -953,4 +970,4 @@ The three decisions that the research record (section 13) left for the owner, an
 
 ### 10.4 A paid benchmark run
 
-**Decided (2026-12-21, owner, from the research record).** Not provided. The owner does not supply an LLM key for paid answer benchmark runs. Every child issue validates offline: the component checks (`app benchmarks checks --wait`, no chat-model call) and the offline specs (`apps/api/test/benchmark/__tests__/`), and its PR states "answer benchmark not run" with that reason. Behaviour that changes answers ships behind switches that default off (`research.enabled`, `guards.metricConformance.repair`, `evidence.inPrompt`) and is reported as not measured. The 1 to 4 minute and 10 to 30 call figures stay estimates.
+**Decided (2026-12-21, owner, from the research record).** Not provided. The owner does not supply an LLM key for paid answer benchmark runs. Every child issue, and #352, validates offline: the component checks (`app benchmarks checks --wait`, no chat-model call) and the offline specs (`apps/api/test/benchmark/__tests__/`), and its PR states "answer benchmark not run" with that reason. Behaviour that changes answers ships behind switches that default off (`research.enabled`, `guards.metricConformance.repair`, `evidence.inPrompt`) and is reported as not measured. The 1 to 4 minute and 10 to 30 call figures stay estimates.
