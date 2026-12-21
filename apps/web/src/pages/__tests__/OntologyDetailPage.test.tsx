@@ -46,6 +46,9 @@ vi.mock('../../services/businessOntology', () => ({
   getNeighbourhood: vi.fn(),
   listConcepts: vi.fn(),
   seedBusinessModel: vi.fn(),
+  // The concept drawer (BO.10): left loading, its own tests cover it.
+  getConcept: vi.fn(() => new Promise(() => {})),
+  getConceptMapping: vi.fn(() => new Promise(() => {})),
 }));
 vi.mock('../../components/ontologies/business/BusinessGraph', () => {
   const Mock = ({ neighbourhood }: { neighbourhood: { center: string } }) => (

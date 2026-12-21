@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -130,6 +130,39 @@ describe('OntologyDetailPage — Rebuild', () => {
     await user.click(screen.getByLabelText('Show Metrics'));
     await waitFor(() => expect(lastCy().nodeIds()).not.toContain('9'));
     expect(lastCy().nodeIds()).toContain('1');
+  });
+
+  it('selects and centres a dataset from "Related datasets" in the inspector (BO.17)', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get('*/api/ontologies/:id/graph', () =>
+        HttpResponse.json({
+          data: {
+            nodes: [
+              { id: '1', label: 'Dataset', name: 'orders', properties: {} },
+              { id: '2', label: 'Dataset', name: 'customers', properties: {} },
+              { id: '3', label: 'Dataset', name: 'regions', properties: {} },
+            ],
+            edges: [
+              { id: 'j1', source: '1', target: '2', type: 'RELATES_TO', properties: { fromColumns: 'customer_id', toColumns: 'id' } },
+              { id: 'j2', source: '2', target: '3', type: 'RELATES_TO', properties: {} },
+            ],
+          },
+        }),
+      ),
+    );
+    renderPage('/ontologies/onto-1?view=physical');
+    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0));
+    await waitFor(() => expect(lastCy().nodeIds()).toContain('1'));
+    const cy = lastCy();
+    act(() => cy.tapNode('1'));
+    const related = await screen.findByRole('list', { name: 'Related datasets' });
+    const animations = cy.calls.animate.length;
+    await user.click(within(related).getByRole('button', { name: /customers/ }));
+    await waitFor(() => expect(cy.node('2')!.selected).toBe(true));
+    expect(cy.calls.animate.length).toBe(animations + 1);
+    // the inspector now shows customers, which joins to orders and regions
+    expect(await screen.findByRole('list', { name: 'Related datasets' })).toHaveTextContent('regions');
   });
 });
 

@@ -55,6 +55,8 @@ export default function OntologyDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [selectedGroup, setSelectedGroup] = useState<MetricGroupSelection | null>(null);
+  /** The node selected in the Physical view; the inspector's "Related datasets" moves it. */
+  const [physicalSelectedId, setPhysicalSelectedId] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -121,6 +123,12 @@ export default function OntologyDetailPage() {
   const handleMetricGroupClick = (group: MetricGroupSelection) => {
     setSelectedNode(null);
     setSelectedGroup(group);
+  };
+
+  const handleSelectRelated = (node: GraphNode) => {
+    setSelectedGroup(null);
+    setSelectedNode(node);
+    setPhysicalSelectedId(node.id);
   };
 
   const closeInspector = () => {
@@ -351,8 +359,11 @@ export default function OntologyDetailPage() {
                   canWrite={canWrite}
                   graph={graph}
                   graphLoading={graphLoading}
+                  semanticModelName={ontology.semanticModel?.name ?? null}
                   onPhysicalNodeClick={handleNodeClick}
                   onMetricGroupClick={handleMetricGroupClick}
+                  physicalSelectedId={physicalSelectedId}
+                  onPhysicalSelectionChange={setPhysicalSelectedId}
                 />
               </Box>
             </Box>
@@ -365,6 +376,7 @@ export default function OntologyDetailPage() {
             graph={graph}
             open={!!selectedNode || !!selectedGroup}
             onClose={closeInspector}
+            onSelectNode={handleSelectRelated}
           />
         </>
       )}

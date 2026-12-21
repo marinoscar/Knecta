@@ -201,4 +201,111 @@ describe('OntologyGraph', () => {
       expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
     });
   });
+
+  describe('highlight and focus (BO.17)', () => {
+    // a chain of seven datasets: d1 - d2 - d3 - d4 - d5 - d6 - d7
+    const chain: OntologyGraphType = {
+      nodes: Array.from({ length: 7 }, (_, i) => ({
+        id: `d${i + 1}`,
+        label: 'Dataset' as const,
+        name: `table_${i + 1}`,
+        properties: i === 2 ? { label: 'Third table' } : {},
+      })),
+      edges: Array.from({ length: 6 }, (_, i) => ({
+        id: `j${i + 1}`,
+        source: `d${i + 1}`,
+        target: `d${i + 2}`,
+        type: 'RELATES_TO',
+        properties: {},
+      })),
+    };
+    const focusButton = () => screen.getByRole('button', { name: /focus/i });
+    const faded = () =>
+      lastCy()
+        .store.filter((el) => String(el.classes ?? '').split(/\s+/).includes('faded'))
+        .map((el) => String(el.data.id))
+        .sort();
+
+    it('fades the non-neighbours of a tapped dataset and restores them on a background tap', () => {
+      render(<OntologyGraph graph={chain} />);
+      const cy = lastCy();
+      act(() => cy.tapNode('d1'));
+      expect(cy.node('d1')!.selected).toBe(true);
+      expect(faded()).toEqual(['d3', 'd4', 'd5', 'd6', 'd7', 'j2', 'j3', 'j4', 'j5', 'j6']);
+      act(() => cy.tapBackground());
+      expect(faded()).toEqual([]);
+    });
+
+    it('disables Focus until a node is selected', () => {
+      render(<OntologyGraph graph={chain} />);
+      expect(focusButton()).toBeDisabled();
+      act(() => lastCy().tapNode('d3'));
+      expect(focusButton()).toBeEnabled();
+    });
+
+    it('shows only the 1-hop or 2-hop neighbourhood, fits it, and clears back to the whole graph', () => {
+      render(<OntologyGraph graph={chain} />);
+      const cy = lastCy();
+      act(() => cy.tapNode('d3'));
+      const fits = cy.calls.fit.length;
+      fireEvent.click(focusButton());
+      expect(cy.nodeIds().sort()).toEqual(['d2', 'd3', 'd4']);
+      expect(cy.calls.fit.length).toBeGreaterThan(fits);
+      expect(screen.getByText('Focused on Third table')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /leave focus/i })).toHaveAttribute('aria-pressed', 'true');
+
+      fireEvent.click(screen.getByRole('button', { name: '2 hops' }));
+      expect(cy.nodeIds().sort()).toEqual(['d1', 'd2', 'd3', 'd4', 'd5']);
+
+      // the chip's clear action
+      const chip = screen.getByText('Focused on Third table').closest('.MuiChip-root') as HTMLElement;
+      fireEvent.click(within(chip).getByTestId('CancelIcon'));
+      expect(cy.nodeIds()).toHaveLength(7);
+      expect(screen.queryByText(/Focused on/)).not.toBeInTheDocument();
+    });
+
+    it('moves the focus when another node is selected inside the focused view', () => {
+      render(<OntologyGraph graph={chain} />);
+      const cy = lastCy();
+      act(() => cy.tapNode('d3'));
+      fireEvent.click(focusButton());
+      act(() => cy.tapNode('d4'));
+      expect(cy.nodeIds().sort()).toEqual(['d3', 'd4', 'd5']);
+      expect(screen.getByText('Focused on table_4')).toBeInTheDocument();
+    });
+
+    it('resets the focus when the graph changes', () => {
+      const { rerender } = render(<OntologyGraph graph={chain} />);
+      act(() => lastCy().tapNode('d3'));
+      fireEvent.click(focusButton());
+      rerender(<OntologyGraph graph={{ ...chain, nodes: [...chain.nodes] }} />);
+      expect(lastCy().nodeIds()).toHaveLength(7);
+      expect(screen.queryByText(/Focused on/)).not.toBeInTheDocument();
+    });
+
+    it('hides Focus on a small graph (the join graph of a short plan)', () => {
+      render(<OntologyGraph graph={mockGraph} />);
+      expect(screen.queryByRole('button', { name: /focus/i })).not.toBeInTheDocument();
+      // highlight still works there
+      act(() => lastCy().tapNode('2'));
+      expect(faded()).toEqual(['4', 'e3']);
+    });
+
+    it('selects and centres a node asked for from outside, and reports taps', () => {
+      const onSelectionChange = vi.fn();
+      const { rerender } = render(<OntologyGraph graph={chain} selectedNodeId={null} onSelectionChange={onSelectionChange} />);
+      const cy = lastCy();
+      act(() => cy.tapNode('d2'));
+      expect(onSelectionChange).toHaveBeenLastCalledWith('d2');
+      const centred = cy.calls.animate.length;
+      // the page echoes the tap back: no camera move
+      rerender(<OntologyGraph graph={chain} selectedNodeId="d2" onSelectionChange={onSelectionChange} />);
+      expect(cy.calls.animate.length).toBe(centred);
+      // "Related datasets" asks for d5
+      rerender(<OntologyGraph graph={chain} selectedNodeId="d5" onSelectionChange={onSelectionChange} />);
+      expect(cy.node('d5')!.selected).toBe(true);
+      expect(cy.calls.animate.length).toBe(centred + 1);
+      expect(faded()).toEqual(['d1', 'd2', 'd3', 'd7', 'j1', 'j2', 'j3', 'j6']);
+    });
+  });
 });

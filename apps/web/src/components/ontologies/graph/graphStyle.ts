@@ -12,6 +12,7 @@ import type { ElementDefinition, StylesheetJson } from 'cytoscape';
 import type { GraphElement, LegendEntry, ElementKind, EdgeKind } from './graphModel';
 import type { GraphLegendItem, LegendSwatch } from './GraphCanvas';
 import { canvasMeasure, fitCardText } from './graphLabel';
+import { highlightStyles } from './graphHighlight';
 import type { CardMetrics, MeasureText } from './graphLabel';
 
 /** Card padding, line height and wrap width shared by every node kind. */
@@ -267,6 +268,8 @@ export function buildGraphStylesheet(theme: Theme): StylesheetJson {
       selector: 'edge:selected',
       style: { width: 2.4 },
     },
+    // Neighbour highlight (BO.17): last, so a faded element wins over its kind.
+    ...(highlightStyles(2.2) as object[]),
   ] as StylesheetJson;
 }
 

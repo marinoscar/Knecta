@@ -1,7 +1,8 @@
 /**
  * The Graph tab of an ontology (BO.9): the Business, Mapping and Physical
  * views behind one view switch, with the view state in the URL
- * (`?view=business|mapping|physical&concept=<name>`) so a view can be shared.
+ * (`?view=business|mapping|physical&concept=<name>&tab=<tab>`) so a view can be shared.
+ * A selected concept opens the concept drawer (BO.10) beside the graph.
  *
  * Business and Mapping start from an entry (BO.12, `?entry=`): Domains (the
  * default past 60 concepts), Explore (the neighbourhood of one concept, BO.7,
@@ -11,7 +12,7 @@
  * `bdomain`, `filter`, `bq`, `page`, `kind`. Physical draws the dataset graph
  * of `GET /graph`. Data comes only through `services/businessOntology.ts`.
  */
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, CircularProgress, FormControlLabel, Switch } from '@mui/material';
 import {
@@ -46,6 +47,9 @@ import { EXPLORE_LIMIT_STEP, parseDepth, parseLimit } from './exploreModel';
 import type { ExploreDepth } from './exploreModel';
 import type { UnconnectedShelf } from './BusinessGraph';
 import type { MetricGroupSelection } from '../OntologyGraph';
+import { attachKpis } from './businessGraphModel';
+import { ConceptDrawer } from './ConceptDrawer';
+import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
 // The scale views (BO.12) are chunks of their own as well.
@@ -82,18 +86,34 @@ export interface OntologyGraphPanelProps {
   /** The dataset graph (Physical view, and KPIs in the business views). */
   graph: OntologyGraphData | null;
   graphLoading?: boolean;
+  /** Name of the semantic model, for the concept drawer's Data tab. */
+  semanticModelName?: string | null;
   onPhysicalNodeClick?: (node: GraphNode) => void;
   onMetricGroupClick?: (group: MetricGroupSelection) => void;
+  /** Physical view: select (and centre) this dataset from outside (the inspector's "Related datasets"). */
+  physicalSelectedId?: string | null;
+  onPhysicalSelectionChange?: (id: string | null) => void;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
   return <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 2 }}>{children}</Box>;
 }
 
-export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, onPhysicalNodeClick, onMetricGroupClick }: OntologyGraphPanelProps) {
+export function OntologyGraphPanel({
+  ontologyId,
+  canWrite,
+  graph,
+  graphLoading,
+  semanticModelName,
+  onPhysicalNodeClick,
+  onMetricGroupClick,
+  physicalSelectedId,
+  onPhysicalSelectionChange,
+}: OntologyGraphPanelProps) {
   const [params, setParams] = useSearchParams();
   const view = parseView(params.get('view'));
   const selected = params.get('concept');
+  const conceptTab = parseConceptTab(params.get('tab'));
 
   const [model, setModel] = useState<BusinessModelSummary | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -222,7 +242,19 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
   }, [ontologyId, exploring]);
 
   const handleViewChange = useCallback((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next }), [updateParams]);
-  const handleSelect = useCallback((name: string | null) => updateParams({ concept: name }), [updateParams]);
+  // Clearing the selection also drops the drawer's tab. Selecting never recentres: while the
+  // centre comes from `concept` or the default, it is pinned in the URL first.
+  const handleSelect = useCallback(
+    (name: string | null) => {
+      const pin: Record<string, string> = !params.get('centre') && centre ? { centre } : {};
+      updateParams(name === null ? { ...pin, concept: null, tab: null } : { ...pin, concept: name });
+    },
+    [updateParams, params, centre],
+  );
+  const handleTabChange = useCallback((tab: ConceptTab) => updateParams({ tab: tab === 'overview' ? null : tab }), [updateParams]);
+  const handleCloseDrawer = useCallback(() => updateParams({ concept: null, tab: null }), [updateParams]);
+  const handleOpenPhysical = useCallback(() => updateParams({ view: 'physical', concept: null, tab: null }), [updateParams]);
+  // Recentring (double tap, "Centre here", the shelf) asks for one neighbourhood at the current depth.
   const handleRecentre = useCallback(
     (name: string) => {
       setExpand(undefined);
@@ -309,6 +341,9 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
     actions: entry === 'overview' ? [] : [{ key: 'overview', label: 'Show every concept', Icon: OverviewIcon, onClick: () => handleEntryChange('overview') }],
   };
 
+  // KPIs of the selected concept, attached through the mapping as on the cards.
+  const selectedKpis = useMemo(() => (hood && selected ? (attachKpis(hood.concepts, graph)[selected] ?? []) : []), [hood, graph, selected]);
+
   const handleSeed = async () => {
     setSeeding(true);
     try {
@@ -346,6 +381,8 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
                 showFields={showFields}
                 showMetrics={showMetrics}
                 toolbarProps={{ view, onViewChange: handleViewChange, views: VIEWS }}
+                selectedNodeId={physicalSelectedId}
+                onSelectionChange={onPhysicalSelectionChange}
               />
             </Suspense>
           ) : (
@@ -412,32 +449,58 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
     );
   }
 
+  // The concept drawer (BO.10) opens for `?concept=` on every entry: Explore cards, Browse rows.
+  const drawer = (
+    <ConceptDrawer
+      ontologyId={ontologyId}
+      conceptName={selected}
+      tab={conceptTab}
+      onTabChange={handleTabChange}
+      onClose={handleCloseDrawer}
+      onOpenConcept={handleRecentre}
+      canWrite={canWrite}
+      kpis={selectedKpis}
+      mappingName={model.exists ? mappingDocumentName(model.name) : null}
+      semanticModelName={semanticModelName}
+      onOpenPhysical={handleOpenPhysical}
+    />
+  );
+
   if (entry === 'domains') {
     return (
-      <Suspense fallback={spinner}>
-        {summary ? <DomainsView summary={summary} onOpenDomain={handleOpenDomain} toolbarProps={toolbarProps} /> : spinner}
-      </Suspense>
+      <>
+        <Suspense fallback={spinner}>
+          {summary ? <DomainsView summary={summary} onOpenDomain={handleOpenDomain} toolbarProps={toolbarProps} /> : spinner}
+        </Suspense>
+        {drawer}
+      </>
     );
   }
   if (entry === 'overview') {
     return (
-      <Suspense fallback={spinner}>
-        {overview ? <OverviewView overview={overview} onOpenConcept={handleOpenFromOverview} toolbarProps={toolbarProps} /> : spinner}
-      </Suspense>
+      <>
+        <Suspense fallback={spinner}>
+          {overview ? <OverviewView overview={overview} onOpenConcept={handleOpenFromOverview} toolbarProps={toolbarProps} /> : spinner}
+        </Suspense>
+        {drawer}
+      </>
     );
   }
   if (entry === 'browse') {
     return (
-      <Suspense fallback={spinner}>
-        <BrowseView
-          ontologyId={ontologyId}
-          summary={summary}
-          state={browseState}
-          onChange={handleBrowseChange}
-          onOpenConcept={(name) => handleSelect(name)}
-          toolbarProps={{ ...toolbarProps, actions: [] }}
-        />
-      </Suspense>
+      <>
+        <Suspense fallback={spinner}>
+          <BrowseView
+            ontologyId={ontologyId}
+            summary={summary}
+            state={browseState}
+            onChange={handleBrowseChange}
+            onOpenConcept={(name) => handleSelect(name)}
+            toolbarProps={{ ...toolbarProps, actions: [] }}
+          />
+        </Suspense>
+        {drawer}
+      </>
     );
   }
 
@@ -468,37 +531,40 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
   if (!hood || (hoodLoading && hood.center !== centre)) return spinner;
 
   return (
-    <Suspense fallback={spinner}>
-      <ExploreView
-        ontologyId={ontologyId}
-        neighbourhood={hood}
-        conceptCount={conceptCount}
-        depth={depth}
-        onDepthChange={handleDepthChange}
-        limit={limit}
-        onShowMore={handleShowMore}
-        domain={domainFilter}
-        onClearDomain={() => updateParams({ domain: null })}
-        q={q}
-        onCloseSearch={() => handleSearch('')}
-        onPickResult={handlePickResult}
-        highlightRelationship={highlight}
-        activeResultKey={highlight ?? (q ? centre : null)}
-        view={view}
-        onViewChange={handleViewChange}
-        entry={entry}
-        onEntryChange={handleEntryChange}
-        availableEntries={toolbarProps.availableEntries}
-        search={searchField}
-        toolbarActions={toolbarProps.actions}
-        physicalGraph={graph}
-        selectedConcept={selected}
-        onSelectConcept={handleSelect}
-        onRecentre={handleRecentre}
-        onExpandGroup={setExpand}
-        unconnected={shelf}
-        onShowAllUnconnected={handleShowAllUnconnected}
-      />
-    </Suspense>
+    <>
+      <Suspense fallback={spinner}>
+        <ExploreView
+          ontologyId={ontologyId}
+          neighbourhood={hood}
+          conceptCount={conceptCount}
+          depth={depth}
+          onDepthChange={handleDepthChange}
+          limit={limit}
+          onShowMore={handleShowMore}
+          domain={domainFilter}
+          onClearDomain={() => updateParams({ domain: null })}
+          q={q}
+          onCloseSearch={() => handleSearch('')}
+          onPickResult={handlePickResult}
+          highlightRelationship={highlight}
+          activeResultKey={highlight ?? (q ? centre : null)}
+          view={view}
+          onViewChange={handleViewChange}
+          entry={entry}
+          onEntryChange={handleEntryChange}
+          availableEntries={toolbarProps.availableEntries}
+          search={searchField}
+          toolbarActions={toolbarProps.actions}
+          physicalGraph={graph}
+          selectedConcept={selected}
+          onSelectConcept={handleSelect}
+          onRecentre={handleRecentre}
+          onExpandGroup={setExpand}
+          unconnected={shelf}
+          onShowAllUnconnected={handleShowAllUnconnected}
+        />
+      </Suspense>
+      {drawer}
+    </>
   );
 }

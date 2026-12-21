@@ -176,6 +176,8 @@ export class BusinessProjectionService {
   private readonly logger = new Logger(BusinessProjectionService.name);
   private readonly reader: BusinessOntologyReadService;
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** Bumped after every refresh or removal of an ontology's projection (BO.7 slice cache key). */
+  private readonly generations = new Map<string, number>();
   private rangeIndexesEnsured = false;
   private readonly vectorIndexesEnsured = new Set<number>();
 
@@ -234,6 +236,21 @@ export class BusinessProjectionService {
     }
   }
 
+  /**
+   * How many refreshes or removals of this ontology's projection finished in
+   * this process. Readers that cache what they read from the projection
+   * (BusinessSlicesService) key the cache on it, so a re-projection without a
+   * layer version change (after a rebuild) is seen.
+   */
+  generation(ontologyId: string): number {
+    return this.generations.get(ontologyId) ?? 0;
+  }
+
+  /** True while a refresh or removal of this ontology's projection is queued or running. */
+  isRefreshing(ontologyId: string): boolean {
+    return this.queues.has(ontologyId);
+  }
+
   // -------------------------------------------------------------------------
 
   private async serialize<T>(ontologyId: string, work: () => Promise<T>): Promise<T> {
@@ -243,6 +260,7 @@ export class BusinessProjectionService {
     try {
       return await next;
     } finally {
+      this.generations.set(ontologyId, (this.generations.get(ontologyId) ?? 0) + 1);
       if (this.queues.get(ontologyId) === next) this.queues.delete(ontologyId);
     }
   }

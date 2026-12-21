@@ -40,4 +40,27 @@ describe('NodeInspector', () => {
     fireEvent.click(screen.getByRole('button', { name: /revenue/ }));
     expect(screen.getByText('Total revenue')).toBeInTheDocument();
   });
+
+  it('lists related datasets with their join columns, each selecting that dataset (BO.17)', () => {
+    const joined: OntologyGraph = {
+      nodes: [
+        ...graph.nodes,
+        { id: 'd2', label: 'Dataset', name: 'customers', properties: { label: 'Customers' } },
+        { id: 'd3', label: 'Dataset', name: 'order_items', properties: {} },
+      ],
+      edges: [
+        ...graph.edges,
+        { id: 'j1', source: 'd1', target: 'd2', type: 'RELATES_TO', properties: { fromColumns: '["customer_id"]', toColumns: '["id"]' } },
+        { id: 'j2', source: 'd3', target: 'd1', type: 'RELATES_TO', properties: { fromColumns: 'order_id', toColumns: 'order_id' } },
+      ],
+    };
+    const onSelectNode = vi.fn();
+    render(<NodeInspector node={joined.nodes[0]} graph={joined} open onClose={() => {}} onSelectNode={onSelectNode} />);
+    const list = screen.getByRole('list', { name: 'Related datasets' });
+    expect(list).toHaveTextContent('Customers');
+    expect(list).toHaveTextContent('customer_id = id');
+    expect(list).toHaveTextContent('order_items');
+    fireEvent.click(screen.getByRole('button', { name: /Customers/ }));
+    expect(onSelectNode).toHaveBeenCalledWith(joined.nodes[4]);
+  });
 });

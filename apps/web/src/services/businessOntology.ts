@@ -18,6 +18,7 @@ export const MAPPING_STATUSES: MappingStatus[] = ['mapped', 'partial', 'conflict
 /** Reason codes of a status (BO.6). */
 export type MappingStatusReason =
   | 'no_object_mapping'
+  | 'no_link_mapping'
   | 'unmapped_members'
   | 'unknown_dataset'
   | 'unknown_field'
@@ -88,6 +89,52 @@ export interface ConceptDetail {
   /** BO.6 */
   status?: MappingStatus | null;
   statusReason?: MappingStatusReason | null;
+  /** Every reason that applies, most important first (BO.6). */
+  statusReasons?: MappingStatusReason[];
+  /** Datasets the mapping reads (`known: false` when the semantic model lacks one). */
+  sources?: MappedSource[];
+}
+
+/** A dataset a concept mapping reads (BO.6). */
+export interface MappedSource {
+  dataset: string;
+  /** `object` or the relationship names that read it. */
+  via: string[];
+  known: boolean;
+}
+
+// --- GET /business/concepts/:name/mapping (BO.4) --------------------------------
+
+export interface ReferentMapping {
+  relationship: string;
+  expression?: string;
+  referent_mappings?: ReferentMapping[];
+}
+
+export interface ObjectMapping {
+  concept?: string;
+  expression?: string;
+  referent_mappings?: ReferentMapping[];
+}
+
+export interface LinkMapping {
+  relationship?: string;
+  object_mapping: ObjectMapping;
+  children?: LinkMapping[];
+}
+
+/** One Ossie concept mapping. */
+export interface ConceptMapping {
+  concept: string;
+  object_mappings?: ObjectMapping[];
+  link_mappings?: LinkMapping[];
+}
+
+export interface ConceptMappingResponse {
+  concept: string;
+  version: number;
+  /** Null when the concept has no mapping. */
+  mapping: ConceptMapping | null;
 }
 
 // --- GET /business/summary (BO.7) ---------------------------------------------
@@ -340,6 +387,10 @@ export function getBusinessModel(ontologyId: string): Promise<BusinessModelSumma
 
 export function getConcept(ontologyId: string, name: string): Promise<ConceptDetail> {
   return api.get<ConceptDetail>(`${base(ontologyId)}/concepts/${enc(name)}`);
+}
+
+export function getConceptMapping(ontologyId: string, name: string): Promise<ConceptMappingResponse> {
+  return api.get<ConceptMappingResponse>(`${base(ontologyId)}/concepts/${enc(name)}/mapping`);
 }
 
 export function getBusinessSummary(ontologyId: string): Promise<BusinessSummary> {

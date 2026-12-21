@@ -1154,6 +1154,10 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 <td align="center"><b>Mapping view, dark</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-dark.png" width="420" alt="Mapping view, dark"></td>
 <td align="center"><b>Physical view, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, light"></td>
 </tr>
+<tr>
+<td align="center"><b>Selected concept, neighbours lit, light</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-light.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, light"></td>
+<td align="center"><b>Selected concept, dark</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-dark.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, dark"></td>
+</tr>
 </table>
 
 **Graph canvas (ontology detail, Data Agent join graph).** The graph is drawn with Cytoscape in `apps/web/src/components/ontologies/graph/` (the canvas, layout, card text, the dataset view) and `apps/web/src/components/ontologies/business/` (the business view), each loaded as its own chunk (`React.lazy`; the fallback is a centred `CircularProgress`). `GraphCanvas` knows nothing about what it draws; each view supplies elements, stylesheet, layout, legend, toolbar and an optional overlay.
@@ -1180,7 +1184,8 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - **Card text is HTML over the canvas** (`business/CardLabelLayer.tsx`): a canvas label has one font and colour, a card needs three. The layer draws only the cards in view, scaled with the zoom, and follows every render and viewport change; it takes no pointer events. Card size is computed in code from the same fonts, so the layout knows it. Below zoom 0.5 the layer hides and the canvas draws each card's title alone.
 - **Mapping view.** Same layout and elements; cards are tinted by status (fill `alpha(status, 0.1–0.16)`, border the status colour), the description is replaced by the mapped sources in monospace (two at most, then `+N`), and every line's label adds its status ("contains · Partly mapped").
 - **Legend** lists only what is drawn: Business concept, Calculated concept, KPI, Relationship, Relationship of 3 or more, Calculated relationship, Inherited relationship, Group, then the statuses present, each with a dot (hollow for No data yet).
-- **Interaction.** Tap a card: select it (`?concept=`). Double tap: recentre the neighbourhood on it. Tap the background: clear. Hover a line, a pill or a card: a hover card (`role="tooltip"`).
+- **Interaction.** Tap a card: select it (`?concept=`), which highlights it with its neighbours (see All views). Tap a relationship pill: it and every concept playing a role in it stay lit (not in the URL). Tap the background or press `Esc`: clear. Hover a line, a pill or a card: a hover card (`role="tooltip"`).
+- **Recentring.** Double tap a card, or select it and use **Centre here** (toolbar, `CenterFocusStrong`; disabled with nothing selected or on the centre itself), or a concept in the shelf (and the Relationships rows of the concept drawer, #212): one neighbourhood request for that concept at the current depth. A chip at the top left reads "Centred on <display name>"; beside it a 1 / 2 / 3 switch sets the hops around the centre (one request per change). There is no client-side focus filter in these views: the API already returns a neighbourhood.
 
 **Physical view** (`OntologyGraph.tsx`, model `graph/graphModel.ts`, look `graph/graphStyle.ts`; the Data Agent join graph uses the same component with its toolbar).
 
@@ -1189,11 +1194,14 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 - **Metric groups.** More than 6 metrics that use only one dataset collapse into one dashed cut-corner card `N metrics`; a tap lists them in the inspector, a double tap expands the group. Metrics on several datasets are always drawn.
 - **Edges.** Joins: solid `text.secondary` with an arrow, labelled with their columns (`customer_id = id`; `customer_id` when both sides match; two pairs then `+N`; the relationship name when there are no columns) on a `background.paper` label at 90 %, rotated along the line, hidden when zoomed far out; the Join labels toggle hides them. Hover or select a join: its name and full column list. Metric uses: dashed `secondary.main` with an arrow. Bezier curves.
 - **Search** (Autocomplete) finds a dataset or metric by display name or technical name, selects it, centres it at a readable zoom and opens the inspector.
+- **Focus.** With a node selected, **Focus** (toolbar toggle, `CenterFocusStrong`, pressed while on) keeps only the nodes within 1 or 2 hops over joins and metric uses, in either direction (`GraphViewOptions.focus` in `graphModel.ts`), re-lays them out and fits. A chip "Focused on <display label>" with a clear (×) action and a 1 / 2 hop switch sit at the top left. Selecting another node moves the focus to it; a new graph resets it. Hidden below 6 datasets (a short Data Agent join graph fits on screen anyway).
+- **Related datasets.** A dataset's inspector lists the datasets it joins to, with the join columns read from its side; a row selects and centres that dataset in the graph and opens it in the inspector.
 
 **All views.**
 
 - **Layout.** Layered, top to bottom (dagre), one connected component at a time; the components are then shelf-packed into rows that follow the canvas shape, so unconnected cards never form one long row. The same graph gives the same picture on every load. The view fits the canvas (52 px padding) on first render, when nodes are added and on resize, until the user pans or zooms; turning a switch off keeps their zoom.
 - **Legend.** Lists only the kinds on screen, with swatches drawn like the cards and edges. With a toolbar: a strip at the bottom left; without one (none today): a small card at the top right. Phone: a strip under the drawing, so it never hides a card.
+- **Neighbour highlight** (`graph/graphHighlight.ts`, applied by `GraphCanvas`, so every view and the Data Agent join graph get it). The selected node keeps its closed neighbourhood (itself, its lines and the cards at their other ends); everything else takes the `faded` class (opacity 0.18, the HTML card text too) and the lines inside it the `highlighted` class (a slightly thicker line). With nothing selected, hovering a card previews the same highlight (pointer only). A tap on the background, or `Esc` while the graph has the keyboard, clears it. It is applied with classes on the instance, never by rebuilding the elements: no re-layout, no flicker.
 - **Empty.** A graph with nothing to draw shows the kit `EmptyState`, not a blank canvas.
 - **Colour.** Every colour comes from the theme (`graphStyle.ts`, `businessGraphStyle.ts`); no hex or rgba literal in the graph files.
 
