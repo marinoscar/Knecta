@@ -442,7 +442,8 @@ export interface RoutingInfo {
   /** The check violations of the first attempt, when a repair was needed. */
   violations?: string[];
   /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
-  fanOut?: string;
+  fanOut?: string;  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
 }
 
 // ─── Discovery Result ───

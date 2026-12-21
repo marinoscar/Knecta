@@ -7,6 +7,7 @@ import { buildRouterPrompt } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
+import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -164,7 +165,13 @@ export function planFromRouterQuery(
   };
 }
 
-export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer, webSearchTool: Record<string, unknown> | null = null) {
+export function createRouterNode(
+  llm: any,
+  emit: EmitFn,
+  tracer: DataAgentTracer,
+  webSearchTool: Record<string, unknown> | null = null,
+  ambiguousDateGuard: { enabled: boolean } = { enabled: true },
+) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
 
@@ -250,6 +257,45 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       escalationReason = 'the router chose the simple tier but returned no query';
     }
 
+    // Ambiguous date or join guard (#147): code, no LLM call. A time question
+    // over several candidate date fields (or a join with parallel
+    // alternatives) that nothing names is asked about instead of answered.
+    let ambiguousDate: AmbiguousDateOutcome | undefined;
+    if (ambiguousDateGuard.enabled) {
+      if (route === 'simple' && query?.sql) {
+        const guard = checkAmbiguousDate({
+          question: state.userQuestion,
+          query,
+          datasets: state.contextPack?.datasets?.length ? state.contextPack.datasets : state.relevantDatasetDetails ?? [],
+          relationships: state.contextPack?.relationships ?? [],
+          preferences: state.userPreferences ?? [],
+          previousSql: state.previousTurn?.sql ?? null,
+        });
+        ambiguousDate = guard.outcome;
+        if (guard.clarification && state.clarificationRound >= 3) {
+          // Round limit: answer with the query's own choice and say so (caveat)
+          ambiguousDate = { ...ambiguousDate, roundLimitReached: true };
+          query.assumptions = [...query.assumptions, guard.clarification.assumption];
+        } else if (guard.clarification) {
+          ambiguousDate = { ...ambiguousDate, clarified: true };
+          route = 'clarify';
+          output.clarificationQuestions = [guard.clarification];
+          output.confidenceLevel = 'low';
+        }
+      } else {
+        ambiguousDate = {
+          checked: false,
+          skippedReason: 'not_simple_tier',
+          timeIntent: hasTimeIntent(state.userQuestion),
+          candidates: [],
+          joinAlternatives: [],
+          resolvedBy: null,
+          resolvedTo: [],
+          clarified: false,
+        };
+      }
+    }
+
     const routing: RoutingInfo = {
       fastPath: true,
       route: output.route,
@@ -257,6 +303,7 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       escalated: escalationReason !== null,
       escalationReason,
       repairs: 0,
+      ...(ambiguousDate ? { ambiguousDate } : {}),
     };
 
     let plan: PlanArtifact | null = null;

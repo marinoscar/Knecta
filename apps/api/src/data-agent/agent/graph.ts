@@ -158,7 +158,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool))
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.ambiguousDate))
       .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {
