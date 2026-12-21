@@ -10,6 +10,7 @@ import type { BenchmarkArmComparison, BenchmarkCompareMetric, BenchmarkFlippedQu
 import { EmptyState, ResponsiveList, type Column } from '../../../ui';
 import { formatIntervalObject } from '../format';
 import { benchmarkTrialPath } from '../paths';
+import { visuallyHidden } from '../visuallyHidden';
 import { ChangeChip } from './ChangeChip';
 import { COMPARE_METRICS, HEADLINE_METRICS, changeKind, formatChange, formatMetricValue, type ChangeKind } from './compareFormat';
 
@@ -116,8 +117,12 @@ function FlippedList({
   const links = (q: BenchmarkFlippedQuestion) => (
     <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: 'wrap', minHeight: 44, alignItems: 'center' }}>
       {q.currentTrialId ? (
-        <Link component={RouterLink} to={benchmarkTrialPath(currentId, q.currentTrialId)} aria-label={`Open this benchmark's trial: ${question(q)}`}>
+        // The accessible name starts with the visible words; the question follows for screen readers.
+        <Link component={RouterLink} to={benchmarkTrialPath(currentId, q.currentTrialId)}>
           This trial
+          <Box component="span" sx={visuallyHidden}>
+            {`: ${question(q)}`}
+          </Box>
         </Link>
       ) : (
         <Typography variant="body2" color="text.secondary">
@@ -125,8 +130,11 @@ function FlippedList({
         </Typography>
       )}
       {q.baselineTrialId ? (
-        <Link component={RouterLink} to={benchmarkTrialPath(baselineId, q.baselineTrialId)} aria-label={`Open the baseline's trial: ${question(q)}`}>
+        <Link component={RouterLink} to={benchmarkTrialPath(baselineId, q.baselineTrialId)}>
           Baseline trial
+          <Box component="span" sx={visuallyHidden}>
+            {`: ${question(q)}`}
+          </Box>
         </Link>
       ) : (
         <Typography variant="body2" color="text.secondary">
@@ -224,7 +232,7 @@ export function ArmComparison({ arm, currentId, baselineId, headlineWithheld, qu
         )}
       </Section>
       <Section id={`flipped-${ref}`} title="Questions that changed" aside="All trials passing on one side and not on the other">
-        <Box sx={{ display: 'grid', gap: { xs: 3, lg: 3 }, gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' } }}>
+        <Box sx={{ display: 'grid', gap: { xs: 3, lg: 3 }, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'repeat(2, minmax(0, 1fr))' } }}>
           <FlippedList
             id={`fixed-${ref}`}
             title="Fixed"

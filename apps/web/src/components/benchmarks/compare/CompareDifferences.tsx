@@ -38,7 +38,7 @@ export function CompareDifferences({ comparison }: { comparison: BenchmarkCompar
   const { current, baseline, sameCommit, sameSemantics, settingsDifferences } = comparison;
   return (
     <Section id="compare-differences" title="What else differs">
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: '1fr 1fr 2fr' } }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr)' } }}>
         <Fact label="Commit" chip={same(sameCommit, 'Same commit', 'Different commits')} detail={`Baseline ${short(baseline.commit)} · this ${short(current.commit)}`} />
         <Fact
           label="Semantics"
@@ -60,8 +60,20 @@ export function CompareDifferences({ comparison }: { comparison: BenchmarkCompar
               </Typography>
               <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 0.5 }} component="ul" aria-label="Settings that differ" style={{ padding: 0, margin: 0, listStyle: 'none' }}>
                 {settingsDifferences.map((key) => (
-                  <li key={key}>
-                    <Chip size="small" variant="outlined" label={key} sx={{ fontFamily: 'monospace', maxWidth: '100%' }} />
+                  <li key={key} style={{ minWidth: 0, maxWidth: '100%' }}>
+                    {/* A long key (agentConfigs.dataAgent.anthropic.phases.sql.model) wraps inside its chip, never past the page. */}
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={key}
+                      sx={{
+                        fontFamily: 'monospace',
+                        maxWidth: '100%',
+                        height: 'auto',
+                        minHeight: 24,
+                        '& .MuiChip-label': { whiteSpace: 'normal', overflowWrap: 'anywhere', py: 0.25 },
+                      }}
+                    />
                   </li>
                 ))}
               </Stack>
@@ -103,7 +115,7 @@ export function UnmatchedArms({ unmatched }: { unmatched: BenchmarkComparison['u
   if (unmatched.current.length === 0 && unmatched.baseline.length === 0) return null;
   return (
     <Section id="compare-unmatched" title="Arms not compared" aside="No arm with the same reference or label on the other side">
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' } }}>
         <ArmList title="Only in this benchmark" arms={unmatched.current} />
         <ArmList title="Only in the baseline" arms={unmatched.baseline} />
       </Box>
