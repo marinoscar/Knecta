@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
@@ -106,14 +107,8 @@ export function resolveMcpSettings(raw: unknown): McpSettings {
  * Benchmark settings (epic #237, docs/specs/BENCHMARKS.md section 13). Optional
  * block with defaults so settings rows written before it existed still parse.
  */
-export const benchmarkPriceSchema = z.object({
-  provider: z.string().trim().min(1).max(50),
-  model: z.string().trim().min(1).max(100),
-  /** USD per million tokens. */
-  inputPerMTok: z.number().min(0).max(100000),
-  cachedInputPerMTok: z.number().min(0).max(100000).optional(),
-  outputPerMTok: z.number().min(0).max(100000),
-});
+/** One price override; same shape as the price table entries (apps/api/src/llm/pricing.ts). */
+export const benchmarkPriceSchema = priceOverrideSchema;
 
 export type BenchmarkPrice = z.infer<typeof benchmarkPriceSchema>;
 
