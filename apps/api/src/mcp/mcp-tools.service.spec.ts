@@ -406,6 +406,34 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).toContain('loyalty program');
     });
 
+    it('returns an information answer (DA3.6) as a normal complete answer with no rows', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Net revenue is the sum of order line totals of orders that are not cancelled.',
+          metadata: {
+            plan: { complexity: 'information', steps: [] },
+            routing: { fastPath: true, route: 'information', tier: 'information', escalated: false, repairs: 0 },
+            caveats: ["Answered from the ontology's definitions; no data was queried."],
+            dataLineage: { datasets: ['order_items', 'orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'What does net revenue mean?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({
+          status: 'complete',
+          caveats: ["Answered from the ontology's definitions; no data was queried."],
+          lineage: expect.objectContaining({ datasets: ['order_items', 'orders'], rowCount: null }),
+        }),
+      );
+      expect(result.structuredContent).not.toHaveProperty('charts');
+      expect(result.structuredContent).not.toHaveProperty('missingConcepts');
+      expect(result.content[0].text).toContain('no data was queried');
+    });
+
     it('keeps status complete for an ordinary answer', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({ type: 'message_complete', status: 'complete', content: 'Revenue is 10.', metadata: {} });

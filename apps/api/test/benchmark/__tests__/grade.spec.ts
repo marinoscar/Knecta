@@ -72,4 +72,23 @@ describe('gradeRun', () => {
     expect(gradeRun(clar, metrics({ outcome: 'clarification' }), {}).correct).toBe(true);
     expect(gradeRun(clar, metrics({ outcome: 'cannot_answer' }), {}).correct).toBe(false);
   });
+
+  describe('information questions (DA3.6)', () => {
+    const info: BenchmarkQuestion = { id: 'i', question: 'What does net revenue mean?', category: 'information', expect: 'information' };
+
+    it('passes on route information with no SQL', () => {
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: null }), { queryCalls: 0 })).toEqual({ correct: true, failureReason: null });
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: null }), {}).correct).toBe(true);
+    });
+
+    it('fails another route', () => {
+      expect(gradeRun(info, metrics({ outcome: 'answer' }), {}).failureReason).toBe('expected information, got answer');
+      expect(gradeRun(info, metrics({ outcome: 'cannot_answer', finalSql: null }), {}).failureReason).toBe('expected information, got cannot_answer');
+    });
+
+    it('fails when SQL ran', () => {
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: 'SELECT 1' }), {}).failureReason).toMatch(/expected no SQL/);
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: null }), { queryCalls: 1 }).failureReason).toMatch(/1 query call/);
+    });
+  });
 });

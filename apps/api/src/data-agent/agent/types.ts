@@ -42,7 +42,8 @@ export interface PlanStep {
 }
 
 export interface PlanArtifact {
-  complexity: 'simple' | 'analytical' | 'conversational';
+  /** `information` (DA3.6): answered from the context pack's definitions, no SQL; only when the information guard is on. */
+  complexity: 'simple' | 'analytical' | 'conversational' | 'information';
   intent: string;
   metrics: string[];
   dimensions: string[];
@@ -419,8 +420,10 @@ export type DataAgentEventType =
  * - `clarify`: a critical ambiguity; stop and ask (existing framework and round limit)
  * - `simple`: one SQL statement answers the question, any number of joins, no Python
  * - `analytical`: several queries, Python or statistical work (the full pipeline)
+ * - `information` (DA3.6): what the data contains, what a term or metric means,
+ *   how datasets relate; answered from the context pack, no SQL (information guard on)
  */
-export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical';
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
 
 /** The query the router writes for the simple tier. */
 export interface RouterQuery {
@@ -465,7 +468,7 @@ export interface RoutingInfo {
   fastPath: boolean;
   /** The router's choice; null when the fast path is off or the router failed. */
   route: RouterRoute | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
   /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
   escalated: boolean;
   /** Why the question escalated (the checks that failed, or the router error). */

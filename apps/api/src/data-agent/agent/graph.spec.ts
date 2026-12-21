@@ -84,6 +84,7 @@ describe('buildDataAgentGraph', () => {
         null,
         true, // dataAgent.guards.conceptCoverage.enabled (default on, DA3.1)
         false, // dataAgent.guards.requirementsCheck.enabled (default off, DA3.3)
+        true, // dataAgent.guards.information.enabled (default on, DA3.6)
       );
     });
 
@@ -105,7 +106,28 @@ describe('buildDataAgentGraph', () => {
         guards: { ...DEFAULT_GUARD_SETTINGS, conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled: false } },
       });
 
-      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false, false);
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false, false, true);
+    });
+
+    it('passes the information switch to the planner node (DA3.6)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, information: { ...DEFAULT_GUARD_SETTINGS.information, enabled: false } },
+      });
+
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, false, false);
     });
 
     it('passes the requirements check switch to the planner and SQL Builder nodes (DA3.3)', () => {
@@ -126,7 +148,7 @@ describe('buildDataAgentGraph', () => {
         guards: { ...DEFAULT_GUARD_SETTINGS, requirementsCheck: { enabled: true } },
       });
 
-      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, true);
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, true, true);
       expect(createSqlBuilderNode).toHaveBeenLastCalledWith(
         mockStructuredLlm,
         mockNeoOntologyService,

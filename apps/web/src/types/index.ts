@@ -615,7 +615,7 @@ export interface DataChatMessage {
     error?: string;
     claimed?: boolean;
     plan?: {
-      complexity: 'simple' | 'analytical' | 'conversational';
+      complexity: 'simple' | 'analytical' | 'conversational' | 'information';
       intent: string;
       steps: Array<{ id: number; description: string; strategy: string }>;
     };
@@ -628,9 +628,9 @@ export interface DataChatMessage {
       datasets: string[];
       joins: Array<{ from: string; to: string; on: string }>;
       grain: string;
-      rowCount: number | null;
+      rowCount?: number | null;
       filters?: string[];
-      timeWindow?: string;
+      timeWindow?: string | null;
     };
     revisionsUsed?: number;
     durationMs?: number;
@@ -643,18 +643,22 @@ export interface DataChatMessage {
     /** How the fast path routed the question (DA2.13); absent on older messages. */
     routing?: {
       fastPath: boolean;
-      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | null;
-      tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+      route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | null;
+      tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
       escalated: boolean;
       escalationReason?: string | null;
       repairs: number;
       violations?: string[];
       fanOut?: string;
+      /** Question concepts the ontology has no match for (DA3.3); absent on older messages. */
+      conceptCoverage?: { checked: boolean; missing: string[] };
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;
     cannotAnswer?: {
       reason: string;
+      /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
+      missingConcepts?: string[];
       missingDatasets?: string[];
       missingJoins?: string[];
       availableDatasets?: string[];
@@ -757,9 +761,9 @@ export interface SharedChatMessage {
       datasets: string[];
       joins: Array<{ from: string; to: string; on: string }>;
       grain: string;
-      rowCount: number | null;
+      rowCount?: number | null;
       filters?: string[];
-      timeWindow?: string;
+      timeWindow?: string | null;
     };
     joinPlan?: {
       relevantDatasets: Array<{ name: string; description: string }>;
@@ -776,6 +780,8 @@ export interface SharedChatMessage {
     };
     cannotAnswer?: {
       reason: string;
+      /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
+      missingConcepts?: string[];
       missingDatasets?: string[];
       availableDatasets?: string[];
     };

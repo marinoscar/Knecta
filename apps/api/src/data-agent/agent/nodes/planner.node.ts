@@ -11,8 +11,10 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
-import { RequiredConceptsSchema } from './router.node';
+import { OutputSchemaGuards, RequiredConceptsSchema } from './router.node';
 import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
+import { buildPlannerInformationSection } from '../prompts/information.prompt';
+import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
 import { groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
 import { buildRequirementsSection } from '../prompts/requirements.prompt';
 
@@ -75,10 +77,22 @@ const PlanArtifactSchema = z.object({
 /** The Planner's output with `requiredConcepts`, used when the concept coverage guard is on (DA3.1). */
 const PlanArtifactWithConceptsSchema = PlanArtifactSchema.extend({ requiredConcepts: RequiredConceptsSchema });
 
-/** The Planner's structured output for the guards that are on: `requiredConcepts` (DA3.1), `requirements` (DA3.3). */
-export function planOutputSchemaFor(conceptCoverage: boolean, requirementsCheck: boolean): z.AnyZodObject {
-  const base: z.AnyZodObject = conceptCoverage ? PlanArtifactWithConceptsSchema : PlanArtifactSchema;
-  return requirementsCheck ? base.extend({ requirements: QuestionRequirementsSchema }) : base;
+/** Complexity values with `information` (DA3.6), used when the information guard is on. */
+const ComplexityWithInformationSchema = z
+  .enum(['simple', 'analytical', 'conversational', 'information'])
+  .describe('simple=single-table data query, analytical=multi-table/complex, conversational=no data and no ontology content needed, information=what the data contains, what a term or metric means, or how datasets relate (answered from the ontology definitions, no SQL)');
+
+/**
+ * The Planner's structured output for the guards that are on: `requiredConcepts`
+ * (DA3.1), `requirements` (DA3.3) and the `information` complexity (DA3.6).
+ * All off is the plan schema as before.
+ */
+export function planOutputSchemaFor(guards: OutputSchemaGuards = {}): z.AnyZodObject {
+  const { conceptCoverage = false, requirementsCheck = false, information = false } = guards;
+  let schema: z.AnyZodObject = conceptCoverage ? PlanArtifactWithConceptsSchema : PlanArtifactSchema;
+  if (information) schema = schema.extend({ complexity: ComplexityWithInformationSchema });
+  if (requirementsCheck) schema = schema.extend({ requirements: QuestionRequirementsSchema });
+  return schema;
 }
 
 /** Ontology dataset names that are not in the context pack (listed by name only). */
@@ -104,6 +118,8 @@ export function createPlannerNode(
   conceptCoverage = false,
   /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the Planner as before. */
   requirementsCheck = false,
+  /** `dataAgent.guards.information.enabled` (DA3.6); off keeps the three complexities as before. */
+  information = false,
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -138,13 +154,14 @@ export function createPlannerNode(
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + buildPlannerEscalationSection(state.routing)
         + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '')
-        + (requirementsCheck ? buildRequirementsSection() : '');
+        + (requirementsCheck ? buildRequirementsSection() : '')
+        + (information ? buildPlannerInformationSection() : '');
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
       // returning no plan. Web search is available in other phases (Python
       // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
-      const structuredLlm = llm.withStructuredOutput(planOutputSchemaFor(conceptCoverage, requirementsCheck), {
+      const structuredLlm = llm.withStructuredOutput(planOutputSchemaFor({ conceptCoverage, requirementsCheck, information }), {
         name: 'create_plan',
         includeRaw: true,
       });
@@ -190,6 +207,27 @@ export function createPlannerNode(
       // A follow-up needs a previous data turn to follow (DA2.16)
       result.followUpOf = result.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
 
+      // Information (DA3.6): exists only with its guard on; answered without
+      // steps or SQL, never by a clarifying question. With nothing in the pack
+      // to describe, DA3.1's no_matching_data refusal answers.
+      let informationRefusal: Partial<DataAgentStateType> | null = null;
+      if (result.complexity === 'information') {
+        if (!information) {
+          result.complexity = 'analytical';
+        } else {
+          result.steps = [];
+          result.shouldClarify = false;
+          result.clarificationQuestions = [];
+          if (informationPackIsEmpty(state.contextPack)) {
+            informationRefusal = { cannotAnswer: informationNoMatchingData(state.contextPack) };
+          }
+        }
+      }
+      // Information answers record their tier when the fast path escalated here
+      const informationRouting = result.complexity === 'information' && state.routing
+        ? { ...state.routing, tier: 'information' as const }
+        : null;
+
       // Requirements check (DA3.3): the Planner's requirements replace the router's when it reports them
       const requirementsUpdate =
         requirementsCheck && result.complexity !== 'conversational' && (Array.isArray(result.requirements) || !state.questionRequirements)
@@ -218,7 +256,8 @@ export function createPlannerNode(
         const reported = Array.isArray(result.requiredConcepts);
         const coverage = checkConceptCoverage(result.requiredConcepts, state.contextPack, state.userQuestion);
         const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
-        const routing = state.routing ? { ...state.routing, conceptCoverage: info } : null;
+        const baseRouting = informationRouting ?? state.routing;
+        const routing = baseRouting ? { ...baseRouting, conceptCoverage: info } : null;
         if (coverage.missing.length > 0) {
           const cannotAnswer = noMatchingDataArtifact(coverage, state.contextPack);
           result.shouldClarify = false;
@@ -236,11 +275,12 @@ export function createPlannerNode(
             tokensUsed: nodeTokens,
           };
         }
-        emit({ type: 'phase_artifact', phase: 'planner', artifact: { ...result, conceptCoverage: info } });
+        emit({ type: 'phase_artifact', phase: 'planner', artifact: { ...result, conceptCoverage: info, ...(informationRefusal ?? {}) } });
         emit({ type: 'token_update', phase: 'planner', tokensUsed: nodeTokens });
         emit({ type: 'phase_complete', phase: 'planner' });
         return {
           plan: result,
+          ...(informationRefusal ?? {}),
           conceptCoverage: info,
           ...(routing ? { routing } : {}),
           ...requirementsUpdate,
@@ -249,12 +289,14 @@ export function createPlannerNode(
         };
       }
 
-      emit({ type: 'phase_artifact', phase: 'planner', artifact: result });
+      emit({ type: 'phase_artifact', phase: 'planner', artifact: informationRefusal ? { ...result, ...informationRefusal } : result });
       emit({ type: 'token_update', phase: 'planner', tokensUsed: nodeTokens });
       emit({ type: 'phase_complete', phase: 'planner' });
 
       return {
         plan: result,
+        ...(informationRefusal ?? {}),
+        ...(informationRouting ? { routing: informationRouting } : {}),
         ...requirementsUpdate,
         currentPhase: 'planner',
         tokensUsed: nodeTokens,

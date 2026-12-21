@@ -7,7 +7,12 @@
  */
 import { buildDataAgentGraph } from '../graph';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
-import { RouterOutputSchema, RouterOutputWithConceptsSchema, routerOutputSchemaFor } from '../nodes/router.node';
+import {
+  RouterOutputSchema,
+  RouterOutputWithConceptsAndInformationSchema,
+  RouterOutputWithConceptsSchema,
+  routerOutputSchemaFor,
+} from '../nodes/router.node';
 import { planOutputSchemaFor } from '../nodes/planner.node';
 import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../../common/schemas/settings.schema';
 import type { QuestionRequirement, RouterOutput, RouterQuery } from '../types';
@@ -374,10 +379,11 @@ describe('Requirements check (DA3.3), setting off', () => {
   });
 
   it('keeps the schemas exactly as before', () => {
-    expect(routerOutputSchemaFor(false, false)).toBe(RouterOutputSchema);
-    expect(routerOutputSchemaFor(true, false)).toBe(RouterOutputWithConceptsSchema);
-    expect(Object.keys(planOutputSchemaFor(true, false).shape)).not.toContain('requirements');
-    expect(Object.keys(routerOutputSchemaFor(true, true).shape)).toEqual(expect.arrayContaining(['requiredConcepts', 'requirements']));
+    // The information route (DA3.6) also changes the schemas; it stays off here so only this guard varies
+    expect(routerOutputSchemaFor({ conceptCoverage: false, requirementsCheck: false, information: false })).toBe(RouterOutputSchema);
+    expect(routerOutputSchemaFor({ conceptCoverage: true, requirementsCheck: false, information: false })).toBe(RouterOutputWithConceptsSchema);
+    expect(Object.keys(planOutputSchemaFor({ conceptCoverage: true, requirementsCheck: false }).shape)).not.toContain('requirements');
+    expect(Object.keys(routerOutputSchemaFor({ conceptCoverage: true, requirementsCheck: true }).shape)).toEqual(expect.arrayContaining(['requiredConcepts', 'requirements']));
   });
 
   it.each([
@@ -389,7 +395,8 @@ describe('Requirements check (DA3.3), setting off', () => {
     const s = run(simple, setting as boolean | undefined);
     const state = await s.invoke();
     expect(purposes(s.tracer)).toEqual(['route', 'narrative']);
-    expect(simple.schemas.route_question).toBe(RouterOutputWithConceptsSchema);
+    // The other guards keep their defaults: concept coverage (DA3.1) and the information route (DA3.6) on
+    expect(simple.schemas.route_question).toBe(RouterOutputWithConceptsAndInformationSchema);
     expect(simple.prompts.route_question[0]).not.toContain('Explicit Requirements');
     expect(state.questionRequirements).toBeNull();
     expect(state.requirementsReport).toBeNull();

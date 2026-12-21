@@ -9,10 +9,21 @@ describe('questions.yaml', () => {
     expect(questions.length).toBeGreaterThanOrEqual(60);
   });
 
-  // empty_result (DA3.2) starts with three questions: two wrong literals and one genuinely empty slice
-  const MIN_PER_CATEGORY: Partial<Record<string, number>> = { empty_result: 3 };
+  // Categories added by epic #166 start smaller (empty_result: 3, DA3.2; information: 4, DA3.6)
+  const MIN_QUESTIONS: Partial<Record<string, number>> = { empty_result: 3, information: 4 };
   it.each(CATEGORIES)('has enough questions in category %s', (category) => {
-    expect(questions.filter((q) => q.category === category).length).toBeGreaterThanOrEqual(MIN_PER_CATEGORY[category] ?? 6);
+    expect(questions.filter((q) => q.category === category).length).toBeGreaterThanOrEqual(MIN_QUESTIONS[category] ?? 6);
+  });
+
+  it('grades every information question on its route (DA3.6)', () => {
+    const info = questions.filter((q) => q.category === 'information');
+    expect(info.map((q) => q.id)).toEqual([
+      'info_net_revenue_meaning',
+      'info_customer_datasets',
+      'info_orders_stores_link',
+      'info_aov_definition',
+    ]);
+    for (const q of info) expect({ id: q.id, expect: q.expect, sql: q.referenceSql }).toEqual({ id: q.id, expect: 'information', sql: undefined });
   });
 
   it('has unique ids', () => {
@@ -72,6 +83,9 @@ describe('validateQuestions', () => {
     ['cannot_answer category without expect', { id: 'a', question: 'Why?', category: 'cannot_answer' }],
     ['expect cannot_answer in another category', { id: 'a', question: 'Why?', category: 'metric', expect: 'cannot_answer' }],
     ['follow_up without followUpOf', { ...ok, category: 'follow_up' }],
+    ['information category without expect', { id: 'a', question: 'What is it?', category: 'information' }],
+    ['expect information in another category', { id: 'a', question: 'What is it?', category: 'metric', expect: 'information' }],
+    ['information with referenceSql', { ...ok, category: 'information', expect: 'information' }],
     ['followUpOf unknown', { ...ok, followUpOf: 'missing' }],
   ])('rejects %s', (_label, bad) => {
     expect(() => validateQuestions({ questions: [bad] })).toThrow(/Invalid questions file/);
@@ -85,6 +99,11 @@ describe('validateQuestions', () => {
     const child = { ...ok, id: 'child', category: 'follow_up', followUpOf: 'parent' };
     const parent = { ...ok, id: 'parent' };
     expect(() => validateQuestions({ questions: [child, parent] })).toThrow(/earlier question/);
+  });
+
+  it('accepts an information question (DA3.6)', () => {
+    const q = { id: 'i', question: 'What does net revenue mean?', category: 'information', expect: 'information' };
+    expect(validateQuestions({ questions: [q] })[0].expect).toBe('information');
   });
 
   it('parses YAML text', () => {

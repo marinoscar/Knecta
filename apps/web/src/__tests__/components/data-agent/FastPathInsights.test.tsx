@@ -176,6 +176,75 @@ describe('Fast path insights (DA2.13)', () => {
   });
 });
 
+describe('Information answers (DA3.6)', () => {
+  const INFO_ROUTING = {
+    fastPath: true,
+    route: 'information',
+    tier: 'information',
+    escalated: false,
+    escalationReason: null,
+    repairs: 0,
+  } as const;
+
+  const INFO_METADATA = {
+    durationMs: 1500,
+    tokensUsed: { prompt: 500, completion: 100, total: 600 },
+    plan: { complexity: 'information', intent: 'What does the orders dataset hold?', steps: [], shouldClarify: false },
+    caveats: ["Answered from the ontology's definitions; no data was queried."],
+    dataLineage: {
+      datasets: ['orders', 'customers'],
+      joins: [{ from: 'orders', to: 'customers', on: 'customer_id = customer_id' }],
+      timeWindow: null,
+      filters: [],
+      grain: '',
+      rowCount: null,
+    },
+    routing: INFO_ROUTING,
+  };
+
+  it('renders a stored information answer with no steps, no grain and no row count', () => {
+    render(<AgentInsightsPanel messages={[message(INFO_METADATA)]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+
+    expect(screen.getByTestId('routing-section')).toHaveTextContent('Information (no query)');
+    expect(screen.getByTestId('plan-no-steps')).toHaveTextContent("No query: answered from the ontology's definitions.");
+    expect(screen.getByText('Data Lineage')).toBeInTheDocument();
+    expect(screen.getAllByText('orders').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Grain:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Row Count:')).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 rows/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('concept-coverage')).not.toBeInTheDocument();
+  });
+
+  it('shows the concepts the ontology has no match for', () => {
+    const msg = message({
+      ...INFO_METADATA,
+      routing: { ...INFO_ROUTING, conceptCoverage: { checked: true, missing: ['churn rate', 'NPS'] } },
+    });
+    render(<AgentInsightsPanel messages={[msg]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+
+    const coverage = screen.getByTestId('concept-coverage');
+    expect(coverage).toHaveTextContent('Not found in the ontology:');
+    expect(coverage).toHaveTextContent('churn rate');
+    expect(coverage).toHaveTextContent('NPS');
+  });
+
+  it('hides the concept list when nothing is missing', () => {
+    const msg = message({ ...SIMPLE_METADATA, routing: { ...ROUTING, conceptCoverage: { checked: true, missing: [] } } });
+    render(<AgentInsightsPanel messages={[msg]} streamEvents={[]} isStreaming={false} onClose={() => {}} />);
+    expect(screen.queryByTestId('concept-coverage')).not.toBeInTheDocument();
+  });
+
+  it('describes information routings', () => {
+    expect(describeRouting({ ...INFO_ROUTING })).toBe('Information (no query)');
+    expect(describeRouting({ fastPath: false, route: null, tier: 'information', escalated: false, repairs: 0 })).toBe(
+      'Information (no query) · fast path off',
+    );
+    expect(describeRouting({ fastPath: true, route: 'analytical', tier: 'information', escalated: false, repairs: 0 })).toBe(
+      'Information (no query) · decided by the Planner',
+    );
+  });
+});
+
 describe('Fast path traces (DA2.13)', () => {
   const trace = (overrides: Partial<LlmTraceRecord>): LlmTraceRecord =>
     ({
@@ -225,6 +294,12 @@ describe('Fast path traces (DA2.13)', () => {
       responseContent: JSON.stringify({ sql: 'SELECT 2', description: 'Repaired' }),
     });
     expect(extractSqlQueriesFromTraces([routerTrace, repair])).toEqual([{ stepId: 1, sql: 'SELECT 2', description: 'Repaired' }]);
+  });
+
+  it('builds an empty plan from an information router trace (DA3.6)', () => {
+    const info = trace({ responseContent: JSON.stringify({ route: 'information', intent: 'Describe orders' }) });
+    expect(extractPlanFromTraces([info])).toEqual({ complexity: 'information', intent: 'Describe orders', steps: [] });
+    expect(extractSqlQueriesFromTraces([info])).toEqual([]);
   });
 
   it('prefers the Planner trace after an escalation', () => {

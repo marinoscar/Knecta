@@ -69,6 +69,8 @@ function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | '
     return '__end__';
   }
   if (tier === 'conversational' && state.plan?.complexity === 'conversational') return 'explainer';
+  // Information (DA3.6): answered from the context pack, no SQL
+  if (tier === 'information' && state.plan?.complexity === 'information') return 'explainer';
   if (tier === 'simple' && state.routerQuery?.sql) return 'validate';
   // Analytical, an escalation or a router failure: the full pipeline
   return 'planner';
@@ -97,6 +99,10 @@ function routeAfterPlanner(state: DataAgentStateType): 'grounding' | 'explainer'
   }
   // Conversational — no data needed, answer directly
   if (state.plan?.complexity === 'conversational') {
+    return 'explainer';
+  }
+  // Information (DA3.6): answered from the context pack, no SQL
+  if (state.plan?.complexity === 'information') {
     return 'explainer';
   }
   // Every data question is grounded (no LLM call) before SQL is generated
@@ -156,7 +162,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   void guards;
 
   const base = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled))
+    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled))
     .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
     .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled))
     .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, {
@@ -173,7 +179,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled))
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled))
       .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled))
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {

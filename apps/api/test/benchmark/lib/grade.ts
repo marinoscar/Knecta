@@ -8,6 +8,8 @@ export interface GradeContext {
   actual?: ResultSet | null;
   /** error from running the agent's final SQL on the fixture */
   actualError?: string | null;
+  /** `query_database` calls the agent started (`countQueryCalls`); information answers must have none (DA3.6). */
+  queryCalls?: number;
 }
 
 export interface Grade {
@@ -25,7 +27,13 @@ export function gradeRun(question: BenchmarkQuestion, metrics: RunMetrics, ctx: 
   }
 
   if (question.expect) {
-    return metrics.outcome === question.expect ? ok : fail(`expected ${question.expect}, got ${metrics.outcome}`);
+    if (metrics.outcome !== question.expect) return fail(`expected ${question.expect}, got ${metrics.outcome}`);
+    // DA3.6: an information answer is graded on its route and on the absence of SQL
+    if (question.expect === 'information') {
+      if (metrics.finalSql) return fail('expected no SQL for an information answer, but a query ran');
+      if ((ctx.queryCalls ?? 0) > 0) return fail(`expected no SQL for an information answer, got ${ctx.queryCalls} query call(s)`);
+    }
+    return ok;
   }
 
   if (metrics.outcome !== 'answer') return fail(`expected an answer, got ${metrics.outcome}`);

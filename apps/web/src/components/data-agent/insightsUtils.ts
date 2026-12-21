@@ -41,13 +41,15 @@ export function visiblePhaseDetails<T extends { phase: string; status: string }>
 /** How the fast path routed a message (DA2.13); absent on older messages. */
 export interface RoutingData {
   fastPath: boolean;
-  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  route: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information' | null;
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
   escalated: boolean;
   escalationReason?: string | null;
   repairs: number;
   violations?: string[];
   fanOut?: string;
+  /** Question concepts the ontology has no match for (DA3.3); absent on older messages. */
+  conceptCoverage?: { checked: boolean; missing: string[] };
 }
 
 /** Routing from the router and validate artifacts (live) or message metadata (history). */
@@ -73,7 +75,15 @@ export function describeRouting(routing: RoutingData): string {
     clarify: 'Clarification',
     simple: 'Simple (one query)',
     analytical: 'Analytical (multi-step)',
+    information: 'Information (no query)',
   };
+  if (routing.tier === 'information') {
+    // Answered from the context pack's definitions (DA3.6); no SQL ran
+    if (!routing.fastPath) return `${tierLabel.information} · fast path off`;
+    return routing.route && routing.route !== 'information'
+      ? `${tierLabel.information} · decided by the Planner`
+      : tierLabel.information;
+  }
   if (!routing.fastPath) return `${tierLabel[routing.tier]} · fast path off`;
   if (routing.escalated) {
     return routing.route

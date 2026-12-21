@@ -38,7 +38,9 @@ export function routingMetadata(
     ? 'clarify'
     : plan?.complexity === 'conversational'
       ? 'conversational'
-      : 'analytical';
+      : plan?.complexity === 'information'
+        ? 'information'
+        : 'analytical';
   // The router always records routing, so none means the fast path was off
   return {
     fastPath: false,
