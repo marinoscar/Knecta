@@ -355,6 +355,9 @@ export const BENCHMARK_CHECK_NAMES = {
  *   with a reversed fan-out), `notDerivable` (skipped), `inconclusive`.
  * - `value_index_matches`: `phrases`, `recall`, `precision`, `matches`,
  *   `correctMatches`, `inconclusive`.
+ * - `semantic_model_vs_gold` (BM.19): `relationshipsPrecision`,
+ *   `relationshipsRecall`, `relationshipsF1`, and the same three for
+ *   `metrics…` and `primaryKeys…` (apps/api/src/benchmarks/checks/component-checks.service.ts).
  */
 export type BenchmarkCheckMetrics = Record<string, number | null>;
 
