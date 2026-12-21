@@ -41,6 +41,7 @@ model User {
   dataConnections           DataConnection[] @relation("UserDataConnections")
   semanticModels            SemanticModel[]  @relation("UserSemanticModels")
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
+  decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
   benchmarks                Benchmark[]      @relation("UserBenchmarks")
   dataChats                 DataChat[]       @relation("UserDataChats")
@@ -462,6 +463,35 @@ enum SemanticModelStatus {
   failed
 }
 
+enum SemanticElementKind {
+  dataset
+  field
+  relationship
+  metric
+}
+
+enum SemanticElementOrigin {
+  declared
+  inferred
+  model_suggested
+  generated
+  imported
+  user
+}
+
+enum SemanticElementReviewStatus {
+  needs_review
+  accepted
+  rejected
+}
+
+enum SemanticElementCheckStatus {
+  passed
+  failed
+  inconclusive
+  not_checked
+}
+
 enum RunStatus {
   pending
   planning
@@ -578,6 +608,7 @@ model SemanticModel {
   createdByUser User?            @relation("UserSemanticModels", fields: [createdByUserId], references: [id], onDelete: SetNull)
   connection    DataConnection   @relation("ConnectionSemanticModels", fields: [connectionId], references: [id], onDelete: Cascade)
   runs          SemanticModelRun[]
+  elements      SemanticModelElement[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -586,6 +617,42 @@ model SemanticModel {
   @@index([connectionId])
   @@index([status])
   @@map("semantic_models")
+}
+
+// SMQ.5: review state and evidence of one dataset, field, relationship or metric.
+// The Ossie document in semantic_models.model stays the source of truth for content.
+model SemanticModelElement {
+  id              String                      @id @default(uuid()) @db.Uuid
+  semanticModelId String                      @map("semantic_model_id") @db.Uuid
+  kind            SemanticElementKind
+  key             String                      @db.VarChar(500)
+  origin          SemanticElementOrigin       @default(generated)
+  reviewStatus    SemanticElementReviewStatus @default(needs_review) @map("review_status")
+  checkStatus     SemanticElementCheckStatus  @default(not_checked) @map("check_status")
+  reasonCode      String?                     @map("reason_code") @db.VarChar(100)
+  // Counts, ratios and check outcomes; never a warehouse value
+  evidence        Json                        @default("{}")
+  // false: a rejected proposal, absent from the Ossie document
+  inModel         Boolean                     @default(true) @map("in_model")
+  // Ossie fragment of a rejected element so that accepting restores it
+  proposal        Json?
+  editedByUser    Boolean                     @default(false) @map("edited_by_user")
+  decidedByUserId String?                     @map("decided_by_user_id") @db.Uuid
+  decidedAt       DateTime?                   @map("decided_at") @db.Timestamptz
+  runId           String?                     @map("run_id") @db.Uuid
+  createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel     @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  decidedByUser User?             @relation("UserDecidedSemanticModelElements", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  run           SemanticModelRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@unique([semanticModelId, kind, key])
+  @@index([semanticModelId, kind, reviewStatus])
+  @@index([semanticModelId, checkStatus])
+  @@index([decidedByUserId])
+  @@index([runId])
+  @@map("semantic_model_elements")
 }
 
 model SemanticModelRun {
@@ -624,6 +691,7 @@ model SemanticModelRun {
   semanticModel SemanticModel? @relation(fields: [semanticModelId], references: [id], onDelete: SetNull)
   connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Cascade)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
+  elements      SemanticModelElement[]
 
   @@index([createdByUserId])
   @@index([semanticModelId])
