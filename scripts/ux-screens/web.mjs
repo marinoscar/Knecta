@@ -276,6 +276,25 @@ const UNCONNECTED = [
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
 
+// BO.11: the problem the YAML editor shows in the edit shot.
+const YAML_PROBLEM = {
+  severity: 'error', code: 'unknown_reference', document: 'ontology', suggestion: 'Territory',
+  message: 'Teritory is not a concept in this ontology. Did you mean Territory?',
+  path: '/concepts/3/relationships/1/roles/0/concept', concept: 'Customer', conceptPath: '/relationships/1/roles/0/concept',
+};
+
+/** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
+async function editYamlWithProblem(p) {
+  await p.getByRole('button', { name: 'Edit YAML' }).first().click();
+  await p.waitForTimeout(500);
+  const line = p.locator('.cm-line', { hasText: 'concept: Territory' }).first();
+  await line.click();
+  await p.keyboard.press('End');
+  for (let i = 0; i < 'rritory'.length; i += 1) await p.keyboard.press('Backspace');
+  await p.keyboard.insertText('ritory');
+  await p.waitForTimeout(1200);
+}
+
 // BO.10: concept details (GET /business/concepts/:name and its mapping).
 const crel = (owner, name, kind, concepts, sentence, extra = {}) => ({
   key: `${owner}.${name}`, name, kind, concepts, verbalizes: [sentence], multiplicity: 'ManyToOne', calculated: false, status: 'mapped', statusReason: null, ...extra,
@@ -294,6 +313,13 @@ const CONCEPT_DETAILS = {
       name: 'Customer', type: 'EntityType', extends: ['Party'], identify_by: ['account_number'], iri: 'schema:Customer',
       description: 'A person or company that has bought from us at least once. Prospects and test accounts are not customers. A customer keeps one account number for life, even when it moves to another territory or changes its legal name, and it may hold several billing addresses.',
       requires: ['Customer.first_order_date <= today()', 'Customer.account_number != null', 'not Customer.is_test'],
+      annotations: { 'knecta:domain': 'Sales', 'knecta:synonyms': ['client', 'account', 'buyer'] },
+      relationships: [
+        { name: 'account_number', roles: [{ concept: 'AccountNumber' }], multiplicity: 'OneToOne', verbalizes: ['{Customer} is identified by {AccountNumber}'] },
+        { name: 'belongs_to', roles: [{ concept: 'Territory' }], multiplicity: 'ManyToOne', verbalizes: ['{Customer} belongs to {Territory}', '{Territory} has {Customer}'] },
+        { name: 'places', roles: [{ concept: 'Order' }], verbalizes: ['{Customer} places {Order}'] },
+        { name: 'is_active', verbalizes: ['{Customer} is active'] },
+      ],
     },
     attributes: [
       crel('Customer', 'account_number', 'attribute', ['AccountNumber'], '{Customer} is identified by {AccountNumber}', { multiplicity: 'OneToOne' }),
@@ -369,6 +395,8 @@ function respond(method, path) {
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
+    // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
+    if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     return {};
   }
   const table = [
@@ -442,6 +470,9 @@ const SHOTS = [
   { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
   { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
+  { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
