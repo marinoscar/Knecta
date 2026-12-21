@@ -145,3 +145,59 @@ describe('useDataChat — streaming answer text', () => {
     expect(hook.result.current.isStreaming).toBe(false);
   });
 });
+
+describe('useDataChat — preference events', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the source of each suggested preference', async () => {
+    const { hook, stream, sending } = await setup();
+
+    await act(async () => {
+      stream.push({
+        type: 'preference_suggested',
+        suggestions: [
+          { key: 'Which year?', value: '2025', source: 'auto_captured', question: 'Which year?' },
+          { key: 'Which region?', value: 'All regions', source: 'auto_assumed', question: 'Which region?' },
+        ],
+      });
+    });
+    await waitFor(() => expect(hook.result.current.preferenceSuggestions).toHaveLength(2));
+    expect(hook.result.current.preferenceSuggestions.map((s) => s.source)).toEqual([
+      'auto_captured',
+      'auto_assumed',
+    ]);
+
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Done', status: 'complete', metadata: {} });
+      stream.close();
+      await sending;
+    });
+  });
+
+  it('keeps the source of each auto-saved preference', async () => {
+    const { hook, stream, sending } = await setup();
+
+    await act(async () => {
+      stream.push({
+        type: 'preference_auto_saved',
+        preferences: [{ key: 'Which region?', value: 'All regions', source: 'auto_assumed' }],
+      });
+    });
+    await waitFor(() =>
+      expect(hook.result.current.autoSavedPreferences).toEqual([
+        { key: 'Which region?', value: 'All regions', source: 'auto_assumed' },
+      ]),
+    );
+
+    await act(async () => {
+      stream.push({ type: 'message_complete', content: 'Done', status: 'complete', metadata: {} });
+      stream.close();
+      await sending;
+    });
+  });
+});
