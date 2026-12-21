@@ -8,13 +8,15 @@ The technical details (endpoints, token claims, tool schemas) are in [specs/MCP.
 
 ## What the AI app can do
 
-Once connected, the AI app can use four tools. All of them act as you, with your permissions.
+Once connected, the AI app can use six tools. All of them act as you, with your permissions.
 
 | Tool | What it does, in plain words | Needs this permission |
 |---|---|---|
 | `list_ontologies` | Lists the ontologies (business data models) you can ask about. | See your ontologies |
 | `get_ontology` | Shows one ontology: its datasets and how they relate. No data rows. | See your ontologies |
 | `get_dataset_schema` | Shows the columns of one dataset: names, types, descriptions. No sample values. | See your ontologies |
+| `list_concepts` | Lists the business concepts of an ontology (Customer, Order, ...) with a one-line summary and data status. Filter by domain or name; results come in pages. | See your ontologies |
+| `get_concept` | Shows one business concept: its description, attributes and relationships as plain sentences, rules and data status. | See your ontologies |
 | `ask_question` | Asks the Knecta Data Agent a question in plain language. Returns an answer, charts and lineage. It creates a chat in your account. | Ask the Data Agent questions |
 
 `ask_question` is the only tool that changes anything: it creates a chat. The chat name starts with the app's name, for example `[Claude] Top customers by revenue`. A question that takes too long returns a partial result (`status: "partial"`) with the chat id. The answer then appears in that chat. If the Data Agent needs more detail, the result has `status: "clarification_needed"` and a list of `clarificationQuestions`, each with a default assumption. If the ontology has no data for the question, the result has `status: "cannot_answer"`, the reason in the answer and, when known, `missingConcepts` (the words in your question the data has nothing for). A question about what the data contains or means is answered with `status: "complete"` and no rows.
@@ -76,7 +78,7 @@ Every app sends you to the same Knecta page. It shows:
 
 | Permission shown | Scope | What it lets the app do |
 |---|---|---|
-| See your ontologies and their datasets | `ontologies:read` | Use `list_ontologies`, `get_ontology`, `get_dataset_schema`, and read the ontology resources. |
+| See your ontologies and their datasets | `ontologies:read` | Use `list_ontologies`, `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept`, and read the ontology resources. |
 | Read your Data Agent chats | `data_agent:read` | Reserved. No tool needs it yet. |
 | Ask the Data Agent questions (creates chats) | `data_agent:write` | Use `ask_question`. |
 
@@ -113,7 +115,7 @@ OpenAI has renamed apps and connectors to "plugins". Menu names may differ. **Ch
 
 Notes:
 
-- ChatGPT treats a tool without `readOnlyHint` as a write and asks you to confirm it. `ask_question` creates a chat, so ChatGPT asks first. The three other tools are read only.
+- ChatGPT treats a tool without `readOnlyHint` as a write and asks you to confirm it. `ask_question` creates a chat, so ChatGPT asks first. The five other tools are read only.
 - If you need to give permission later, ChatGPT shows the sign-in again inside the chat.
 - A workspace that restricts domains needs extra setup on the OpenAI side. **Check the vendor's current docs.**
 

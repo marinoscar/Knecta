@@ -330,7 +330,7 @@ Scope names equal the RBAC permission names.
 
 | Scope | Label shown to the user | Used by |
 |---|---|---|
-| `ontologies:read` | See your ontologies and their datasets | `list_ontologies`, `get_ontology`, `get_dataset_schema`, resources |
+| `ontologies:read` | See your ontologies and their datasets | `list_ontologies`, `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept`, resources |
 | `data_agent:read` | Read your Data Agent chats | Reserved. No tool needs it yet. |
 | `data_agent:write` | Ask the Data Agent questions (creates chats) | `ask_question` |
 
@@ -452,6 +452,8 @@ Registered with `server.registerTool`. Every tool sets `title`, a zod input sche
 | `list_ontologies` | `ontologies:read` | true | false | false | true |
 | `get_ontology` | `ontologies:read` | true | false | false | true |
 | `get_dataset_schema` | `ontologies:read` | true | false | false | true |
+| `list_concepts` | `ontologies:read` | true | false | false | true |
+| `get_concept` | `ontologies:read` | true | false | false | true |
 | `ask_question` | `data_agent:write` | false | false | false | false |
 
 ### `list_ontologies`
@@ -462,12 +464,53 @@ Output: `{ ontologies: [{ id, name, description, status, datasetCount, relations
 ### `get_ontology`
 
 Input: `{ ontologyId: uuid }`.
-Output: `{ id, name, description, status, datasets: [{ name, description, columnCount }], relationships: [{ from, to, name }], truncated? }`. The ontology must be ready.
+Output: `{ id, name, description, status, datasets: [{ name, description, columnCount }], relationships: [{ from, to, name }], conceptCount, domains: string[], truncated? }`. The ontology must be ready. `conceptCount` and `domains` (the distinct `knecta:domain` values, sorted) come from the business layer through `BusinessOntologyReadService` (BO.14); both are `0` and `[]` before the layer has concepts.
 
 ### `get_dataset_schema`
 
 Input: `{ ontologyId: uuid, dataset: string (1 to 512) }`.
 Output: `{ ontologyId, dataset, description, columns: [{ name, type, description, nullable }], truncated? }`. Metadata only: no sample values and no rows.
+
+### Concept tools (BO.14): `list_concepts` and `get_concept`
+
+Read-only views of the business layer (epic #202), read through `BusinessOntologyReadService` only. **There is no concept write tool**: concepts, relationships and mappings change only through the business endpoints in Knecta. `apps/api/test/architecture/business-ontology.spec.ts` fails if anything under `mcp/` imports the write service or if any MCP tool name starts with `create_`, `update_` or `delete_`. The ontology must exist and be ready (`not_found`, `ontology_not_ready`). Shaping lives in `apps/api/src/mcp/mcp-concept-tools.ts`.
+
+`list_concepts`
+
+Input: `{ ontologyId: uuid, domain?: string, query?: string, limit?: 1..100 (default 50), cursor?: string }`. `domain` matches `knecta:domain` exactly, case-insensitive; `query` matches the name or display name (contains, case-insensitive).
+Output: `{ ontologyId, concepts: [{ name, displayName, domain, summary, status, linkCount, attributeCount }], total, nextCursor, truncated? }`.
+
+- Concepts come in layer order (position, then name). `summary` is the first sentence of the description, at most 200 characters. `linkCount` and `attributeCount` count the concept's own relationships (not inherited ones). `status` is the derived mapping status (`none`, `partial`, `conflicting`, `mapped`; null for value types and calculated concepts).
+- `total` counts every concept matching the filters. `nextCursor` is an opaque string, or `null` on the last page; pass it back with the same filters to read the next page. A cursor the server did not issue returns `invalid_cursor`.
+
+`get_concept`
+
+Input: `{ ontologyId: uuid, name: string }` (the concept name, case-sensitive).
+Output:
+
+```ts
+{
+  ontologyId: string,
+  name: string,
+  displayName: string | null,           // knecta:display_name
+  description: string,                  // at most 2,000 characters; truncated: true when cut
+  domain: string | null,                // knecta:domain
+  kindOf: string[],                     // supertypes, nearest first
+  identifiedBy: string[],               // identify_by
+  synonyms: string[],                   // knecta:synonyms
+  attributes: { name: string, sentence: string, valueType: string | null }[],
+  relationships: { key: string, sentences: string[], concepts: string[], multiplicity: 'ManyToOne' | 'OneToOne' | null, calculated: boolean }[],
+  rules: string[],                      // the concept's requires
+  status: 'none' | 'partial' | 'conflicting' | 'mapped' | null, // mapping status (BO.6, deriveStatus); null for value types and calculated concepts
+  statusReason: string | null,          // why not mapped (e.g. 'no_object_mapping'); null when mapped
+  truncated?: boolean
+}
+```
+
+- `attributes` are the concept's relationships to value types; `relationships` are its links to entity types and its flags (no roles). `key` is `Concept.relationship`. Sentences are the verbalization patterns with placeholders replaced by the concept name (`{Customer:buyer} places {Order}` → `Customer places Order`). `calculated` is true when the relationship has `derived_by`.
+- An unknown name returns `not_found`.
+
+Both tools audit `mcp.tool_called` with `{ tool, clientId, outcome }` only: never a concept name, description or filter.
 
 ### `ask_question`
 
@@ -505,7 +548,7 @@ Behaviour:
 - While it runs, it sends `notifications/progress` when the request has a progress token, with a heartbeat.
 - The timeout default is 120 seconds and the maximum is 220, under Claude's 240 second limit. The agent keeps running after a timeout and finishes the chat.
 - A large answer drops `charts`, then `lineage`, then trims `answer`, and sets `truncated`.
-- Failures: `agent_error`, `planning_failed` (the Planner returned no plan after a retry; no data was queried), `no_answer`, `busy`, `not_found`, `ontology_not_ready`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
+- Failures: `agent_error`, `planning_failed` (the Planner returned no plan after a retry; no data was queried), `no_answer`, `busy`, `not_found`, `ontology_not_ready`. `list_concepts` can also return `invalid_cursor`. Every tool can also return `insufficient_scope`, `forbidden` or `internal_error`.
 
 ### Scope errors
 
@@ -531,7 +574,7 @@ interface ChartSpec {
 
 ### Server instructions
 
-The server `instructions` start with a self-contained summary (first 512 characters): call `list_ontologies`, then `get_ontology` and `get_dataset_schema`, then `ask_question`.
+The server `instructions` start with a self-contained summary (first 512 characters): call `list_ontologies`, then `get_ontology` and `get_dataset_schema`, `list_concepts` and `get_concept` (read-only), then `ask_question`.
 
 ---
 
@@ -664,7 +707,7 @@ Permissions: `oauth_clients:read` and `oauth_clients:write`, Admin only.
 | Suite | Path |
 |---|---|
 | OAuth unit and integration | `apps/api/src/oauth/*.spec.ts`, `apps/api/test/oauth.integration.spec.ts` |
-| MCP unit and integration | `apps/api/src/mcp/*.spec.ts`, `apps/api/test/mcp.integration.spec.ts` |
+| MCP unit and integration | `apps/api/src/mcp/*.spec.ts`, `apps/api/test/mcp.integration.spec.ts`, `apps/api/test/mcp-concepts.integration.spec.ts` (concept tools; `MCP_TRANSCRIPT_OUT=<file>` writes a JSON-RPC transcript) |
 | Hosted-client conformance | `apps/api/test/mcp-hosted-clients.integration.spec.ts` with `apps/api/test/helpers/hosted-mcp-client.ts` |
 | Web | `apps/web/src/pages/oauth/`, `ConnectedAppsPage`, `AiClientsPage` tests |
 
