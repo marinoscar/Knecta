@@ -1,6 +1,6 @@
 # Ontology Feature Specification
 
-> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types, validator, API, Neo4j projection and mapping status exist ([Business layer](#business-layer)); its screens are not built yet. The rest of this spec describes the current graph.
+> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types, validator, API, Neo4j projection, mapping status and read slices exist ([Business layer](#business-layer)); its screens are not built yet. The rest of this spec describes the current graph.
 
 ## Table of Contents
 
@@ -906,7 +906,7 @@ Values are warehouse data copied into Knecta: read only through the ontology (`o
 
 ## Business layer
 
-Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.3 to BO.6. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.3 to BO.7. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
 
 Invariants (epic 4.1):
 
@@ -980,7 +980,8 @@ Expressions in `requires` and `derived_by` are stored and checked for shape only
 | `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools and slices |
 | `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `validate`, and `seed` (called only by `BusinessSeedService`). Not exported |
 | `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers`, `annotateProblems` |
-| `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
+| `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
+| `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
 
 The write path, the same for every write (and the seed):
 
@@ -1032,6 +1033,34 @@ Counts on `Concept`: `attributeCount` (owned attributes), `linkCount` (links it 
 `reasons` lists every reason that applies in the order `several_sources`, `unknown_dataset`, `unknown_field`, `unmapped_members`; `reason` is the first. Value types, calculated concepts (and their relationships) and calculated relationships have status `null`. Without the semantic model the dataset and field checks cannot run and are skipped. A relationship counts as mapped when a link mapping (at any depth) or a referent mapping at the top of an object mapping names it, bare or as `Concept.name`. `GET /concepts/:name` returns `status`, `statusReason`, `statusReasons` and `sources` on the concept and `status` / `statusReason` on every attribute, link, flag and inherited relationship (an inherited one with its owner's mapping).
 
 Tests: `mapping-status.spec.ts` (one case per status and reason code, preferred source, calculated, no model, `describeConcept`), `business-projection-plan.spec.ts` (node and edge counts of the three Ossie examples, including the 3-role `Flight.registers_longitude_series` and the 0-role flags, the people loop; referrers; embedding texts) and `business-projection.service.spec.ts` (a refresh of one concept writes it and its referrers only, counted on the Cypher rows; removed names; unchanged text not re-embedded; no provider; stale marking and retry; serialised refreshes; the static check that no Cypher writes `Dataset`, `Field` or `Metric`).
+
+### Slices (BO.7)
+
+No screen reads the whole layer. `BusinessSlicesService` (`business-slices.service.ts`) serves five read slices from the projection; `business-slices.ts` holds the pure slicing and the response types. Routes are in `BusinessOntologyController`, `ontologies:read` (a Viewer can read), shapes in [`docs/API.md`](../API.md#business-layer-slices-bo7).
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /business/summary` | Counts (entity concepts, value types, attributes, links), domains with their concept count and attention counts (`none`, `partial`, `conflicting`), links between each pair of domains, status counts, `notConnected`, `calculated` |
+| `GET /business/overview` | Entity concepts as parallel arrays (`names`, `domain` index, `degree`, `status` code) and linked pairs as flat index pairs |
+| `GET /business/concepts` | Paged list (50 by default, 100 at most) with filters and sorts; rows carry `summary`, never the description |
+| `GET /business/concepts/:name/neighbourhood` | Concepts within 1-3 hops, at most `limit` (60 by default, 150 at most), links among them, group entries for fan-outs |
+| `GET /business/hierarchy` | One level of the "kind of" hierarchy with child and descendant counts |
+
+**Reading.** Each request reads the layer `version` and `projection_stale` from Postgres; a stale projection is re-projected first (`retryIfStale`). Two read-only Cypher statements (`SLICE_CYPHER`) read the concepts (with the first 160 characters of the description, `statusReason` and the `MAPS_TO` dataset names) and the relationships with their `PLAYS` role names. Both filter by `ontologyId` and have an explicit `LIMIT` (20,000 concepts, 50,000 relationships; a warning is logged when reached). No embedding and no full description is read. The relationships statement reads `PLAYS` with a pattern comprehension anchored on the relationship node: with `OPTIONAL MATCH (c:Concept {ontologyId})-[:PLAYS]->(r)` the planner scans every concept per relationship (9 million rows on the 3,000-concept fixture).
+
+**Cache.** The rows become a `SliceIndex` (in memory), from which every slice is cut. The index, the summary and the overview are cached per ontology under the key layer `version` + projection generation (`BusinessProjectionService.generation`, bumped after each refresh or removal), so an edit and a re-projection without a version change (after a rebuild) are both seen. Nothing is cached while a refresh runs or the projection is still stale. The cache holds 16 ontologies and lives in the API process. A Neo4j failure answers 503.
+
+**Rules of the slices.**
+- *Domain*: `knecta:domain`; concepts without one are in `Unassigned` (also the value of the `domain` filter).
+- *Not connected*: an entity concept with `degree` 0 (no link to another concept; a loop alone does not connect). `summary.notConnected` counts exactly what `GET /concepts?connected=false` lists. `connected` only matches entity concepts.
+- *Status*: `status` and `statusReason` as in [Mapping status](#mapping-status-bo6). In `overview.status`: 0 `none`, 1 `partial`, 2 `conflicting`, 3 `mapped`, -1 no status.
+- *Domain links*: each link relationship adds 1 to every pair of distinct domains among its entity concepts.
+- *Neighbourhood*: breadth-first from the centre over links, nearest and most connected first, until `limit` concepts (the centre included); `truncated` is true when one was left out, `total` counts every concept within `depth`. The relationships of a concept are bucketed by relationship name and the role the concept plays; a bucket with more than 12 other concepts becomes a group `{ id: "g:<around>:<name>:<position>", around, relationshipKey (the key, or "*.<name>" when several relationships are pooled), label, count }` and its members are not added unless `expand` names the group. A link is returned when two of its concepts are in the slice (or it is a loop on one). The centre also walks the links of its supertypes; those carry `inheritedFrom` (the supertype whose role the centre plays). Attributes and flags are inside each concept, with `status` and `statusReason`; roles carry `valueType` (true for a value type or a built-in value type).
+- *Hierarchy*: roots are entity concepts with no declared supertype; a concept with several parents is listed under each; `descendants` counts distinct transitive subtypes; at most `limit` rows (1,000 by default), `X-Total-Count` gives the total.
+
+**Scale (epic 4.9).** `apps/api/test/fixtures/large-business-ontology.ts` generates 3,000 concepts (2,900 entity, 100 value types) and 3,000 relationships (2,000 links, 800 attributes, 200 flags), 12 domains, 40 entity concepts with no link, four-level hierarchies with concepts of two parents, three-role links, loops and a hub with a fan-out of 150. `test/business-slices.scale.spec.ts` (in CI, in-memory graph) and `test/integration/business-slices-neo4j.spec.ts` (opt-in, `BUSINESS_NEO4J_URL`, a real Neo4j) check every response under 300 KB and 500 ms and print the sizes and times; the live test also checks that the real graph answers exactly what the in-memory fake answers. Largest responses: overview 122 KB, neighbourhood of 150 concepts 149 KB, hierarchy roots 60 KB.
+
+Tests: `business-slices.service.spec.ts` (small fixture `test/fixtures/small-business-ontology.ts`: a three-role relationship, a loop, a flag, a concept with two parents, a concept with no link, a fan-out of 20, an inherited link; Cypher filters and LIMIT; cache keys; stale retry; 404 and 503), `test/business-slices.integration.spec.ts` (Viewer 200, 401, query validation 400, 404).
 
 ### Seed (BO.5)
 

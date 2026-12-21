@@ -469,6 +469,11 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/ontologies/:id/business/export?part=ontology|mapping&format=yaml|json` - Export the Ossie document as an attachment (`ontologies:read`)
 - `GET /api/ontologies/:id/business/concepts/:name/export?format=yaml|json` - Export one concept (`ontologies:read`)
 - `POST /api/ontologies/:id/business/import` - Import an Ossie ontology (and mapping) document, `replace` or `merge`, with `dryRun` (`ontologies:write`)
+- `GET /api/ontologies/:id/business/summary` - Domains with counts and attention, links between domains, status counts, not connected, calculated (`ontologies:read`; cached per layer version)
+- `GET /api/ontologies/:id/business/overview` - Entity concepts as compact parallel arrays (name, domain, degree, status) and link pairs as indices (`ontologies:read`; cached)
+- `GET /api/ontologies/:id/business/concepts` - Paged list (50, at most 100): filters `q`, `domain`, `status`, `kindOf`, `calculated`, `connected`, `type`; sort `name`, `degree`, `attributes` (`ontologies:read`)
+- `GET /api/ontologies/:id/business/concepts/:name/neighbourhood` - Concepts and links within `depth` 1-3, at most `limit` (60, at most 150), fan-outs over 12 as groups (`expand=<id>`), `truncated` (`ontologies:read`)
+- `GET /api/ontologies/:id/business/hierarchy?parent=` - One level of the "kind of" hierarchy with child and descendant counts (`ontologies:read`)
 - `POST /api/ontologies/:id/business/seed` - Seed a draft business model from the semantic model (`ontologies:write`; deterministic, drafts only; 409 when a model exists unless `mode: "add_missing"`, which adds concepts only for unmapped datasets). Also runs at ontology creation; `node scripts/backfill-business-seed.mjs` seeds older ontologies once
 
 A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
