@@ -21,6 +21,8 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 15. [Limits and known gaps](#15-limits-and-known-gaps)
 16. [Reference](#16-reference)
 
+Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`; 409 `RESEARCH_DISABLED` while `dataAgent.research.enabled` is off); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
+
 ---
 
 ## 1. Overview and principles
@@ -32,7 +34,7 @@ The agent is a LangGraph `StateGraph` (`apps/api/src/data-agent/agent/graph.ts`)
 ### Principles
 
 1. **The ontology decides structure; the LLM decides meaning.** Which tables exist, how they join, what a metric's formula is and which values a column holds come from the graph through code. The LLM maps the question to those objects and writes SQL around them.
-2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, not built yet) may navigate the business layer through bounded read-only tools.
+2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, behind `dataAgent.research.enabled`, default off; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) may navigate the business layer through bounded read-only tools, in its scope stage only.
 3. **One query by default.** A question that one SQL statement can answer does not need the multi-step pipeline.
 4. **Nothing fails silently.** A fallback, a skipped check, a repair or a truncated result is recorded in the message metadata and shown to the user as a caveat.
 5. **Every change is measured** against the benchmark (section 14) for accuracy, LLM call count and latency.
@@ -73,7 +75,7 @@ The first Grounding box is `GroundingService.buildContextPack`; it runs before t
 
 ### Answer-time guards (epic #166)
 
-Seven guards act at answer time. Each has a switch under `dataAgent.guards` (see [SETTINGS.md](SETTINGS.md#data-agent-answer-time-guards-dataagentguards-epic-166)), is a pure check or a bounded step, and records its outcome in the message metadata. With a switch off, the agent behaves as before that guard existed.
+Eight guards act at answer time. Each has a switch under `dataAgent.guards` (see [SETTINGS.md](SETTINGS.md#data-agent-answer-time-guards-dataagentguards-epic-166)), is a pure check or a bounded step, and records its outcome in the message metadata. With a switch off, the agent behaves as before that guard existed.
 
 | Guard | Switch, default | Where it runs | Extra LLM calls | Metadata | Caveat or answer text |
 |---|---|---|---|---|---|
@@ -84,6 +86,7 @@ Seven guards act at answer time. Each has a switch under `dataAgent.guards` (see
 | Answer numbers (DA3.4, #171) | `answerNumbers.enabled`, **off** | Explainer, after the stream, data answers only | 0 when ok, 1 on rewrite or fallback (`narrative_rewrite`) | `metadata.answerCheck` | "The answer text was regenerated because its figures did not match the result."; "... was replaced with the result rows." |
 | Repair suggestions (DA3.5, #172) | none (always on) | Executor and Validate repair prompts | 0 | `stepResults[].repairSuggestions`, `routing.repairSuggestions` | none |
 | Information route (DA3.6, #173) | `information.enabled`, on | Router or Planner, then the Explainer | 1 (`information_narrative`, instead of the data path) | `routing.route`/`tier` `information` | "Answered from the ontology's definitions; no data was queried." |
+| Metric conformance (DA4.4, #337) | `metricConformance.enabled`, on; `metricConformance.repair` **off** | Explainer, on the evidence receipt of a data answer (code check); with `repair` on, the Executor sends a step's query back once through `runValidatedQuery` | 0; with `repair` on, at most 1 per step (the single repair) | `metadata.guards.metricConformance` `{ checked, verbatim, adapted }`; evidence check `metric_conformance` | "`<metric>` was not applied as defined: ..." |
 
 **Business terms (BO.13, #215).** With `dataAgent.businessOntology.enabled` (default **off**; see "Business concepts" in section 3), concept coverage also knows the business layer: a blocking concept that names a business concept with status `none` ends in `cannotAnswer` with reason `no_data_yet` ("The business model defines Supplier, but no data is mapped to it yet.", the concept's display name and definition, `cannotAnswer.concepts`, `routing.conceptCoverage.noDataYet`, and the caveat "The business model defines Supplier, but no data is mapped to it yet; no query was run." from `utils/result-caveats.ts`). A phrase that matches nothing keeps `no_matching_data`; when some missing concepts have no data yet and others match nothing, the reason is `no_matching_data` and the refusal still names the concepts that exist. A concept with data in the pack covers its synonyms (`coveredBy: 'concept'`). On the information route any matched concept covers its phrase, whatever its status, so "what does Supplier mean?" is answered from its definition.
 
@@ -217,6 +220,18 @@ On, `GroundingService` reads the business projection of BO.6 through `BusinessTe
 - **Failures.** `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` are pack warnings and also answer caveats (`businessTermsCaveats`); the pack is then built without the failed part.
 
 The Router, Planner and SQL Builder prompts get a **Business terms** block after the model context and metrics, starting with the sentence "These describe meaning. Use only the datasets, fields and joins listed above to write SQL." Each concept is one line (definition, "Also called", "Data: <datasets>" or "Data: none mapped yet"), each relationship one sentence. No tool lists concepts and no LLM call navigates the business layer.
+
+### Research sub-question packs (DA4.10, #343)
+
+A Deep research run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#locate-as-built-343)) grounds each sub-question of its brief with `GroundingService.buildContextPackForSubQuestion({ ontologyId, text, concepts, contextConcepts?, carryDatasets, settings?, businessCatalog?, mappingFields? })`. Standard `buildContextPack` is not changed (both share one private builder; with no research input the code path is the Standard one, and `business-terms-off.spec.ts` passes unchanged).
+
+- **Retrieval** is the Standard retrieval for the sub-question text: one embedding call, vector and lexical matching, bridges, value matches, verified examples, metrics, trimming and the budget.
+- **Business layer always on.** The business concepts are read whatever `dataAgent.businessOntology.enabled` says. The sub-question's `concepts`, then the brief's context concepts, lead the matched concepts (so the Business terms block holds them first), then the concepts the text matches.
+- **Required datasets.** Every dataset a sub-question concept `MAPS_TO` joins the candidates with the reason `concept:<name>`, beyond `maxDatasets` and the 4-dataset concept cap. `carryDatasets` (the datasets of the findings it depends on) join with the reason `dependency`, also beyond every cap. Context concepts and concepts matched by the text add datasets as in BO.13 (at most 4).
+- **Trimming** never removes a dataset; for a research pack the fields the concepts' mappings read (`mappingFields`, parsed from the stored mappings by `BusinessTermsReader.loadMappingFields`) are kept with the matched, key, time and join columns.
+- **Joins** are unchanged: only the resolver's declared paths. A business relationship never becomes a join.
+
+`GroundingService.loadBusinessCatalog` and `loadConceptMappingFields` let the Locate stage read the catalog and the mapping fields once per run. No Cypher query was added: the catalog read is the BO.13 one (filtered by `ontologyId`), the mapping fields come from PostgreSQL.
 
 ### Value matches
 
@@ -400,7 +415,31 @@ On a revision (the Verifier sent the run back) the same grounding is used and th
 
 ### The join check
 
-`checkAllQueryJoins` (`utils/join-check.ts`) compares each query's `relationshipsUsed` and `datasetsUsed` with the step's resolved tree: every relationship named must be declared for the step, and together they must connect every dataset the query reads. A violation triggers one regeneration (`purpose` `query_generation_join_check_retry`) with the violations quoted, and the SSE event `join_check_failed` (`attempt` 1). A second violation emits it with `attempt` 2 and ends the run as `cannotAnswer` with detail `join_check_failed: ...`; no query is run. This is a check on the model's own declaration plus the dataset set, not a SQL parser: it prevents the model from joining through an undeclared path it admits to, and it is the reason `relationshipsUsed` is mandatory.
+`checkAllQueryJoins` (`utils/join-check.ts`) checks each query in two ways.
+
+- **The declaration.** The query's `relationshipsUsed` and `datasetsUsed` are compared with the step's resolved tree: every relationship named must be declared for the step, and together they must connect every dataset the query reads.
+- **The statement (DA4.3, #336).** The SQL itself is parsed with `analyzeSql` (`agent/sql/sql-analysis.ts`, below) in the connection's dialect. Each table is matched to a dataset of the join plan by its `source` (table, and schema when the SQL names one; else by dataset name). Every join in the statement, including joins inside CTEs and subqueries and comma joins read from the WHERE equalities, must be a relationship of the step's join tree or alternatives with exactly the same ON column pairs (either direction), and that relationship must be listed in `relationshipsUsed`. A join of two CTEs pre-aggregated to the same key (the fan-out pattern of section 4) matches when both sides are the many-side columns of two allowed relationships to the same dataset on the same key, and both are listed. A join with no column equality, or on other columns, matches nothing. The violation names the two datasets, the ON columns the SQL used and the relationship the step allows for that pair.
+
+A violation of either kind triggers one regeneration (`purpose` `query_generation_join_check_retry`) with the violations quoted, and the SSE event `join_check_failed` (`attempt` 1). A second violation emits it with `attempt` 2 and ends the run as `cannotAnswer` with detail `join_check_failed: ...`; no query is run.
+
+Each grounded step records what was compared: `joinCheckSource` is `parsed_sql` when every join of its statement was checked, `declared` when only the declaration was, with `joinCheckReason` (reason code and text): the parser does not support the dialect (`unsupported_dialect`), could not read the statement (`parse_error`), the statement is not a single query (`multiple_statements`, `not_a_query`), a joined table matched no dataset (`table_not_mapped`) or a join on a CTE or subquery could not be traced to its tables (`join_not_traced`). A `declared` step adds the caveat "Step N: the joins were checked against the relationships the query declared, not against the SQL itself: <reason>." (`joinCheckCaveats` in `utils/result-caveats.ts`). It is never reported as parsed. The benchmark's `declared_joins` grading still calls `checkAllQueryJoins` without a dialect, so it checks the declaration only.
+
+### SQL analysis (DA4.3, #336)
+
+`analyzeSql(sql, dialect)` (`agent/sql/sql-analysis.ts`, pure, no I/O, no logging) returns a `SqlAnalysis` (type in `docs/specs/DATA_AGENT_RESEARCH.md`): the base tables with alias and schema (CTE names excluded), the joins (each side named by `tableKey`, `schema.name` or `name`; a CTE or subquery side traced to the base table of its join column, else named by its alias), the columns referenced, the filters (a column, or the one column inside a function or cast, compared with a literal in WHERE, HAVING or a join condition; `value` is the literal's SQL text or null), the outer GROUP BY, whether anything aggregates and the outer row limit (LIMIT, TOP, FETCH). Anything else returns `{ parsed: false, reason }`; the reason never contains the SQL.
+
+The parser is `node-sql-parser` (Apache-2.0, CommonJS). `sqlDialectOf` maps the connection type; `SQL_PARSER_GRAMMARS` the grammar tried for each dialect:
+
+| Connection | Dialect | Grammar | Not covered (falls back) |
+|---|---|---|---|
+| PostgreSQL | `postgresql` | `postgresql` | `QUALIFY` |
+| Snowflake | `snowflake` | `snowflake` | — (`QUALIFY`, `ILIKE`, `::` read) |
+| MySQL | `mysql` | `mysql` | `ILIKE`, three-part names |
+| SQL Server | `sqlserver` | `transactsql` | `ILIKE` |
+| Databricks | `databricks` | `hive`, then `bigquery` for `catalog.schema.table` names (both read backtick identifiers and double-quoted strings, as Databricks does) | `ILIKE`, `QUALIFY` |
+| S3, Azure Blob | `duckdb` | `postgresql` | `QUALIFY`, DuckDB-only syntax |
+
+Grammars are the parser's `database` option. A statement no grammar of its dialect reads is `parse_error`, and every consumer falls back: the join check to the declaration, the lineage to the plan, DuckDB view registration to the regular expression.
 
 The SQL Builder also compares `expectedColumns` with the YAML's column names. A column that does not exist is a warning in the step notes, not a failure.
 
@@ -422,7 +461,7 @@ Before any query runs, the Executor validates it (section 6): the read-only vali
 The Executor (`nodes/executor.node.ts`) runs the plan's steps in dependency order. For a SQL step it calls `runValidatedQuery` (`utils/validated-query.ts`):
 
 1. **Read-only validation and dry run.** `DiscoveryService.validateQuery` runs `validateReadOnly` and then `EXPLAIN` (never `EXPLAIN ANALYZE`; `EXPLAIN USING TEXT` on Snowflake) so the warehouse parses, binds and plans the statement without running it. A statement that cannot be dry-run (`SHOW`, `DESCRIBE`) skips this step (`validateSkipped`).
-2. **One repair** on failure (section 5).
+2. **One repair** on failure (section 5). With the metric conformance repair on (section 8, DA4.4), a statement whose dry run passed but that names a pack metric without applying it spends this one repair on the metric definitions; the original runs when that repair is not usable.
 3. **Execution** with `DiscoveryService.executeQuery`, once, with `FULL_QUERY_ROW_CAP = 500` pushed to the warehouse: the driver reads at most 501 rows (PostgreSQL cursor fetch, Snowflake streamed rows, DuckDB result stream) and reports `truncated`. The query text is never rewritten for the cap, so the user's own `ORDER BY` and `LIMIT` keep their meaning. The step state keeps the first `STATE_ROW_LIMIT = 100` rows; the Explainer is told when only a part of the rows was used.
 
 **Connection reuse.** `DiscoveryService` runs on pooled sessions (`WarehouseConnectionPool`, `apps/api/src/connections/pool/`): up to 4 per connection, idle expiry 5 minutes, a ping before reuse after 10 seconds idle, eviction when the connection is edited or deleted. Session setup is paid once per pooled session, not twice per step. Settings and driver details: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md).
@@ -516,7 +555,32 @@ With `dataAgent.businessOntology.enabled` (BO.13) the prompt adds "Business defi
 
 **Answer numbers (DA3.4, #171, off by default).** With `dataAgent.guards.answerNumbers.enabled` on, after the stream ends for a data answer `checkAnswerNumbers` (`utils/answer-numbers.ts`, pure code, ported from NVIDIA `answer_numbers.py`) compares the figures the text cites with the full result rows (up to 500, not the 100 of the prompt). Years, dates, times, ordinals, list numbers, integers 0 to 10 and numbers that appear in the question, SQL or caveats are ignored. A figure is supported when it is a cell, the row count, a column sum, minimum, maximum or average, or (up to 20 rows) a difference, ratio, percent change or share of the total, rounded to the written precision or within 1%. The check fails only when the rows hold numbers, the answer cites at least one, and none is supported. Then one non-streamed call (`narrative_rewrite`) rewrites the answer from the rows and the result is rechecked; if it fails again, the answer is replaced by "Result of the query:" and up to 10 rows. The final `text` event replaces the streamed chunks. Outcome `not_applicable` covers no data steps, no numeric rows, a truncated result or more than 24,000 characters of rows.
 
-The Explainer builds `dataLineage` in code (no LLM): the datasets named in the plan, the joins of the join plan with their ON columns, the time window, filters and grain from the plan, and the total row count.
+The Explainer builds `dataLineage` in code (no LLM, `agent/sql/sql-lineage.ts`, DA4.3). The datasets, joins (`from`, `to`, `on` as `left columns = right columns`) and filters (`dataset.column OPERATOR literal`, `(expression)` for a non-literal, `(after aggregation)` for HAVING) come from `analyzeSql` of the SQL that ran for each step with a result: the repaired statement after a repair, else the generated one. Tables map back to dataset names through the context pack and the join plan (a table that maps to none keeps its name as written). The time window and grain come from the plan. `rowCount` is the row count of the final SQL step in plan order, not a sum. `source` is `parsed_sql`. When any statement cannot be analysed (or the connection has no parser dialect) the whole lineage comes from the plan as before (the plan's datasets, the join plan's joins, the plan's filters), `source` is `plan`, and the caveat "The data lineage and the evidence come from the plan, not from the SQL that ran: step N could not be analysed (<reason>)." is stored (the evidence receipt below is then `declared` too). With no SQL step (Python only) the lineage comes from the plan without a caveat and without `source`.
+
+### Evidence receipt (DA4.4, #337)
+
+Every data answer carries `metadata.evidence`, an `Evidence` object built in code by `buildEvidence` (`agent/evidence/build-evidence.ts`, pure; type in `agent/evidence/types.ts`; contract in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) sections 3 and 8). No model writes it. It is built on the Explainer's data path only, so conversational, information, clarification and cannot-answer messages have none.
+
+| Field | Source |
+|---|---|
+| `datasets`, `columns`, `joins`, `filters`, `grain` | `analyzeSql` of each statement that ran (the empty-result repair's, else the dry-run repair's, else the generated SQL). Tables map to datasets through the pack and the join plan. A column the parser cannot tie to a table (an output alias) is not cited. A join is named by the declared relationship of the step's tree or alternatives, the join plan or the pack with the same datasets and ON columns (`matchingEdges` of the join check); a join that matches none is shown as `(not a declared relationship)`, never given a name. `grain` is the last statement's GROUP BY as `dataset.column` (`single total` for an aggregate without GROUP BY) |
+| `filters[].resolvedFrom` | `empty_result_repair` when the empty-result probe's kept repair changed that literal; `value_index` when a value-index match of the pack has that dataset, field and value |
+| `metrics` | Pack metrics. `verbatim`: the expression after `normalizeSql` (`ontologies/verified-queries/verified-query-match.ts`) is in a statement, also compared with table qualifiers dropped on both sides (`SUM(orders.amount)` matches `SUM(o.amount)`). `adapted`: no statement holds it, but one names it as an output column (`AS <metric name>`). A metric neither applied nor named is not listed. `fingerprint` is the SHA-256 (hex) of the normalized expression |
+| `timeWindow` | The plan's time window |
+| `queries` | One per statement: `queryId` (the id of the step's `answer` entry in `metadata.executedQueries`, section 11; `step-<stepId>` on answers stored before DA4.20), `sql`, `engine` (`warehouse`), `rowCount`, `truncated`, `executedAt` (recorded by the Executor). The receipt links to the executed queries; it is not a second source of the panel's SQL |
+| `verifiedQuery` | The verified query the SQL matched (DA2.15): id, question, `verifiedBy` (display name of the person who saved it, never the email) and `verifiedAt` (when it was saved), read with the pack's verified examples |
+| `checks` | The verification report's checks (`name (step N)`, outcome, message), `join_check (step N)` (`ok` when the statement's joins were checked, `inconclusive` on the declaration alone), `sql_analysis (step N)` (`inconclusive`) for a statement that was not parsed, and `metric_conformance` (below) |
+| `caveats` | The message's final caveats |
+| `concepts`, `path`, `mappings` | Only when the pack carries business concepts (`dataAgent.businessOntology.enabled` on) or in a research run; empty arrays otherwise. A concept is cited only when the query read a dataset it maps to (`mapsTo`); `mappings` lists that dataset with the fields the query used on it; `rulesApplied` are the concept's rules from the pack; `path` holds the sentences of the matched business relationships whose concepts are all cited. A business relationship is never in `joins` |
+| `source` | `parsed_sql` when every statement parsed; `declared` otherwise (one unparsed statement makes the whole receipt declared). Declared: `datasets` from the query specs and plan, `joins` from the declared `relationshipsUsed`, `filters` from the plan (`operator: 'declared'`), no `columns`, `grain` from the plan; the lineage caveat above says so |
+
+The object can hold literals and SQL: it is message metadata, sent in `message_complete` and returned by MCP `ask_question` (as `evidence`), and it is never logged.
+
+**Metric conformance (guard).** With `dataAgent.guards.metricConformance.enabled` on (default), after the narrative (so the prompt is unchanged), the Explainer records `metadata.guards.metricConformance` = `{ checked, verbatim, adapted }` from the receipt: `verbatim` counts metrics applied as defined, `adapted` names those the query named but computed differently, each adding the caveat "<metric> was not applied as defined: the query computes it differently from the ontology's definition." (`metricConformanceCaveats`, `utils/result-caveats.ts`). It is detection only: no model call and no change to the SQL. When a statement was not parsed (or none ran) the outcome is `checked: false` with a `reason`, never a pass, and no caveat is added. Off: nothing is recorded, no caveat, no `metric_conformance` check; the receipt still lists the metrics. One INFO log line holds names and counts only (`metric_conformance checked=... verbatim=... adapted=N (names) messageId=...`).
+
+With `dataAgent.guards.metricConformance.repair` also on (default off: it changes answers and is unmeasured), the Executor passes a `conformance` check to `runValidatedQuery` (section 6): when the dry run passed (or was skipped) and the statement names a pack metric without applying it, the existing single repair is spent on it, with a message listing each metric and its definition. The repaired SQL is dry-run; when the repair returns nothing or fails its dry run, the original SQL runs. A statement whose dry run already used the repair is never sent back again, so a query is repaired at most once. The step records `metricRepair` (`metrics`, `outcome` `repaired` or `kept_original`), the outcome gains `repairRequested`, and the caveat says the query was sent back once and which query ran. Logged as `metric_conformance_repair step=... metrics=... outcome=...`.
+
+**"Definitions used" (`dataAgent.evidence.inPrompt`, default off).** On, the data-answer prompt gains, after the Limitations block, a "Definitions used" block with the name and expression of each metric the query used (from the same `metricUsage` as `evidence.metrics`; an adapted one is marked) and the instruction to state a definition only from that block. With no metric used, or with the setting off, the prompt is byte-identical to before (`agent/__tests__/evidence-in-prompt-off.spec.ts`, snapshot recorded on the code before DA4.4).
 
 ### Streaming
 
@@ -534,8 +598,30 @@ No LLM call draws a chart. The Planner sets `chartType` (`bar`, `line`, `pie`, `
 - If the intent is absent or unusable, `chooseFallbackIntent` picks columns in code: a time column with numeric columns gives a line; one text column with numeric columns gives a bar (or the requested pie); a requested scatter needs two numeric columns; otherwise no chart.
 - Limits: at most 50 bar categories (the top 50 by value are kept), 8 pie slices (the smallest are grouped into "Other"), 10 series. Nulls are left out, repeated categories are added together, non-positive pie values are dropped, and each of these is a note.
 - Every note and every failure ("Chart not shown: ...") goes to the step's `chartCaveats`. A chart failure never fails the step.
+- A built spec lists `alternatives` (DA4.21, `chartAlternatives`): the types the same categories, series or slices can be drawn as without a new query (bar and line each other; a pie for one all-positive series of at most 8 categories; a bar for a pie; a scatter only itself). The web switches between them in the browser.
 
 The `chart` key in the per-phase model settings remains in the schema but nothing reads it any more (section 12).
+
+### Suggested questions (DA4.22, #356)
+
+A user who does not know what to ask gets questions the ontology can answer: starter questions for a new chat and up to three follow-up questions under a data answer. Both are built in code: no model call, no prompt change, no new value in a prompt. `test/architecture/suggestions-no-model.spec.ts` checks that the builders and everything they import reach no LLM or embedding service. Switch: `dataAgent.suggestions.enabled` (default on; [SETTINGS.md](SETTINGS.md)). Off, the endpoint returns an empty list and no `followUps` is stored; answers and prompts are the same either way, so no benchmark is needed.
+
+**Starter questions.** `GET /api/data-agent/ontologies/:id/starter-questions` (`data_agent:read`; 404 for an unknown ontology, 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent) returns `{ ontologyId, questions: [{ text, source }] }`, at most 6 (`StarterQuestionsService`, `ontologies/suggestions/`):
+
+1. `source: "verified_query"`: the question text of the ontology's active verified queries, most recently validated first (never validated last). Read through `VerifiedQueriesService.listActiveQuestions`, a read with no SQL or embedding; `test/architecture/verified-queries.spec.ts` checks the service calls nothing else.
+2. `source: "template"`, while fewer than 6: one "{Metric} by {dimension}" per metric of the semantic model, in model order (`templateQuestions`, `starter-questions.ts`). The metric label is its name in words (`gross_revenue` → "Gross revenue"); the dimension is the metric's first dimension (`firstDimensionOfMetric`, `dimensions.ts`): of the datasets its expression reads, then of the datasets those reach through one declared relationship, the best field by rank (a declared non-time dimension, then a `*_name` field, then a categorical-looking field such as `status`, `segment` or `category`), shown by its label. Keys, identifiers, time fields and fields that a value-index deny pattern matches (`dataAgent.valueIndex.denyPatterns`: email, phone, a person's name and so on) are never a dimension. A metric without one is skipped.
+
+Duplicates (case, spacing and a final "?" ignored) are dropped. Never a value of a field: only names and labels of the model, and the text of verified queries. The templates are cached in memory per ontology and `source_model_hash` (the stored model's update time when no hash is recorded) and deny patterns; the verified questions are read on every call. On the fixture ontology the templates are "Gross revenue by product name", "Net revenue by store name", "Order count by store name", "Units sold by product name", "Average order value by store name", "Gross margin by product name" and "Units on hand by product name".
+
+**Follow-up questions.** After a data answer (one with `metadata.evidence`, not a cannot-answer) the agent service stores `metadata.followUps: [{ text, kind }]`, at most 3, built by `buildFollowUps` (`agent/suggestions/follow-ups.ts`, pure) from the evidence receipt, the context pack's dataset YAML and the rows of the answer's last statement. The measure is the first pack metric in `evidence.metrics` (applied as defined before adapted); without one there are no follow-ups.
+
+| Kind | Built when | Text |
+|---|---|---|
+| `drill` | a dataset the answer read (`evidence.datasets`, YAML from the pack) has a dimension (as above) that is not in the grain | "{Measure} by {dimension}" plus " for {time window}" when the answer has one |
+| `compare` | the time window is a resolved period: one calendar year (`2024`, `calendar year 2024`), a quarter (`Q3 2024`, `2024-Q3`), a month (`March 2024`) or an ISO date range (whole months shift by their month count, otherwise by their length in days). A relative or open window ("last 30 days", "since 2023", "year to date") is not | "{Measure} by {grain} for {previous period}" (`previousPeriod`) |
+| `detail` | the grain is one column, that field is not matched by a deny pattern, and the last statement's result has that column with a top-row value that is text or a number, on one line, at most 80 characters (the value comes from the row the user already sees) | "{Measure} for {grain} \"{value}\"" plus " by {drill dimension}" and the time window |
+
+A kind that cannot be built is omitted; an empty list is not stored. The web renders them as buttons under the answer; choosing one sends it as the next question in Standard mode. MCP `ask_question` returns them as `followUps` ([MCP.md](MCP.md)). Logs hold counts and kinds only (`follow_ups count=... kinds=... messageId=...`, `starter_questions ontology=... verified=... templates=...`): a suggestion can hold a customer's question text or a value of a result row, so it is never logged or audited.
 
 ---
 
@@ -585,7 +671,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 
 ### SSE events
 
-`POST /api/data-agent/chats/:chatId/messages/:messageId/stream` runs the agent for a pending assistant message and streams `data: <json>` lines (`text/event-stream`, `X-Accel-Buffering: no`, a keep-alive comment every 30 seconds). The message is claimed atomically, so a second request for the same message does not run the agent twice. "New" means added or first actually sent in Data Agent v2.
+`POST /api/data-agent/chats/:chatId/messages/:messageId/stream` runs the agent for a pending assistant message and streams `data: <json>` lines (`text/event-stream`, `X-Accel-Buffering: no`, a keep-alive comment every 30 seconds). The message is claimed atomically, so a second request for the same message does not run the agent twice. "New" means added or first actually sent in Data Agent v2. A `deep_research` message (DA4.15) streams the research events and phases of [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5 instead of the Planner to Explainer phases; `POST .../messages/:messageId/answer-now` stops it and the report is written from what it found.
 
 | Event | Payload | Status |
 |---|---|---|
@@ -599,8 +685,8 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `step_complete` | `stepId` | kept |
 | `step_result` | `stepId`, `columns`, `rows` (at most 50), `rowCount`, `truncated` | new |
 | `tool_start` | `phase`, `stepId`, `name` (`query_database`, `run_python`), `args`; a repaired query emits a second `tool_start` | kept |
-| `tool_end` | as above plus `result`; `query_database` also `warehouse` (`validateMs`, `connectMs`, `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`) and charts emit `create_chart` | changed |
-| `tool_error` | `name`, `error`, `warehouse` for queries | kept |
+| `tool_end` | as above plus `result`; `query_database` also `warehouse` (`validateMs`, `connectMs`, `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`), and (DA4.20) `queryId` and `executedQuery`, the `ExecutedQuery` record of the statement that answered the step, so the Insights panel fills live; charts emit `create_chart` | changed |
+| `tool_error` | `name`, `error`, `warehouse` for queries; a `query_database` statement that reached the warehouse and failed also carries `queryId` and `executedQuery` (DA4.20) | changed |
 | `join_check_failed` | `phase: 'sql_builder'`, `attempt` (1 or 2), `violations[]` | new |
 | `simple_check_failed` | `phase: 'validate'`, `attempt` (1 or 2), `violations[]` | new |
 | `route_escalated` | `phase` (`router` or `validate`), `reason` | new |
@@ -612,7 +698,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `clarification_requested` | `questions[]` | kept |
 | `preference_suggested` | `suggestions[]` (`key`, `value`, `source`, `question`) | kept |
 | `preference_auto_saved` | `preferences[]` (`key`, `value`, `source`) | changed |
-| `message_complete` | `content`, `metadata`, optional `status` (`clarification_needed`) | kept |
+| `message_complete` | `content`, `metadata` (with `evidence` and `guards` on a data answer, DA4.4), optional `status` (`clarification_needed`) | kept |
 | `message_error` | `message`, optional `code` (`planning_failed`) | kept |
 
 Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executor`, `verifier`, `explainer`. **`navigator`** is a phase name the web UI and stored traces still understand so that messages written before Data Agent v2 display; the agent never emits it. The MCP `ask_question` tool consumes the same events: it sends a progress notification on each `phase_start` and maps `message_error` with `code: 'planning_failed'` to an error.
@@ -628,13 +714,17 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `datasetsUsed` | names of the datasets in the context pack | kept |
 | `plan` | `PlanArtifact` (complexity, which may be `information` with no steps, intent, metrics, dimensions, time window, filters, grain, steps with `chartType`, ambiguities, clarification fields, `followUpOf`) | kept |
 | `joinPlan` | `JoinPlanArtifact` version 2: `steps` (grounded steps: status, tree or alternatives, warnings, `relationshipsUsed`), `warnings`, `timings`; older messages have the earlier shape (`relevantDatasets`, `joinPaths`) | changed |
-| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile`, `emptyResultProbe` (`filters`, `unmatched`, `repaired`, `outcome` genuine_empty, repaired, unmatched or inconclusive, `unparsed`, `overCap`, `probeErrors`, `changes`, `probeMs`), `repairSuggestions` | changed |
+| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rows`: the same 100 rows as JSON-safe cells (DA4.21), `rowCap`, `truncated`), `columns` (DA4.21: `[{ name, label, type }]`, label from the pack's field labels), `pythonResult`, `chartSpec` (with `alternatives`, DA4.21), `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile`, `emptyResultProbe` (`filters`, `unmatched`, `repaired`, `outcome` genuine_empty, repaired, unmatched or inconclusive, `unparsed`, `overCap`, `probeErrors`, `changes`, `probeMs`), `repairSuggestions`, `executedAt`, `metricRepair` (DA4.4), `queryId` (DA4.20: the step's `answer` entry in `executedQueries`) | changed |
+| `executedQueries` | every statement that ran for the answer, in run order (DA4.20; below). Absent on older messages and on answers that ran no query | new |
 | `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` (code checks add `outcome`, `stepId`, `source`) | changed (`status`, code checks) |
 | `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` | new |
 | `routing` | the tier, route, escalation and repairs (section 2); absent on older messages. Adds `conceptCoverage`, `ambiguousDate`, `repairSuggestions` and the `information` route and tier | changed |
 | `requirements` | `extracted`, `dropped`, `checked[]` (`kind`, `phrase`, `outcome`), `sentBack`; only with `requirementsCheck` on, absent on clarification and planning failures (section 7) | new |
 | `answerCheck` | `outcome` (`ok`, `rewritten`, `fallback`, `not_applicable`), `cited`, `supported`; only with `answerNumbers` on, absent on conversational and cannot-answer messages. Logged as `answer_check outcome=... cited=... supported=... messageId=...` | new |
 | `caveats` | the limitations the answer must state (section 8) | new |
+| `evidence` | the evidence receipt (section 8, DA4.4): concepts, path, mappings, metrics with usage and fingerprint, datasets, columns, joins with their relationship, filters with `resolvedFrom`, time window, grain, queries, verified query, checks, caveats, `source`; data answers only, absent on conversational, information, clarification and cannot-answer messages | new |
+| `guards` | `metricConformance`: `checked`, `verbatim`, `adapted[]`, optional `reason` and `repairRequested[]` (section 8); only with the guard on and on data answers | new |
+| `followUps` | at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack (section 8, DA4.22); data answers only, absent when none can be built or `dataAgent.suggestions.enabled` is off | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
@@ -644,7 +734,38 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `error` | `no_datasets`, `planning_failed` on failed messages | kept |
 
-The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs` and `revisionsUsed`.
+The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error).
+
+### Executed queries (DA4.20, #353)
+
+`metadata.executedQueries` is the one source of truth for the SQL a user sees and copies: the statements that ran, in run order, each with exactly the text sent to the engine after any repair. The SQL Queries section of the Insights panel, the evidence receipt's `queries[].queryId` and the research report link to these entries; none keeps a second copy of the SQL. Types in `agent/executed-queries/types.ts` (web mirror `ExecutedQuery` in `apps/web/src/types/index.ts`).
+
+```ts
+interface ExecutedQuery {
+  id: string;                                  // q1, q2, ... unique within the message
+  stepId: number | null; subQuestionId: string | null; findingId: string | null;
+  kind: 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+  origin: 'model' | 'compiled' | 'repaired' | 'code';
+  engine: 'warehouse' | 'duckdb';
+  dialect: string;                             // connection type (`postgresql`, ...); `duckdb` for file sources and DuckDB
+  sql: string;                                 // exactly the text sent to the engine, after any repair
+  runnableOnSource: boolean;                   // false for a DuckDB combine over finding tables
+  standaloneSql?: string;                      // combine only, see below
+  rowCount: number | null; truncated: boolean; // rowCount null when the statement failed
+  durationMs: number;                          // execution time; the dry run is not counted
+  executedAt: string;
+  error?: string;                              // the engine error of a statement that ran and failed
+}
+```
+
+- **How it is written.** `runValidatedQuery` takes an `onExecuted` callback, called once when the statement is sent for execution (after it ran or failed), with the text that ran. A statement stopped at its dry run never ran and is not listed. Every caller that runs a statement for an answer passes `ExecutedQueryRecorder.hook(...)` (`agent/executed-queries/recorder.ts`): the Executor's step query (`answer`), the fan-out reconcile query (`reconcile`), and the empty-result probe's probe and evidence queries (`probe`, origin `code`) and its literal repair (origin `repaired`). The record never changes the query's outcome, and nothing in it is logged.
+- **Origin.** `model` for text the model wrote; `repaired` when the one repair (dry-run failure or metric conformance) or the empty-result literal repair changed it, or code changed a model-written reconcile query's literals to follow that repair; `code` for statements built in code (probes, later corroboration totals). `compiled` is accepted for a later SQL compiler; nothing produces it yet.
+- **Kind.** `answer` and `combine` make the answer; `reconcile`, `probe` and `corroboration` support it. When the empty-result probe repairs a step, the repaired statement becomes the step's `answer` and the first, empty statement becomes a supporting `probe`. `StepResult.queryId` names the step's `answer` entry.
+- **Revisions.** A failed verification re-runs the Executor; the list then holds the statements of the attempt the answer comes from (the state field is replaced). Ids keep counting across attempts, so an id streamed live is never reused within the answer.
+- **Combine and `standaloneSql`.** A DuckDB combine (#345) reads temporary `finding_<id>` tables and has `engine: 'duckdb'`, `runnableOnSource: false`. `attachStandaloneSql` (`agent/executed-queries/standalone-sql.ts`) builds one statement the user can run on the warehouse: the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement (its own `WITH` merged into the same clause). It is built only when every dependency ran on the run's warehouse (same dialect, `runnableOnSource`), succeeded and was not truncated (a truncated finding table holds only the capped rows), the combine reads only dependency tables and is not recursive, the source is not a file source, and, on SQL Server, no dependency has its own `WITH` or an `ORDER BY`. It is kept only when a dry run on the warehouse passes (`warehouseDryRun`: the read-only validator and the driver's dry run, never an execution; a skipped dry run does not count). Otherwise `standaloneSql` is absent and the panel says: "This step ran on combined results. Run the queries above first; it cannot run on your database as one statement." The builder is pure and is called by the combine stage of #345.
+- **Older messages** have no `executedQueries`: the panel falls back to the trace parser, unchanged, and the evidence receipt keeps `step-<stepId>` ids.
+
+Tests: `agent/executed-queries/__tests__/` (the Standard answer, repair, reconcile, failed and stopped statements, ids across revisions, the evidence link, the share view; the builder and the same rows on the DuckDB copy of the fixture), the empty-result probe spec (supporting probes and the repaired answer), and `test/standalone-sql.pg.integration.spec.ts` (opt-in `STANDALONE_SQL_IT=1`: the standalone statement returns the combine's rows on the PostgreSQL fixture warehouse).
 
 ---
 
@@ -684,7 +805,40 @@ Prompts in traces contain what the model saw, including schema text and value-in
 
 ### The Insights panel
 
-`AgentInsightsPanel` (web) shows, live while streaming and from stored metadata afterwards: the dataset discovery summary (retrieval mode, matched datasets, timings), the **Grounding** section (join status per step, tree edges with the relationships the SQL used, alternatives, warnings, retrieval hits), the execution plan, a collapsible card per phase, the SQL queries that ran, the LLM traces (`LlmTracesSection`, with a dialog for the full prompt and response), the join graph (`JoinGraphDialog`), the verification checks and the data lineage, plus token totals and duration. A live `step_result` shows in `StepResultPreview` before the answer arrives.
+`AgentInsightsPanel` (web) shows, live while streaming and from stored metadata afterwards, in this order (DA4.23, #357):
+
+1. Summary tiles: duration, queries run (the entries of the SQL queries section), input, output and total tokens, then the model when the traces name it.
+2. **SQL queries** (DA4.20, below).
+3. **Data used**: the datasets, the joins as sentences (the declared relationship's name from the join plan, else the lineage's join condition; never an invented relationship), grain, row count, and the join graph (`JoinGraphDialog`).
+4. **Checks and limitations**: the verification checks and `metadata.caveats`.
+5. **Requirements and grounding**: the requirements check, the route, the **Grounding** section (join status per step, tree edges with the relationships the SQL used, alternatives, warnings, retrieval hits) and the dataset discovery summary (retrieval mode, matched datasets, timings).
+6. **Execution plan**: the plan's steps and a collapsible card per phase. Hidden when there is neither a plan nor a phase; never a "No plan data" placeholder.
+7. **Model traces** (`LlmTracesSection`, with a dialog for the full prompt and response), collapsed by default, last.
+
+Groups 3 to 7 open and close; each group's state, and whether the panel itself is open, are remembered per user in local storage (`knecta.dataAgent.insights.<userId>`, `insightsPrefs.ts`). A missing or unreadable value, or no local storage, falls back to the defaults (all open except Model traces; the panel closed). The remembered panel state is restored on large screens only; below `lg` the panel is a sheet over the chat and starts closed. While a message streams on a large screen the panel opens unless the user last closed it. Nothing of the panel before #357 was removed. On a phone (below `sm`) the panel is a full-height sheet with a 44 px close button.
+
+A live `step_result` shows in `StepResultPreview` before the answer arrives.
+
+### The progress feed
+
+`AgentProgressFeed` (DA4.23, #357) replaces the five-step stepper. It is built in code (`progressFeed.ts`, `buildProgressFeed`) from the phase events the stream actually sends, so a step that did not run is not shown, and phases that read the same way are one step:
+
+| Phase | Step |
+|---|---|
+| `router`, `planner` | Understanding the question |
+| `grounding`, `navigator` (old runs) | Finding the data |
+| `sql_builder`, `validate` | Writing the query |
+| `executor` | Running the query |
+| `verifier` | Checking the result |
+| `explainer` | Writing the answer |
+| `research_scope` | Exploring the business concepts |
+| `research_reflect` | Reviewing the findings so far |
+| `research_corroborate` | Cross-checking the findings |
+| `research_report` | Writing the report |
+
+Phase events of a research sub-run (they carry `subQuestionId`) are not steps; each `sub_question_start` is a step named by its text ("Question 2 of 5"), finished by its `sub_question_complete` (its `durationMs`, provisional status and query count), and `research_stopped` adds its message under the list ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) §9). The stream carries no times: `useDataChat` stamps each event with its arrival time (`receivedAt`) and the answer it belongs to (`clientMessageId`), both client-only. Each finished step shows its duration, the running one its elapsed seconds. When the answer ends the feed folds to one line ("Answered in 6.9 s, 5 steps", from `metadata.durationMs`, else the events' span) that opens it again. The feed is one column at every width. The research progress view (#349) reuses it.
+
+The **SQL Queries** section (DA4.20) reads `metadata.executedQueries` (section 11), and live the `executedQuery` of each `query_database` `tool_end`; a message stored before DA4.20 falls back to the trace parser (`extractSqlQueriesFromTraces`), unchanged. One entry per query with its label (step or sub-question), a chip for `kind` and for `origin` ("Compiled", "Repaired"), row count and duration, and a **Copy** button (copies `standaloneSql` when present, else `sql`); **Copy all** copies the `answer` and `combine` queries in order, each after a comment line naming it. In a research message the queries are grouped by finding; `probe`, `corroboration` and `reconcile` queries are collapsed under "Supporting queries".
 
 ---
 
@@ -694,7 +848,9 @@ The command-line benchmark described here stays as it is. The product feature (b
 
 The benchmark measures the agent on a fixed, invented retail warehouse, so a change to prompts, routing or grounding can be judged on numbers instead of impressions. The suite (warehouse DDL and seeded data, gold semantic model, questions, verified examples, labelled value phrases) is the built-in pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, versioned in its `pack.ts` and loaded through `SuiteRegistry` (`apps/api/src/benchmarks/suites/`); the command-line runner and its offline specs live in `apps/api/test/benchmark/` and read the pack from there. The complete usage guide is in [TESTING.md](../TESTING.md#benchmarks).
 
-**What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up`, `cannot_answer`, and since epic #166 `empty_result` (3 questions) and `information` (4). The question set is the pack's `questions.yaml`: 83 questions in 12 categories (76 before epic #166, plus the 7 new ones).
+**What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up`, `cannot_answer`, since epic #166 `empty_result` (3 questions) and `information` (4), and since DA4.17 (#350) `research` (18). The question set is the pack's `questions.yaml`: 101 questions in 13 categories (76 before epic #166, plus 7 in epic #166 and 18 in DA4.17).
+
+**Research questions (DA4.17, #350; pack version 4).** The `research` category measures the Deep research mode (epic #333, [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)): 16 questions one query cannot answer, four of each kind (period over period by a dimension; share of total and ranking within groups; two facts compared on a shared dimension; decomposition of a change), one partial question (`expect: partial`: the data answers one part, the concept `CustomerSatisfaction` has no data) and one the data cannot answer. Each answerable question's `referenceSql` returns the final table and `expectFindings` the findings a good report has at least. The pack also ships a curated business layer (`business-ontology.yaml`, `business-mapping.yaml`: definitions, synonyms, relationship sentences, two rules, one concept left unmapped) that the suite install imports through the business import. A research answer is graded on its report, deterministically: `rows` against the primary finding's result, `findings` on the count of answered findings, `unanswered` on the concepts listed as not answered; no model judges anything. An arm with `agentMode: deep_research` answers with the research graph (DA4.15, #348); an arm in Standard mode is graded on `rows` against the same final table (BENCHMARKS.md §8.2). The research category has no result yet: the answer benchmark has **not run** (no LLM key provided for benchmarks).
 
 **How questions are graded.** The runner calls `executeAgent`, takes the SQL behind the final answer from the event stream, runs it on the fixture and compares its result with `referenceSql` (`apps/api/src/benchmarks/grading/compare.ts`: columns are matched by value rather than by name, rows in any order unless the reference orders them, numbers within a tolerance of 1e-6). Questions with `expect: cannot_answer` or `expect: clarification` pass only when the agent refuses or asks. `expect: information` passes only when the answer is an information answer (tier or `plan.complexity` `information`, no `cannotAnswer`), `finalSql` is null and no `query_database` call was made.
 
@@ -714,7 +870,7 @@ Grading changed (the `error` verdict, `no_sql` for `cannot_answer`, `declared_jo
 ```bash
 cd apps/api
 npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
-npm run benchmark:data-agent -- --runs 1                    # all 83 questions, once (the default is 3 runs)
+npm run benchmark:data-agent -- --runs 1                    # all 101 questions, once (the default is 3 runs)
 npm run benchmark:data-agent -- --runs 1 --category join_2  # one category; --id and --limit also narrow
 npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
 ```
@@ -758,6 +914,8 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 **Business ontology (BO.13, #215): not measured.** The benchmark was **not run** with `dataAgent.businessOntology.enabled`: no LLM API key is available to the benchmark workflow. The switch therefore ships **off**, and with it off the context pack and every prompt are byte-identical to before (snapshot test), so the last accepted run still stands. Offline evidence: grounding unit tests (`ontologies/grounding/business-terms.spec.ts`) and graph tests with a stub model (`data-agent/agent/__tests__/business-terms.spec.ts`). Turning the default on is a separate decision after a run.
 
+**Epic #333 (Data Agent v4, #352): not measured.** No paid run was made and none of these has an answer result: the `research` category in Deep research mode, the `cannot_answer` and `ambiguous_join` categories since the epic #166 guards (issue #174, still open for the same reason), and `metricConformance`, `evidence.inPrompt` and `research.*`. The component checks and the benchmark estimate were not run either, because they need a running API and an admin session. What ran: the offline specs and the full API suite (counts in [the research record](../research/data-agent-deep-research.md#results-352)). All switches ship at their safe defaults (`research.enabled` off, `metricConformance.repair` off, `evidence.inPrompt` off). The table above is still the last accepted run.
+
 **Two categories are below the baseline** with the fast path on: `ambiguous_join` (62.5% against 75.0%) and `cannot_answer` (0.0% against 14.3%). The failures are questions that expect a clarification or a refusal and get an answer, plus one result mismatch (`aj_orders_shipped_by_month_2024`). The rule above ("no category may fall below the last accepted run without an explanation") is therefore not met; these are known gaps, not explained away (section 15). Epic #166 targets both (concept coverage, ambiguous date), but that is not yet shown by a run. The p90 durations include runs that stalled on the network for more than 290 s (2 in the final run), so the p50 values describe the typical question better.
 
 ---
@@ -766,7 +924,7 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 - **The ontology is assumed accurate.** The agent uses the semantic model as given. It does not repair wrong relationships, missing keys or wrong metric formulas.
 - **Join resolution knows declared relationships only.** No relationship is inferred from column names. Self-relationships connect nothing unless a dataset is listed twice. A path longer than 6 hops is not found. Many-to-many relationships are not modelled.
-- **The join check is a declaration check.** It verifies the relationships the SQL Builder reports and that they connect the datasets it reports. It does not parse the SQL.
+- **The join check parses the SQL where it can (DA4.3).** A statement the parser cannot read (section 5 lists what each dialect's grammar does not cover), or a join on a CTE or subquery column that is computed, is checked on the declaration alone and says so in a caveat. The fast path's simple tier (`utils/simple-query-check.ts`) and the benchmark's `declared_joins` grading still check the declaration only. A query repaired by the Executor after its dry run is not join-checked again; its lineage comes from the repaired statement. Filters that compare two columns are recorded with a null value. For `USING` after several tables, the left side is the CTE or subquery that outputs the column, else the table just before the join.
 - **Retrieval can miss.** A dataset that matches neither by meaning nor by name nor by value, and is not a bridge, is not in the pack. Ontologies built before field embeddings fall back to dataset-level retrieval until rebuilt.
 - **Grounding warnings are not answer caveats.** Pack warnings (`schemas_trimmed`, `field_embeddings_missing`, `value_match_failed`) are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to `metadata.caveats`.
 - **Caveats reach the answer through the prompt.** The Explainer is told it must state them and they are stored in `metadata.caveats`, but the answer text is model-written, so the wording is not guaranteed.
@@ -782,7 +940,9 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Guard limits.** Concept coverage can refuse a question the ontology could answer when its synonyms are sparse (rollback: turn the switch off). The ambiguous-date check can add clarifications on ontologies with sparse metadata, does not inspect alternatives through different bridge tables in code, and covers the simple tier only. The empty-result probe uses a tokenizer, not a SQL parser, so OR groups, subqueries and negations are skipped (`unparsed`), and it adds warehouse queries (up to `maxFilters`). The requirements check is syntactic: it sees that a `LIMIT 5` exists, not that it is right; `scale` and `output` are not checked. The answer-numbers check is narrow: extra figures next to a supported one pass. Name suggestions come only from the context pack.
 - **Caveat texts for the guards** are listed in the guards table in section 1; each is added to `metadata.caveats` with the result caveats of section 8.
 - **Benchmark coverage.** One run per question with a single model; the fast-path-off run is partial (50 of 76 questions); p90 durations include stalled network runs.
-- **Not built.** `Field.dataType` (planned in the epic) is not in the graph. There is no deep-research tier (parallel sub-questions).
+- **Not built.** `Field.dataType` (planned in the epic) is not in the graph. "Investigate further" does not pass the Standard answer's evidence to the research run (DATA_AGENT_RESEARCH.md section 10.2), and the semantic query compiler (#339, #340) is deferred.
+- **Deep research is unmeasured.** Deep research mode (epic #333) exists behind `dataAgent.research.enabled` (off) and is covered by offline specs and stub-model graph tests only. Its accuracy, cost, latency and the share of runs stopped by a cap are not known; the "10 to 30 model calls, 1 to 4 minutes" figures are estimates. It has its own limits (caps, partial reports, one warehouse per run) in DATA_AGENT_RESEARCH.md sections 6 and 7.
+- **The metric conformance rate is unknown.** `metadata.guards.metricConformance` records how often a pack metric is "not applied as defined", but no fixture run or production figure has been read, so the value of a query compiler (#339, #340) is unmeasured. `metricConformance.repair` and `evidence.inPrompt` stay off for the same reason.
 
 ---
 
@@ -797,6 +957,15 @@ An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id
 - Deleting the chat deletes its shares. Only the owner can create, read or revoke a share.
 - The web app serves it at `/share/:shareToken` (`SharedChatPage`, no authentication).
 
+### Answer feedback and audit (DA4.18, #351)
+
+A user can mark an answer as right or wrong and ask for a review; reviewers see the ontology's queue. Code: `apps/api/src/data-agent/feedback/`; routes in [API.md](../API.md) ("Answer feedback", "Answer feedback review queue").
+
+- **Feedback.** On a finished assistant message of their own chat, the owner (`data_agent:write`) records `up` or `down` (`PUT .../messages/:messageId/feedback`); `down` carries a reason (`wrong_number`, `wrong_data`, `misunderstood`, `incomplete`, `other`) and an optional comment of at most 1,000 characters. "Ask for a review" sets `review_status` to `open`. One row per message and user in `data_agent_answer_feedback`; `DELETE` removes it. `GET /api/data-agent/chats/:id` adds `feedback` (the user's own `{ rating, reason, comment, reviewRequested, reviewStatus, updatedAt }`, or null) to each assistant message. Benchmark trial chats take none.
+- **Review queue.** `GET /api/ontologies/:id/answer-feedback` (`ontologies:write`), paged and filtered by `reviewStatus` and `rating`, shows per item the question (the last user message before the answer), the final SQL (the last evidence query), an evidence summary built in code from the receipt (section 8), the outcome, rating, reason and comment. `PATCH .../:feedbackId` sets `none`, `open`, `resolved` or `dismissed` (the last two record who and when). Benchmark trial chats are excluded. The web app shows it as the ontology's **Review** tab.
+- **From feedback to a verified query.** "Save as verified query" opens the existing verified-query creation with the question and SQL prefilled; the reviewer saves it through `POST /api/ontologies/:id/verified-queries`, with the read-only check and dry run. Nothing is created automatically, no agent node or MCP tool reads or writes feedback, and feedback does not change retrieval or ranking (`apps/api/test/architecture/answer-feedback.spec.ts`).
+- **Answer audit.** Every assistant message that ends writes `data_agent.answer_completed` with `{ chatId, messageId, ontologyId, mode, outcome, tier, llmCalls, durationMs }` (`outcome`: `answer`, `clarification`, `cannot_answer`, `error`). It is written in `DataAgentService.updateAssistantMessage`, so the web stream and the MCP `ask_question` tool both produce it; benchmark trial chats do not. Feedback writes `data_agent.feedback_recorded` (ids, rating, whether a review was asked), `data_agent.feedback_removed` and `data_agent.feedback_reviewed`. Never the question, the comment, SQL or a value; a failed audit write never fails the request.
+
 ### Security
 
 - All Data Agent routes require a JWT and the permissions in the next table, except the public share view. Chats belong to their owner: every chat, message, trace and share operation checks `ownerId`. Creating a chat requires a ready ontology.
@@ -809,10 +978,10 @@ An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id
 | Permission | Roles | Used for |
 |---|---|---|
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
-| `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences |
+| `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
 | `data_agent:delete` | Contributor, Admin | Delete own chats |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
-| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries |
+| `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue |
 
 ### Provider and model selection
 
@@ -829,15 +998,31 @@ Components in `apps/web/src/components/data-agent/`:
 | Component | Role |
 |---|---|
 | `ChatView`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `WelcomeScreen`, `NewChatDialog`, `ModelSelector` | The chat |
-| `PhaseIndicator` | Phase progress (still knows `navigator` for old messages) |
+| `AgentProgressFeed`, `progressFeed.ts` | The progress feed: steps that ran, timed, folded once answered (section 13) |
 | `StepResultPreview` | Live table from `step_result` |
 | `DataTable`, `ChartRenderer` | Result table and chart from `chartSpec` |
-| `AgentInsightsPanel`, `GroundingSection`, `JoinGraphDialog`, `LlmTracesSection`, `LlmTraceDialog` | Insights (section 13) |
+| `AgentInsightsPanel`, `insightsPrefs.ts`, `GroundingSection`, `JoinGraphDialog`, `LlmTracesSection`, `LlmTraceDialog` | Insights (section 13) |
 | `ClarificationCard`, `PreferencesDialog`, `PreferenceSuggestionBanner` | Clarification and preferences |
 | `ShareDialog` | Sharing |
 | `verificationStatus.ts`, `verifiedQuery.ts` | Status mapping for old and new messages; SQL of an answer for "Mark as verified" |
+| `AnswerLimitations`, `EvidenceReceipt` | Limitations and "How this was answered" on a completed answer (DA4.5, below) |
+| `HowIReadQuestion`, `ChartPanel`, `ResultTable`, `AnswerStatusRow`, `answerCard.ts`, `chartPng.ts`, `insightsFocus.ts` | The answer card of a data answer (DA4.21, below) |
+| `ResearchBriefCard`, `ResearchRunPanel`, `ResearchReport`, `researchView.ts` | Deep research: brief, live run with Answer now, and the report (DA4.16, below) |
 
-Hooks: `useDataAgent` (streaming), `useDataChat`, `useAgentPreferences`, `useChatShare`.
+**Limitations and the evidence receipt (DA4.5, #338).** Under the text of a completed assistant message, `AnswerLimitations` lists `metadata.caveats` (else `metadata.evidence.caveats`), one line each, as an amber note headed "Limitations"; it is rendered from metadata, never parsed from the answer text, and is left out when the list is empty. Below the chip row, `EvidenceReceipt` renders `metadata.evidence` (section 8) as a collapsible "How this was answered", closed by default, with these parts, each left out when empty: a "From the model's declaration" note when `source` is `declared`; Definitions (cited concepts with their definition and rules, and each metric with its expression and "used as defined" or "adapted" from `usage`); Data (datasets and the `dataset.field` columns read); Joins (the business sentences of `path`, then one `from → to on columns` line per declared join); Filters and time window ("matched from stored values" for `resolvedFrom: value_index`, "corrected after an empty result" for `empty_result_repair`); Verified query (question, who verified it and when); Checks (name, detail and outcome, coloured with the verification status colours of `verificationStatus.ts`: `ok` passed, `failed` failed, `inconclusive` and `finding` inconclusive, `not_applicable` skipped); and the SQL of each statement with its row count and a Copy action. The chip row (status, dataset count, rows, grain) reads the evidence when present (`answerFacts`: datasets, rows of the last statement, grain), else `dataLineage`. Messages without `evidence` or `caveats` render as before. The public share page renders the same two sections from the share's metadata (`caveats`, and `evidence` without ids, timings or the verifier's name). Screenshots: `web-agent-evidence-*` (`scripts/ux-screens/web.mjs`).
+
+**Phone layout (DA4.23, #357).** Below `sm` the chat title wraps to two lines before it truncates, the header buttons are 44 px touch targets, the Insights panel is a full-height sheet with a close button, the progress feed is one column, and a result table scrolls inside its own focusable box (`DataTable`; the page never scrolls sideways). Screenshots: `web-agent-streaming-*` (360, phone, tablet, 900, 1024 and desktop widths), `web-agent-answered-*` (the folded feed) and `web-agent-insights-*`.
+
+**The answer card (DA4.21, #355).** A completed data answer whose steps carry stored rows (`stepResults[].sqlResult.rows`, `isCardAnswer` in `answerCard.ts`) reads top to bottom as: the headline (the first plain paragraph of the answer, larger) and the rest of the narrative; "How I read your question"; per step, the chart and then the result table; the limitations; the status row and actions. A conversational or information answer, and any message stored before DA4.21 (no `rows`), keeps the chat-bubble layout of DA4.5 unchanged, Markdown table included.
+- **How I read your question** (`HowIReadQuestion`) is read from `metadata.evidence`, never parsed from the text: Measure (each metric with its expression; "adapted from its definition" for `usage: adapted`), Meaning (cited concepts with their definition), Grouped by (`grain`), Period (`timeWindow`), Filters (as sentences, with "matched from stored values" or "corrected after an empty result"), and Data (the concepts of `mappings`, then the other datasets as business names). Empty rows are left out. Open from `sm`, collapsed below it. The full receipt (`EvidenceReceipt`) sits inside it behind **Details**. No evidence: the section is absent.
+- **Result table** (`ResultTable`) is built from the step's stored rows (at most 100, the same rows the chart was built from), not from the Markdown the model wrote, which is no longer rendered for a card answer (the explainer prompt is unchanged). Headers show the column's business label (`stepResults[].columns[].label`; a label equal to the name is shown humanized, `avg_days_overdue` as "Avg days overdue"), with the column name in a tooltip. A click sorts by the column's `type` (number and date first descending, text ascending; nulls last; stable). Numbers are right-aligned with tabular figures; the first column stays fixed while the table scrolls sideways inside its own box on a phone. The note under it gives the row count, "showing the first 100 …" when the query returned more than the stored rows, and "the query stopped at its row limit" when `truncated`. **Copy** writes tab-separated text with the labels as header (in the click handler, in the shown order); **Download CSV** saves the stored rows with the column names as header (UTF-8 with BOM, formula-like text prefixed with `'`).
+- **Chart** (`ChartPanel`) keeps `ChartRenderer` and the rule that charts are built in code. A switch offers only the types in `chartSpec.alternatives` (built by `chartAlternatives` in `build-chart-spec.ts`: bar and line share categories and series; one all-positive series of at most 8 categories can be a pie; a pie can be a bar; a scatter stays a scatter) plus a **Table** view of the chart's data; a spec without `alternatives` offers its own type and Table. Switching happens in the browser (`convertChartSpec`); nothing is sent to the server. **Download PNG** draws the chart's SVG with its computed styles and the title on a canvas in the card's background colour.
+- **Status row** (`AnswerStatusRow`): verification chip, dataset count, the verified-query badge, **View SQL** and **Mark as verified** on the left; an `actions` slot on the right (`ChatMessage`'s `answerActions` prop) for answer feedback. **View SQL** selects the message, opens the Insights panel and scrolls it to the SQL section (`insightsFocus.ts`: the element marked `data-insights-section="sql"`, else the panel's "SQL" heading, looked for while the traces load).
+- Every button is at least 44 px high. Screenshots: `web-agent-answer-card-*` and `web-agent-answer-card-table-*` (`scripts/ux-screens/web.mjs`).
+
+**Standard and Deep research (DA4.16, #349).** When `GET /api/data-agent/features` reports `research.enabled`, the question box has an "Answer mode" control (Standard, selected by default, and Deep research, with the hint "Investigates step by step. Usually 1 to 4 minutes."); the mode is sent with the question and the control returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. With research off neither the control nor the button is shown. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
+
+Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), `useDataAgentFeatures`, `useAgentPreferences`, `useChatShare`.
 
 ### Source map
 
@@ -848,8 +1033,12 @@ Hooks: `useDataAgent` (streaming), `useDataChat`, `useAgentPreferences`, `useCha
 | Prompts | `agent/prompts/` |
 | Charts, conversation context | `agent/charts/`, `agent/conversation/` |
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
+| SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
+| Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`) |
+| Suggested questions (DA4.22) | `agent/suggestions/follow-ups.ts`; starter questions in `../ontologies/suggestions/` (`dimensions.ts`, `starter-questions.ts`, `starter-questions.service.ts`) |
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
+| Answer feedback, review queue, answer audit (DA4.18) | `feedback/` (`answer-feedback.service.ts`, `answer-feedback.controller.ts`, `answer-feedback.types.ts`) |
 | Grounding | `apps/api/src/ontologies/grounding/` |
 | Join path resolver | `apps/api/src/ontologies/join-paths/` |
 | Value index, verified queries | `apps/api/src/ontologies/value-index/`, `apps/api/src/ontologies/verified-queries/` |

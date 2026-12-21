@@ -1,0 +1,182 @@
+import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
+
+/**
+ * In-memory stand-in for the Prisma calls of the SMQ.5 element service:
+ * semanticModel, semanticModelElement, semanticModelRun, auditEvent and an
+ * interactive $transaction (rolled back on a throw). Supports the where
+ * operators the service uses: equality, in, not, startsWith, contains
+ * (insensitive), AND, OR and a JSON path equals.
+ */
+type Row = Record<string, any>;
+
+function matchValue(value: any, cond: any): boolean {
+  if (cond === null || typeof cond !== 'object' || cond instanceof Date) return value === cond;
+  if ('in' in cond) return cond.in.includes(value);
+  if ('not' in cond) return value !== cond.not;
+  if ('startsWith' in cond) return typeof value === 'string' && value.startsWith(cond.startsWith);
+  if ('contains' in cond) {
+    return typeof value === 'string' && (cond.mode === 'insensitive'
+      ? value.toLowerCase().includes(String(cond.contains).toLowerCase())
+      : value.includes(cond.contains));
+  }
+  if ('path' in cond) {
+    let v = value;
+    for (const p of cond.path) v = v?.[p];
+    return v === cond.equals;
+  }
+  if ('equals' in cond) return value === cond.equals;
+  throw new Error(`fake prisma: unsupported condition ${JSON.stringify(cond)}`);
+}
+
+export function matches(row: Row, where: any = {}): boolean {
+  return Object.entries(where).every(([k, cond]) => {
+    if (k === 'AND') return (cond as any[]).every((w) => matches(row, w));
+    if (k === 'OR') return (cond as any[]).some((w) => matches(row, w));
+    return matchValue(row[k], cond);
+  });
+}
+
+function applyData(row: Row, data: Row): Row {
+  const out = { ...row };
+  for (const [k, v] of Object.entries(data)) {
+    if (v === Prisma.DbNull || v === Prisma.JsonNull) out[k] = null;
+    else if (v && typeof v === 'object' && 'increment' in (v as any)) out[k] = (out[k] ?? 0) + (v as any).increment;
+    else if (k === 'decidedByUser') out.decidedByUserId = (v as any)?.connect?.id ?? null;
+    else if (v instanceof Date || v === null) out[k] = v;
+    else if (v !== undefined) out[k] = typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v;
+  }
+  out.updatedAt = new Date();
+  return out;
+}
+
+function pick(row: Row, select?: Row): Row {
+  if (!select) return { ...row };
+  return Object.fromEntries(Object.keys(select).filter((k) => select[k]).map((k) => [k, row[k]]));
+}
+
+function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => boolean) {
+  return {
+    rows,
+    findUnique: async ({ where, select }: any) => {
+      const r = rows.find((x) => matches(x, where));
+      return r ? pick(r, select) : null;
+    },
+    findFirst: async ({ where, select }: any) => {
+      const r = rows.find((x) => matches(x, where));
+      return r ? pick(r, select) : null;
+    },
+    findMany: async ({ where, select, orderBy, skip = 0, take }: any = {}) => {
+      let list = rows.filter((x) => matches(x, where));
+      if (orderBy) {
+        const order = Array.isArray(orderBy) ? orderBy : [orderBy];
+        list = [...list].sort((a, b) => {
+          for (const o of order) {
+            const [k, dir] = Object.entries(o)[0] as [string, string];
+            if (a[k] < b[k]) return dir === 'asc' ? -1 : 1;
+            if (a[k] > b[k]) return dir === 'asc' ? 1 : -1;
+          }
+          return 0;
+        });
+      }
+      return list.slice(skip, take === undefined ? undefined : skip + take).map((r) => pick(r, select));
+    },
+    count: async ({ where }: any = {}) => rows.filter((x) => matches(x, where)).length,
+    create: async ({ data }: any) => {
+      const row = applyData({ id: randomUUID(), createdAt: new Date(), ...defaults() }, data);
+      rows.push(row);
+      return { ...row };
+    },
+    createMany: async ({ data, skipDuplicates }: any) => {
+      let count = 0;
+      for (const d of data) {
+        const row = applyData({ id: randomUUID(), createdAt: new Date(), ...defaults() }, d);
+        if (unique && rows.some((x) => unique(x, row))) {
+          if (skipDuplicates) continue;
+          throw new Error('unique violation');
+        }
+        rows.push(row);
+        count += 1;
+      }
+      return { count };
+    },
+    update: async ({ where, data }: any) => {
+      const i = rows.findIndex((x) => matches(x, where));
+      if (i < 0) throw new Error('fake prisma: record to update not found');
+      const next = applyData(rows[i], data);
+      if (unique && rows.some((x, j) => j !== i && unique(x, next))) throw new Error('unique violation');
+      rows[i] = next;
+      return { ...next };
+    },
+    updateMany: async ({ where, data }: any) => {
+      let count = 0;
+      rows.forEach((x, i) => {
+        if (matches(x, where)) {
+          rows[i] = applyData(x, data);
+          count += 1;
+        }
+      });
+      return { count };
+    },
+    deleteMany: async ({ where }: any) => {
+      const keep = rows.filter((x) => !matches(x, where));
+      const count = rows.length - keep.length;
+      rows.splice(0, rows.length, ...keep);
+      return { count };
+    },
+    groupBy: async ({ by, where, _count }: any) => {
+      const groups = new Map<string, Row>();
+      for (const r of rows.filter((x) => matches(x, where))) {
+        const k = by.map((b: string) => r[b]).join('|');
+        const g = groups.get(k) ?? { ...Object.fromEntries(by.map((b: string) => [b, r[b]])), _count: { _all: 0 } };
+        g._count._all += 1;
+        groups.set(k, g);
+      }
+      void _count;
+      return [...groups.values()];
+    },
+  };
+}
+
+export function createFakePrisma() {
+  const models: Row[] = [];
+  const elements: Row[] = [];
+  const runs: Row[] = [];
+  const audits: Row[] = [];
+  const fake: any = {
+    models,
+    elements,
+    runs,
+    audits,
+    semanticModel: table(models, () => ({ modelVersion: 1 })),
+    semanticModelElement: table(
+      elements,
+      () => ({
+        origin: 'generated',
+        reviewStatus: 'needs_review',
+        checkStatus: 'not_checked',
+        reasonCode: null,
+        evidence: {},
+        inModel: true,
+        proposal: null,
+        editedByUser: false,
+        decidedByUserId: null,
+        decidedAt: null,
+        runId: null,
+      }),
+      (a, b) => a.semanticModelId === b.semanticModelId && a.kind === b.kind && a.key === b.key,
+    ),
+    semanticModelRun: table(runs, () => ({})),
+    auditEvent: table(audits, () => ({})),
+    $transaction: async (fn: (tx: any) => Promise<unknown>) => {
+      const snapshot = [models, elements, runs, audits].map((t) => t.map((r) => ({ ...r })));
+      try {
+        return await fn(fake);
+      } catch (e) {
+        [models, elements, runs, audits].forEach((t, i) => t.splice(0, t.length, ...snapshot[i]));
+        throw e;
+      }
+    },
+  };
+  return fake;
+}

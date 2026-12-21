@@ -13,6 +13,12 @@ import multipart from '@fastify/multipart';
 import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
 import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
+import { ConfigService } from '@nestjs/config';
+import configuration from './config/configuration';
+import {
+  assertSignInMethodConfigured,
+  getEnabledSignInMethods,
+} from './auth/sign-in-methods';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -20,6 +26,18 @@ async function bootstrap() {
   // Safety check: prevent test auth module in production
   if (process.env.NODE_ENV === 'production' && process.env.TEST_AUTH_ENABLED === 'true') {
     throw new Error('TEST_AUTH_ENABLED must not be true in production');
+  }
+
+  // Every sign-in method is optional, but at least one must be on (epic #381).
+  // Checked before the application is built so the API never runs without a
+  // way to sign in. CLI scripts that build an application context skip this.
+  try {
+    assertSignInMethodConfigured(
+      getEnabledSignInMethods(new ConfigService(configuration())),
+    );
+  } catch (error) {
+    logger.error((error as Error).message);
+    process.exit(1);
   }
 
   const app = await NestFactory.create<NestFastifyApplication>(

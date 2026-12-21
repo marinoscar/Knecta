@@ -3,6 +3,10 @@ import { SemanticModelsService } from '../../semantic-models.service';
 import { OSISemanticModel } from '../osi/types';
 import { Logger } from '@nestjs/common';
 import { injectRelationshipDataTypes } from '../utils/inject-field-data-types';
+import { validateAndFixModel } from '../validation/structural-validator';
+import { contextDatasets } from '../../regeneration/regeneration-graph';
+import { mergeCounts, mergeRegeneration } from '../../regeneration/merge-regeneration';
+import { liveColumnsOf } from '../../regeneration/persist-regeneration';
 
 const logger = new Logger('AssembleModel');
 
@@ -21,7 +25,31 @@ export function createAssembleModelNode(
     ];
 
     // Enrich relationship ai_context with join column data types
-    injectRelationshipDataTypes(state.relationships, state.datasets);
+    injectRelationshipDataTypes(state.relationships, state.regeneration ? [...state.datasets, ...contextDatasets(state)] : state.datasets);
+
+    // SMQ.16: a regeneration merges its partial document into the stored model
+    if (state.regeneration) {
+      const ctx = state.regeneration;
+      const partial = JSON.parse(JSON.stringify({
+        semantic_model: [{ name: modelName, datasets: state.datasets, relationships: state.relationships, metrics: allMetrics }],
+      }));
+      // The validator's auto-fixes (missing ai_context, expressions) on the run's
+      // own elements, so they compare with stored elements on content only
+      validateAndFixModel(partial);
+      const merge = mergeRegeneration({
+        current: ctx.base,
+        rows: ctx.baseRows,
+        generated: partial,
+        scope: { datasets: ctx.datasets, includeMetrics: ctx.includeMetrics },
+        liveColumns: liveColumnsOf(state.tableProfiles ?? []),
+      });
+      logger.log(`Regeneration of model ${ctx.semanticModelId} merged: ${JSON.stringify(mergeCounts(merge))}`);
+      return {
+        semanticModel: merge.document,
+        regenerationGenerated: partial as unknown as Record<string, unknown>,
+        regenerationOwned: merge.owned,
+      };
+    }
 
     // Build the full OSI semantic model
     const semanticModel: OSISemanticModel = {

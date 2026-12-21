@@ -48,9 +48,11 @@ export interface ContextPackDataset {
   score: number;
   /**
    * Why the dataset is in the pack. `concept:<name>`: a matched business
-   * concept maps to it (BO.13; only with `dataAgent.businessOntology.enabled`).
+   * concept maps to it (BO.13; only with `dataAgent.businessOntology.enabled`,
+   * or in a Deep research sub-question pack). `dependency`: a finding the
+   * research sub-question depends on used it (#343; research packs only).
    */
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge' | ConceptReason>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'dependency' | 'bridge' | ConceptReason>;
   /** True when the YAML was trimmed to fit the schema token budget. */
   trimmed: boolean;
 }

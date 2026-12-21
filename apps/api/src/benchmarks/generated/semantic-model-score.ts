@@ -22,10 +22,39 @@
  * (`schema.orders` → `orders`), lower case, so the generated model's dataset
  * names do not have to match the gold ones.
  *
+ * SMQ.10 (#318) adds, as pure functions over the same documents:
+ *
+ * - **Unique keys** match on the table and the set of key columns, like
+ *   primary keys (`unique_keys` of a dataset; the primary key is not a
+ *   unique key).
+ * - **Time dimensions** match on `table.field` of every field marked
+ *   `dimension.is_time`.
+ * - **Datatype accuracy**: the share of generated fields whose recorded
+ *   column type (Knecta `data_type`) is in the same type family as the
+ *   reference type of that column. The reference is the gold model's own
+ *   `data_type` where it records one, else the suite's schema (`schema.sql`,
+ *   `parseSchemaColumnTypes`). No reference, or a generated model that
+ *   records no type at all, is `inconclusive`, never a pass.
+ * - **Metric precision** (the headline): kept metrics that match a gold
+ *   metric by evaluated value, over kept metrics. Without a runner (no
+ *   warehouse) metrics are matched structurally on their normalised
+ *   expression instead, and the score says so (`basis: 'structural'`).
+ * - **Plain aggregates of gold** (`SUM(order_items.line_total)`): SMQ.8
+ *   rejects a plain single-column aggregate as a metric by design and records
+ *   it as the field's default aggregation (Knecta `default_aggregation`). A
+ *   gold plain-aggregate metric that no generated metric matches counts as
+ *   matched when the generated model records the same default aggregation on
+ *   the same column. It counts towards recall (and so F1), never towards
+ *   precision, and is reported on its own (`matchedViaDefaultAggregation`).
+ * - **Rejected proposals by reason code**: counts of the element rows (SMQ.5)
+ *   that are proposals outside the document, per kind and reason code.
+ *
  * The score holds table, column, dataset and metric names, counts and
  * reasons: never a metric value or any other warehouse value.
  */
 import type { OSIDataset, OSIMetric, OSIRelationship, OSISemanticModel } from '../../semantic-models/agent/osi/types';
+import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
+import { AGGREGATE_FUNCTIONS, type MetricAst, normaliseMetricAst, tryParseMetricExpression } from '../../semantic-models/agent/metrics/metric-expression';
 
 export interface ElementScore {
   /** Elements in the gold model. */
@@ -52,12 +81,59 @@ export interface MetricScore extends ElementScore {
   unevaluated: Array<{ side: 'gold' | 'generated'; name: string; reason: string }>;
   /** Matched pairs: gold metric name → generated metric name. */
   pairs: Array<{ gold: string; generated: string }>;
+  /**
+   * SMQ.10: how metrics were compared. `value`: each evaluated once on the
+   * suite data; `structural`: no runner, the normalised expressions compared.
+   * Absent on scores stored before SMQ.10 (they were all by value).
+   */
+  basis?: 'value' | 'structural';
+  /**
+   * SMQ.10: gold plain single-column aggregates matched by the generated
+   * field's default aggregation (`gold metric → table.column:aggregation`).
+   * Counted in `matched`, recall and F1, not in precision.
+   */
+  matchedViaDefaultAggregation?: Array<{ gold: string; field: string; aggregation: string }>;
+}
+
+/** SMQ.10: datatype accuracy against the reference column types. */
+export interface DatatypeScore {
+  status: 'scored' | 'inconclusive';
+  reason?: string;
+  /** Where the reference types came from. */
+  reference: 'gold' | 'schema' | 'none';
+  /** Generated fields that have a reference type. */
+  compared: number;
+  /** Of those, fields whose recorded type is in the reference type family. */
+  correct: number;
+  /** correct / compared; null when inconclusive or nothing compared. */
+  accuracy: number | null;
+  /** `table.column: generated → reference` (type names only), at most 50. */
+  mismatches: string[];
+  /** Fields with a reference type but no recorded type, at most 50. */
+  missingType: string[];
+  /** Generated fields with no reference type (not in the accuracy). */
+  unreferenced: number;
+}
+
+/** SMQ.10: rejected proposals (element rows outside the document) by kind and reason code. */
+export interface RejectedProposalsScore {
+  /** Null when no element rows were available (a model stored before SMQ.5, or not asked). */
+  total: number | null;
+  byKind: Record<string, Record<string, number>>;
 }
 
 export interface SemanticModelScore {
   relationships: ElementScore;
   primaryKeys: ElementScore;
   metrics: MetricScore;
+  /** SMQ.10 */
+  uniqueKeys?: ElementScore;
+  /** SMQ.10 */
+  timeDimensions?: ElementScore;
+  /** SMQ.10 */
+  datatypes?: DatatypeScore;
+  /** SMQ.10 */
+  rejected?: RejectedProposalsScore;
 }
 
 /** Runs one read-only SELECT and returns the first column of the first row. */
@@ -154,6 +230,200 @@ export function primaryKeyKeys(model: unknown): Map<string, string> {
 
 export function scorePrimaryKeys(gold: unknown, generated: unknown): ElementScore {
   return scoreSets(primaryKeyKeys(gold), primaryKeyKeys(generated));
+}
+
+// ─── Unique keys (SMQ.10) ────────────────────────────────────────────────────
+
+/** `promotions(promo_code)` for every unique key of every dataset (the primary key excluded). */
+export function uniqueKeyKeys(model: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of datasetsOf(model)) {
+    const pk = [...new Set((d.primary_key ?? []).map(col))].sort().join(', ');
+    for (const uk of d.unique_keys ?? []) {
+      const cols = [...new Set((Array.isArray(uk) ? uk : []).map(col).filter(Boolean))].sort();
+      if (cols.length === 0 || cols.join(', ') === pk) continue;
+      const key = `${tableOf(d)}(${cols.join(', ')})`;
+      out.set(key, key);
+    }
+  }
+  return out;
+}
+
+export function scoreUniqueKeys(gold: unknown, generated: unknown): ElementScore {
+  return scoreSets(uniqueKeyKeys(gold), uniqueKeyKeys(generated));
+}
+
+// ─── Time dimensions (SMQ.10) ────────────────────────────────────────────────
+
+/** `orders.order_date` for every field marked `dimension.is_time`. */
+export function timeDimensionKeys(model: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of datasetsOf(model)) {
+    for (const f of d.fields ?? []) {
+      if (!f?.name || f.dimension?.is_time !== true) continue;
+      const key = `${tableOf(d)}.${col(f.name)}`;
+      out.set(key, key);
+    }
+  }
+  return out;
+}
+
+export function scoreTimeDimensions(gold: unknown, generated: unknown): ElementScore {
+  return scoreSets(timeDimensionKeys(gold), timeDimensionKeys(generated));
+}
+
+// ─── Datatypes (SMQ.10) ──────────────────────────────────────────────────────
+
+/** Reference column types: `table.column` (lower case) → the warehouse type name. */
+export type ColumnTypeMap = Map<string, string>;
+
+/**
+ * The type family of a column type name, so that the spellings of one type
+ * on different engines and drivers compare equal (`INTEGER`, `int4`,
+ * `bigint` → `integer`; `VARCHAR`, `character varying`, `text` → `text`;
+ * `NUMERIC(10, 2)`, `decimal` → `decimal`). Unknown names keep their base
+ * name, lower case.
+ */
+export function typeFamily(type: unknown): string | null {
+  if (typeof type !== 'string' || type.trim() === '') return null;
+  const t = type.trim().toLowerCase().replace(/\(.*\)/, '').replace(/\s+/g, ' ').trim();
+  if (/^(int|integer|int2|int4|int8|smallint|bigint|tinyint|mediumint|hugeint|serial|bigserial|smallserial|long|short|byte)$/.test(t)) return 'integer';
+  if (/^(numeric|decimal|number|money|dec|fixed)$/.test(t)) return 'decimal';
+  if (/^(real|float|float4|float8|double|double precision|binary_float|binary_double)$/.test(t)) return 'float';
+  if (/^(varchar|character varying|text|char|character|bpchar|string|nvarchar|nchar|ntext|clob|varchar2|nvarchar2|citext|name|uuid)$/.test(t)) return 'text';
+  if (/^(bool|boolean|bit)$/.test(t)) return 'boolean';
+  if (t === 'date') return 'date';
+  if (/^(timestamp|timestamptz|datetime|datetime2|smalldatetime|timestamp with(out)? time zone|timestamp_ntz|timestamp_ltz|timestamp_tz)$/.test(t)) return 'timestamp';
+  if (/^(time|timetz|time with(out)? time zone)$/.test(t)) return 'time';
+  return t.split(' ')[0];
+}
+
+/**
+ * The column types of `CREATE TABLE` statements (the suite's `schema.sql`):
+ * `table.column` → type name, lower case. Constraint lines (`PRIMARY KEY (…)`,
+ * `FOREIGN KEY`, `UNIQUE (…)`, `CONSTRAINT`, `CHECK`) are skipped. Pure.
+ */
+export function parseSchemaColumnTypes(sql: string): ColumnTypeMap {
+  const out: ColumnTypeMap = new Map();
+  const text = String(sql ?? '').replace(/--[^\n]*/g, '');
+  const create = /create\s+table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(/gi;
+  let m: RegExpExecArray | null;
+  while ((m = create.exec(text)) !== null) {
+    const table = stripQuotes(m[1].split('.').pop() ?? '').toLowerCase();
+    // The body up to the matching close parenthesis
+    let depth = 1;
+    let i = create.lastIndex;
+    const start = i;
+    for (; i < text.length && depth > 0; i++) {
+      if (text[i] === '(') depth++;
+      else if (text[i] === ')') depth--;
+    }
+    const body = text.slice(start, i - 1);
+    // Split on top-level commas
+    const parts: string[] = [];
+    let cur = '';
+    depth = 0;
+    for (const ch of body) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (ch === ',' && depth === 0) {
+        parts.push(cur);
+        cur = '';
+      } else cur += ch;
+    }
+    parts.push(cur);
+    for (const raw of parts) {
+      const line = raw.trim();
+      if (!line || /^(primary\s+key|foreign\s+key|unique|constraint|check|exclude)\b/i.test(line)) continue;
+      const cm = /^("(?:[^"]|"")+"|[A-Za-z_][\w$]*)\s+([A-Za-z][\w ]*?(?:\([^)]*\))?)(?=\s+(?:not|null|primary|references|unique|default|check|constraint|generated)\b|\s*$)/i.exec(line);
+      if (!cm) continue;
+      out.set(`${table}.${stripQuotes(cm[1]).toLowerCase()}`, cm[2].trim().toLowerCase());
+    }
+  }
+  return out;
+}
+
+/** Recorded column types of a model: `table.column` → type, from each field's Knecta `data_type`. */
+export function recordedColumnTypes(model: unknown): ColumnTypeMap {
+  const out: ColumnTypeMap = new Map();
+  for (const d of datasetsOf(model)) {
+    for (const f of d.fields ?? []) {
+      const t = f?.name ? knectaValue(f, 'data_type') : undefined;
+      if (typeof t === 'string' && t.trim() !== '') out.set(`${tableOf(d)}.${col(f.name)}`, t);
+    }
+  }
+  return out;
+}
+
+/**
+ * Datatype accuracy of the generated model. The reference is the gold
+ * model's recorded types when it records any, else `schemaTypes` (the suite
+ * schema). Inconclusive (never a pass) without a reference, or when the
+ * generated model records no type at all.
+ */
+export function scoreDatatypes(gold: unknown, generated: unknown, schemaTypes?: ColumnTypeMap | null): DatatypeScore {
+  const goldTypes = recordedColumnTypes(gold);
+  const reference: DatatypeScore['reference'] = goldTypes.size > 0 ? 'gold' : schemaTypes && schemaTypes.size > 0 ? 'schema' : 'none';
+  const refTypes = reference === 'gold' ? goldTypes : reference === 'schema' ? schemaTypes! : new Map<string, string>();
+  const empty = { compared: 0, correct: 0, accuracy: null, mismatches: [], missingType: [], unreferenced: 0 };
+  if (reference === 'none') return { status: 'inconclusive', reason: 'no_reference_types', reference, ...empty };
+  const genTypes = recordedColumnTypes(generated);
+  if (genTypes.size === 0) return { status: 'inconclusive', reason: 'generated_model_has_no_data_types', reference, ...empty };
+  let compared = 0;
+  let correct = 0;
+  let unreferenced = 0;
+  const mismatches: string[] = [];
+  const missingType: string[] = [];
+  for (const d of datasetsOf(generated)) {
+    for (const f of d.fields ?? []) {
+      if (!f?.name) continue;
+      const key = `${tableOf(d)}.${col(f.name)}`;
+      const ref = refTypes.get(key);
+      if (ref === undefined) {
+        unreferenced++;
+        continue;
+      }
+      compared++;
+      const got = genTypes.get(key);
+      if (got === undefined) missingType.push(key);
+      else if (typeFamily(got) === typeFamily(ref)) correct++;
+      else mismatches.push(`${key}: ${typeFamily(got)} → ${typeFamily(ref)}`);
+    }
+  }
+  return {
+    status: 'scored',
+    reference,
+    compared,
+    correct,
+    accuracy: compared > 0 ? round4(correct / compared) : null,
+    mismatches: mismatches.sort().slice(0, 50),
+    missingType: missingType.sort().slice(0, 50),
+    unreferenced,
+  };
+}
+
+// ─── Rejected proposals (SMQ.10) ─────────────────────────────────────────────
+
+/** An element row (SMQ.5), only the columns the count needs. */
+export interface ElementRow {
+  kind: string;
+  inModel: boolean;
+  reasonCode: string | null;
+}
+
+/** Rejected proposals (rows outside the document) per kind and reason code; `null` rows → total null. */
+export function countRejectedByReason(elements: readonly ElementRow[] | null | undefined): RejectedProposalsScore {
+  if (!elements) return { total: null, byKind: {} };
+  const byKind: Record<string, Record<string, number>> = {};
+  let total = 0;
+  for (const e of elements) {
+    if (e.inModel) continue;
+    total++;
+    const code = e.reasonCode || 'unspecified';
+    byKind[e.kind] ??= {};
+    byKind[e.kind][code] = (byKind[e.kind][code] ?? 0) + 1;
+  }
+  return { total, byKind };
 }
 
 // ─── Metrics ─────────────────────────────────────────────────────────────────
@@ -335,35 +605,135 @@ interface Evaluated {
   error?: string;
 }
 
-async function evaluateAll(model: unknown, run: MetricQueryRunner): Promise<Evaluated[]> {
-  const out: Evaluated[] = [];
+/** The metrics of a model, first of each name. */
+function metricsOf(model: unknown): OSIMetric[] {
+  const out: OSIMetric[] = [];
   const seen = new Set<string>();
   for (const def of definitions(model)) {
     for (const m of (def.metrics ?? []) as OSIMetric[]) {
       if (!m?.name || seen.has(m.name)) continue;
       seen.add(m.name);
-      const built = buildMetricSql(model, m);
-      if ('error' in built) {
-        out.push({ name: m.name, error: built.error });
-        continue;
-      }
-      try {
-        out.push({ name: m.name, value: normaliseMetricValue(await run(built.sql)) });
-      } catch (error) {
-        out.push({ name: m.name, error: `query_failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300) });
-      }
+      out.push(m);
+    }
+  }
+  return out;
+}
+
+async function evaluateAll(model: unknown, run: MetricQueryRunner): Promise<Evaluated[]> {
+  const out: Evaluated[] = [];
+  for (const m of metricsOf(model)) {
+    const built = buildMetricSql(model, m);
+    if ('error' in built) {
+      out.push({ name: m.name, error: built.error });
+      continue;
+    }
+    try {
+      out.push({ name: m.name, value: normaliseMetricValue(await run(built.sql)) });
+    } catch (error) {
+      out.push({ name: m.name, error: `query_failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300) });
+    }
+  }
+  return out;
+}
+
+/** A column reference resolved to `table.column` of a dataset of the model, else null. */
+function columnResolver(model: unknown): (parts: string[]) => string | null {
+  const datasets = datasetsOf(model);
+  const byName = new Map(datasets.map((d) => [d.name.toLowerCase(), d]));
+  const byTable = new Map<string, OSIDataset>();
+  for (const d of datasets) if (!byTable.has(tableOf(d))) byTable.set(tableOf(d), d);
+  return (parts: string[]) => {
+    const column = col(parts[parts.length - 1] ?? '');
+    if (parts.length >= 2) {
+      const q = col(parts[parts.length - 2]);
+      const d = byName.get(q) ?? byTable.get(q);
+      return d ? `${tableOf(d)}.${column}` : null;
+    }
+    const owners = datasets.filter((d) => fieldNames(d).has(column));
+    return owners.length === 1 ? `${tableOf(owners[0])}.${column}` : null;
+  };
+}
+
+/**
+ * The structural key of a metric (SMQ.10): its expression parsed and
+ * normalised (`metric-expression.ts`, the same normal form as SMQ.8's
+ * duplicate check), every column as `table.column`. Used when no warehouse
+ * can evaluate metrics. An error when the expression does not parse.
+ */
+export function structuralMetricKey(model: unknown, metric: OSIMetric): { key: string } | { error: string } {
+  const text = metricExpression(metric);
+  if (!text) return { error: 'no_expression' };
+  const parsed = tryParseMetricExpression(text);
+  if ('error' in parsed) return { error: `parse_error: ${parsed.error}` };
+  const resolve = columnResolver(model);
+  return { key: normaliseMetricAst(parsed.ast, (parts) => resolve(parts) ?? parts.map(col).join('.')) };
+}
+
+function evaluateStructural(model: unknown): Evaluated[] {
+  return metricsOf(model).map((m) => {
+    const r = structuralMetricKey(model, m);
+    return 'error' in r ? { name: m.name, error: r.error } : { name: m.name, value: r.key };
+  });
+}
+
+const DEFAULT_AGGREGATION_FUNCTIONS = new Set(['sum', 'avg', 'count']);
+
+function unwrapCast(n: MetricAst): MetricAst {
+  return n.t === 'cast' ? unwrapCast(n.e) : n;
+}
+
+/**
+ * The default aggregation a plain single-column aggregate stands for
+ * (SMQ.10), in the vocabulary SMQ.8 records on a field (`sum`, `avg`,
+ * `count_distinct`): `SUM(order_items.line_total)` →
+ * `{ field: 'order_items.line_total', aggregation: 'sum' }`. Null for any
+ * other expression (a ratio, a filter, a CASE, `MIN`, `MAX`, a plain `COUNT`).
+ */
+export function plainAggregateOf(model: unknown, metric: OSIMetric): { field: string; aggregation: string } | null {
+  const text = metricExpression(metric);
+  if (!text) return null;
+  const parsed = tryParseMetricExpression(text);
+  if ('error' in parsed) return null;
+  const top = unwrapCast(parsed.ast);
+  if (top.t !== 'fn' || !AGGREGATE_FUNCTIONS.has(top.name) || !DEFAULT_AGGREGATION_FUNCTIONS.has(top.name)) return null;
+  if (top.filter || top.args.length !== 1) return null;
+  if (top.name === 'count' && !top.distinct) return null;
+  const arg = unwrapCast(top.args[0]);
+  if (arg.t !== 'col') return null;
+  const field = columnResolver(model)(arg.parts);
+  if (!field) return null;
+  return { field, aggregation: top.name === 'count' ? 'count_distinct' : top.name };
+}
+
+/** Default aggregations a model records on its fields: `table.column` → aggregation (lower case). */
+export function defaultAggregations(model: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const d of datasetsOf(model)) {
+    for (const f of d.fields ?? []) {
+      const agg = f?.name ? knectaValue(f, 'default_aggregation') : undefined;
+      if (typeof agg === 'string' && agg.trim() !== '') out.set(`${tableOf(d)}.${col(f.name)}`, agg.trim().toLowerCase());
     }
   }
   return out;
 }
 
 /**
- * Match generated metrics to gold ones on their evaluated result (one to
- * one; a same-name candidate is preferred when several share a result).
+ * Match generated metrics to gold ones (one to one; a same-name candidate is
+ * preferred when several share a result). With a runner, on the evaluated
+ * result of each metric on the suite data; with `run` null (no warehouse),
+ * on the normalised expression (`basis: 'structural'`). Then (SMQ.10) a
+ * gold plain single-column aggregate still unmatched counts as matched when
+ * the generated model records the same default aggregation on that column:
+ * SMQ.8 keeps those out of the metric list by design.
+ *
+ * Precision (the headline) = kept metrics matched to a gold metric by value
+ * (or structure) / kept metrics; a default-aggregation match adds to recall
+ * only, because it is not a kept metric.
  */
-export async function scoreMetrics(gold: unknown, generated: unknown, run: MetricQueryRunner): Promise<MetricScore> {
-  const goldEval = await evaluateAll(gold, run);
-  const genEval = await evaluateAll(generated, run);
+export async function scoreMetrics(gold: unknown, generated: unknown, run: MetricQueryRunner | null): Promise<MetricScore> {
+  const basis: MetricScore['basis'] = run ? 'value' : 'structural';
+  const goldEval = run ? await evaluateAll(gold, run) : evaluateStructural(gold);
+  const genEval = run ? await evaluateAll(generated, run) : evaluateStructural(generated);
   const unevaluated: MetricScore['unevaluated'] = [
     ...goldEval.filter((g) => g.error).map((g) => ({ side: 'gold' as const, name: g.name, reason: g.error! })),
     ...genEval.filter((g) => g.error).map((g) => ({ side: 'generated' as const, name: g.name, reason: g.error! })),
@@ -373,6 +743,7 @@ export async function scoreMetrics(gold: unknown, generated: unknown, run: Metri
     return {
       status: 'inconclusive',
       reason: `gold_metric_not_evaluated: ${goldFailed.map((g) => g.name).join(', ')}`.slice(0, 500),
+      basis,
       gold: goldEval.length,
       generated: genEval.length,
       matched: 0,
@@ -383,12 +754,13 @@ export async function scoreMetrics(gold: unknown, generated: unknown, run: Metri
       extra: [],
       unevaluated,
       pairs: [],
+      matchedViaDefaultAggregation: [],
     };
   }
   const free = new Set(genEval.filter((g) => !g.error).map((g) => g.name));
   const valueOf = new Map(genEval.map((g) => [g.name, g.value]));
   const pairs: MetricScore['pairs'] = [];
-  const missed: string[] = [];
+  const unmatched: string[] = [];
   for (const g of goldEval) {
     const candidates = [...free].filter((name) => valueOf.get(name) === g.value);
     const pick = candidates.find((c) => c.toLowerCase() === g.name.toLowerCase()) ?? candidates[0];
@@ -396,28 +768,68 @@ export async function scoreMetrics(gold: unknown, generated: unknown, run: Metri
       free.delete(pick);
       pairs.push({ gold: g.name, generated: pick });
     } else {
-      missed.push(g.name);
+      unmatched.push(g.name);
     }
   }
+  // SMQ.10: gold plain aggregates against the generated default aggregations
+  const goldMetrics = new Map(metricsOf(gold).map((m) => [m.name, m]));
+  const recorded = defaultAggregations(generated);
+  const viaDefault: NonNullable<MetricScore['matchedViaDefaultAggregation']> = [];
+  const missed: string[] = [];
+  for (const name of unmatched) {
+    const plain = plainAggregateOf(gold, goldMetrics.get(name)!);
+    if (plain && recorded.get(plain.field) === plain.aggregation) viaDefault.push({ gold: name, ...plain });
+    else missed.push(name);
+  }
   const matchedGenerated = new Set(pairs.map((p) => p.generated));
+  const matched = pairs.length + viaDefault.length;
+  const counts = prf(goldEval.length, genEval.length, matched);
+  // Precision counts kept metrics only (pairs), never a default aggregation
+  const precision = genEval.length > 0 ? round4(pairs.length / genEval.length) : counts.precision;
+  const p = precision ?? 0;
+  const r = counts.recall ?? 0;
+  const f1 = goldEval.length === 0 && genEval.length === 0 ? 1 : p + r > 0 ? round4((2 * p * r) / (p + r)) : 0;
   return {
     status: 'scored',
+    basis,
     gold: goldEval.length,
     generated: genEval.length,
-    matched: pairs.length,
-    ...prf(goldEval.length, genEval.length, pairs.length),
+    matched,
+    precision,
+    recall: counts.recall,
+    f1,
     missed: missed.sort(),
     extra: genEval.filter((g) => !matchedGenerated.has(g.name)).map((g) => g.name).sort(),
     unevaluated,
     pairs,
+    matchedViaDefaultAggregation: viaDefault,
   };
 }
 
-/** All three scores. `run` evaluates metric SQL on the suite's read-only connection. */
-export async function scoreSemanticModel(gold: unknown, generated: unknown, run: MetricQueryRunner): Promise<SemanticModelScore> {
+export interface ScoreOptions {
+  /** Reference column types (the suite schema) for datatype accuracy, when gold records none. */
+  schemaTypes?: ColumnTypeMap | null;
+  /** Element rows of the generated model (SMQ.5) for the rejected-proposal counts. */
+  elements?: readonly ElementRow[] | null;
+}
+
+/**
+ * Every score. `run` evaluates metric SQL on the suite's read-only
+ * connection; null scores metrics structurally (no warehouse).
+ */
+export async function scoreSemanticModel(
+  gold: unknown,
+  generated: unknown,
+  run: MetricQueryRunner | null,
+  options: ScoreOptions = {},
+): Promise<SemanticModelScore> {
   return {
     relationships: scoreRelationships(gold, generated),
     primaryKeys: scorePrimaryKeys(gold, generated),
     metrics: await scoreMetrics(gold, generated, run),
+    uniqueKeys: scoreUniqueKeys(gold, generated),
+    timeDimensions: scoreTimeDimensions(gold, generated),
+    datatypes: scoreDatatypes(gold, generated, options.schemaTypes ?? null),
+    rejected: countRejectedByReason(options.elements ?? null),
   };
 }

@@ -12,9 +12,10 @@ This document describes the testing strategy, frameworks, and conventions used i
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
 8. [Benchmarks](#benchmarks)
-9. [Business Ontology Tests](#business-ontology-tests-epic-202)
-10. [Test Configuration](#test-configuration)
-11. [Best Practices](#best-practices)
+9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+10. [Business Ontology Tests](#business-ontology-tests-epic-202)
+11. [Test Configuration](#test-configuration)
+12. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -640,7 +641,7 @@ A benchmark never runs in the default CI job and is never a merge gate. A change
 
 Everything runs against the API; reading needs `benchmarks:read`, operations need `benchmarks:run` (Admin by default), and install, reload and restore also `ontologies:write`.
 
-1. **Install a suite.** The built-in suite `knecta-fixture` (13 tables, 83 questions in 12 categories) ships in the API image. Install creates its database (`BENCHMARK_DB_NAME`, default `knecta_benchmark`), a read-only login, a connection, the gold semantic model, an ontology (switched off in the Data Agent), the value index and the verified examples. A missing PostgreSQL privilege ends the install as `failed` with the SQL an administrator runs before retrying.
+1. **Install a suite.** The built-in suite `knecta-fixture` (13 tables, 101 questions in 13 categories, including 18 `research` questions; pack version 4) ships in the API image. Install creates its database (`BENCHMARK_DB_NAME`, default `knecta_benchmark`), a read-only login, a connection, the gold semantic model, an ontology (switched off in the Data Agent) with the pack's curated business layer (imported through the business import, in place of the seed), the value index and the verified examples. A missing PostgreSQL privilege ends the install as `failed` with the SQL an administrator runs before retrying.
 2. **Run the component checks.** No chat model; seconds. A check that cannot run is `inconclusive` with a reason, never passed.
 3. **Estimate, then start an answer benchmark.** Choose arms (provider, model, mode `ontology` or `schema_only`, semantics `gold` or `generated`), categories or questions, trials per question and a budget. The estimate gives trials, a spend range and time before anything is spent; the budget is checked before every trial.
 4. **Read the scorecard.** Live while running, cached when it ends. When more than `benchmarks.healthMaxErrorRate` (5%) of trials are `error`, the headline is withheld: every surface shows "Headline withheld" instead of an accuracy figure.
@@ -679,6 +680,33 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NA
 ```
 
 CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
+
+### Generation replay (semantic model quality)
+
+The generation replay (SMQ.10, [#318](https://github.com/marinoscar/Knecta/issues/318)) runs the whole semantic model generation graph on the built-in `knecta-fixture` suite with recorded model answers, then scores the result with the `semantic_model_vs_gold` code ([specs/BENCHMARKS.md](specs/BENCHMARKS.md), section 7). It makes no model call and needs no key. It measures the deterministic pipeline (profiling, relationship proof, metric checks, validators, merge rules), not model quality. Files: `apps/api/test/benchmark/generation-replay/`, spec `apps/api/test/benchmark/__tests__/generation-replay.spec.ts`.
+
+```bash
+cd apps/api
+
+# DuckDB (default): in memory, no server needed
+npx jest --config ./test/jest.config.js test/benchmark/__tests__/generation-replay.spec.ts
+
+# PostgreSQL: loads the fixture into its own database (GENERATION_REPLAY_PG_DB, default knecta_generation_replay)
+GENERATION_REPLAY_PG=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js test/benchmark/__tests__/generation-replay.spec.ts
+```
+
+Set `POSTGRES_PORT=5432` explicitly for the PostgreSQL run: a `.env` written for the Docker stack may point at another port.
+
+The checked-in answers (`generation-replay/answers/knecta-fixture.json`) are labelled `hand_recorded_stub`: written by hand to exercise the pipeline, not recorded from a model. To re-record them from a real model (spends tokens, needs `OPENAI_API_KEY` and `OPENAI_MODEL`, or `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`):
+
+```bash
+cd apps/api
+OPENAI_API_KEY=... OPENAI_MODEL=<model> \
+  npx ts-node --transpile-only --project tsconfig.json test/benchmark/generation-replay/record.ts
+```
+
+This writes the file with `source: "model"`; review the diff and the spec's figures before committing it. Re-recording has not been run: no LLM key was provided by the owner. The measured figures are in [research/semantic-model-quality.md](research/semantic-model-quality.md), section 8.
 
 ### The developer runner
 
@@ -795,6 +823,28 @@ BENCHMARK_CHECKS_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=<th
 
 The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchmarks/`) need no database, Neo4j or LLM key. `src/benchmarks/trials/__tests__/trial-executor.spec.ts` runs the trial executor against a fake `executeAgent` (events and trace rows a fake provider would produce) for every verdict: pass, wrong result, wrong outcome, agent error, no model output, provider error, timeout, warehouse unreachable; follow-ups reuse the parent chat. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
 
+`test/benchmark/__tests__/research.spec.ts` (DA4.17) checks the research questions and the curated business layer of the fixture pack: 16 answerable questions, four of each kind, plus one `expect: partial` and one `cannot_answer`; every research reference query runs on the DuckDB fixture and returns rows; both business documents validate against the gold model with no problem; every concept a question names exists in the layer; the unanswered concepts are the unmapped ones (`CustomerSatisfaction`); and every mapped entity concept derives the status `mapped`. Grading of research reports (primary finding, `findings`, `unanswered`, `partial`) is covered by `src/benchmarks/grading/__tests__/trial-grade.spec.ts`, the report reader by `src/benchmarks/trials/__tests__/trial-metrics.spec.ts`, and the scorecard's research block by `src/benchmarks/scorecard/__tests__/scorecard.spec.ts`. An arm in Standard mode is graded on `rows` against the same final table and the partial question fails `unanswered`; an arm with `agentMode: deep_research` is graded on the report ([specs/BENCHMARKS.md](specs/BENCHMARKS.md) §8.2).
+
+#### Measuring Deep research
+
+Deep research (epic #333) is measured in three steps, cheapest first. Only the third spends tokens.
+
+1. **Offline specs, no spend, no running API.** From `apps/api`: `npx jest --config ./test/jest.config.js test/benchmark/__tests__ src/data-agent src/benchmarks --silent` covers the research questions and business layer of the pack, the research graph and each stage with a stub model, the budget and stopping rules, the research grading and the research block of the scorecard. A full run of the API suite (`--testPathIgnorePatterns='e2e'`) also runs the architecture specs (`test/architecture/research-concept-tools.spec.ts`, `mcp-no-benchmarks.spec.ts`) and the byte-identical snapshot of Standard mode with research off.
+2. **Component checks and estimate, no chat-model call, need a running API.** `app benchmarks checks --wait`, then `app benchmarks run --arm <provider> --category research --estimate` (and the same for `cannot_answer` and `ambiguous_join`, the weakest categories of the Data Agent v2 run). The estimate's pack defaults are the profile of the pre-v2 baseline run, so it overstates Standard trials and does not price a research trial differently; read it as an upper bound for Standard and not as a figure for research.
+3. **Answer benchmark, spends tokens, needs an LLM key and a budget.** Turn `dataAgent.research.enabled` on in system settings (a research arm is refused with 409 `RESEARCH_DISABLED` otherwise), then run two arms of the same provider and model, one Standard and one research:
+
+The `app benchmarks run` command has no flag for the agent mode today, so a research arm is started from `POST /api/benchmarks` (`arms[].agentMode: "deep_research"` beside a Standard arm of the same provider and model; [specs/BENCHMARKS.md](specs/BENCHMARKS.md), "Deep research arms"). Give the benchmark a `trialTimeoutSeconds` of at least 300 and a `budgetUsd` that covers `research.budgetUsd` per research trial.
+
+Report, per arm: accuracy by category (`research` and every other category), LLM calls and latency p50 and p90, and for the research arm the findings answered, sub-questions, queries, duration, cost and the share of runs stopped by a cap (`metadata.research.stoppedBy`). Compare with `reports/da2-13-fast-path-on/`; no category may fall below it without an explanation, and store the reports under `apps/api/test/benchmark/reports/da4-final/`. Also count how often a metric was "not applied as defined" (`metadata.guards.metricConformance.adapted`) to decide whether the query compiler (#339, #340) is worth building. As of #352 no step 2 or step 3 has been run.
+
+To check the research reference SQL on PostgreSQL as well, load the fixture into a scratch database and run each query by hand:
+
+```bash
+cd apps/api
+POSTGRES_HOST=localhost POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres BENCHMARK_DB_NAME=knecta_benchmark_check \
+  npm run benchmark:fixture
+```
+
 `test/benchmark/__tests__/report.spec.ts` checks the developer runner's report, including its `scorecard` (valid against `scorecardSchema`, cost, headline withheld, the verdict mapping). The CLI's `app benchmarks` commands run against a fake API in `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
 
 
@@ -810,7 +860,7 @@ GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_N
 
 1. Add an entry to `apps/api/src/benchmarks/packs/knecta-fixture/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
 2. Avoid ties where a question asks for "top N" or "the highest", and say "rounded to 2 decimals" (or set `tolerance`) where rounding could differ.
-3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id.
+3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id. For a `research` question, set `concepts` (business concepts of the pack's curated layer) and `expectFindings`; its `referenceSql` returns the final table (the result the primary finding must reach). A partial question also sets `expect: partial` and `unansweredConcepts`.
 4. Raise the suite version (see "Suite version" below).
 5. Run `npm test -- benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
 
@@ -818,7 +868,7 @@ To change the fixture, edit the pack's `schema.sql`, `data.ts` and `osi-model.ts
 
 #### Suite version
 
-Any change to the pack that can change a result (a question, a reference SQL, the data, the DDL, the gold model, the verified examples, the value phrases, or the grading rule) raises `version` in `pack.ts` and adds a changelog line (newest first). `pack.ts` also stores the content fingerprint (`computePackFingerprint`: SHA-256 over the parsed questions, verified queries and value phrases, the DDL, the generated data and the gold model; YAML comments and key order do not count). `src/benchmarks/suites/pack-fingerprint.spec.ts` fails when the content no longer matches the stored fingerprint and prints the new value: raise the version, add the changelog line and store the printed fingerprint. A change to the grading code is not hashed; raise the version by hand. Keep `counts` in `pack.ts` in step; `suite-registry.spec.ts` and the dist check compare them with the content.
+Any change to the pack that can change a result (a question, a reference SQL, the data, the DDL, the gold model, the verified examples, the value phrases, or the grading rule) raises `version` in `pack.ts` and adds a changelog line (newest first). `pack.ts` also stores the content fingerprint (`computePackFingerprint`: SHA-256 over the parsed questions, verified queries and value phrases, the DDL, the generated data, the gold model and, when the pack has one, the parsed business layer; YAML comments and key order do not count). `src/benchmarks/suites/pack-fingerprint.spec.ts` fails when the content no longer matches the stored fingerprint and prints the new value: raise the version, add the changelog line and store the printed fingerprint. A change to the grading code is not hashed; raise the version by hand. Keep `counts` in `pack.ts` in step; `suite-registry.spec.ts` and the dist check compare them with the content.
 
 #### The pack in the production build
 
@@ -839,6 +889,80 @@ All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside 
 | Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
 
 The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
+
+## Password Sign-In Tests (epic #381)
+
+Email and password sign-in has three layers of tests. Design and rules: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md), "Password sign-in". Deployment: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
+
+### Unit and architecture specs
+
+They run with the rest of `npm test` in `apps/api` and need no database. They sit next to the code in `apps/api/src/auth/password/` (`password-hasher.spec.ts`, `password-policy.spec.ts`, `lockout.spec.ts`, `credential.service.spec.ts`, `initial-admin-bootstrap.service.spec.ts`, `password-generator.spec.ts`), plus `apps/api/src/auth/sign-in-methods.spec.ts` and `apps/api/src/auth/guards/jwt-auth.guard.spec.ts`.
+
+`apps/api/test/architecture/password-credentials.spec.ts` reads the source tree and fails when a file outside `src/auth/password/` mentions `user_credentials` or the Prisma delegate, when a file other than `credential.service.ts` calls the delegate, or when a DTO or controller mentions `passwordHash`.
+
+### Mocked-Prisma integration specs
+
+These start the Nest app with the Prisma client mocked (no PostgreSQL, no Google) and call the routes over HTTP with Supertest:
+
+| Spec | Covers |
+|---|---|
+| `apps/api/test/auth/password-login.integration.spec.ts` | Sign-in success and cookie, `pcr`, rehash, one answer for every failure, lockout (also for unknown emails), the per-address rate limit, 404 while the switch is off |
+| `apps/api/test/auth/password-change.integration.spec.ts` | Change and first password, current-password check and its lockout, session freshness (`REAUTH_REQUIRED`), other sessions revoked, forced change, PAT refusal, `logout-others` |
+| `apps/api/test/users-admin.integration.spec.ts` | Add user, set password, generate, unlock, require change, sign out everywhere, invitations, the users list, who may call, and that no response, audit row or log line holds a password or hash |
+| `apps/api/test/auth-status/auth-status.integration.spec.ts` | `GET /api/admin/auth-status` |
+
+```bash
+cd apps/api
+
+# All password specs
+npm test -- password-login.integration password-change.integration users-admin.integration auth-status.integration password-credentials
+
+# One spec
+npm test -- password-login.integration.spec.ts
+```
+
+### Password sign-in end to end
+
+Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API or the web app.
+
+#### API specs on PostgreSQL (opt-in)
+
+Four specs in `apps/api/test/` run the real Nest app on a real PostgreSQL database. They are skipped unless `AUTH_E2E_IT=1`. Each creates its own database, migrates it and drops it afterwards (shared helper: `apps/api/test/helpers/auth-pg.helper.ts`).
+
+| Spec | Covers |
+|---|---|
+| `auth-password-lifecycle.pg.integration.spec.ts` | The lifecycle and the security properties: byte-identical failures for known and unknown emails, Argon2id with a unique salt per user, and no password or hash in a response, a log line or `audit_events` |
+| `auth-first-admin-sso.pg.integration.spec.ts` | The first administrator through single sign-on (`INITIAL_ADMIN_AUTH=sso`) with the mocked provider |
+| `auth-mixed-mode.pg.integration.spec.ts` | Password and the mocked provider together: a password user signing in with the provider reaches the same account |
+| `auth-upgrade.pg.integration.spec.ts` | A database from before the epic, started with no new variable: sign-in page, users, sessions and allowlist kept, every password route answers 404 |
+
+The connection comes from `AUTH_E2E_PG_HOST`, `AUTH_E2E_PG_PORT`, `AUTH_E2E_PG_USER` and `AUTH_E2E_PG_PASSWORD` (default `127.0.0.1:5432`, `postgres`/`postgres`), not from `POSTGRES_*`: `.env.test` points those at port 5433. The user must be able to create databases.
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js -w 2 \
+  auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg
+```
+
+When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a worktree whose path contains "e2e" (for example `worktrees/392-password-sign-in-e2e`): it matches every file. Use `benchmarks-e2e` instead.
+
+#### Browser test (headful)
+
+The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (`AUTH_PASSWORD_ENABLED=true`, no provider, `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").
+
+```bash
+# One time: the Playwright runner and its Chromium
+cd tests/e2e && npm install && npx playwright install chromium && cd ../..
+
+xvfb-run -a node scripts/e2e-password.mjs            # builds what is missing, then runs
+xvfb-run -a node scripts/e2e-password.mjs --build    # rebuild the API and the web app first
+```
+
+- **Files:** `scripts/e2e-password.mjs` (stack and run), `tests/e2e/playwright.password.config.ts`, `tests/e2e/specs/password-sign-in.spec.ts`. `scripts/e2e/stub-neo4j.cjs` is preloaded into the API and answers its start-up check, because Neo4j is not needed to sign in.
+- **Settings:** `E2E_DB_NAME` (default `knecta_e2e_password`), `E2E_API_PORT` (3100), `E2E_WEB_PORT` (4330), `E2E_PLAYWRIGHT_BIN` (path of the Playwright runner; default: `tests/e2e/node_modules/.bin`, then the repository root, then the `PATH`), `E2E_NO_SANDBOX=1` (Chromium without its sandbox; set automatically when running as root).
+- **Log scan:** when the run ends, the script searches the API's output for every password the test used and for any Argon2 hash; a hit fails the run.
+
+It covers one password-only deployment: the sign-in page with no single sign-on, the first administrator signing in with the environment password and being forced to choose their own, an administrator adding a user with a generated "must change" password, the user choosing their own, wrong passwords to lockout, and an administrator setting a new password (unlock) so the user signs in and chooses again. Mixed mode and the upgrade case are covered by the API specs above.
 
 ## Business Ontology Tests (epic #202)
 

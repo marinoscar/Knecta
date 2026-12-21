@@ -1,10 +1,8 @@
 import { validateAndFixModel } from '../validation/structural-validator';
 import { extractJson, extractTokenUsage } from '../utils';
-import { buildGenerateDatasetPrompt } from '../prompts/generate-dataset-prompt';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
 import { createAssembleModelNode } from '../nodes/assemble-model';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { OSIDialect } from '../osi/types';
 
 // Test Data Helpers
@@ -157,7 +155,7 @@ describe('validateAndFixModel', () => {
     expect(result.fatalIssues.some(i => i.includes('equal length'))).toBe(true);
   });
 
-  it('should warn for relationship referencing non-existent dataset', () => {
+  it('should fail for relationship referencing non-existent dataset (SMQ.2)', () => {
     const model = createValidModel();
     // @ts-expect-error - testing runtime behavior
     model.semantic_model[0].relationships = [{
@@ -168,7 +166,8 @@ describe('validateAndFixModel', () => {
       to_columns: ['id'],
     }];
     const result = validateAndFixModel(model);
-    expect(result.warnings.some(i => i.includes('non-existent'))).toBe(true);
+    expect(result.isValid).toBe(false);
+    expect(result.fatalIssues.some(i => i.includes('"from" references non-existent dataset "nonexistent"'))).toBe(true);
   });
 
   it('should fail for metric without expression', () => {
@@ -250,90 +249,6 @@ describe('extractTokenUsage', () => {
 });
 
 // Prompt Builder Tests
-describe('buildGenerateDatasetPrompt', () => {
-  const baseParams = {
-    tableName: 'public.orders',
-    databaseName: 'mydb',
-    columns: [
-      { name: 'id', dataType: 'integer', nativeType: 'int4', isNullable: false, isPrimaryKey: true },
-      { name: 'customer_id', dataType: 'integer', nativeType: 'int4', isNullable: false, isPrimaryKey: false },
-    ],
-    sampleData: { columns: ['id', 'customer_id'], rows: [[1, 100], [2, 101]] },
-    foreignKeys: [],
-    columnStats: new Map(),
-    modelName: 'Test Model',
-  };
-
-  it('should include table name and database name', () => {
-    const prompt = buildGenerateDatasetPrompt(baseParams);
-    expect(prompt).toContain('public.orders');
-    expect(prompt).toContain('mydb');
-    expect(prompt).toContain('Test Model');
-  });
-
-  it('should include foreign keys when provided', () => {
-    const params = {
-      ...baseParams,
-      foreignKeys: [{
-        constraintName: 'fk_orders_customer',
-        fromSchema: 'public',
-        fromTable: 'orders',
-        fromColumns: ['customer_id'],
-        toSchema: 'public',
-        toTable: 'customers',
-        toColumns: ['id'],
-      }],
-    };
-    const prompt = buildGenerateDatasetPrompt(params);
-    expect(prompt).toContain('Foreign Keys');
-    expect(prompt).toContain('fk_orders_customer');
-  });
-
-  it('should include instructions when provided', () => {
-    const params = {
-      ...baseParams,
-      instructions: 'This is an e-commerce database',
-    };
-    const prompt = buildGenerateDatasetPrompt(params);
-    expect(prompt).toContain('This is an e-commerce database');
-    expect(prompt).toContain('Business Context');
-  });
-
-  it('should not include instructions section when not provided', () => {
-    const prompt = buildGenerateDatasetPrompt(baseParams);
-    expect(prompt).not.toContain('Business Context');
-  });
-
-  it('should request JSON output format', () => {
-    const prompt = buildGenerateDatasetPrompt(baseParams);
-    expect(prompt).toContain('valid JSON object');
-    expect(prompt).toContain('"dataset"');
-    expect(prompt).toContain('"metrics"');
-  });
-
-  it('should require fully qualified column names in metric expressions', () => {
-    const prompt = buildGenerateDatasetPrompt(baseParams);
-    expect(prompt).toContain('schema.table.column');
-    expect(prompt).toContain('public.orders.amount');
-    expect(prompt).toContain('NOT `SUM(amount)`');
-  });
-
-  it('should include OSI spec when osiSpecText is provided', () => {
-    const params = {
-      ...baseParams,
-      osiSpecText: 'OSI Spec content here',
-    };
-    const prompt = buildGenerateDatasetPrompt(params);
-    expect(prompt).toContain('OSI Specification Reference');
-    expect(prompt).toContain('OSI Spec content here');
-  });
-
-  it('should not include OSI spec section when osiSpecText is not provided', () => {
-    const prompt = buildGenerateDatasetPrompt(baseParams);
-    expect(prompt).not.toContain('OSI Specification Reference');
-  });
-});
-
 describe('buildGenerateRelationshipsPrompt', () => {
   const baseParams = {
     modelName: 'Test Model',
@@ -342,7 +257,7 @@ describe('buildGenerateRelationshipsPrompt', () => {
       { name: 'orders', source: 'mydb.public.orders', primaryKey: ['id'], columns: ['id', 'customer_id'] },
       { name: 'customers', source: 'mydb.public.customers', primaryKey: ['id'], columns: ['id', 'name'] },
     ],
-    relationshipCandidates: [],
+    candidates: [] as any[],
   };
 
   it('should include model name and database name', () => {
@@ -358,38 +273,41 @@ describe('buildGenerateRelationshipsPrompt', () => {
     expect(prompt).toContain('customer_id');
   });
 
-  it('should include high confidence candidates with overlap evidence', () => {
+  it('should list candidates by id with their source (SMQ.7)', () => {
     const params = {
       ...baseParams,
-      relationshipCandidates: [{
-        fromSchema: 'public',
-        fromTable: 'orders',
-        fromColumns: ['customer_id'],
-        toSchema: 'public',
-        toTable: 'customers',
-        toColumns: ['id'],
-        source: 'database_constraint' as const,
-        confidence: 'high' as const,
-        constraintName: 'fk_orders_customer',
-        overlap: {
-          overlapRatio: 0.95,
-          childDistinctCount: 950,
-          parentDistinctCount: 500,
-          nullRatio: 0.01,
-          childSampleSize: 1000,
-          cardinality: 'one_to_many' as const,
+      candidates: [{
+        id: 'c1',
+        from: 'orders',
+        to: 'customers',
+        candidate: {
+          fromSchema: 'public',
+          fromTable: 'orders',
+          fromColumns: ['customer_id'],
+          toSchema: 'public',
+          toTable: 'customers',
+          toColumns: ['id'],
+          source: 'database_constraint' as const,
+          confidence: 'high' as const,
+          constraintName: 'fk_orders_customer',
         },
       }],
     };
     const prompt = buildGenerateRelationshipsPrompt(params);
-    expect(prompt).toContain('High Confidence');
-    expect(prompt).toContain('orders.customer_id');
-    expect(prompt).toContain('fk_orders_customer');
+    expect(prompt).toContain('c1: orders.customer_id → customers.id');
+    expect(prompt).toContain('declared foreign key');
+    expect(prompt).not.toContain('many_to_many');
   });
 
   it('should show no candidates message when none provided', () => {
     const prompt = buildGenerateRelationshipsPrompt(baseParams);
-    expect(prompt).toContain('No relationship candidates found');
+    expect(prompt).toContain('No candidates were found');
+  });
+
+  it('asks the model not to guess and to use exact names (SMQ.7)', () => {
+    const prompt = buildGenerateRelationshipsPrompt(baseParams);
+    expect(prompt).toContain('Do not guess');
+    expect(prompt).toContain('exact dataset names and field names');
   });
 
   it('should include instructions when provided', () => {
@@ -405,15 +323,15 @@ describe('buildGenerateRelationshipsPrompt', () => {
   it('should request JSON output format', () => {
     const prompt = buildGenerateRelationshipsPrompt(baseParams);
     expect(prompt).toContain('valid JSON object');
-    expect(prompt).toContain('"relationships"');
-    expect(prompt).toContain('"model_metrics"');
+    expect(prompt).toContain('"selected_candidate_ids"');
+    expect(prompt).toContain('"proposed_relationships"');
     expect(prompt).toContain('"model_ai_context"');
   });
 
-  it('should require fully qualified column names in metric expressions', () => {
+  it('asks for no metrics: propose_metrics owns them (SMQ.8)', () => {
     const prompt = buildGenerateRelationshipsPrompt(baseParams);
-    expect(prompt).toContain('schema.table.column');
-    expect(prompt).toContain('NOT `SUM(total_amount)`');
+    expect(prompt).not.toContain('model_metrics');
+    expect(prompt).toContain('Do not propose metrics');
   });
 
   it('should include OSI spec when osiSpecText is provided', () => {
@@ -461,12 +379,34 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [[createValidMetric()]],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      tableProfiles: [],
+      describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
+      verifyFindings: [],
+      verifyPasses: 0,
+      repairAttempted: false,
+      repairs: null,
+      regeneration: null,
+      regenerationGenerated: null,
+      regenerationOwned: [],
+      rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: ['test'], instructions: 'test model' },
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -497,12 +437,34 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      tableProfiles: [],
+      describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
+      verifyFindings: [],
+      verifyPasses: 0,
+      repairAttempted: false,
+      repairs: null,
+      regeneration: null,
+      regenerationGenerated: null,
+      regenerationOwned: [],
+      rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: [], instructions: '' },
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -533,12 +495,34 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [[tableMetric1], [tableMetric2]],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      tableProfiles: [],
+      describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
+      verifyFindings: [],
+      verifyPasses: 0,
+      repairAttempted: false,
+      repairs: null,
+      regeneration: null,
+      regenerationGenerated: null,
+      regenerationOwned: [],
+      rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [modelMetric],
       modelAiContext: { synonyms: [], instructions: '' },
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -570,12 +554,34 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [],
       failedTables: ['public.failed_table'],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      tableProfiles: [],
+      describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
+      verifyFindings: [],
+      verifyPasses: 0,
+      repairAttempted: false,
+      repairs: null,
+      regeneration: null,
+      regenerationGenerated: null,
+      regenerationOwned: [],
+      rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: [], instructions: '' },
       semanticModel: null,
       tokensUsed: { prompt: 100, completion: 50, total: 150 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -612,12 +618,34 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      tableProfiles: [],
+      describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
+      verifyFindings: [],
+      verifyPasses: 0,
+      repairAttempted: false,
+      repairs: null,
+      regeneration: null,
+      regenerationGenerated: null,
+      regenerationOwned: [],
+      rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: [], instructions: '' },
       semanticModel: null,
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
+      specValidation: null,
       osiSpecText: '',
       error: null,
     };
@@ -628,416 +656,3 @@ describe('createAssembleModelNode', () => {
 });
 
 // Parallel Discover and Generate Tests
-describe('createDiscoverAndGenerateNode (parallel processing)', () => {
-  const createMockDiscoveryService = () => ({
-    listColumns: jest.fn(),
-    getForeignKeys: jest.fn(),
-    getSampleData: jest.fn(),
-    getColumnStats: jest.fn(),
-    getDistinctColumnValues: jest.fn(),
-  });
-
-  const createMockSemanticModelsService = () => ({
-    updateRunProgress: jest.fn().mockResolvedValue(undefined),
-  });
-
-  const createMockLLM = () => ({
-    invoke: jest.fn(),
-  });
-
-  const createMockColumns = (tableName: string): ColumnInfo[] => [
-    {
-      name: 'id',
-      dataType: 'integer',
-      nativeType: 'int4',
-      isNullable: false,
-      isPrimaryKey: true,
-    },
-    {
-      name: 'name',
-      dataType: 'character varying',
-      nativeType: 'varchar',
-      isNullable: true,
-      isPrimaryKey: false,
-    },
-  ];
-
-  const createValidLLMResponse = (tableName: string) => ({
-    content: JSON.stringify({
-      dataset: {
-        name: tableName.replace('.', '_'),
-        source: `mydb.${tableName}`,
-        primary_key: ['id'],
-        description: `Dataset for ${tableName}`,
-        fields: [
-          {
-            name: 'id',
-            expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] },
-            label: 'ID',
-            description: 'Primary key',
-            ai_context: { synonyms: ['identifier'] },
-          },
-          {
-            name: 'name',
-            expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'name' }] },
-            label: 'Name',
-            description: 'Name field',
-            ai_context: { synonyms: ['title', 'label'] },
-          },
-        ],
-        ai_context: { synonyms: [tableName] },
-      },
-      metrics: [],
-    }),
-    usage_metadata: {
-      input_tokens: 100,
-      output_tokens: 50,
-      total_tokens: 150,
-    },
-  });
-
-  const createMockState = (tables: string[]) => ({
-    connectionId: 'test-conn',
-    userId: 'test-user',
-    databaseName: 'mydb',
-    selectedSchemas: ['public'],
-    selectedTables: tables,
-    runId: 'run-123',
-    modelName: 'Test Model',
-    instructions: null,
-    datasets: [],
-    foreignKeys: [],
-    tableMetrics: [],
-    failedTables: [],
-    relationshipCandidates: [],
-    relationships: [],
-    modelMetrics: [],
-    modelAiContext: { synonyms: [], instructions: '' },
-    semanticModel: null,
-    tokensUsed: { prompt: 0, completion: 0, total: 0 },
-    semanticModelId: null,
-    osiSpecText: '',
-    error: null,
-  });
-
-  let originalEnvValue: string | undefined;
-
-  beforeEach(() => {
-    // Save original env var
-    originalEnvValue = process.env.SEMANTIC_MODEL_CONCURRENCY;
-  });
-
-  afterEach(() => {
-    // Restore env var
-    if (originalEnvValue === undefined) {
-      delete process.env.SEMANTIC_MODEL_CONCURRENCY;
-    } else {
-      process.env.SEMANTIC_MODEL_CONCURRENCY = originalEnvValue;
-    }
-  });
-
-  it('should process multiple tables in parallel', async () => {
-    const mockDiscovery = createMockDiscoveryService();
-    const mockService = createMockSemanticModelsService();
-    const mockLLM = createMockLLM();
-    const mockEmit = jest.fn();
-
-    const tables = ['public.table1', 'public.table2', 'public.table3'];
-
-    // Mock discovery responses
-    mockDiscovery.listColumns.mockResolvedValue({ data: createMockColumns('table1') });
-    mockDiscovery.getForeignKeys.mockResolvedValue({ data: [] });
-    mockDiscovery.getSampleData.mockResolvedValue({ data: { columns: ['id', 'name'], rows: [[1, 'test']] } });
-    mockDiscovery.getColumnStats.mockResolvedValue({ data: { sampleValues: ['test'], distinctCount: 1, nullCount: 0 } });
-    mockDiscovery.getDistinctColumnValues.mockResolvedValue(['test']);
-
-    // Mock LLM responses with slight delay to verify parallel execution
-    mockLLM.invoke.mockImplementation(async () => {
-      await new Promise(resolve => setTimeout(resolve, 50));
-      return createValidLLMResponse('table1');
-    });
-
-    const { createDiscoverAndGenerateNode } = require('../nodes/discover-and-generate');
-    const node = createDiscoverAndGenerateNode(
-      mockLLM as any,
-      mockDiscovery as any,
-      mockService as any,
-      'test-conn',
-      'test-user',
-      'mydb',
-      'run-123',
-      mockEmit,
-    );
-
-    const state = createMockState(tables);
-    const startTime = Date.now();
-    const result = await node(state);
-    const duration = Date.now() - startTime;
-
-    // With concurrency > 1, processing 3 tables with 50ms delay each should take less than 500ms
-    // Sequential would take ~150ms+
-    expect(duration).toBeLessThan(500);
-
-    expect(result.datasets).toHaveLength(3);
-    expect(mockLLM.invoke).toHaveBeenCalledTimes(3);
-
-    // Verify progress events show parallel processing
-    const progressEvents = mockEmit.mock.calls.filter(c => c[0].type === 'progress');
-    expect(progressEvents.length).toBeGreaterThan(0);
-  });
-
-  it('should handle individual table failures without stopping other tables', async () => {
-    const mockDiscovery = createMockDiscoveryService();
-    const mockService = createMockSemanticModelsService();
-    const mockLLM = createMockLLM();
-    const mockEmit = jest.fn();
-
-    const tables = ['public.table1', 'public.table2', 'public.table3'];
-
-    // Mock discovery responses
-    mockDiscovery.listColumns.mockImplementation(async (connId, db, schema, table) => {
-      if (table === 'table2') {
-        throw new Error('Discovery failed for table2');
-      }
-      return { data: createMockColumns(table) };
-    });
-    mockDiscovery.getForeignKeys.mockResolvedValue({ data: [] });
-    mockDiscovery.getSampleData.mockResolvedValue({ data: { columns: ['id', 'name'], rows: [[1, 'test']] } });
-    mockDiscovery.getColumnStats.mockResolvedValue({ data: { sampleValues: ['test'], distinctCount: 1, nullCount: 0 } });
-    mockDiscovery.getDistinctColumnValues.mockResolvedValue(['test']);
-
-    // Mock LLM responses
-    mockLLM.invoke.mockImplementation(async () => createValidLLMResponse('table1'));
-
-    const { createDiscoverAndGenerateNode } = require('../nodes/discover-and-generate');
-    const node = createDiscoverAndGenerateNode(
-      mockLLM as any,
-      mockDiscovery as any,
-      mockService as any,
-      'test-conn',
-      'test-user',
-      'mydb',
-      'run-123',
-      mockEmit,
-    );
-
-    const state = createMockState(tables);
-    const result = await node(state);
-
-    // Should have 2 successful datasets (table1 and table3)
-    expect(result.datasets).toHaveLength(2);
-    expect(result.failedTables).toEqual(['public.table2']);
-
-    // Verify table_error event was emitted
-    const errorEvents = mockEmit.mock.calls.filter(c => c[0].type === 'table_error');
-    expect(errorEvents).toHaveLength(1);
-    expect(errorEvents[0][0].tableName).toBe('public.table2');
-  });
-
-  it('should pre-fetch foreign keys before parallel processing', async () => {
-    const mockDiscovery = createMockDiscoveryService();
-    const mockService = createMockSemanticModelsService();
-    const mockLLM = createMockLLM();
-    const mockEmit = jest.fn();
-
-    const tables = ['public.table1', 'public.table2', 'schema2.table3'];
-
-    const mockFKs: ForeignKeyInfo[] = [
-      {
-        constraintName: 'fk_test',
-        fromSchema: 'public',
-        fromTable: 'table1',
-        fromColumns: ['ref_id'],
-        toSchema: 'public',
-        toTable: 'table2',
-        toColumns: ['id'],
-      },
-    ];
-
-    // Mock discovery responses
-    mockDiscovery.listColumns.mockResolvedValue({ data: createMockColumns('table1') });
-    mockDiscovery.getForeignKeys.mockResolvedValue({ data: mockFKs });
-    mockDiscovery.getSampleData.mockResolvedValue({ data: { columns: ['id', 'name'], rows: [[1, 'test']] } });
-    mockDiscovery.getColumnStats.mockResolvedValue({ data: { sampleValues: ['test'], distinctCount: 1, nullCount: 0 } });
-    mockDiscovery.getDistinctColumnValues.mockResolvedValue(['test']);
-
-    // Mock LLM responses
-    mockLLM.invoke.mockResolvedValue(createValidLLMResponse('table1'));
-
-    const { createDiscoverAndGenerateNode } = require('../nodes/discover-and-generate');
-    const node = createDiscoverAndGenerateNode(
-      mockLLM as any,
-      mockDiscovery as any,
-      mockService as any,
-      'test-conn',
-      'test-user',
-      'mydb',
-      'run-123',
-      mockEmit,
-    );
-
-    const state = createMockState(tables);
-    await node(state);
-
-    // getForeignKeys should be called once per unique schema (public and schema2)
-    expect(mockDiscovery.getForeignKeys).toHaveBeenCalledTimes(2);
-    expect(mockDiscovery.getForeignKeys).toHaveBeenCalledWith('test-conn', 'mydb', 'public');
-    expect(mockDiscovery.getForeignKeys).toHaveBeenCalledWith('test-conn', 'mydb', 'schema2');
-  });
-
-  it('should respect SEMANTIC_MODEL_CONCURRENCY env var', async () => {
-    process.env.SEMANTIC_MODEL_CONCURRENCY = '3';
-
-    const mockDiscovery = createMockDiscoveryService();
-    const mockService = createMockSemanticModelsService();
-    const mockLLM = createMockLLM();
-    const mockEmit = jest.fn();
-
-    const tables = Array.from({ length: 6 }, (_, i) => `public.table${i + 1}`);
-
-    let activeCount = 0;
-    let maxConcurrent = 0;
-
-    // Mock discovery responses
-    mockDiscovery.listColumns.mockResolvedValue({ data: createMockColumns('table1') });
-    mockDiscovery.getForeignKeys.mockResolvedValue({ data: [] });
-    mockDiscovery.getSampleData.mockResolvedValue({ data: { columns: ['id', 'name'], rows: [[1, 'test']] } });
-    mockDiscovery.getColumnStats.mockResolvedValue({ data: { sampleValues: ['test'], distinctCount: 1, nullCount: 0 } });
-    mockDiscovery.getDistinctColumnValues.mockResolvedValue(['test']);
-
-    // Mock LLM with tracking
-    mockLLM.invoke.mockImplementation(async () => {
-      activeCount++;
-      maxConcurrent = Math.max(maxConcurrent, activeCount);
-      await new Promise(resolve => setTimeout(resolve, 20));
-      activeCount--;
-      return createValidLLMResponse('table1');
-    });
-
-    const { createDiscoverAndGenerateNode } = require('../nodes/discover-and-generate');
-    const node = createDiscoverAndGenerateNode(
-      mockLLM as any,
-      mockDiscovery as any,
-      mockService as any,
-      'test-conn',
-      'test-user',
-      'mydb',
-      'run-123',
-      mockEmit,
-    );
-
-    const state = createMockState(tables);
-    await node(state);
-
-    // Should respect concurrency limit of 3
-    expect(maxConcurrent).toBeLessThanOrEqual(3);
-    expect(maxConcurrent).toBeGreaterThan(1); // Should be parallel
-  });
-
-  it('should default to DEFAULT_TABLE_CONCURRENCY when env var is not set', async () => {
-    delete process.env.SEMANTIC_MODEL_CONCURRENCY;
-
-    const mockDiscovery = createMockDiscoveryService();
-    const mockService = createMockSemanticModelsService();
-    const mockLLM = createMockLLM();
-    const mockEmit = jest.fn();
-
-    const tables = Array.from({ length: 10 }, (_, i) => `public.table${i + 1}`);
-
-    let activeCount = 0;
-    let maxConcurrent = 0;
-
-    // Mock discovery responses
-    mockDiscovery.listColumns.mockResolvedValue({ data: createMockColumns('table1') });
-    mockDiscovery.getForeignKeys.mockResolvedValue({ data: [] });
-    mockDiscovery.getSampleData.mockResolvedValue({ data: { columns: ['id', 'name'], rows: [[1, 'test']] } });
-    mockDiscovery.getColumnStats.mockResolvedValue({ data: { sampleValues: ['test'], distinctCount: 1, nullCount: 0 } });
-    mockDiscovery.getDistinctColumnValues.mockResolvedValue(['test']);
-
-    // Mock LLM with tracking
-    mockLLM.invoke.mockImplementation(async () => {
-      activeCount++;
-      maxConcurrent = Math.max(maxConcurrent, activeCount);
-      await new Promise(resolve => setTimeout(resolve, 20));
-      activeCount--;
-      return createValidLLMResponse('table1');
-    });
-
-    const { createDiscoverAndGenerateNode, DEFAULT_TABLE_CONCURRENCY } = require('../nodes/discover-and-generate');
-    const node = createDiscoverAndGenerateNode(
-      mockLLM as any,
-      mockDiscovery as any,
-      mockService as any,
-      'test-conn',
-      'test-user',
-      'mydb',
-      'run-123',
-      mockEmit,
-    );
-
-    const state = createMockState(tables);
-    await node(state);
-
-    // Should use default concurrency (5)
-    expect(DEFAULT_TABLE_CONCURRENCY).toBe(5);
-    expect(maxConcurrent).toBeLessThanOrEqual(5);
-    expect(maxConcurrent).toBeGreaterThan(1);
-  });
-
-  it('should clamp concurrency to 1-20 range', async () => {
-    const testCases = [
-      { envValue: '0', expectedMax: 1 },
-      { envValue: '-5', expectedMax: 1 },
-      { envValue: '50', expectedMax: 20 },
-      { envValue: 'abc', expectedMax: 5 }, // Falls back to default
-    ];
-
-    for (const { envValue, expectedMax } of testCases) {
-      process.env.SEMANTIC_MODEL_CONCURRENCY = envValue;
-
-      const mockDiscovery = createMockDiscoveryService();
-      const mockService = createMockSemanticModelsService();
-      const mockLLM = createMockLLM();
-      const mockEmit = jest.fn();
-
-      const numTables = expectedMax + 5; // More tables than max concurrency
-      const tables = Array.from({ length: numTables }, (_, i) => `public.table${i + 1}`);
-
-      let activeCount = 0;
-      let maxConcurrent = 0;
-
-      // Mock discovery responses
-      mockDiscovery.listColumns.mockResolvedValue({ data: createMockColumns('table1') });
-      mockDiscovery.getForeignKeys.mockResolvedValue({ data: [] });
-      mockDiscovery.getSampleData.mockResolvedValue({ data: { columns: ['id', 'name'], rows: [[1, 'test']] } });
-      mockDiscovery.getColumnStats.mockResolvedValue({ data: { sampleValues: ['test'], distinctCount: 1, nullCount: 0 } });
-      mockDiscovery.getDistinctColumnValues.mockResolvedValue(['test']);
-
-      // Mock LLM with tracking
-      mockLLM.invoke.mockImplementation(async () => {
-        activeCount++;
-        maxConcurrent = Math.max(maxConcurrent, activeCount);
-        await new Promise(resolve => setTimeout(resolve, 10));
-        activeCount--;
-        return createValidLLMResponse('table1');
-      });
-
-      const { createDiscoverAndGenerateNode } = require('../nodes/discover-and-generate');
-      const node = createDiscoverAndGenerateNode(
-        mockLLM as any,
-        mockDiscovery as any,
-        mockService as any,
-        'test-conn',
-        'test-user',
-        'mydb',
-        'run-123',
-        mockEmit,
-      );
-
-      const state = createMockState(tables);
-      await node(state);
-
-      expect(maxConcurrent).toBeLessThanOrEqual(expectedMax);
-    }
-  });
-});

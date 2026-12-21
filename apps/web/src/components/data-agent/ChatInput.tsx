@@ -1,14 +1,20 @@
 import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
 import { AskComposer } from '../ask';
 import { ModelSelector } from './ModelSelector';
-import type { LLMProviderInfo } from '../../types';
+import type { AgentMode, LLMProviderInfo } from '../../types';
 import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
 
 /** Stands in for the chat's ontology id when the caller does not pass one: the scope is fixed anyway. */
 const CURRENT_CHAT_SCOPE = 'current-chat';
 
+/** Offered when Deep research is switched on (`research.enabled` of GET /api/data-agent/features, #349). */
+const CHAT_MODES: AgentMode[] = ['standard', 'deep_research'];
+
 interface ChatInputProps {
-  onSend: (content: string) => void;
+  /** `mode` is sent with the question (DA4.16); Standard unless the person chose Deep research. */
+  onSend: (content: string, mode: AgentMode) => void;
+  /** `research.enabled` from GET /api/data-agent/features: the mode control is hidden when false. */
+  researchAvailable?: boolean;
   isStreaming: boolean;
   disabled?: boolean;
   webSearchEnabled?: boolean;
@@ -39,6 +45,7 @@ export function ChatInput({
   providers,
   selectedProvider = null,
   onProviderChange,
+  researchAvailable = false,
 }: ChatInputProps) {
   const scopeId = ontologyId ?? CURRENT_CHAT_SCOPE;
 
@@ -100,7 +107,8 @@ export function ChatInput({
           scopeLocked
           ontologies={ontologyName ? [{ id: scopeId, name: ontologyName }] : []}
           ontologyId={scopeId}
-          onSubmit={(q) => onSend(q.text)}
+          onSubmit={(q) => onSend(q.text, q.mode)}
+          modes={researchAvailable ? CHAT_MODES : undefined}
           busy={isStreaming}
           onStop={onStop}
           disabled={disabled}

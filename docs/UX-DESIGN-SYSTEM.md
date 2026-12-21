@@ -1122,7 +1122,15 @@ if (await confirm({ title: 'Delete this connection?', body: 'Models built on it 
 
 ### 8.11 `AuthCard` (`components/auth/AuthCard.tsx`)
 
-`{ title?: ReactNode; subtitle?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage` and `ActivateDevicePage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
+`{ title?: ReactNode; subtitle?: ReactNode; icon?: ReactNode; maxWidth?: number (420); children }`. A card centred on `background.default` (min height `100dvh`, padding 16 px) with the brand lockup on top, an optional decorative `icon` between the lockup and the title (Forgot password), an `h4`-styled `<h1>` title (same responsive size as `PageHeader`), an optional subtitle and the children. Used by `LoginPage`, `AuthCallbackPage`, `ActivateDevicePage`, `ForgotPasswordPage` and `ChangePasswordPage`. Provider sign-in buttons keep their own brand colours (the sanctioned hex exception).
+
+### 8.12 Password fields and checklists
+
+- **`PasswordField`** (`components/auth/`): a `TextField` with a show and hide toggle (44 px target, `aria-pressed`). `autoComplete` is required: `current-password` to sign in, `new-password` to choose one, so password managers fill or save it.
+- **`PasswordRuleChecklist`** (`components/auth/`) and **`PasswordChecklist`** with its `StrengthBar` (`components/account-security/`): the live rules under a new password. Each rule has an icon and words, never colour alone.
+- **A check the browser cannot make** (a common password, a rule only the server knows) reads "(checked when you save)", never a tick. A refusal from the server (400 `PASSWORD_POLICY`) marks that rule as not met.
+- **`AdminPasswordField`** (`components/account-security/`): the password an administrator sets for someone else (Add user, Set a new password). Typed or filled by **Generate** (the server's random source).
+- **A password shown once** is shown in clear with a copy button and a notice that it is visible only now. It lives in the dialog's component state only and is cleared on close; nothing stores, logs or re-displays it.
 
 ---
 
@@ -1164,11 +1172,19 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 
 ### 9.2 Detail page (Semantic model, Ontology, Data import)
 
-`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`.
+`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage".
 
 <table>
 <tr>
 <td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-light.png" width="420" alt="Semantic model detail"></td>
+</tr>
+<tr>
+<td align="center"><b>Semantic model, Metrics review, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-dark.png" width="420" alt="Metrics review with the metric panel, dark"></td>
+<td align="center"><b>Metrics review, light</b><br><img src="ux/screenshots/web-semantic-model-metrics-desktop-light.png" width="420" alt="Metrics review with the metric panel, light"></td>
+</tr>
+<tr>
+<td align="center"><b>Metrics list, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-list-phone-dark.png" width="200" alt="Metrics list on a phone, dark"></td>
+<td align="center"><b>Metric panel, phone, dark</b><br><img src="ux/screenshots/web-semantic-model-metrics-phone-dark.png" width="200" alt="Metric panel full screen on a phone, dark"></td>
 </tr>
 <tr>
 <td align="center"><b>Ontology detail (Business view), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
@@ -1284,6 +1300,19 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 <tr>
 <td align="center"><b>Streaming, desktop</b><br><img src="ux/screenshots/web-agent-streaming-desktop-light.png" width="420" alt="Data Agent writing an answer, with the early result table, desktop"></td>
 <td align="center"><b>Streaming, 360 px</b><br><img src="ux/screenshots/web-agent-streaming-w360-light.png" width="180" alt="Data Agent writing an answer, 360 px"></td>
+</tr>
+</table>
+
+**A data answer as a card** (DA4.21, #355; `docs/specs/DATA_AGENT.md`, "Frontend"): an outlined card the width of the thread, in this order: headline (`h6` size) and the rest of the narrative; "How I read your question" (measure, grouping, period, filters, data, from the evidence receipt; open from `sm`, collapsed on a phone; the full receipt behind **Details**); the chart with its type switch (only valid types), **Table** and **Download PNG**; the result table (business labels, sortable, first column fixed, scrolling inside its own box) with **Copy** and **Download CSV**; the limitations; the status row (verification, datasets, verified-query badge, **View SQL**, **Mark as verified**, then answer actions on the right). Buttons are 44 px high. Conversational answers and messages stored before the card keep the bubble.
+
+<table>
+<tr>
+<td align="center"><b>Answer card, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-card-desktop-dark.png" width="420" alt="A data answer as a card: headline, how the question was read, chart"></td>
+<td align="center"><b>Table and actions, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-card-table-desktop-dark.png" width="420" alt="The result table with Copy and Download CSV, limitations and the status row"></td>
+</tr>
+<tr>
+<td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
 </tr>
 </table>
 

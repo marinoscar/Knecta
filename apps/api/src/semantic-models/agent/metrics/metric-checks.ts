@@ -1,0 +1,592 @@
+/**
+ * `check_metrics` (SMQ.8, #316; docs/research/semantic-model-quality.md §5.6).
+ *
+ * Every proposed metric goes through the same deterministic checks, in this
+ * order; the first that fails gives the reason code:
+ *
+ * | Check                | Reason code on failure              |
+ * |----------------------|-------------------------------------|
+ * | `parses`             | `parse_error`                       |
+ * | `columns_exist`      | `column_missing`                    |
+ * | `join_path`          | `no_join_path`                      |
+ * | `not_key`            | `aggregates_key`                    |
+ * | `not_code`           | `aggregates_code`                   |
+ * | `not_plain_aggregate`| `plain_aggregate`                   |
+ * | `not_duplicate`      | `duplicate`                         |
+ * | `dry_run`            | `dry_run_failed`, `returns_null`    |
+ *
+ * The dry run runs only when every other check passed, through the read-only
+ * validated path (`runValidatedQuery`: read-only validator, EXPLAIN, then one
+ * row). A dry run that cannot run (switched off, no connection, a timeout or
+ * a permission error) is `inconclusive`, never `passed`.
+ *
+ * Evidence holds check outcomes, `dataset.field` names, counts and timings:
+ * never a warehouse value, the metric value, the expression or an error text
+ * from the warehouse (it can quote a value).
+ */
+import type { OSIDataset, OSIMetric, OSIRelationship } from '../osi/types';
+import { knectaValue, readKnectaExtension, setKnectaValues } from '../osi/knecta-extensions';
+import type { TableProfile, ColumnProfile } from '../profile/table-profile';
+import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
+import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-score';
+import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
+import type { DiscoveryService } from '../../../discovery/discovery.service';
+import {
+  MetricAst,
+  AGGREGATE_FUNCTIONS,
+  aggregatesOf,
+  columnsOf,
+  normaliseMetricAst,
+  tryParseMetricExpression,
+} from './metric-expression';
+
+export const METRIC_CHECKS = [
+  'parses',
+  'columns_exist',
+  'join_path',
+  'not_key',
+  'not_code',
+  'not_plain_aggregate',
+  'not_duplicate',
+  'dry_run',
+] as const;
+export type MetricCheckName = (typeof METRIC_CHECKS)[number];
+
+export type MetricReasonCode =
+  | 'parse_error'
+  | 'column_missing'
+  | 'no_join_path'
+  | 'aggregates_key'
+  | 'aggregates_code'
+  | 'plain_aggregate'
+  | 'duplicate'
+  | 'dry_run_failed'
+  | 'returns_null';
+
+/** Reason of an `inconclusive` dry run (recorded in evidence and as the element's reason code). */
+export type DryRunInconclusiveReason = 'dry_run_disabled' | 'dry_run_unavailable' | 'dry_run_not_built' | 'dry_run_error';
+
+export const CHECK_REASON: Record<Exclude<MetricCheckName, 'dry_run'>, MetricReasonCode> = {
+  parses: 'parse_error',
+  columns_exist: 'column_missing',
+  join_path: 'no_join_path',
+  not_key: 'aggregates_key',
+  not_code: 'aggregates_code',
+  not_plain_aggregate: 'plain_aggregate',
+  not_duplicate: 'duplicate',
+};
+
+export type CheckOutcome = 'passed' | 'failed' | 'inconclusive' | 'not_run';
+export type DefaultAggregation = 'sum' | 'avg' | 'count_distinct';
+
+/** One metric as `propose_metrics` returns it, after sanitising. */
+export interface ProposedMetric {
+  name: string;
+  expression: string;
+  description: string;
+  /** The business question it answers (required). */
+  question: string;
+  /** Datasets the model says it uses (checked against the expression; evidence only). */
+  datasets: string[];
+  synonyms: string[];
+  /** Set when the name was changed to make it unique or valid. */
+  renamedFrom?: string;
+}
+
+export interface MetricEvidence {
+  checks: Record<MetricCheckName, CheckOutcome>;
+  /** Short parser reason (never the text). */
+  parseReason?: string;
+  /** Datasets the expression uses. */
+  datasetsUsed: string[];
+  /** Datasets the model listed that the expression does not use, or that do not exist. */
+  datasetsListedNotUsed?: string[];
+  /** `qualifier.column` references that name no field (names only). */
+  missingColumns?: string[];
+  /** Datasets that no relationship of the model connects. */
+  disconnected?: string[];
+  /** The `dataset.field` an aggregate check failed on. */
+  field?: string;
+  /** Why the field counts as a key or a code. */
+  basis?: string;
+  /** The kept metric this one repeats. */
+  duplicateOf?: string;
+  /** A plain aggregate's default aggregation, recorded on the field instead. */
+  defaultAggregation?: { field: string; aggregation: DefaultAggregation | null };
+  dryRun?: {
+    outcome: CheckOutcome;
+    reason?: DryRunInconclusiveReason | 'query_failed' | 'returns_null' | 'no_rows';
+    stage?: 'build' | 'validate' | 'execute';
+    rows?: number;
+    ms?: number;
+  };
+  renamedFrom?: string;
+}
+
+export interface MetricOutcome {
+  name: string;
+  kept: boolean;
+  /** `passed` / `inconclusive` for a kept metric, `failed` for a rejected one. */
+  checkStatus: 'passed' | 'inconclusive' | 'failed';
+  reasonCode?: MetricReasonCode | DryRunInconclusiveReason;
+  evidence: MetricEvidence;
+  /** The Ossie fragment (in the model when kept, the proposal when rejected). */
+  metric: OSIMetric;
+  /** Normalised expression (duplicate check); in memory only, never stored or logged. */
+  normalised?: string;
+}
+
+export interface MetricCheckContext {
+  datasets: OSIDataset[];
+  /** Relationships currently in the model (the proven ones once SMQ.7 lands). */
+  relationships: OSIRelationship[];
+  profiles: TableProfile[];
+  foreignKeys?: ForeignKeyInfo[];
+}
+
+/** Result of one dry run, without any value. */
+export type MetricDryRunResult =
+  | { ok: true; rows: number; firstValueNull: boolean; ms: number }
+  | { ok: false; stage: 'validate' | 'execute'; transient: boolean; ms: number };
+
+export type MetricDryRunner = (sql: string) => Promise<MetricDryRunResult>;
+
+export interface CheckMetricsOptions {
+  dryRunEnabled: boolean;
+  /** Absent: the dry run is `inconclusive` (`dry_run_unavailable`). */
+  dryRun?: MetricDryRunner;
+}
+
+// ─── Model lookups ───────────────────────────────────────────────────────────
+
+const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+const unquote = (s: string) => s.replace(/^"|"$/g, '');
+
+function tableOf(ds: OSIDataset): string {
+  const parts = String(ds.source || ds.name).split('.').map(unquote);
+  return lc(parts[parts.length - 1]);
+}
+
+function schemaTable(ds: OSIDataset): string {
+  const parts = String(ds.source || ds.name).split('.').map(unquote);
+  return parts.slice(-2).map(lc).join('.');
+}
+
+interface Resolved {
+  dataset: OSIDataset;
+  field: string;
+}
+
+class ModelIndex {
+  private readonly byName = new Map<string, OSIDataset>();
+  private readonly byTable = new Map<string, OSIDataset>();
+  private readonly profiles = new Map<string, TableProfile>();
+
+  constructor(private readonly ctx: MetricCheckContext) {
+    for (const d of ctx.datasets) this.byName.set(lc(d.name), d);
+    for (const d of ctx.datasets) if (!this.byTable.has(tableOf(d))) this.byTable.set(tableOf(d), d);
+    for (const p of ctx.profiles ?? []) this.profiles.set(lc(p.table), p);
+  }
+
+  dataset(name: string): OSIDataset | undefined {
+    return this.byName.get(lc(name)) ?? this.byTable.get(lc(name));
+  }
+
+  /** `[.., qualifier, column]` → dataset and field; null when it names no field. */
+  resolve(parts: string[]): Resolved | null {
+    if (parts.length < 2) return null;
+    const ds = this.dataset(parts[parts.length - 2]);
+    if (!ds) return null;
+    const column = lc(parts[parts.length - 1]);
+    const field = (ds.fields ?? []).find((f) => lc(f?.name) === column);
+    if (field) return { dataset: ds, field: field.name };
+    if ((ds.primary_key ?? []).some((k) => lc(k) === column)) return { dataset: ds, field: parts[parts.length - 1] };
+    return null;
+  }
+
+  profileColumn(r: Resolved): ColumnProfile | undefined {
+    return this.profiles.get(schemaTable(r.dataset))?.columns.find((c) => lc(c.name) === lc(r.field));
+  }
+
+  dataType(r: Resolved): string {
+    const field = (r.dataset.fields ?? []).find((f) => lc(f.name) === lc(r.field));
+    const t = knectaValue(field, 'data_type');
+    return lc(typeof t === 'string' ? t : this.profileColumn(r)?.dataType);
+  }
+
+  /** Why a field is a key (primary, unique, foreign or profiled unique), or null. */
+  keyBasis(r: Resolved): string | null {
+    const f = lc(r.field);
+    const ds = r.dataset;
+    if ((ds.primary_key ?? []).some((k) => lc(k) === f)) return 'primary_key';
+    if ((ds.unique_keys ?? []).some((uk) => uk.some((k) => lc(k) === f))) return 'unique_key';
+    for (const rel of this.ctx.relationships ?? []) {
+      if (lc(rel.from) === lc(ds.name) && rel.from_columns.some((c) => lc(c) === f)) return 'foreign_key';
+      if (lc(rel.to) === lc(ds.name) && rel.to_columns.some((c) => lc(c) === f)) return 'referenced_key';
+    }
+    const st = schemaTable(ds);
+    for (const fk of [...(this.ctx.foreignKeys ?? []), ...(this.profiles.get(st)?.foreignKeys ?? [])]) {
+      if (`${lc(fk.fromSchema)}.${lc(fk.fromTable)}` === st && fk.fromColumns.some((c) => lc(c) === f)) return 'foreign_key';
+    }
+    const col = this.profileColumn(r);
+    if (col?.isPrimaryKey) return 'primary_key';
+    // Uniqueness proves a key only for discrete types: amounts and ratios are
+    // often all distinct on a sample without being identifiers.
+    if (col?.isUnique === true && isDiscreteType(this.dataType(r) || col.dataType)) return 'profiled_unique';
+    return null;
+  }
+
+  /** Why a field is code-like (by name or by profile), or null. */
+  codeBasis(r: Resolved): string | null {
+    if (CODE_NAME.test(r.field) || CAMEL_ID.test(r.field)) return 'name';
+    const t = this.dataType(r);
+    if (TEXT_TYPE.test(t)) return 'text_type';
+    return null;
+  }
+}
+
+const INTEGER_TYPE = /^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|hugeint|ubigint|uinteger|serial|bigserial|smallserial|uuid)\b/;
+const TEXT_TYPE = /^(character varying|varchar|nvarchar|text|ntext|citext|character|char|nchar|bpchar|string|varchar2|nvarchar2)\b/;
+function isDiscreteType(t: string | undefined): boolean {
+  const s = lc(t);
+  return INTEGER_TYPE.test(s) || TEXT_TYPE.test(s);
+}
+
+/** Code-like names: identifiers, codes, postcodes, phone numbers, years. */
+export const CODE_NAME =
+  /(^|_)(id|ids|uuid|guid|key|code|zip|zipcode|zip_code|postal|postcode|post_code|phone|telephone|mobile|fax|year|yr|sku|ean|upc|isbn|ssn|identifier|account_number|acct_no)(_|$)/i;
+const CAMEL_ID = /[a-z](Id|ID|Code|Year)$/;
+
+// ─── Expression helpers ──────────────────────────────────────────────────────
+
+const WRAPPERS = new Set(['coalesce', 'nullif', 'abs', 'round', 'trunc', 'floor', 'ceil', 'ceiling']);
+
+/** The node under casts, unary minus and value-preserving wrappers. */
+function unwrap(n: MetricAst): MetricAst {
+  if (n.t === 'cast') return unwrap(n.e);
+  if (n.t === 'un' && n.op === '-') return unwrap(n.e);
+  if (n.t === 'fn' && !AGGREGATE_FUNCTIONS.has(n.name) && WRAPPERS.has(n.name) && n.args.length > 0) return unwrap(n.args[0]);
+  return n;
+}
+
+const PLAIN_AGGREGATES = new Set(['sum', 'avg', 'min', 'max', 'count']);
+
+function defaultAggregationOf(fn: Extract<MetricAst, { t: 'fn' }>): DefaultAggregation | null {
+  if (fn.name === 'sum') return 'sum';
+  if (fn.name === 'avg') return 'avg';
+  if (fn.name === 'count' && fn.distinct) return 'count_distinct';
+  return null;
+}
+
+function connectedGroups(datasets: string[], relationships: OSIRelationship[]): string[][] {
+  const names = datasets.map(lc);
+  const adj = new Map<string, Set<string>>();
+  for (const r of relationships) {
+    const a = lc(r.from);
+    const b = lc(r.to);
+    if (!adj.has(a)) adj.set(a, new Set());
+    if (!adj.has(b)) adj.set(b, new Set());
+    adj.get(a)!.add(b);
+    adj.get(b)!.add(a);
+  }
+  const seen = new Set<string>();
+  const reach = (start: string) => {
+    const out = new Set([start]);
+    const stack = [start];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      for (const n of adj.get(cur) ?? []) {
+        if (!out.has(n)) {
+          out.add(n);
+          stack.push(n);
+        }
+      }
+    }
+    return out;
+  };
+  const groups: string[][] = [];
+  for (const [i, n] of names.entries()) {
+    if (seen.has(n)) continue;
+    const r = reach(n);
+    const group = datasets.filter((_, j) => r.has(names[j]));
+    group.forEach((g) => seen.add(lc(g)));
+    groups.push(group);
+    void i;
+  }
+  return groups;
+}
+
+// ─── The checks ──────────────────────────────────────────────────────────────
+
+export function metricFragment(p: ProposedMetric): OSIMetric {
+  const ai: Record<string, unknown> = {};
+  if (p.synonyms.length > 0) ai.synonyms = [...p.synonyms];
+  if (p.question) ai.examples = [p.question];
+  return {
+    name: p.name,
+    expression: { dialects: [{ dialect: 'ANSI_SQL', expression: p.expression }] },
+    ...(p.description ? { description: p.description } : {}),
+    ...(Object.keys(ai).length > 0 ? { ai_context: ai } : {}),
+  };
+}
+
+function emptyChecks(): Record<MetricCheckName, CheckOutcome> {
+  return Object.fromEntries(METRIC_CHECKS.map((c) => [c, 'not_run'])) as Record<MetricCheckName, CheckOutcome>;
+}
+
+/**
+ * The deterministic checks of one metric (everything but the dry run). Pure.
+ * `kept` maps the normalised expression of each metric kept so far to its name.
+ */
+export function checkMetricStatic(
+  p: ProposedMetric,
+  ctx: MetricCheckContext,
+  kept: ReadonlyMap<string, string> = new Map(),
+): { evidence: MetricEvidence; reasonCode?: MetricReasonCode; normalised?: string } {
+  const index = new ModelIndex(ctx);
+  const checks = emptyChecks();
+  const evidence: MetricEvidence = { checks, datasetsUsed: [] };
+  if (p.renamedFrom) evidence.renamedFrom = p.renamedFrom;
+  const first = (): MetricReasonCode | undefined => {
+    for (const c of METRIC_CHECKS) if (c !== 'dry_run' && checks[c] === 'failed') return CHECK_REASON[c];
+    return undefined;
+  };
+
+  const parsed = tryParseMetricExpression(p.expression);
+  if ('error' in parsed) {
+    checks.parses = 'failed';
+    evidence.parseReason = parsed.error;
+    return { evidence, reasonCode: 'parse_error' };
+  }
+  checks.parses = 'passed';
+  const ast = parsed.ast;
+
+  // Every column names a field of a dataset of the model
+  const cols = columnsOf(ast);
+  const missing: string[] = [];
+  const used: string[] = [];
+  for (const c of cols) {
+    const r = index.resolve(c.parts);
+    if (!r) {
+      missing.push(c.parts.length >= 2 ? `${c.parts[c.parts.length - 2]}.${c.parts[c.parts.length - 1]}` : `(unqualified).${c.parts[0]}`);
+    } else if (!used.includes(r.dataset.name)) {
+      used.push(r.dataset.name);
+    }
+  }
+  evidence.datasetsUsed = used;
+  const listedNotUsed = p.datasets.filter((d) => !used.some((u) => lc(u) === lc(d)));
+  if (listedNotUsed.length > 0) evidence.datasetsListedNotUsed = listedNotUsed;
+  if (missing.length > 0) {
+    checks.columns_exist = 'failed';
+    evidence.missingColumns = [...new Set(missing)].slice(0, 20);
+  } else {
+    checks.columns_exist = 'passed';
+  }
+
+  // Datasets connected by relationships of the model
+  if (used.length <= 1) {
+    checks.join_path = 'passed';
+  } else {
+    const groups = connectedGroups(used, ctx.relationships ?? []);
+    if (groups.length > 1) {
+      checks.join_path = 'failed';
+      evidence.disconnected = groups.slice(1).flat();
+    } else {
+      checks.join_path = 'passed';
+    }
+  }
+
+  // SUM / AVG of a key or a code
+  let keyFail: { field: string; basis: string } | null = null;
+  let codeFail: { field: string; basis: string } | null = null;
+  for (const agg of aggregatesOf(ast)) {
+    if (agg.name !== 'sum' && agg.name !== 'avg') continue;
+    const target = agg.args.length === 1 ? unwrap(agg.args[0]) : null;
+    if (target?.t !== 'col') continue;
+    const r = index.resolve(target.parts);
+    if (!r) continue;
+    const label = `${r.dataset.name}.${r.field}`;
+    const kb = index.keyBasis(r);
+    if (kb && !keyFail) keyFail = { field: label, basis: kb };
+    const cb = kb ? null : index.codeBasis(r);
+    if (cb && !codeFail) codeFail = { field: label, basis: cb };
+  }
+  checks.not_key = keyFail ? 'failed' : 'passed';
+  checks.not_code = codeFail ? 'failed' : 'passed';
+  const aggFail = keyFail ?? codeFail;
+  if (aggFail) {
+    evidence.field = aggFail.field;
+    evidence.basis = aggFail.basis;
+  }
+
+  // A plain single-column aggregate is a default aggregation, not a metric
+  const top = unwrap(ast);
+  let plain = false;
+  if (top.t === 'fn' && PLAIN_AGGREGATES.has(top.name) && !top.filter && top.args.length === 1) {
+    const arg = unwrap(top.args[0]);
+    if (arg.t === 'col') {
+      const r = index.resolve(arg.parts);
+      // Counting a key counts entities (orders, customers): a measure.
+      const entityCount = top.name === 'count' && r !== null && index.keyBasis(r) !== null;
+      if (!entityCount) {
+        plain = true;
+        if (r) evidence.defaultAggregation = { field: `${r.dataset.name}.${r.field}`, aggregation: defaultAggregationOf(top) };
+      }
+    }
+  }
+  checks.not_plain_aggregate = plain ? 'failed' : 'passed';
+
+  // Same normalised expression as a metric already kept
+  const normalised = normaliseMetricAst(ast, (parts) => {
+    const r = index.resolve(parts);
+    return r ? `${lc(r.dataset.name)}.${lc(r.field)}` : parts.map(lc).join('.');
+  });
+  const dupOf = kept.get(normalised);
+  if (dupOf !== undefined) {
+    checks.not_duplicate = 'failed';
+    evidence.duplicateOf = dupOf;
+  } else {
+    checks.not_duplicate = 'passed';
+  }
+
+  const reasonCode = first();
+  if (reasonCode !== 'plain_aggregate') delete evidence.defaultAggregation;
+  return { evidence, reasonCode, normalised };
+}
+
+/**
+ * Check every proposal in order. A metric is compared for duplicates with the
+ * metrics kept before it. The dry run runs only after every other check passed.
+ */
+export async function checkMetrics(
+  proposals: ProposedMetric[],
+  ctx: MetricCheckContext,
+  opts: CheckMetricsOptions,
+): Promise<MetricOutcome[]> {
+  const kept = new Map<string, string>();
+  const out: MetricOutcome[] = [];
+  const model = {
+    semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
+  };
+  for (const p of proposals) {
+    const metric = metricFragment(p);
+    const { evidence, reasonCode, normalised } = checkMetricStatic(p, ctx, kept);
+    if (reasonCode) {
+      out.push({ name: p.name, kept: false, checkStatus: 'failed', reasonCode, evidence, metric, normalised });
+      continue;
+    }
+    const dry = await runDryRun(model, metric, opts);
+    evidence.checks.dry_run = dry.outcome;
+    evidence.dryRun = dry;
+    if (dry.outcome === 'failed') {
+      out.push({
+        name: p.name,
+        kept: false,
+        checkStatus: 'failed',
+        reasonCode: dry.reason === 'returns_null' || dry.reason === 'no_rows' ? 'returns_null' : 'dry_run_failed',
+        evidence,
+        metric,
+        normalised,
+      });
+      continue;
+    }
+    if (normalised) kept.set(normalised, p.name);
+    const inconclusive = dry.outcome !== 'passed';
+    out.push({
+      name: p.name,
+      kept: true,
+      checkStatus: inconclusive ? 'inconclusive' : 'passed',
+      ...(inconclusive ? { reasonCode: (dry.reason as DryRunInconclusiveReason) ?? 'dry_run_error' } : {}),
+      evidence,
+      metric,
+      normalised,
+    });
+  }
+  return out;
+}
+
+async function runDryRun(model: unknown, metric: OSIMetric, opts: CheckMetricsOptions): Promise<NonNullable<MetricEvidence['dryRun']>> {
+  if (!opts.dryRunEnabled) return { outcome: 'inconclusive', reason: 'dry_run_disabled' };
+  if (!opts.dryRun) return { outcome: 'inconclusive', reason: 'dry_run_unavailable' };
+  const built = buildMetricSql(model, metric);
+  if ('error' in built) return { outcome: 'inconclusive', reason: 'dry_run_not_built', stage: 'build' };
+  let res: MetricDryRunResult;
+  try {
+    res = await opts.dryRun(built.sql);
+  } catch {
+    return { outcome: 'inconclusive', reason: 'dry_run_error' };
+  }
+  if (!res.ok) {
+    return res.transient
+      ? { outcome: 'inconclusive', reason: 'dry_run_error', stage: res.stage, ms: res.ms }
+      : { outcome: 'failed', reason: 'query_failed', stage: res.stage, ms: res.ms };
+  }
+  if (res.rows !== 1) return { outcome: 'failed', reason: res.rows === 0 ? 'no_rows' : 'query_failed', rows: res.rows, ms: res.ms };
+  if (res.firstValueNull) return { outcome: 'failed', reason: 'returns_null', rows: 1, ms: res.ms };
+  return { outcome: 'passed', rows: 1, ms: res.ms };
+}
+
+/** Errors that say nothing about the expression: the dry run is `inconclusive`. */
+const TRANSIENT_ERROR = /time(d)?\s?out|timeout|canceling statement|cancelled|permission denied|insufficient privilege|not authorized|connection|ECONN|ETIMEDOUT|terminat|too many clients|pool|unavailable/i;
+
+/**
+ * The dry runner of a generation run: the metric SELECT goes through
+ * `runValidatedQuery` (read-only validator, EXPLAIN dry run, then one row
+ * pushed to the warehouse) and never around it. No repair: a metric
+ * expression is never changed in code. Returns no value and no error text.
+ */
+export function createValidatedMetricDryRunner(
+  discoveryService: Pick<DiscoveryService, 'validateQuery' | 'executeQuery'>,
+  connectionId: string,
+  databaseName?: string,
+): MetricDryRunner {
+  return async (sql: string) => {
+    const started = Date.now();
+    const outcome = await runValidatedQuery({
+      discoveryService,
+      connectionId,
+      databaseName,
+      sql,
+      maxRows: 1,
+      repair: async () => null,
+    });
+    const ms = Date.now() - started;
+    if (!outcome.ok) return { ok: false, stage: outcome.stage, transient: TRANSIENT_ERROR.test(outcome.error), ms };
+    const rows = outcome.result.rows ?? [];
+    const first = rows[0] as unknown;
+    const value = Array.isArray(first) ? first[0] : first && typeof first === 'object' ? Object.values(first as object)[0] : undefined;
+    return { ok: true, rows: rows.length, firstValueNull: value === null || value === undefined, ms };
+  };
+}
+
+/**
+ * Record the default aggregation of each field whose metric was rejected as a
+ * plain aggregate, in the field's Knecta extension (`default_aggregation`,
+ * exported in Ossie 0.3 as `extended_metadata.default_aggregation`). A field
+ * that already has one keeps it. Returns copies of the changed datasets.
+ */
+export function applyDefaultAggregations(
+  datasets: OSIDataset[],
+  outcomes: MetricOutcome[],
+): { datasets: OSIDataset[]; recorded: string[] } {
+  const wanted = new Map<string, DefaultAggregation>();
+  for (const o of outcomes) {
+    const d = o.reasonCode === 'plain_aggregate' ? o.evidence.defaultAggregation : undefined;
+    if (d?.aggregation && !wanted.has(lc(d.field))) wanted.set(lc(d.field), d.aggregation);
+  }
+  if (wanted.size === 0) return { datasets, recorded: [] };
+  const recorded: string[] = [];
+  const out = datasets.map((ds) => {
+    const hits = (ds.fields ?? []).filter((f) => wanted.has(lc(`${ds.name}.${f.name}`)));
+    if (hits.length === 0) return ds;
+    const copy: OSIDataset = JSON.parse(JSON.stringify(ds));
+    for (const f of copy.fields ?? []) {
+      const agg = wanted.get(lc(`${ds.name}.${f.name}`));
+      if (!agg || readKnectaExtension(f).default_aggregation !== undefined) continue;
+      setKnectaValues(f as unknown as Record<string, unknown>, { default_aggregation: agg });
+      recorded.push(`${ds.name}.${f.name}`);
+    }
+    return copy;
+  });
+  return { datasets: out, recorded };
+}

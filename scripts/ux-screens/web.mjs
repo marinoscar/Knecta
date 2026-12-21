@@ -15,6 +15,7 @@
 //
 // Output: docs/ux/screenshots/web-*.png
 import { execSync, spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,9 @@ const ADMIN_PERMISSIONS = [
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
   roles: [{ name: 'admin' }], permissions: ADMIN_PERMISSIONS, isActive: true, createdAt: ago(60 * 24 * 90),
+  // Sign-in and security (epic #381, issue #391).
+  signInMethods: [{ provider: 'google', email: 'maria.lopez@example.com', linkedAt: ago(60 * 24 * 60) }],
+  password: { set: true, changedAt: ago(60 * 24 * 90), mustChange: false }, activeSessions: 3, passwordChangeRequired: false,
 };
 const connections = [
   { id: 'c-1', name: 'Production warehouse', description: 'Snowflake analytics warehouse', dbType: 'snowflake', host: 'acme.snowflakecomputing.com', port: 443, databaseName: 'ANALYTICS', username: 'knecta_reader', hasCredential: true, useSsl: true, options: null, lastTestedAt: ago(42), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 40), updatedAt: ago(42) },
@@ -71,6 +75,297 @@ const models = [
   model('m-3', 'General ledger', 'generating', connections[2], 0, 0, 0, 0, 4),
   model('m-4', 'Inventory snapshot', 'failed', connections[1], 0, 0, 0, 0, 60 * 30),
 ];
+// SMQ.11: the metrics review of a model (mock 1, docs/semantic-models/screens/01-metrics-review.png).
+// Evidence in the shape `check_metrics` writes (SMQ.8, apps/api/src/semantic-models/agent/metrics/metric-checks.ts):
+// a record of check outcomes, the dry run's outcome, rows and timing (never a value), and the names a reason needs.
+const SM_CHECKS = ['parses', 'columns_exist', 'join_path', 'not_key', 'not_code', 'not_plain_aggregate', 'not_duplicate', 'dry_run'];
+const SM_FAIL_REASON = { parses: 'parse_error', columns_exist: 'column_missing', join_path: 'no_join_path', not_key: 'aggregates_key', not_code: 'aggregates_code', not_plain_aggregate: 'plain_aggregate', not_duplicate: 'duplicate' };
+const smMetric = (id, name, question, { dataset = null, datasets = [dataset ?? 'orders'], ms = null, dryRun = null, fail = null, extra = {} } = {}) => {
+  // Every static check runs; the dry run only when they all passed (else `not_run`, with no dryRun).
+  const checks = Object.fromEntries(SM_CHECKS.map((c) => [c, c === fail ? 'failed' : c === 'dry_run' ? (fail ? 'not_run' : (dryRun?.outcome ?? 'passed')) : 'passed']));
+  const dry = fail ? null : (dryRun ?? { outcome: 'passed', rows: 1, ms: ms ?? 40 });
+  const inconclusive = !fail && dry.outcome === 'inconclusive';
+  return {
+    id, kind: 'metric', key: dataset ? `${dataset}::${name}` : name, name, dataset,
+    summary: { expression: extra.expression ?? `SUM(${dataset ?? 'orders'}.${name})`, ...(question ? { question } : {}), synonyms: extra.synonyms ?? [] },
+    origin: 'generated', reviewStatus: fail ? 'rejected' : 'needs_review', checkStatus: fail ? 'failed' : inconclusive ? 'inconclusive' : 'passed',
+    reasonCode: fail ? SM_FAIL_REASON[fail] : inconclusive ? dry.reason : null,
+    evidence: { checks, datasetsUsed: datasets, ...(dry ? { dryRun: dry } : {}), ...(extra.evidence ?? {}) },
+    inModel: !fail, editedByUser: false, decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(90),
+  };
+};
+const SM_METRICS = [
+  smMetric('sm-1', 'total_revenue', 'What was revenue last quarter?', { datasets: ['order_lines'], ms: 182, extra: { expression: 'SUM(order_lines.quantity * order_lines.unit_price)', synonyms: ['sales', 'turnover'] } }),
+  smMetric('sm-2', 'average_order_value', 'How much does a customer spend per order?', { datasets: ['order_lines', 'orders'], ms: 236, extra: { expression: 'SUM(order_lines.quantity * order_lines.unit_price) / COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-3', 'active_customers', 'How many customers bought in the period?', { ms: 95, extra: { expression: 'COUNT(DISTINCT orders.customer_id)' } }),
+  smMetric('sm-4', 'return_rate', 'What share of orders is returned?', { datasets: ['returns', 'orders'], dryRun: { outcome: 'inconclusive', reason: 'dry_run_error', stage: 'execute', ms: 30000 }, extra: { expression: 'COUNT(DISTINCT returns.order_id) * 1.0 / COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-5', 'order_count', 'How many orders were placed?', { ms: 71, extra: { expression: 'COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-6', 'gross_margin', 'How much margin did we make?', { datasets: [], fail: 'columns_exist', extra: { expression: 'SUM(order_lines.margin)', evidence: { missingColumns: ['order_lines.margin'] } } }),
+  smMetric('sm-7', 'sum_store_id', null, { dataset: 'orders', fail: 'not_key', extra: { expression: 'SUM(orders.store_id)', evidence: { field: 'orders.store_id', basis: 'foreign_key' } } }),
+  smMetric('sm-8', 'avg_postal_code', null, { dataset: 'customers', fail: 'not_code', extra: { expression: 'AVG(customers.postal_code)', evidence: { field: 'customers.postal_code', basis: 'name' } } }),
+  smMetric('sm-9', 'count_distinct_order_id', 'How many orders were placed?', { fail: 'not_duplicate', extra: { expression: 'COUNT(DISTINCT orders.order_id)', evidence: { duplicateOf: 'order_count' } } }),
+  smMetric('sm-10', 'total_tax', 'How much tax was charged?', { fail: 'not_plain_aggregate', extra: { expression: 'SUM(orders.tax_amount)', evidence: { defaultAggregation: { field: 'orders.tax_amount', aggregation: 'sum' } } } }),
+];
+// SMQ.13: the relationships review of a model (mock 3, docs/semantic-models/screens/03-relationships-evidence.png).
+// Evidence in the shape `prove_relationships` writes (SMQ.7, apps/api/src/semantic-models/agent/relationships/prove-relationship.ts).
+const smRel = (id, from, fromCols, to, toCols, origin, { check = 'passed', reason = null, review = 'needs_review', ratio = 1, rows = 5000, orphans = 0, unique = 'declared', decoys = 'passed', best = 0.02, card = 'many_to_one', note = null } = {}) => ({
+  id, kind: 'relationship', key: `${from}_to_${to}`, name: `${from}_to_${to}`, dataset: null,
+  summary: { from, to, fromColumns: fromCols, toColumns: toCols, cardinality: card, ...(note ? { note } : {}) },
+  origin, reviewStatus: review, checkStatus: check, reasonCode: reason, inModel: review !== 'rejected', editedByUser: false,
+  evidence: {
+    origin, uniqueness: { status: unique }, probe: { status: 'hit', castToText: false },
+    containment: { ratio, fromRows: rows, fromDistinct: Math.round(rows / 4), matchedDistinct: Math.round((rows / 4) * ratio) }, orphanRows: orphans,
+    decoys: { status: decoys, count: 2, bestContainment: best, margin: ratio - best, requiredMargin: 0.2 }, denseIntegers: { status: 'not_applicable' },
+    cardinality: card, fullyMatching: ratio === 1 && orphans === 0, warehouseQueries: 5, ms: 412,
+  },
+  decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(30),
+});
+const SM_RELATIONSHIPS = [
+  smRel('sr-1', 'order_items', ['order_id'], 'orders', ['order_id'], 'declared', { review: 'accepted', rows: 184_220 }),
+  smRel('sr-2', 'orders', ['customer_id'], 'customers', ['customer_id'], 'declared', { review: 'accepted', rows: 55_640 }),
+  smRel('sr-3', 'order_items', ['product_id'], 'products', ['product_id'], 'declared', { review: 'accepted', ratio: 0.996, rows: 184_220, orphans: 41 }),
+  smRel('sr-4', 'orders', ['store_code'], 'stores', ['code'], 'inferred', { ratio: 0.989, rows: 55_640, orphans: 612, unique: 'declared', note: 'Use this join for questions about sales by store or region.' }),
+  smRel('sr-5', 'order_items', ['order_id', 'line_no'], 'returns', ['order_id', 'line_no'], 'inferred', { ratio: 0.97, rows: 184_220, orphans: 180_200, decoys: 'skipped', card: 'one_to_one' }),
+  smRel('sr-6', 'customers', ['region_id'], 'stores', ['region_id'], 'model_suggested', { check: 'inconclusive', reason: 'target_not_unique', ratio: 1, unique: 'not_unique' }),
+  smRel('sr-7', 'products', ['supplier_id'], 'stores', ['store_id'], 'inferred', { check: 'failed', reason: 'no_better_than_chance', review: 'rejected', ratio: 0.64, best: 0.61, unique: 'unique', decoys: 'failed' }),
+  smRel('sr-8', 'returns', ['reason_code'], 'products', ['category_code'], 'model_suggested', { check: 'failed', reason: 'low_containment', review: 'rejected', ratio: 0.12, unique: 'unique', decoys: 'not_run' }),
+];
+const SM_REL_COUNTS = { total: 8, needs_review: 3, accepted: 3, rejected: 2, checks: { passed: 5, failed: 2, inconclusive: 1, not_checked: 0 } };
+const smCounts = (total, needs, accepted, rejected, failed, inconclusive = 0) => ({ total, needs_review: needs, accepted, rejected, checks: { passed: total - failed - inconclusive, failed, inconclusive, not_checked: 0 } });
+const SM_SUMMARY = {
+  modelVersion: 7, ...smCounts(63, 14, 33, 16, 8, 1),
+  byKind: { dataset: smCounts(12, 0, 11, 1, 0), field: smCounts(27, 4, 22, 1, 0), relationship: SM_REL_COUNTS, metric: smCounts(10, 5, 0, 5, 5, 1) },
+};
+// SMQ.12: the dataset and field editor (mock 2, docs/semantic-models/screens/02-dataset-field-editor.png).
+// Datasets and fields in the shape the elements API lists them: review counts per dataset, the profile's counts as
+// evidence (never a value), unique keys with their basis.
+const smExt = (data) => [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: data }) }];
+const smField = (name, label, type, description, extra = {}) => ({
+  name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] }, label, ...(description ? { description } : {}),
+  ...(extra.time ? { dimension: { is_time: true } } : {}),
+  ...(extra.ai ? { ai_context: extra.ai } : {}),
+  custom_extensions: smExt({ data_type: type, ...(extra.pk ? { is_primary_key: true } : {}) }),
+});
+const SM12_ORDER_FIELDS = [
+  smField('order_id', 'Order id', 'integer', 'Identifier of the order.', { pk: true }),
+  smField('order_date', 'Order date', 'date', 'Day the customer placed the order.', { time: true, ai: { synonyms: ['purchase date', 'date ordered'], instructions: 'Use this date for "when was it ordered". Use ship_date for delivery questions.', examples: ['Orders by month'] } }),
+  smField('customer_id', 'Customer id', 'integer', 'Customer who placed the order.'),
+  smField('status', 'Status', 'varchar', 'Stage of the order: placed, shipped, delivered or returned.'),
+  smField('tax_amount', 'Tax amount', 'numeric', 'Tax charged on the order. Default aggregation: sum.'),
+  smField('legacy_flag', 'Legacy flag', 'varchar', 'No description: the column is empty in every row.'),
+];
+const SM12_DATASETS = [
+  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders' }), fields: SM12_ORDER_FIELDS, metrics: [] },
+  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [] })),
+];
+const smRow = (id, kind, key, name, dataset, extra = {}) => ({
+  id, kind, key, name, dataset, summary: extra.summary ?? {}, origin: 'generated', reviewStatus: extra.status ?? 'needs_review', checkStatus: 'not_checked',
+  reasonCode: extra.reason ?? null, evidence: extra.evidence ?? {}, inModel: true, editedByUser: false, decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(90),
+  ...(extra.counts ? { reviewCounts: extra.counts } : {}),
+});
+const SM12_DATASET_ROWS = [
+  smRow('ds-1', 'dataset', 'orders', 'orders', 'orders', { status: 'accepted', counts: { total: 7, needs_review: 2, accepted: 5, rejected: 0 }, evidence: { profileStatus: 'profiled', rowCountEstimate: 48210, sampledRows: 1000, uniqueKeys: [{ columns: ['order_number'], basis: 'declared' }] } }),
+  smRow('ds-2', 'dataset', 'order_items', 'order_items', 'order_items', { status: 'accepted', counts: { total: 9, needs_review: 0, accepted: 9, rejected: 0 } }),
+  smRow('ds-3', 'dataset', 'customers', 'customers', 'customers', { counts: { total: 8, needs_review: 5, accepted: 3, rejected: 0 } }),
+  smRow('ds-4', 'dataset', 'products', 'products', 'products', { status: 'accepted', counts: { total: 6, needs_review: 0, accepted: 6, rejected: 0 } }),
+  smRow('ds-5', 'dataset', 'stores', 'stores', 'stores', { status: 'accepted', counts: { total: 5, needs_review: 0, accepted: 5, rejected: 0 } }),
+];
+const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field', `orders.${f.name}`, f.name, 'orders', {
+  status: ['order_date', 'legacy_flag'].includes(f.name) ? 'needs_review' : 'accepted',
+  reason: f.name === 'legacy_flag' ? 'all_empty' : null,
+  summary: { dataType: JSON.parse(f.custom_extensions[0].data).knecta.data_type, description: f.description, ...(f.dimension ? { isTime: true } : {}) },
+  evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
+    : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
+}));
+// SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
+const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
+const SM16_STATUS_PROPOSAL = {
+  ...SM16_STATUS_FIELD,
+  description: 'Stage of the order in its lifecycle: placed, paid, shipped, delivered or returned.',
+  ai_context: { synonyms: ['order state', 'fulfilment stage'], instructions: 'Use "delivered" for completed orders; "returned" orders are not revenue.' },
+};
+for (const row of SM12_FIELD_ROWS) {
+  if (row.key === 'orders.status') Object.assign(row, { editedByUser: true, regeneratedProposal: { runId: 'r-2', summary: { description: SM16_STATUS_PROPOSAL.description } } });
+}
+const smElementDetail = (elementId) => {
+  const row = [...SM12_FIELD_ROWS, ...SM12_DATASET_ROWS].find((r) => r.id === elementId) ?? SM12_FIELD_ROWS[0];
+  const fragment = SM12_ORDER_FIELDS.find((f) => `orders.${f.name}` === row.key) ?? null;
+  return { ...row, fragment, regeneratedProposal: row.key === 'orders.status' ? { runId: 'r-2', fragment: SM16_STATUS_PROPOSAL } : null, modelVersion: 7 };
+};
+// SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
+const SM16_DRIFT = {
+  semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
+  schemas: [{ schema: 'public', status: 'checked' }, { schema: 'sales', status: 'checked' }],
+  newTables: [
+    { table: 'public.gift_cards', type: 'TABLE', previouslyFailed: false },
+    { table: 'sales.returns_archive', type: 'TABLE', previouslyFailed: true },
+  ],
+  removedTables: [],
+  newColumns: [{ dataset: 'orders', table: 'public.orders', column: 'sales_channel', dataType: 'character varying' }],
+  removedColumns: [{ dataset: 'orders', table: 'public.orders', field: 'orders.legacy_flag', column: 'legacy_flag' }],
+  changedTypes: [{ dataset: 'customers', table: 'public.customers', field: 'customers.postal_code', column: 'postal_code', modelType: 'integer', liveType: 'character varying' }],
+  inconclusiveTables: [{ dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' }],
+  uncheckedFields: 2,
+  counts: { newTables: 2, removedTables: 0, newColumns: 1, removedColumns: 1, changedTypes: 1 },
+};
+function smDatasetElements(q) {
+  let rows = q.get('kind') === 'field' ? SM12_FIELD_ROWS : SM12_DATASET_ROWS;
+  const ds = q.get('dataset');
+  if (ds) rows = rows.filter((r) => r.key === ds || r.key.startsWith(`${ds}.`));
+  const term = (q.get('q') ?? '').toLowerCase();
+  if (term) rows = rows.filter((r) => r.key.toLowerCase().includes(term));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+}
+const SM_DOCUMENT = {
+  version: '0.1.1',
+  semantic_model: [{
+    name: 'Sales and customers',
+    datasets: SM12_DATASETS,
+    relationships: [],
+    metrics: SM_METRICS.filter((m) => m.inModel && !m.dataset).map((m) => ({
+      name: m.name,
+      expression: { dialects: [{ dialect: 'ANSI_SQL', expression: m.summary.expression }] },
+      ai_context: { synonyms: m.summary.synonyms, examples: m.summary.question ? [m.summary.question] : [] },
+    })),
+  }],
+};
+// SMQ.15: a dry run of an edited copy of the model (replace), and "Validate against Ossie" on the stored model.
+const SM_IMPORT_TEXT = [
+  'version: 0.1.1',
+  'semantic_model:',
+  '  - name: Sales and customers',
+  '    datasets:',
+  '      - name: orders',
+  '        source: ANALYTICS.SALES.ORDERS',
+  '      - name: promotions',
+  '        source: ANALYTICS.SALES.PROMOTIONS',
+  '',
+].join('\n');
+const smKind = (added = [], changed = [], removed = []) => ({ added, changed, removed });
+const smKindCount = (d) => ({ added: d.added.length, changed: d.changed.length, removed: d.removed.length });
+const SM_IMPORT_DIFF = {
+  dataset: smKind(['promotions'], ['orders'], ['returns_archive']),
+  field: smKind(['promotions.promotion_id', 'promotions.discount_pct', 'orders.promotion_id'], ['orders.order_date'], ['returns_archive.return_id']),
+  relationship: smKind(['orders_promotions'], [], []),
+  metric: smKind(['promotion_uplift'], ['total_revenue'], ['count_distinct_order_id']),
+};
+const smImportCounts = () => {
+  const per = Object.fromEntries(Object.entries(SM_IMPORT_DIFF).map(([k, d]) => [k, smKindCount(d)]));
+  const total = Object.values(per).reduce((t, c) => ({ added: t.added + c.added, changed: t.changed + c.changed, removed: t.removed + c.removed }), { added: 0, changed: 0, removed: 0 });
+  return { ...per, total };
+};
+const SM_IMPORT_DRY_RUN = {
+  dryRun: true, mode: 'replace', valid: true, problems: [],
+  warnings: [{
+    source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source',
+    message: 'Dataset promotions: source ANALYTICS.SALES.PROMOTIONS was not found on the connection', element: { kind: 'dataset', key: 'promotions' },
+  }],
+  fixedIssues: ['Field orders.Order_Date renamed to order_date to match the column'],
+  diff: SM_IMPORT_DIFF, counts: smImportCounts(), modelChanged: false, documentChanged: true,
+  sources: { status: 'checked', checked: 2, missing: [{ dataset: 'promotions', source: 'ANALYTICS.SALES.PROMOTIONS', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  specVersion: '0.1.1', modelVersion: 7,
+};
+const SM_VALIDATION = {
+  stored: true, modelVersion: 7, validatedAt: ago(0),
+  ossie: {
+    specVersion: '0.1.1', valid: false, truncated: false,
+    problems: [{ source: 'ossie', severity: 'error', pointer: '/semantic_model/0/metrics/2/expression/dialects/0/dialect', message: 'must be equal to one of the allowed values', element: { kind: 'metric', key: 'active_customers' } }],
+  },
+  knecta: {
+    valid: true, problems: [], fixedIssues: [],
+    warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_CHECK_INCONCLUSIVE', pointer: '/semantic_model/0/datasets/0/source', message: 'Dataset orders: the catalog of ANALYTICS.SALES could not be listed', element: { kind: 'dataset', key: 'orders' } }],
+    sources: { status: 'inconclusive', checked: 0, missing: [], unchecked: [{ dataset: 'orders', source: 'ANALYTICS.SALES.ORDERS', pointer: '/semantic_model/0/datasets/0/source', reason: 'listing_failed' }] },
+  },
+};
+/** Open a header action: a button from sm up, an item of the More menu on a phone. */
+async function headerAction(p, vp, name) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More', exact: true }).click();
+    await p.getByRole('menuitem', { name }).click();
+  } else {
+    await p.getByRole('button', { name, exact: true }).click();
+  }
+}
+
+function smElements(q) {
+  if (q.get('kind') === 'dataset' || q.get('kind') === 'field') return smDatasetElements(q);
+  const all = [...SM_METRICS, ...SM_RELATIONSHIPS];
+  let rows = q.get('kind') ? all.filter((m) => m.kind === q.get('kind')) : all;
+  if (q.get('status')) rows = rows.filter((m) => m.reviewStatus === q.get('status'));
+  if (q.get('check')) rows = rows.filter((m) => q.get('check').split(',').includes(m.checkStatus));
+  if (q.get('origin')) rows = rows.filter((m) => q.get('origin').split(',').includes(m.origin));
+  const term = (q.get('q') ?? '').toLowerCase();
+  if (term) rows = rows.filter((m) => m.key.toLowerCase().includes(term) || (m.summary.question ?? '').toLowerCase().includes(term) || JSON.stringify(m.summary).toLowerCase().includes(term));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+}
+// SMQ.14: the run report (mock 4) of m-1's newest run, an older run, and a run that is still going.
+const SM_PHASES = [
+  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
+  ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
+  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
+  ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
+].map(([name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms]) => ({ name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms }));
+const SM_REPORT = {
+  version: 1, outcome: 'completed_with_warnings',
+  datasets: { selected: 13, generated: 12, failed: [{ table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] },
+  relationships: { kept: 14, rejected: 3, proofEnabled: true, checks: { passed: 13, inconclusive: 1, failed: 3, notChecked: 0 } },
+  metrics: { kept: 5, rejected: 5, proposed: 10, answer: 'proposed', items: [] },
+  validation: { fatal: [], warnings: ['w1', 'w2'], autoFixes: [] }, review: { ran: true, findings: [] }, phases: SM_PHASES,
+};
+const smRun = (id, minutes, over = {}) => ({
+  id, semanticModelId: 'm-1', connectionId: 'c-1', databaseName: 'ANALYTICS', selectedSchemas: ['SALES'],
+  selectedTables: Array.from({ length: 13 }, (_, i) => `SALES.T${i}`), name: 'Sales and customers', instructions: 'Amounts are in US dollars.',
+  status: 'completed', plan: null, progress: null, errorMessage: null, startedAt: ago(minutes), completedAt: ago(minutes - 4.2),
+  createdAt: ago(minutes), updatedAt: ago(minutes - 4.2), report: SM_REPORT, promptTokens: 212400, completionTokens: 38900, llmCalls: 19, ...over,
+});
+// SMQ.16: a regeneration of the orders dataset, with its merge report (the `regeneration` block of the run report).
+const SM_REGENERATION_RUN = smRun('r-2', 60 * 20, {
+  instructions: 'Status codes follow the order lifecycle.', selectedTables: ['SALES.ORDERS'], promptTokens: 18400, completionTokens: 4100, llmCalls: 3,
+  report: {
+    ...SM_REPORT, outcome: 'completed_with_warnings',
+    phases: SM_PHASES.map((ph) => (ph.status === 'partial' ? { ...ph, status: 'done' } : ph)),
+    datasets: { selected: 1, generated: 1, failed: [] },
+    relationships: { kept: 3, rejected: 0, proofEnabled: true, checks: { passed: 3, inconclusive: 0, failed: 0, notChecked: 0 } },
+    metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
+    regeneration: {
+      semanticModelId: 'm-1', scope: 'datasets', datasets: ['orders'], tables: ['SALES.ORDERS'], includeMetrics: false, baseModelVersion: 6, modelVersion: 7,
+      merge: { replaced: 6, unchanged: 9, added: 1, keptProtected: 2, proposals: 1, keptRejected: 1, noLongerGenerated: 0, columnMissing: 1, notRegenerated: 0, renamed: 0 },
+      items: { added: ['field:orders.sales_channel'], proposals: ['field:orders.status'], columnMissing: ['field:orders.legacy_flag'], keptRejected: ['relationship:orders_to_promotions'] },
+      renamed: [], outOfDateOntologies: [{ id: 'o-1', name: 'Sales knowledge graph' }],
+    },
+  },
+});
+const SM_RUNS = [smRun('r-1', 95), SM_REGENERATION_RUN, smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
+const SM_LIVE_RUN = smRun('r-live', 3, {
+  semanticModelId: null, name: 'General ledger', databaseName: 'gl', status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null,
+  progress: { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 5, totalTables: 13, percentComplete: 40, failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 } },
+});
+const SM_ALL_RUNS = [SM_LIVE_RUN, ...SM_RUNS, smRun('r-failed', 60 * 30, { semanticModelId: null, name: 'Inventory snapshot', status: 'failed', errorMessage: 'The generated model has 1 fatal issue(s) and was not saved', report: { ...SM_REPORT, outcome: 'failed' } })];
+// The wizard (SMQ.14 search box): databases, schemas and tables of the Snowflake connection.
+const WIZ_TABLES = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'STORES', 'REGIONS', 'INVENTORY_SNAPSHOTS', 'PROMOTIONS']
+  .map((name, i) => ({ name, schema: 'SALES', database: 'ANALYTICS', type: 'TABLE', rowCountEstimate: [1_204_331, 4_871_002, 81_220, 92_410, 12, 3_420, 214, 9, 2_660_140, 310][i] }));
+// The run view (AgentLog) of a new run: still going, so Cancel shows.
+const RUN_STREAM_EVENTS = [
+  { type: 'run_start' },
+  { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDERS', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDERS', tableIndex: 0, totalTables: 3, datasetName: 'orders' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDER_LINES', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDER_LINES', tableIndex: 1, totalTables: 3, datasetName: 'order_lines' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDER_RETURNS', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDER_RETURNS', tableIndex: 2, totalTables: 3, datasetName: 'order_returns' },
+  { type: 'step_end', step: 'profile_tables' },
+  { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' },
+  { type: 'progress', currentTable: 1, totalTables: 3, tableName: 'SALES.ORDERS', phase: 'generate', percentComplete: 45 },
+  { type: 'token_update', tokensUsed: { prompt: 18400, completion: 3100, total: 21500 } },
+];
+
+const smModel = (m) => (m.id === 'm-1'
+  ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
+  : m);
+
 const ontologies = [
   { id: 'o-1', name: 'Sales knowledge graph', description: 'Customers, orders, products and territories', semanticModelId: 'm-1', semanticModel: { name: 'Sales and customers', status: 'ready' }, status: 'ready', nodeCount: 232, relationshipCount: 268, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(80), updatedAt: ago(80) },
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
@@ -127,11 +422,12 @@ const chats = [
   { id: 'ch-8', name: 'Accounts managed by Carlos Ramírez', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(60 * 24 * 12), updatedAt: ago(60 * 24 * 12), lastAnswer: answer('failed') },
   { id: 'ch-9', name: 'Customers with no order in 90 days', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(60 * 24 * 40), updatedAt: ago(60 * 24 * 40), lastAnswer: null },
 ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-/** The list honours the page's `search` and `ontologyId` filters. */
+/** The list honours the page's `search`, `ontologyId` and `mode` (HOME.10) filters. */
 function chatList(q) {
   const search = (q.get('search') ?? '').toLowerCase();
   const ontologyId = q.get('ontologyId');
-  return page(chats.filter((c) => (!search || c.name.toLowerCase().includes(search)) && (!ontologyId || c.ontologyId === ontologyId)));
+  const researchOnly = q.get('mode') === 'deep_research';
+  return page(chats.filter((c) => (!search || c.name.toLowerCase().includes(search)) && (!ontologyId || c.ontologyId === ontologyId) && (!researchOnly || c.lastAnswer?.mode === 'deep_research')));
 }
 // HOME.4 (epic #397): GET /api/home/summary for a workspace that is ready to ask.
 const HOME_SUMMARY = {
@@ -179,7 +475,15 @@ const chatDetail = {
     {
       id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(29),
       content: 'Your top five customers brought in **$4.82M** last quarter, 31% of revenue.\n\n| Customer | Q3 revenue | Change vs Q2 |\n|---|---:|---:|\n| Northwind Energy | $1.42M | +12% |\n| Contoso Drilling | $1.10M | +4% |\n| Fabrikam Midstream | $0.91M | −6% |\n| Tailspin Logistics | $0.74M | +21% |\n| Adatum Services | $0.65M | +2% |\n\nTailspin grew fastest, driven by two new contracts in the Permian territory. Fabrikam is the only one that shrank.',
-      metadata: { datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 } },
+      metadata: {
+        datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
+        // DA4.22: next questions built in code from the answer's receipt.
+        followUps: [
+          { text: 'Top 5 customers by revenue by sales territory', kind: 'drill' },
+          { text: 'Same question for the quarter before', kind: 'compare' },
+          { text: 'Northwind Energy revenue last quarter', kind: 'detail' },
+        ],
+      },
     },
   ],
 };
@@ -200,22 +504,297 @@ const verifiedChatDetail = {
     },
   ],
 };
+// DA4.20 (#353): the Insights panel's SQL queries, read from metadata.executedQueries.
+// ch-6 is a Standard answer (repaired query plus a supporting reconcile query); ch-7 a
+// research message grouped by finding, with a DuckDB combine step. Not in the chat list.
+const xq = (o) => ({ stepId: 1, subQuestionId: null, findingId: null, kind: 'answer', origin: 'model', engine: 'warehouse', dialect: 'postgresql', runnableOnSource: true, truncated: false, executedAt: ago(5), ...o });
+const insightsOverdueSql = "SELECT a.region,\n  COUNT(*) AS overdue_orders,\n  AVG(CURRENT_DATE - w.due_date) AS avg_days\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const insightsChatDetail = {
+  id: 'ch-6', name: 'Overdue work orders by region', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(12), updatedAt: ago(5),
+  messages: [
+    { id: 'msg-41', chatId: 'ch-6', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(6) },
+    {
+      id: 'msg-42', chatId: 'ch-6', role: 'assistant', status: 'complete', createdAt: ago(5),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n| Permian | 128 | 9.4 |\n| Eagle Ford | 97 | 7.1 |\n| Bakken | 64 | 12.8 |\n| Marcellus | 41 | 5.2 |\n| Haynesville | 33 | 6.0 |\n| Gulf Coast | 18 | 3.7 |',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3650, completion: 560, total: 4210 },
+        plan: { complexity: 'analytical', intent: 'Overdue work orders by region', steps: [{ id: 1, description: 'Overdue work orders by region', strategy: 'sql' }] },
+        executedQueries: [
+          xq({ id: 'step-1', origin: 'repaired', sql: insightsOverdueSql, rowCount: 6, durationMs: 412 }),
+          xq({ id: 'step-1-reconcile', kind: 'reconcile', origin: 'code', sql: "SELECT COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nWHERE w.status <> 'completed'\n  AND w.due_date >= DATE '2026-12-01'\n  AND w.due_date < CURRENT_DATE", rowCount: 1, durationMs: 96 }),
+        ],
+        // DA4.23 (#357): the panel's Data used, Checks and limitations and Requirements and grounding groups
+        routing: { fastPath: true, route: 'simple', tier: 'simple', escalated: false, repairs: 1, violations: ['The first draft compared due_date with a text value.'] },
+        joinPlan: {
+          version: 2, notes: '',
+          relevantDatasets: [
+            { name: 'work_orders', description: 'Maintenance work orders', source: 'maintenance.work_orders' },
+            { name: 'assets', description: 'Field assets', source: 'maintenance.assets' },
+          ],
+          joinPaths: [{ datasets: ['work_orders', 'assets'], edges: [{ fromDataset: 'work_orders', toDataset: 'assets', fromColumns: ['asset_id'], toColumns: ['id'], relationshipName: 'work order belongs to asset' }] }],
+        },
+        dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'asset_id = id' }], grain: 'one row per region', rowCount: 6 },
+        verificationReport: { status: 'passed', passed: true, checks: [{ name: 'Row count', passed: true, message: '6 rows, as expected for 6 regions' }, { name: 'Total matches', passed: true, message: 'The regions add up to 381, the reconcile total' }] },
+        caveats: ['December is not complete. Figures cover 1 to 21 December.'],
+      },
+    },
+  ],
+};
+const researchChatDetail = {
+  id: 'ch-7', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(40), updatedAt: ago(36),
+  messages: [
+    { id: 'msg-51', chatId: 'ch-7', role: 'user', content: 'Why did maintenance cost rise in Q3?', status: 'complete', createdAt: ago(40) },
+    {
+      id: 'msg-52', chatId: 'ch-7', role: 'assistant', status: 'complete', createdAt: ago(36),
+      content: 'Maintenance cost rose **18%** in Q3. Permian drove **61%** of the rise, from more emergency work orders on compressors, not from a higher cost per order.',
+      metadata: {
+        mode: 'deep_research', datasetsUsed: ['work_orders', 'assets'], durationMs: 220000, tokensUsed: { prompt: 41200, completion: 6900, total: 48100 },
+        research: {
+          brief: { subQuestions: [
+            { id: 'sq1', text: 'How much did maintenance cost rise from Q2 to Q3?' },
+            { id: 'sq2', text: 'Which regions account for the rise?' },
+            { id: 'sq3', text: 'Is the rise in volume or in cost per order?' },
+          ] },
+          report: { findings: [{ id: 'f1', subQuestionId: 'sq1' }, { id: 'f2', subQuestionId: 'sq2' }, { id: 'f3', subQuestionId: 'sq3' }] },
+        },
+        executedQueries: [
+          xq({ id: 'sq1-step-1', subQuestionId: 'sq1', findingId: 'f1', sql: "SELECT date_trunc('quarter', w.completed_at) AS quarter,\n  SUM(w.labour_cost + w.parts_cost) AS maintenance_cost\nFROM maintenance.work_orders w\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY 1\nORDER BY 1", rowCount: 2, durationMs: 380 }),
+          xq({ id: 'sq1-corroborate', subQuestionId: 'sq1', findingId: 'f1', kind: 'corroboration', origin: 'code', sql: "SELECT SUM(l.amount) AS maintenance_cost\nFROM maintenance.work_order_lines l\nWHERE l.posted_at >= DATE '2026-07-01'\n  AND l.posted_at < DATE '2026-10-01'", rowCount: 1, durationMs: 210 }),
+          xq({ id: 'sq2-step-1', subQuestionId: 'sq2', findingId: 'f2', sql: "SELECT a.region,\n  SUM(w.labour_cost + w.parts_cost) FILTER (WHERE w.completed_at >= DATE '2026-07-01') AS q3_cost,\n  SUM(w.labour_cost + w.parts_cost) FILTER (WHERE w.completed_at < DATE '2026-07-01') AS q2_cost\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-04-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY a.region", rowCount: 4, durationMs: 520 }),
+          xq({ id: 'sq2-probe', subQuestionId: 'sq2', findingId: 'f2', kind: 'probe', origin: 'code', sql: "SELECT 1 FROM maintenance.assets WHERE region = 'Permian' LIMIT 1", rowCount: 1, durationMs: 35 }),
+          xq({ id: 'sq3-step-1', subQuestionId: 'sq3', findingId: 'f3', sql: "SELECT a.region, COUNT(*) AS orders,\n  AVG(w.labour_cost + w.parts_cost) AS cost_per_order\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.completed_at >= DATE '2026-07-01'\n  AND w.completed_at < DATE '2026-10-01'\nGROUP BY a.region", rowCount: 4, durationMs: 460 }),
+          xq({ id: 'sq3-combine', subQuestionId: 'sq3', findingId: 'f3', stepId: 2, kind: 'combine', engine: 'duckdb', dialect: 'duckdb', runnableOnSource: false, origin: 'model', sql: 'SELECT f2.region, f2.q3_cost - f2.q2_cost AS rise, f3.orders, f3.cost_per_order\nFROM finding_f2 f2\nJOIN finding_f3 f3 ON f3.region = f2.region\nORDER BY rise DESC', rowCount: 4, durationMs: 12 }),
+        ],
+      },
+    },
+  ],
+};
+// DA4.16 (#349): Deep research in the chat. ch-8 is an empty chat where a research
+// question is asked and streams (the `research` stream below); ch-9 a finished
+// research report with its findings, evidence and queries (content invented).
+const RESEARCH_QUESTION = 'Why did maintenance cost rise in Q3, and where should we act first?';
+const researchBrief = {
+  interpretation: 'Explain the Q3 rise in maintenance cost and rank where to act first',
+  concepts: [
+    { name: 'maintenance_cost', displayName: 'Maintenance cost', role: 'measure', status: 'full', definition: 'Approved labour and parts cost of a work order', source: 'business_model' },
+    { name: 'work_order', displayName: 'Work order', role: 'entity', status: 'full', definition: null, source: 'business_model' },
+    { name: 'asset', displayName: 'Asset', role: 'entity', status: 'full', definition: null, source: 'business_model' },
+    { name: 'contract_rate', displayName: 'Contract rate', role: 'attribute', status: 'none', definition: null, source: 'business_model' },
+  ],
+  population: null,
+  timeScope: 'Q3 2026 against Q2 2026',
+  subQuestions: [
+    { id: 'sq1', text: 'How much did maintenance cost rise from Q2 to Q3?', purpose: 'Size of the rise', dependsOn: [], concepts: ['maintenance_cost'] },
+    { id: 'sq2', text: 'Which regions account for the rise?', purpose: 'Where', dependsOn: ['sq1'], concepts: ['maintenance_cost', 'asset'] },
+    { id: 'sq3', text: 'Is the rise in more orders or a higher cost per order?', purpose: 'Volume or price', dependsOn: ['sq2'], concepts: ['work_order'] },
+    { id: 'sq4', text: 'Which contractors charged more per order?', purpose: 'Who', dependsOn: [], concepts: ['contract_rate'] },
+  ],
+  noData: ['Contract rate'],
+  assumptions: ['Cost means approved work order cost: labour and parts'],
+  dropped: { concepts: 0, subQuestions: 0 },
+  toolCalls: 6,
+};
+const researchEvidence = (over) => ({
+  concepts: [{ name: 'Maintenance cost', definition: 'Approved labour and parts cost of a work order.', rulesApplied: ['Approved work orders only'] }],
+  path: ['Work order is performed on Asset', 'Asset is located in Region'],
+  mappings: [{ concept: 'Maintenance cost', dataset: 'work_orders', fields: ['labour_cost', 'parts_cost'] }],
+  metrics: [], datasets: ['work_orders', 'assets'], columns: ['work_orders.labour_cost', 'work_orders.parts_cost', 'assets.region'],
+  joins: [{ relationship: 'work order is performed on asset', from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }],
+  filters: [{ column: 'work_orders.status', operator: '=', value: 'approved' }],
+  timeWindow: 'Q2 and Q3 2026', grain: 'region', queries: [], checks: [{ name: 'total_check', outcome: 'ok', detail: 'The regions add up to the total rise' }, { name: 'declared_joins', outcome: 'ok' }],
+  caveats: [], source: 'parsed_sql', ...over,
+});
+const researchFindings = [
+  { id: 'f1', subQuestionId: 'sq1', statement: 'Maintenance cost rose 18% from Q2 to Q3, from $5.1M to $6.0M.', status: 'confirmed', primary: true, columns: ['quarter', 'maintenance_cost'], rowCount: 2, truncated: false,
+    evidence: researchEvidence({ grain: 'quarter', joins: [], path: [] }) },
+  { id: 'f2', subQuestionId: 'sq2', statement: 'Permian accounts for 61% of the rise ($0.56M of $0.92M).', status: 'confirmed', primary: false, columns: ['region', 'rise'], rowCount: 4, truncated: false,
+    chart: { type: 'bar', title: 'Rise in maintenance cost by region, Q2 to Q3', xAxisLabel: 'Region', yAxisLabel: 'Rise ($M)', categories: ['Permian', 'Eagle Ford', 'Bakken', 'Other'], series: [{ label: 'Rise ($M)', data: [0.56, 0.18, 0.12, 0.06] }], layout: 'horizontal', alternatives: ['bar', 'pie'] },
+    evidence: researchEvidence() },
+  { id: 'f3', subQuestionId: 'sq3', statement: 'In Permian, emergency work orders on compressors rose by 42; the cost per order barely moved.', status: 'inconclusive', reason: 'The order counts come from one route only; the second route could not run on the same period', primary: false, columns: ['region', 'orders', 'cost_per_order'], rowCount: 4, truncated: false,
+    evidence: researchEvidence({ checks: [{ name: 'second_route', outcome: 'inconclusive', detail: 'The second route could not run on the same period' }] }) },
+];
+const researchReportText = [
+  'Maintenance cost rose 18% in Q3. Permian drove 61% of the rise, from more emergency work orders on compressors rather than a higher cost per order. Act first on Permian compressor maintenance.',
+  '', '## What we found', '', '[f1] Rose 18%.', '', '## What we could not answer', '', '- Which contractors charged more per order?', '', '## Assumptions', '', '- Cost means approved work order cost: labour and parts',
+].join('\n');
+const researchMetadata = {
+  mode: 'deep_research', datasetsUsed: ['work_orders', 'assets'], durationMs: 158000, tokensUsed: { prompt: 52400, completion: 8100, total: 60500 },
+  caveats: ['Contract rates have no data mapped yet, so price changes by contractor were not analysed.'],
+  research: {
+    brief: researchBrief, located: [], reflections: [], scopeOutcome: 'brief',
+    limits: { maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, budgetUsd: 2, intermediateRowCap: 10000 },
+    report: {
+      answer: researchReportText, findings: researchFindings,
+      unanswered: [{ what: 'Which contractors charged more per order?', reason: 'The concept "Contract rate" has no data mapped yet' }],
+      assumptions: ['Cost means approved work order cost: labour and parts'],
+      stoppedBy: null, writer: 'model', slots: { placed: 9, unknown: 0 }, outsideContext: null,
+      totals: { subQuestions: 3, plannedSubQuestions: 4, queries: 7, llmCalls: 22, durationMs: 158000, costUsd: 0.72, costKnown: true },
+    },
+  },
+  evidence: researchFindings[0].evidence,
+  executedQueries: researchChatDetail.messages[1].metadata.executedQueries.map((q) => ({ ...q, id: q.id.replace('sq', 'q-sq') })),
+};
+const researchRunChatDetail = {
+  id: 'ch-8', name: 'Maintenance cost in Q3', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(2), updatedAt: ago(2), messages: [],
+};
+const researchReportChatDetail = {
+  id: 'ch-9', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
+  messages: [
+    { id: 'msg-61', chatId: 'ch-9', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
+    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: researchMetadata, feedback: null },
+  ],
+};
+// DA4.18: answer feedback. ch-2 is an answer the owner can rate; the Review tab lists
+// what people said about answers over the asset maintenance ontology (content invented).
+const overdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM work_orders w\nJOIN assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed' AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const feedbackChatDetail = {
+  ...chats[1],
+  messages: [
+    { id: 'msg-5', chatId: 'ch-2', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(60 * 3) },
+    {
+      id: 'msg-6', chatId: 'ch-2', role: 'assistant', status: 'complete', createdAt: ago(60 * 3 - 1),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays.',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3800, completion: 410, total: 4210 },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueSql }, result: '6 rows' }],
+      },
+      feedback: null,
+    },
+  ],
+};
+const answerFeedback = [
+  { id: 'fb-1', messageId: 'msg-6', chatId: 'ch-2', ontologyId: 'o-2', question: 'Which regions have the most overdue work orders this month?', sql: overdueSql, evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: '1 to 21 December 2026', grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 3), rating: 'down', reason: 'wrong_number', comment: 'Permian should exclude the 7 orders on hold for permits.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 2), updatedAt: ago(60 * 2) },
+  { id: 'fb-2', messageId: 'msg-7', chatId: 'ch-9', ontologyId: 'o-2', question: 'Average time to close a work order per crew last quarter', sql: "SELECT c.name, AVG(w.closed_at - w.opened_at) AS avg_close\nFROM work_orders w\nJOIN crews c ON c.id = w.crew_id\nGROUP BY c.name", evidenceSummary: { datasets: ['Work orders', 'Crews'], concepts: [], metrics: [], queryCount: 1, rowCount: 14, timeWindow: null, grain: null, verification: 'passed', findings: [] }, outcome: 'answer', user: { id: 'u-7', displayName: 'Javier Castillo' }, resolvedBy: null, messageCreatedAt: ago(60 * 10), rating: 'down', reason: 'misunderstood', comment: 'I meant business days, not calendar days.', reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 9), updatedAt: ago(60 * 9) },
+  { id: 'fb-3', messageId: 'msg-8', chatId: 'ch-10', ontologyId: 'o-2', question: 'Wells with more than three failures this year', sql: null, evidenceSummary: null, outcome: 'cannot_answer', user: { id: 'u-6', displayName: 'Lucía Fernández' }, resolvedBy: null, messageCreatedAt: ago(60 * 27), rating: 'down', reason: 'incomplete', comment: null, reviewRequested: true, reviewStatus: 'open', resolvedAt: null, createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
+];
+// DA4.5 (#338): an answer with limitations and its evidence receipt (built in code by the API).
+const evidenceOverdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const evidenceChatDetail = {
+  id: 'ch-4', name: 'Overdue work orders by region', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(40), updatedAt: ago(39),
+  messages: [
+    { id: 'msg-5', chatId: 'ch-4', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(40) },
+    {
+      id: 'msg-6', chatId: 'ch-4', role: 'assistant', status: 'complete', createdAt: ago(39),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97.',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: evidenceOverdueSql }, result: '6 rows' }],
+        verificationReport: { status: 'passed', passed: true, checks: [{ name: 'row_count', passed: true, message: '6 rows' }] },
+        dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }], grain: 'region', rowCount: 6, timeWindow: '1 to 21 December 2026' },
+        caveats: ['December is not complete. Figures cover 21 days.'],
+        evidence: {
+          concepts: [{ name: 'Work order', definition: 'A request to inspect or repair an asset.', rulesApplied: [] }],
+          path: ['A work order belongs to an asset.'],
+          mappings: [{ concept: 'Work order', dataset: 'work_orders', fields: ['status', 'due_date', 'asset_id'] }],
+          metrics: [{ name: 'overdue_work_orders', expression: "COUNT(*) FILTER (WHERE status <> 'completed' AND due_date < CURRENT_DATE)", fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['work_orders', 'assets'],
+          columns: ['work_orders.status', 'work_orders.due_date', 'work_orders.asset_id', 'assets.id', 'assets.region'],
+          joins: [{ relationship: 'work_order_asset', from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }],
+          filters: [
+            { column: 'work_orders.status', operator: '<>', value: "'completed'", resolvedFrom: 'value_index' },
+            { column: 'work_orders.due_date', operator: '>=', value: "DATE '2026-12-01'" },
+          ],
+          timeWindow: '1 to 21 December 2026', grain: 'region',
+          queries: [{ queryId: 'step-1', sql: evidenceOverdueSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+          verifiedQuery: { id: 'vq-9', question: 'Overdue work orders by region for a month', verifiedBy: 'Javier Castillo', verifiedAt: ago(60 * 24 * 12) },
+          checks: [
+            { name: 'row_count', outcome: 'ok', detail: '6 rows' },
+            { name: 'join_check (step 1)', outcome: 'ok', detail: 'Every join of the statement is a declared relationship of the step.' },
+            { name: 'metric_conformance', outcome: 'ok', detail: 'overdue_work_orders applied as defined.' },
+          ],
+          caveats: ['December is not complete. Figures cover 21 days.'], source: 'parsed_sql',
+        },
+      },
+    },
+  ],
+};
+// DA4.21 (#355): the same answer as a card. Result rows and labelled columns
+// are stored per step, the chart says which types it can switch to.
+const overdueRows = [
+  ['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8],
+  ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7],
+];
+const overdueCardSql = "SELECT a.region, COUNT(*) AS overdue_orders,\n  ROUND(AVG(CURRENT_DATE - w.due_date), 1) AS avg_days_overdue\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const answerCardChatDetail = {
+  ...evidenceChatDetail, id: 'ch-5',
+  messages: [
+    { ...evidenceChatDetail.messages[0], id: 'msg-7', chatId: 'ch-5' },
+    {
+      ...evidenceChatDetail.messages[1], id: 'msg-8', chatId: 'ch-5',
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays (12.8 days on average).\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n' + overdueRows.map((r) => `| ${r.join(' | ')} |`).join('\n'),
+      metadata: {
+        ...evidenceChatDetail.messages[1].metadata,
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueCardSql }, result: '6 rows' }],
+        verifiedQueryUsed: { id: 'vq-9', question: 'Overdue work orders by region for a month' },
+        evidence: {
+          ...evidenceChatDetail.messages[1].metadata.evidence,
+          queries: [{ queryId: 'step-1', sql: overdueCardSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+        },
+        stepResults: [{
+          stepId: 1, description: 'Overdue work orders by region', strategy: 'sql',
+          sqlResult: { rowCount: 6, columns: ['region', 'overdue_orders', 'avg_days_overdue'], data: '', truncated: false, rows: overdueRows },
+          columns: [
+            { name: 'region', label: 'Region', type: 'string' },
+            { name: 'overdue_orders', label: 'overdue_orders', type: 'number' },
+            { name: 'avg_days_overdue', label: 'avg_days_overdue', type: 'number' },
+          ],
+          chartSpec: {
+            type: 'bar', title: 'Overdue work orders by region', xAxisLabel: 'Region', yAxisLabel: 'Overdue orders', layout: 'horizontal',
+            categories: overdueRows.map((r) => r[0]), series: [{ label: 'Overdue orders', data: overdueRows.map((r) => r[1]) }],
+            alternatives: ['bar', 'line', 'pie'],
+          },
+        }],
+      },
+    },
+  ],
+};
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
   { id: 'vq-3', ontologyId: 'o-1', question: 'Open returns by product line', sql: 'SELECT p.line, COUNT(*) AS open_returns\nFROM sales.returns r\nJOIN sales.products p ON p.id = r.product_id\nWHERE r.status = \'open\'\nGROUP BY p.line', notes: null, status: 'disabled', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: 'relation "sales.returns" does not exist', createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 9), updatedAt: ago(80) },
 ];
+// DA4.22: starter questions per ontology (verified query questions first, then templates).
+const STARTER_QUESTIONS = {
+  'o-1': [
+    { text: 'Net revenue by region for a quarter', source: 'verified_query' },
+    { text: 'Average order value per customer segment', source: 'verified_query' },
+    { text: 'Total revenue by sales territory', source: 'template' },
+    { text: 'Return rate by product line', source: 'template' },
+  ],
+  'o-2': [
+    { text: 'Overdue work orders by region', source: 'template' },
+    { text: 'Mean time to repair by equipment type', source: 'template' },
+    { text: 'Work order count by crew', source: 'template' },
+  ],
+};
 const llmProviders = [
   { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK' },
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
   { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null },
 ];
+// Users with their sign-in methods and status (epic #381, issue #391; mock 07).
+const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
+  id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
+  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, ...extra,
+});
 const users = [
-  { id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', providerDisplayName: 'Maria Lopez', profileImageUrl: null, isActive: true, roles: ['admin'], createdAt: ago(60 * 24 * 90), updatedAt: ago(60) },
-  { id: 'u-2', email: 'james.chen@example.com', displayName: 'James Chen', providerDisplayName: 'James Chen', profileImageUrl: null, isActive: true, roles: ['contributor'], createdAt: ago(60 * 24 * 60), updatedAt: ago(60 * 24) },
-  { id: 'u-3', email: 'priya.natarajan@example.com', displayName: 'Priya Natarajan', providerDisplayName: 'Priya Natarajan', profileImageUrl: null, isActive: true, roles: ['contributor'], createdAt: ago(60 * 24 * 20), updatedAt: ago(60 * 24 * 2) },
-  { id: 'u-4', email: 'sam.okafor@example.com', displayName: 'Sam Okafor', providerDisplayName: 'Sam Okafor', profileImageUrl: null, isActive: false, roles: ['viewer'], createdAt: ago(60 * 24 * 10), updatedAt: ago(60 * 24 * 5) },
+  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set'),
+  fixtureUser('u-2', 'daniel.rojas@example.com', 'Daniel Rojas', 'contributor', ['local'], 'set'),
+  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change'),
+  fixtureUser('invite:a-3', 'lucas.herrera@example.com', null, 'viewer', [], 'none', { status: 'invited' }),
+  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none'),
+  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
+  fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
+const AUTH_STATUS = {
+  methods: {
+    password: { enabled: true, variable: 'AUTH_PASSWORD_ENABLED' },
+    google: { enabled: true, variable: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET' },
+    microsoft: { enabled: false, variable: 'MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET' },
+  },
+  users: { total: 7, withPassword: 5, withSso: 3, locked: 1, mustChange: 1 },
+  initialAdmin: { email: 'maria.lopez@example.com', method: 'password', state: 'set_up' },
+};
 const allowlist = [
   { id: 'a-1', email: 'maria.lopez@example.com', addedBy: null, addedAt: ago(60 * 24 * 90), claimedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, claimedAt: ago(60 * 24 * 90), notes: 'Initial admin' },
   { id: 'a-2', email: 'james.chen@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 24 * 61), claimedBy: { id: 'u-2', email: 'james.chen@example.com' }, claimedAt: ago(60 * 24 * 60), notes: 'Data engineering' },
@@ -224,6 +803,7 @@ const allowlist = [
 const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
 const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
+  auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -266,25 +846,98 @@ const ABOUT = {
 
 // A Data Agent answer caught while it is being written (DA2.10): the early
 // result table is up and the first sentences of the narrative have streamed in.
-// The stream ends here (no message_complete), so the page stays in that state.
+// The events are sent with the pauses after them (`wait`, ms), from a small
+// streaming server (#357), so the progress feed times its steps as it would
+// live. The `live` stream stays open after its last event; the `done` stream
+// ends the answer, so the feed folds to one line.
 const STREAMING_QUESTION = 'Which regions had the most overdue work orders this month?';
-const STREAMING_EVENTS = [
-  { type: 'message_start', startedAt: now },
-  { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' },
-  { type: 'phase_complete', phase: 'planner' },
-  { type: 'phase_start', phase: 'navigator', description: 'Finding datasets and joins' },
-  { type: 'phase_complete', phase: 'navigator' },
-  { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' },
-  { type: 'phase_complete', phase: 'sql_builder' },
-  { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' },
+const STREAM_HEAD = [
+  // startedAt is set when the stream is sent, so the panel's live duration starts at zero
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'router', description: 'Reading the question' } },
+  { wait: 900, e: { type: 'phase_complete', phase: 'router' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'planner', description: 'Planning the analysis' } },
+  { wait: 1400, e: { type: 'phase_complete', phase: 'planner' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'grounding', description: 'Finding datasets and joins' } },
+  { wait: 600, e: { type: 'phase_complete', phase: 'grounding' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' } },
+  { wait: 1800, e: { type: 'phase_complete', phase: 'sql_builder' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' } },
+  // DA4.20: the tool_end of query_database carries queryId; the panel's SQL list fills from it.
+  { wait: 0, e: { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: overdueSql } } },
+  { wait: 500, e: { type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', queryId: 'step-1', result: '6 rows returned', warehouse: { validateMs: 40, connectMs: 0, executeMs: 412, rows: 6, truncated: false, reused: true, validateSkipped: false, repaired: false } } },
   {
-    type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
-    rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+    wait: 0,
+    e: {
+      type: 'step_result', stepId: 1, columns: ['region', 'overdue_orders', 'avg_days_overdue'], rowCount: 6, truncated: false,
+      rows: [['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8], ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7]],
+    },
   },
-  { type: 'phase_complete', phase: 'executor' },
-  { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' },
-  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ type: 'message_chunk', content })),
+  { wait: 0, e: { type: 'phase_complete', phase: 'executor' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'verifier', description: 'Checking the result' } },
+  { wait: 400, e: { type: 'phase_complete', phase: 'verifier' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'explainer', description: 'Synthesizing answer' } },
+  ...['The **Permian** region has the most overdue work orders this month: ', '128, about a third of the total. ', 'Eagle Ford follows with 97, ', 'while Bakken has fewer orders but the longest delays'].map((content) => ({ wait: 150, e: { type: 'message_chunk', content } })),
 ];
+const ANSWERED_TEXT = [
+  'The **Permian** region has the most overdue work orders this month: 128, about a third of the total. Eagle Ford follows with 97, while Bakken has fewer orders but the longest delays (12.8 days on average).',
+  '',
+  '| Region | Overdue orders | Avg days overdue |',
+  '|---|---:|---:|',
+  '| Permian | 128 | 9.4 |',
+  '| Eagle Ford | 97 | 7.1 |',
+  '| Bakken | 64 | 12.8 |',
+  '| Marcellus | 41 | 5.2 |',
+  '| Haynesville | 33 | 6.0 |',
+  '| Gulf Coast | 18 | 3.7 |',
+].join('\n');
+// DA4.16: a Deep research run caught while it investigates: the brief is up, two
+// sub-questions are done, the third runs and the fourth waits. Stays open.
+const rb = (sq, used) => ({ subQuestions: sq, maxSubQuestions: 8, queries: used, maxQueries: 20, llmCalls: sq * 5 + 3, maxLlmCalls: 40, elapsedSeconds: 0, costUsd: null, costKnown: false });
+const RESEARCH_STREAM = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'discovery_start' } },
+  { wait: 300, e: { type: 'discovery_complete' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'research_scope' } },
+  { wait: 1500, e: { type: 'phase_complete', phase: 'research_scope' } },
+  { wait: 0, e: { type: 'research_brief', brief: researchBrief } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq1', text: researchBrief.subQuestions[0].text, purpose: 'Size of the rise', dependsOn: [], index: 1, total: 4 } },
+  { wait: 900, e: { type: 'tool_end', subQuestionId: 'sq1', stepId: 1, name: 'query_database', queryId: 'q1', result: '2 rows returned' } },
+  { wait: 300, e: { type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed', durationMs: 21000, queries: 1, budget: rb(1, 1) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq2', text: researchBrief.subQuestions[1].text, purpose: 'Where', dependsOn: ['sq1'], index: 2, total: 4 } },
+  { wait: 700, e: { type: 'tool_end', subQuestionId: 'sq2', stepId: 1, name: 'query_database', queryId: 'q2', result: '4 rows returned' } },
+  { wait: 300, e: { type: 'tool_end', subQuestionId: 'sq2', stepId: 2, name: 'query_database', queryId: 'q3', result: '1 row returned' } },
+  { wait: 300, e: { type: 'sub_question_complete', subQuestionId: 'sq2', findingId: 'f2', status: 'confirmed', durationMs: 34000, queries: 2, budget: rb(2, 3) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq3', text: researchBrief.subQuestions[2].text, purpose: 'Volume or price', dependsOn: ['sq2'], index: 3, total: 4 } },
+  { wait: 0, e: { type: 'phase_start', subQuestionId: 'sq3', phase: 'sql_builder' } },
+];
+
+const STREAMS = {
+  live: STREAM_HEAD,
+  research: RESEARCH_STREAM,
+  done: [
+    ...STREAM_HEAD,
+    { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
+    { wait: 0, e: { type: 'phase_complete', phase: 'explainer' } },
+    { wait: 0, e: { type: 'message_complete', content: ANSWERED_TEXT, status: 'complete', metadata: { ...insightsChatDetail.messages[1].metadata, durationMs: 7350 } } },
+  ],
+};
+
+// Serves STREAMS with real pauses; the browser's stream request is sent here.
+const streamServer = createServer(async (req, res) => {
+  const name = (req.url ?? '').split('/').pop();
+  const stream = STREAMS[name] ?? STREAMS.live;
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*' });
+  for (const { wait, e } of stream) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (res.destroyed) return;
+    const event = e.type === 'message_start' ? { ...e, startedAt: Date.now() } : e;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+  if (name === 'done') res.end();
+  // `live` stays open: the page shows a running step until the shot is taken
+});
+const STREAM_PORT = PORT + 1;
 
 // Sends the question from the composer and waits for the early table.
 const askStreamingQuestion = async (p) => {
@@ -292,8 +945,68 @@ const askStreamingQuestion = async (p) => {
   const input = p.getByPlaceholder(/^Ask a /);
   await input.fill(STREAMING_QUESTION);
   await input.press('Enter');
-  await p.getByTestId('step-result-preview').waitFor();
+  await p.getByTestId('step-result-preview').waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(1600);
+  // The feed is the subject: bring it to the top of the thread (a phone would show only the table)
+  await p.getByTestId('agent-progress-feed').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+};
+
+// Asks the question and waits for the answer to end: the feed folds to one line.
+const askAndWaitForAnswer = async (p) => {
+  const input = p.getByLabel('Your question');
+  await input.fill(STREAMING_QUESTION);
+  await input.press('Enter');
+  await p.getByRole('button', { name: /^Answered in/ }).waitFor({ timeout: 20_000 });
   await p.waitForTimeout(600);
+};
+
+// DA4.16: the mode control set to Deep research, with its hint, under a Standard answer.
+// The composer's mode control (HOME.10): a toggle from `sm` up, a menu on a phone.
+const pickDeepResearch = async (p) => {
+  const toggle = p.getByRole('button', { name: 'Deep research', exact: true });
+  if (await toggle.isVisible().catch(() => false)) {
+    await toggle.click();
+  } else {
+    await p.getByRole('button', { name: /^Answer mode:/ }).click();
+    await p.getByRole('menuitemradio', { name: 'Deep research' }).click();
+  }
+  await p.getByText(/^Deep research plans the work/).waitFor();
+};
+const chooseDeepResearch = async (p) => {
+  await pickDeepResearch(p);
+  await p.getByLabel('Your question').fill(RESEARCH_QUESTION);
+  await p.getByTestId('investigate-further').scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+};
+// DA4.16: a Deep research question sent and caught while it investigates.
+const askResearchQuestion = async (p) => {
+  await pickDeepResearch(p);
+  const input = p.getByLabel('Your question');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.locator('[data-testid="research-finding-row"][data-state="running"]').waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(1500);
+  // The findings and "Answer now" are the subject: bring the foot of the run into view
+  await p.getByTestId('research-findings-card').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await p.waitForTimeout(400);
+};
+// DA4.16: a finding's "View queries" opens the Insights panel at its group.
+const viewFindingQueries = async (p) => {
+  const finding = p.getByTestId('report-finding').nth(1);
+  await finding.getByText(/^Permian accounts for/).click();
+  await finding.getByTestId('report-finding-queries').click();
+  await p.locator('[data-insights-finding="f2"] [data-testid="sql-query-entry"]').first().waitFor({ timeout: 10_000 });
+  await p.waitForTimeout(800);
+  await finding.scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+};
+
+// Opens the Insights panel (a drawer on a phone) from the chat header.
+const openInsights = async (p) => {
+  await p.getByRole('button', { name: 'Show insights' }).click();
+  await p.getByTestId('sql-queries-section').waitFor();
+  await p.waitForTimeout(500);
 };
 
 // Benchmarks (epic #237): sample figures, computed from seeded sample trials.
@@ -354,6 +1067,20 @@ const UNCONNECTED = [
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
 
+/** Open "How this was answered" and bring the limitations note to the top of the chat (DA4.5 shot). */
+async function openEvidenceReceipt(p) {
+  await p.getByRole('button', { name: /how this was answered/i }).click();
+  await p.waitForTimeout(600);
+  await p.getByTestId('answer-limitations').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+}
+
+/** Bring a part of the answer card to the top of the thread (DA4.21 shots). */
+async function scrollAnswerTo(p, testId) {
+  await p.getByTestId(testId).first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(600);
+}
+
 // BO.11: the problem the YAML editor shows in the edit shot.
 const YAML_PROBLEM = {
   severity: 'error', code: 'unknown_reference', document: 'ontology', suggestion: 'Territory',
@@ -362,6 +1089,32 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
+/** SMQ.14: the wizard up to its table step (Production warehouse, ANALYTICS), searching the tables. */
+async function wizardToTables(p, search) {
+  await p.getByRole('combobox').first().click();
+  await p.getByRole('option', { name: /Production warehouse/ }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByRole('combobox').first().click();
+  await p.getByRole('option', { name: 'ANALYTICS' }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByText('ORDERS', { exact: true }).waitFor();
+  if (search) {
+    await p.getByRole('searchbox', { name: 'Search tables' }).fill(search);
+    await p.waitForTimeout(300);
+  }
+}
+
+/** SMQ.14: start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
+async function startWizardRun(p) {
+  await wizardToTables(p, 'order');
+  await p.getByRole('button', { name: 'Select All' }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByRole('textbox', { name: /Model Name/ }).fill('Sales orders');
+  await p.getByRole('button', { name: 'Start Agent' }).click();
+  await p.getByRole('button', { name: 'Cancel run' }).waitFor();
+  await p.waitForTimeout(600);
+}
+
 async function editYamlWithProblem(p, vp) {
   // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
   if (vp === 'phone') return;
@@ -476,9 +1229,13 @@ function respond(method, path) {
   const q = new URLSearchParams(path.split('?')[1] ?? '');
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
+    if (p === '/users/password/generate') return { password: 'harbor-Violet-77-compass' };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
+    if (p === '/semantic-models/runs') return smRun('r-new', 0, { semanticModelId: null, status: 'pending', report: null, completedAt: null });
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
+    if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
+    if (/^\/semantic-models\/[^/]+\/validate$/.test(p)) return SM_VALIDATION;
     return {};
   }
   // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
@@ -489,7 +1246,9 @@ function respond(method, path) {
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
     [/^\/home\/summary$/, () => HOME_SUMMARY],
-    [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
+    // Mock 10's deployment: password and Google on, Microsoft not configured.
+    [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
+    [/^\/admin\/auth-status$/, () => AUTH_STATUS],
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
@@ -498,11 +1257,21 @@ function respond(method, path) {
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
-    [/^\/semantic-models\/runs$/, () => page([])],
-    [/^\/semantic-models\/([^/]+)\/runs$/, () => []],
+    [/^\/semantic-models\/runs$/, () => ({ runs: SM_ALL_RUNS, total: SM_ALL_RUNS.length, page: 1, pageSize: 20 })],
+    [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
+    [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
+    [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
+    [/^\/connections\/([^/]+)\/databases$/, () => [{ name: 'ANALYTICS' }, { name: 'MARKETING' }]],
+    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas$/, () => [{ name: 'SALES', database: 'ANALYTICS' }]],
+    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas\/([^/]+)\/tables$/, () => WIZ_TABLES],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
-    [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
-    [/^\/ontologies$/, () => page(ontologies)],
+    [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
+    [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
+    [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
+    [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
+    [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
+    // The Data Agent welcome screen asks for ready ontologies only (status=ready).
+    [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
@@ -523,15 +1292,17 @@ function respond(method, path) {
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
+    [/^\/ontologies\/([^/]+)\/answer-feedback$/, () => page(answerFeedback.filter((f) => (!q.get('reviewStatus') || f.reviewStatus === q.get('reviewStatus')) && (!q.get('rating') || f.rating === q.get('rating'))))],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
     [/^\/data-imports\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
+    [/^\/data-agent\/ontologies\/([^/]+)\/starter-questions$/, (m) => ({ ontologyId: m[1], questions: STARTER_QUESTIONS[m[1]] ?? [] })],
     [/^\/data-agent\/chats$/, () => chatList(q)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : chatDetail)],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -551,14 +1322,91 @@ function respond(method, path) {
 // ---------------------------------------------------------------------------
 // Shots
 // ---------------------------------------------------------------------------
+/** Password sign-in switched on next to Google and Microsoft (a shot's `mock`). */
+const PASSWORD_ON = (method, path) => (/\/auth\/providers$/.test(path)
+  ? { status: 200, json: { data: { providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }], password: { enabled: true } } } }
+  : undefined);
+/** Fill the sign-in form and press Enter (the shot's mock answers the attempt). */
+async function signInAttempt(p) {
+  await p.getByRole('textbox', { name: 'Email' }).fill('maria.lopez@example.com');
+  await p.locator('input[name=password]').fill('not-the-password');
+  await p.locator('input[name=password]').press('Enter');
+  await p.waitForTimeout(600);
+}
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
+// DA4.18: the feedback row sits at the foot of the answer card.
+async function scrollToFeedback(p) {
+  await p.getByRole('group', { name: 'Feedback on this answer' }).first().scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+}
+async function fillFeedbackForm(p) {
+  await p.getByRole('button', { name: 'Not right' }).first().click();
+  await p.waitForTimeout(400);
+  await p.getByLabel('A number is wrong').check();
+  await p.getByLabel('Comment (optional)').fill('Permian should exclude the 7 orders on hold for permits.');
+  await p.getByLabel('Ask for a review').check();
+  await p.getByRole('button', { name: 'Send feedback' }).scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+}
+
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // HOME.10 (#452): Deep research switched on, so the composer offers the mode; starter questions under the status line.
+  { name: 'home-research', path: '/', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
+  // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
+  { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  // SMQ.15: Import (a pasted edited copy, dry run in replace mode) and Validate against Ossie on the stored model.
+  {
+    name: 'semantic-model-import', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
+      await p.getByRole('radio', { name: /^Replace/ }).check();
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await p.getByTestId('import-preview').waitFor();
+      // The shot shows the dry run: the dialog scrolls to the summary and the diff.
+      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(400);
+    },
+  },
+  {
+    name: 'semantic-model-validate', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Validate against Ossie');
+      await p.getByTestId('ossie-validation-result').waitFor();
+      await p.waitForTimeout(400);
+    },
+  },
+  // SMQ.13: the relationships review (mock 3) with the panel of an inferred join; on a phone cards and a full-screen panel.
+  { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
+  { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
+  { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
+  { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
+  { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.16: regenerate one dataset (confirm dialog), schema changes (drift), and the compare view of a regenerated version.
+  { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-drift', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      if (vp === 'phone') { await p.getByRole('button', { name: 'More', exact: true }).click(); await p.getByRole('menuitem', { name: 'Schema changes', exact: true }).click(); }
+      else await p.getByRole('button', { name: 'Schema changes', exact: true }).click();
+      await p.waitForTimeout(800);
+    },
+  },
+  { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -586,15 +1434,44 @@ const SHOTS = [
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
+  { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
+  // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
+  { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
+  { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
+  // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.
+  { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
+  { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  // DA4.18: the feedback row on an answer, the "Not right" form and the ontology's Review tab.
+  // DA4.16 (#349): Deep research switched on (`research` answers the features route with it on).
+  { name: 'agent-research-toggle', path: '/agent/ch-6', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
+  { name: 'agent-research-running', path: '/agent/ch-8', research: true, stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
+  { name: 'agent-research-report', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
+  { name: 'agent-research-findings', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  { name: 'agent-research-queries', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
+  { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
+  { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
+  { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
-  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: askStreamingQuestion },
+  { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['dark'], action: askStreamingQuestion },
+  // DA4.23 (#357): the answered message with its folded progress feed, and a result table that scrolls in its own box.
+  { name: 'agent-answered', path: '/agent/ch-1', stream: 'done', viewports: ['w360', 'phone', 'tablet', 'desktop'], modes: ['light', 'dark'], action: askAndWaitForAnswer },
+  // The Insights panel as a full-height sheet on a phone.
+  { name: 'agent-insights-sheet', path: '/agent/ch-6', settle: 1500, viewports: ['w360'], modes: ['light', 'dark'], action: openInsights },
   { name: 'data-imports', path: '/data-imports', viewports: ['desktop'], modes: ['light'] },
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop'], modes: ['light'] },
+  { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
+  { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  { name: 'settings-change-password', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Change password' }).click(); await p.waitForTimeout(400); await p.getByLabel('Current password', { exact: true }).fill('old-password-1'); await p.getByLabel('New password', { exact: true }).fill('harbor-Violet-77-compass'); await p.getByLabel('Confirm new password', { exact: true }).fill('harbor-Violet-77-compass'); await p.waitForTimeout(300); } },
+  { name: 'admin-add-user-sso', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByLabel('Email', { exact: true }).fill('lucas.herrera@example.com'); await p.waitForTimeout(200); } },
+  { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -617,6 +1494,18 @@ const SHOTS = [
   { name: 'benchmarks-trial', path: BENCH_TRIAL, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-suite', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
+  // Email and password sign-in (epic #381, issue #390, mocks 01-04 and 11). `mock` answers a request first.
+  { name: 'login-password', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
+  { name: 'login-password-only', path: '/login', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: (m, p) => (/\/auth\/providers$/.test(p) ? { status: 200, json: { data: { providers: [], password: { enabled: true } } } } : undefined) },
+  { name: 'login-wrong-password', path: '/login', viewports: ['desktop'], modes: ['light', 'dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 401, json: { code: 'INVALID_CREDENTIALS', message: 'The email or password is not correct.' } } : undefined) },
+  { name: 'login-locked', path: '/login', viewports: ['desktop', 'phone'], modes: ['dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 423, json: { code: 'ACCOUNT_LOCKED', message: 'Too many attempts.', details: { retryAfterSeconds: 900 } } } : undefined) },
+  { name: 'login-password-changed', path: '/login?passwordChanged=1', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: PASSWORD_ON },
+  { name: 'forgot-password', path: '/forgot-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
+  {
+    name: 'change-password', path: '/change-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/me$/.test(p) ? { status: 200, json: { data: { ...me, email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', passwordChangeRequired: true } } } : undefined),
+    action: async (p) => { await p.locator('input[name=new-password]').fill('river-lantern-42'); await p.locator('input[name=confirm-password]').fill('river-lant'); await p.waitForTimeout(300); },
+  },
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
@@ -645,6 +1534,7 @@ try {
 }
 // Its own process group, so the stop below also ends vite (killing npx alone leaves vite serving).
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore', detached: true });
+await new Promise((ok, fail) => streamServer.once('error', fail).listen(STREAM_PORT, 'localhost', ok));
 try {
   await waitForServer(BASE);
   const browser = await chromium.launch({ headless: false });
@@ -660,8 +1550,18 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          // Deep research (DA4.16) is off unless the shot turns it on, as in the product
+          if (/\/data-agent\/features$/.test(path)) {
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true } } } });
+          }
+          const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
+          if (own) return route.fulfill(own);
+          if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
+            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+          }
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
-            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+            // Streamed with real pauses by streamServer (#357)
+            return route.continue({ url: `http://localhost:${STREAM_PORT}/stream/${shot.stream ?? 'live'}` });
           }
           // A shot can answer some requests itself (e.g. a different home summary).
           let body = shot.respond?.(req.method(), path);
@@ -726,6 +1626,8 @@ try {
     process.exitCode = 1;
   }
 } finally {
+  streamServer.closeAllConnections();
+  streamServer.close();
   try {
     process.kill(-server.pid);
   } catch {

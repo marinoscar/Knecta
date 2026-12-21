@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { render } from '../utils/test-utils';
@@ -13,7 +13,13 @@ vi.mock('../../hooks/useAgentPreferences');
 vi.mock('../../hooks/useLlmProviders');
 vi.mock('../../hooks/useUserSettings');
 vi.mock('../../hooks/useSystemSettings');
-vi.mock('../../services/api', () => ({ getHomeSummary: vi.fn(), getDataChats: vi.fn() }));
+vi.mock('../../services/api', () => ({
+  getHomeSummary: vi.fn(),
+  getDataChats: vi.fn(),
+  getDataAgentFeatures: vi.fn(() =>
+    Promise.resolve({ webSearch: { enabled: false }, research: { enabled: false }, suggestions: { enabled: true } }),
+  ),
+}));
 // The thread and the panel are tested on their own; the frame is under test here.
 vi.mock('../../components/data-agent/ChatView', () => ({
   ChatView: ({ chat }: { chat: DataChat | null }) => <div data-testid="chat-view">{chat?.name}</div>,
@@ -26,7 +32,7 @@ import { useAgentPreferences } from '../../hooks/useAgentPreferences';
 import { useLlmProviders } from '../../hooks/useLlmProviders';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
-import { getDataChats, getHomeSummary } from '../../services/api';
+import { getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
 
 const chats: DataChat[] = [
   {
@@ -195,5 +201,51 @@ describe('DataAgentPage with a chat open', () => {
     renderAt('/agent/chat-1', 360);
     expect(screen.getByTestId('chat-view')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Conversations' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DataAgentPage, the first question from home (HOME.10)', () => {
+  /** Opens the chat as home does: `navigate('/agent/:id', { state })`. */
+  function renderFromHome(state: { initialQuestion: string; initialMode: 'standard' | 'deep_research' }) {
+    restore = mockViewportWidth(1440);
+    return render(
+      <Routes>
+        <Route path="/agent/:chatId" element={<DataAgentPage />} />
+      </Routes>,
+      // MemoryRouter takes a location object as an entry; the helper's type says string.
+      { wrapperOptions: { route: { pathname: '/agent/chat-1', state } as unknown as string } },
+    );
+  }
+
+  it('sends the question in Deep research when home chose it', async () => {
+    renderFromHome({ initialQuestion: 'Why did returns rise?', initialMode: 'deep_research' });
+    const { sendMessage } = vi.mocked(useDataChat).mock.results[0].value as { sendMessage: ReturnType<typeof vi.fn> };
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('Why did returns rise?', 'deep_research'));
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends it in Standard otherwise', async () => {
+    renderFromHome({ initialQuestion: 'Top customers by revenue', initialMode: 'standard' });
+    const { sendMessage } = vi.mocked(useDataChat).mock.results[0].value as { sendMessage: ReturnType<typeof vi.fn> };
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith('Top customers by revenue', undefined));
+  });
+});
+
+describe('DataAgentPage, the composer mode control (HOME.10)', () => {
+  it('is absent while Deep research is off', async () => {
+    renderAt('/agent/chat-1');
+    await waitFor(() => expect(getDataAgentFeatures).toHaveBeenCalled());
+    expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+  });
+
+  it('is in the chat composer while Deep research is on', async () => {
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({
+      webSearch: { enabled: false },
+      research: { enabled: true },
+      suggestions: { enabled: true },
+    });
+    renderAt('/agent/chat-1');
+    const group = await screen.findByRole('group', { name: 'Answer mode' });
+    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
   });
 });

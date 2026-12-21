@@ -6,6 +6,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
+import { semanticContextFromPack } from './utils/semantic-context-from-pack';
 import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
@@ -23,6 +24,41 @@ import {
 import { buildTurnSummary } from './conversation/turn-summary';
 import { requirementsMetadata } from './utils/question-requirements';
 import { preferencesFromClarification } from './utils/clarification-preferences';
+import { buildFollowUps } from './suggestions/follow-ups';
+import { DEFAULT_RESEARCH_SETTINGS, type ResearchSettings } from '../../common/schemas/settings.schema';
+import type { PriceOverride } from '../../llm/pricing';
+import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
+import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
+import { BusinessSearchService } from '../../ontologies/business/business-search.service';
+import { tagSubQuestionEvents } from './research/budget';
+import { buildResearchGraph, type ResearchRunResult } from './research/graph';
+import { ResearchRunRegistry } from './research/run-registry';
+import { buildResearchTurnSummary } from './research/turn-summary';
+import { RESEARCH_DISABLED, type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
+
+export { RESEARCH_DISABLED };
+
+/** The caps of a research run from `dataAgent.research`, read once at its start. */
+export function researchLimitsOf(settings: ResearchSettings): ResearchLimits {
+  return {
+    maxSubQuestions: settings.maxSubQuestions,
+    maxQueries: settings.maxQueries,
+    maxLlmCalls: settings.maxLlmCalls,
+    maxConceptToolCalls: settings.maxConceptToolCalls,
+    maxDurationSeconds: settings.maxDurationSeconds,
+    maxParallel: settings.maxParallel,
+    budgetUsd: settings.budgetUsd,
+    intermediateRowCap: settings.intermediateRowCap,
+  };
+}
+
+/** Options of `executeAgent`. */
+export interface ExecuteAgentOptions {
+  /** BM.20: verified queries left out of this run's verified examples (benchmark trials only). */
+  excludeVerifiedQueryIds?: string[];
+  /** DA4.15 (#348): `deep_research` runs the research graph; absent or `standard` runs today's graph, unchanged. */
+  mode?: AgentMode;
+}
 
 /**
  * Routing metadata of a message (DA2.13). With the fast path off the Planner
@@ -72,6 +108,19 @@ export function fanOutSummary(
   }));
 }
 
+/**
+ * The scope stage's concept tool calls as `metadata.toolCalls` entries: the
+ * tool name and outcome only (never search text or a description).
+ */
+function researchToolCalls(records: ResearchRunResult['scope']['toolCalls']): DataAgentMessageMetadata['toolCalls'] {
+  return records.map((r) => ({
+    phase: 'research_scope',
+    name: r.tool,
+    args: {},
+    result: `${r.outcome}: ${r.concepts.length} concepts`,
+  }));
+}
+
 @Injectable()
 export class DataAgentAgentService {
   private readonly logger = new Logger(DataAgentAgentService.name);
@@ -86,7 +135,17 @@ export class DataAgentAgentService {
     private readonly sandboxService: SandboxService,
     private readonly dataAgentService: DataAgentService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
-  ) {}
+    // Deep research only (DA4.15): the business read services of the scope stage, never the write service
+    @Optional() private readonly businessReadService?: BusinessOntologyReadService,
+    @Optional() private readonly businessSlicesService?: BusinessSlicesService,
+    @Optional() private readonly businessSearchService?: BusinessSearchService,
+    @Optional() researchRuns?: ResearchRunRegistry,
+  ) {
+    this.researchRuns = researchRuns ?? new ResearchRunRegistry();
+  }
+
+  /** The research runs in progress on this instance ("Answer now"). */
+  readonly researchRuns: ResearchRunRegistry;
 
   /**
    * Execute the multi-phase data agent for a given message.
@@ -105,8 +164,9 @@ export class DataAgentAgentService {
     provider?: string,
     providerConfig?: LlmModelConfig,
     webSearchEnabled: boolean = false,
-    options: { excludeVerifiedQueryIds?: string[] } = {},
+    options: ExecuteAgentOptions = {},
   ): Promise<void> {
+    const deepResearch = options.mode === 'deep_research';
     // ── Step 1: Load the chat and related data ──
     const chat = await this.prisma.dataChat.findFirst({
       where: { id: chatId, ownerId: userId },
@@ -166,6 +226,18 @@ export class DataAgentAgentService {
     // summaries (full SQL of the most recent one), message text, clarification
     // exchanges in full, all within a token budget.
     const agentSettings = await this.agentSettings();
+    if (deepResearch && !agentSettings.research.enabled) {
+      // dataAgent.research.enabled was switched off after the message was sent: refused, never run as Standard
+      const refusal = 'Deep research is switched off (dataAgent.research.enabled). No data was queried.';
+      await this.dataAgentService.updateAssistantMessage(
+        messageId,
+        refusal,
+        { error: RESEARCH_DISABLED, mode: 'deep_research' },
+        'failed',
+      );
+      onEvent({ type: 'message_error', message: refusal, code: RESEARCH_DISABLED });
+      return;
+    }
     const conversation = buildConversationContext(
       previousMessages.map((m) => ({ role: m.role, content: m.content, status: m.status, metadata: m.metadata })),
       agentSettings.contextBudgetTokens,
@@ -249,6 +321,36 @@ export class DataAgentAgentService {
     const resolvedProvider = provider || await this.llmService.getDefaultProvider();
     const webSearchTool = webSearchEnabled ? createWebSearchTool(resolvedProvider) : null;
 
+    // ── Deep research (DA4.15, #348): the research graph; Standard below is unchanged ──
+    if (deepResearch) {
+      await this.executeResearch({
+        chatId,
+        messageId,
+        userQuestion,
+        userId,
+        onEvent,
+        providerName,
+        modelName,
+        providerConfig,
+        phaseModels,
+        phaseInfo,
+        webSearchTool,
+        ontologyId: ontology.id,
+        connectionId,
+        databaseName,
+        databaseType,
+        agentSettings,
+        conversationContext,
+        effectivePreferences,
+        clarificationRound,
+        ontologyDatasetNames,
+        datasetNames,
+        discoveryResult,
+        startedAt,
+      });
+      return;
+    }
+
     const graph = buildDataAgentGraph({
       llm: phaseModels.default,
       structuredLlm: phaseModels.default,
@@ -270,6 +372,8 @@ export class DataAgentAgentService {
       guards: agentSettings.guards,
       // Empty-result probe (DA3.2): no stored values of a denied field
       valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
+      // "Definitions used" block in the Explainer prompt (DA4.4)
+      evidenceInPrompt: agentSettings.evidenceInPrompt,
     });
 
     try {
@@ -417,6 +521,13 @@ export class DataAgentAgentService {
           : {}),
         ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
+        // Evidence receipt (DA4.4): data answers only (the Explainer's data path builds it)
+        ...(explainerOutput?.evidence
+          ? { evidence: explainerOutput.evidence }
+          : {}),
+        ...(explainerOutput?.metricConformance ? { guards: { metricConformance: explainerOutput.metricConformance } } : {}),
+        // Executed queries (DA4.20): every statement that ran, in run order (never logged)
+        ...(finalState.executedQueries?.length ? { executedQueries: finalState.executedQueries } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
           : {}),
@@ -434,6 +545,19 @@ export class DataAgentAgentService {
         metrics: contextPack.metrics,
       });
       if (turnSummary) metadata.turnSummary = turnSummary;
+
+      // Follow-up questions (DA4.22): built in code from the evidence and the pack, data answers only
+      if (agentSettings.suggestionsEnabled && explainerOutput?.evidence && !finalState.cannotAnswer) {
+        const followUps = buildFollowUps({
+          evidence: explainerOutput.evidence,
+          packDatasets: contextPack.datasets,
+          resultData: finalState.resultData,
+          denyPatterns: agentSettings.valueIndexDenyPatterns,
+        });
+        if (followUps.length > 0) metadata.followUps = followUps;
+        // Kinds and counts only: a follow-up can hold a value of a result row
+        this.logger.log(`follow_ups count=${followUps.length} kinds=${followUps.map((f) => f.kind).join(',') || 'none'} messageId=${messageId}`);
+      }
 
       await this.dataAgentService.updateAssistantMessage(
         messageId,
@@ -527,6 +651,203 @@ export class DataAgentAgentService {
   }
 
   /**
+   * A Deep research run (DA4.15, #348; docs/specs/DATA_AGENT_RESEARCH.md):
+   * builds the research graph, registers the run's abort handle ("Answer
+   * now"), stores `metadata.mode`, `metadata.research`, the evidence, caveats
+   * and executed queries, and sends `message_complete`. The handle is removed
+   * when the run ends, whatever the outcome. Logs hold ids and counts only.
+   */
+  private async executeResearch(ctx: {
+    chatId: string;
+    messageId: string;
+    userQuestion: string;
+    userId: string;
+    onEvent: (event: AgentStreamEvent) => void;
+    providerName: string;
+    modelName: string;
+    providerConfig?: LlmModelConfig;
+    phaseModels: any;
+    phaseInfo: any;
+    webSearchTool: Record<string, unknown> | null;
+    ontologyId: string;
+    connectionId: string;
+    databaseName: string;
+    databaseType: string;
+    agentSettings: Awaited<ReturnType<DataAgentAgentService['agentSettings']>>;
+    conversationContext: string;
+    effectivePreferences: Array<{ key: string; value: string; source: string }>;
+    clarificationRound: number;
+    ontologyDatasetNames: string[];
+    datasetNames: string[];
+    discoveryResult: DiscoveryResult;
+    startedAt: number;
+  }): Promise<void> {
+    const { chatId, messageId, userQuestion, userId, onEvent, startedAt, agentSettings } = ctx;
+    // llm_call_* of a sub-run carry its subQuestionId (section 5)
+    const tracer = new DataAgentTracer(
+      messageId,
+      ctx.providerName,
+      ctx.modelName,
+      ctx.providerConfig?.temperature,
+      tagSubQuestionEvents(onEvent),
+      ctx.phaseInfo,
+    );
+    const persistTraces = () => {
+      const traces = tracer.getTraces();
+      if (traces.length > 0) {
+        this.dataAgentService.persistTraces(messageId, traces)
+          .catch((err) => this.logger.error(`Failed to persist LLM traces: ${err.message}`));
+      }
+      return traces;
+    };
+
+    if (!this.businessReadService || !this.businessSlicesService || !this.businessSearchService) {
+      const message = 'Deep research is not available on this server (the business ontology services are missing). No data was queried.';
+      await this.dataAgentService.updateAssistantMessage(messageId, message, { error: 'research_unavailable', mode: 'deep_research' }, 'failed');
+      onEvent({ type: 'message_error', message, code: 'research_unavailable' });
+      return;
+    }
+
+    const limits = researchLimitsOf(agentSettings.research);
+    const signal = this.researchRuns.register({ messageId, chatId, userId });
+    try {
+      const research = buildResearchGraph({
+        graph: {
+          llm: ctx.phaseModels.default,
+          structuredLlm: ctx.phaseModels.default,
+          phaseModels: ctx.phaseModels,
+          neoOntologyService: this.neoOntologyService,
+          joinPathResolver: this.joinPathResolver,
+          discoveryService: this.discoveryService,
+          sandboxService: this.sandboxService,
+          ontologyId: ctx.ontologyId,
+          connectionId: ctx.connectionId,
+          databaseName: ctx.databaseName,
+          databaseType: ctx.databaseType,
+          emit: onEvent,
+          tracer,
+          webSearchTool: ctx.webSearchTool,
+          fastPath: true,
+          guards: agentSettings.guards,
+          valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
+          evidenceInPrompt: agentSettings.evidenceInPrompt,
+        },
+        limits,
+        business: {
+          readService: this.businessReadService,
+          slices: this.businessSlicesService,
+          search: this.businessSearchService,
+        },
+        grounding: this.groundingService,
+        groundingSettings: { databaseType: ctx.databaseType },
+        signal,
+        startedAt,
+        priceOverrides: agentSettings.priceOverrides,
+      });
+
+      const run = await research.invoke({
+        question: userQuestion,
+        chatId,
+        messageId,
+        userId,
+        userPreferences: ctx.effectivePreferences,
+        ontologyDatasetNames: ctx.ontologyDatasetNames,
+        conversationContext: ctx.conversationContext,
+        clarificationRound: ctx.clarificationRound,
+      });
+      const traces = persistTraces();
+      const researchMeta = this.researchMetadata(run, limits);
+      const common = {
+        mode: 'deep_research' as const,
+        toolCalls: researchToolCalls(run.scope.toolCalls),
+        tokensUsed: run.tokensUsed,
+        datasetsUsed: ctx.datasetNames,
+        revisionsUsed: 0,
+        durationMs: Date.now() - startedAt,
+        startedAt,
+        llmCallCount: traces.length,
+        discovery: ctx.discoveryResult,
+      };
+
+      if (run.outcome === 'failed') {
+        const message =
+          run.error === 'business_layer_unavailable'
+            ? 'The research could not start: the business model of this ontology could not be read. No data was queried.'
+            : 'The research could not start: no usable research plan was written, even after a retry. No data was queried.';
+        this.logger.warn(`Research run failed at scope for message ${messageId}: ${run.error ?? 'unknown'}`);
+        await this.dataAgentService.updateAssistantMessage(
+          messageId,
+          message,
+          { ...common, error: 'research_failed', research: researchMeta },
+          'failed',
+        );
+        onEvent({ type: 'message_error', message, code: 'research_failed' });
+        return;
+      }
+
+      if (run.outcome === 'clarification') {
+        const questions = run.clarificationQuestions ?? [];
+        const content =
+          'I have a question before I start the research:\n\n' +
+          questions
+            .map((q, i) =>
+              `${i + 1}. **${q.question}**\n` +
+              q.options.map((o) => `   - **${o.label}**: ${o.interpretation}`).join('\n') +
+              `\n   *If not specified, I\u2019ll assume: ${q.assumption}*`,
+            )
+            .join('\n\n');
+        const metadata = { ...common, clarificationQuestions: questions, research: researchMeta };
+        await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'clarification_needed');
+        onEvent({ type: 'clarification_requested', questions });
+        onEvent({ type: 'message_complete', content, metadata, status: 'clarification_needed' });
+        return;
+      }
+
+      const report = run.report;
+      const content = report?.report.answer ?? run.answer ?? '';
+      const metadata: DataAgentMessageMetadata = {
+        ...common,
+        research: researchMeta,
+        ...(report?.evidence ? { evidence: report.evidence } : {}),
+        ...(report?.caveats.length ? { caveats: report.caveats } : run.scope.caveats.length ? { caveats: run.scope.caveats } : {}),
+        ...(run.cannotAnswer ? { cannotAnswer: run.cannotAnswer } : {}),
+        ...(run.executedQueries.length ? { executedQueries: run.executedQueries } : {}),
+        ...(report?.evidence?.datasets?.length ? { datasetsUsed: report.evidence.datasets } : {}),
+      };
+      // A Standard follow-up after a research answer keeps its context (section 1)
+      const turnSummary = report ? buildResearchTurnSummary(userQuestion, report.report) : null;
+      if (turnSummary) metadata.turnSummary = turnSummary;
+
+      await this.dataAgentService.updateAssistantMessage(messageId, content, metadata, 'complete');
+      onEvent({ type: 'message_complete', content, metadata });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Research run failed';
+      this.logger.error(`Research run failed for message ${messageId}: ${error instanceof Error ? error.name : 'error'}`);
+      persistTraces();
+      await this.dataAgentService.updateAssistantMessage(messageId, '', { error: errorMessage, mode: 'deep_research' }, 'failed');
+      onEvent({ type: 'message_error', message: errorMessage });
+    } finally {
+      this.researchRuns.unregister(messageId);
+    }
+  }
+
+  /** `metadata.research` of a run (never result rows). */
+  private researchMetadata(run: ResearchRunResult, limits: ResearchLimits): MessageResearchMetadata {
+    const { maxParallel: _maxParallel, ...stored } = limits;
+    return {
+      brief: run.brief,
+      located: run.located,
+      ...(run.report ? { report: run.report.report } : {}),
+      reflections: run.reflections,
+      limits: stored,
+      ...(run.corroboration.length ? { corroboration: run.corroboration } : {}),
+      ...(run.droppedSubQuestions.length ? { droppedSubQuestions: run.droppedSubQuestions } : {}),
+      scopeOutcome: run.scope.outcome,
+      budget: run.budget.snapshot(),
+    };
+  }
+
+  /**
    * `dataAgent.conversation.contextBudgetTokens`, `dataAgent.fastPath.enabled`
    * and `dataAgent.guards` (epic #166), or their defaults when the settings
    * cannot be read.
@@ -536,6 +857,10 @@ export class DataAgentAgentService {
     fastPathEnabled: boolean;
     guards: GuardSettings;
     valueIndexDenyPatterns: string[];
+    evidenceInPrompt: boolean;
+    suggestionsEnabled: boolean;
+    research: ResearchSettings;
+    priceOverrides: PriceOverride[];
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
@@ -543,6 +868,10 @@ export class DataAgentAgentService {
       fastPathEnabled: defaults.fastPath.enabled,
       guards: defaults.guards,
       valueIndexDenyPatterns: defaults.valueIndex.denyPatterns,
+      evidenceInPrompt: defaults.evidence.inPrompt,
+      suggestionsEnabled: defaults.suggestions.enabled,
+      research: defaults.research ?? DEFAULT_RESEARCH_SETTINGS,
+      priceOverrides: [] as PriceOverride[],
     };
     if (!this.systemSettingsService) {
       return fallback;
@@ -555,6 +884,11 @@ export class DataAgentAgentService {
         fastPathEnabled: dataAgent.fastPath.enabled,
         guards: dataAgent.guards,
         valueIndexDenyPatterns: dataAgent.valueIndex.denyPatterns,
+        evidenceInPrompt: dataAgent.evidence.inPrompt,
+        suggestionsEnabled: dataAgent.suggestions.enabled,
+        research: dataAgent.research ?? DEFAULT_RESEARCH_SETTINGS,
+        // Research budgetUsd prices calls like the benchmarks (benchmarks.prices overrides)
+        priceOverrides: Array.isArray(settings?.benchmarks?.prices) ? settings.benchmarks.prices : [],
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
@@ -587,19 +921,7 @@ export class DataAgentAgentService {
    * were for older ontologies.
    */
   private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
-    // Stored column values (value index, DA2.14) apply to any graph version
-    const values =
-      pack.valueMatches.length > 0 || (pack.fieldValues?.length ?? 0) > 0
-        ? { matches: pack.valueMatches, fieldValues: pack.fieldValues ?? [] }
-        : undefined;
-    // Business terms (BO.13): only in the pack while dataAgent.businessOntology.enabled is on
-    const businessTerms =
-      (pack.concepts?.length ?? 0) > 0 || (pack.conceptRelationships?.length ?? 0) > 0
-        ? { concepts: pack.concepts ?? [], relationships: pack.conceptRelationships ?? [] }
-        : undefined;
-    const extra = { ...(values ? { values } : {}), ...(businessTerms ? { businessTerms } : {}) };
-    if (!pack.model) return values || businessTerms ? { metrics: [], modelContext: null, ...extra } : null;
-    return { metrics: pack.metrics, modelContext: pack.model, ...extra };
+    return semanticContextFromPack(pack);
   }
 
   /**

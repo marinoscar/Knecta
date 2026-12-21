@@ -20,11 +20,16 @@ import {
   PHASE_EFFORT_DEFAULTS,
   DEFAULT_PROVIDER_EFFORT,
   STRUCTURED_OUTPUT_PHASES,
+  SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS,
+  SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES,
+  SemanticModelPhaseEffortDefault,
 } from './phase-defaults';
 import {
-  AgentPhasesConfig,
+  AgentPhaseConfig,
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
+  SEMANTIC_MODEL_PHASES,
+  SemanticModelPhase,
 } from '../common/types/agent-phases';
 
 export interface LLMProviderInfo {
@@ -46,8 +51,11 @@ export interface LlmModelConfig {
    * not know then gets no effort (an explicit admin value is still sent).
    */
   effortIsDefault?: boolean;
-  /** Per-phase overrides (Data Agent, DA2.9). Read by the phase methods only. */
-  phases?: AgentPhasesConfig;
+  /**
+   * Per-phase overrides (Data Agent DA2.9, semantic model SMQ.3). Read by the
+   * phase methods only; each agent's settings schema limits the phase names.
+   */
+  phases?: Partial<Record<string, AgentPhaseConfig>>;
 }
 
 /** What a phase's model actually sends; recorded on each LLM trace. */
@@ -66,6 +74,30 @@ export interface PhaseModels {
   models: Record<PhaseModelKey, BaseChatModel>;
   info: Record<PhaseModelKey, PhaseModelInfo>;
 }
+
+/** Key for a semantic model generation phase, or the provider-level model (SMQ.3). */
+export type SemanticModelPhaseKey = SemanticModelPhase | 'default';
+
+export interface SemanticModelPhaseModels {
+  models: Record<SemanticModelPhaseKey, BaseChatModel>;
+  info: Record<SemanticModelPhaseKey, PhaseModelInfo>;
+}
+
+/** How one agent's phases default their effort and which use structured output. */
+interface PhaseRules {
+  effortDefaults: Readonly<Record<string, SemanticModelPhaseEffortDefault>>;
+  structuredOutputPhases: ReadonlySet<string>;
+}
+
+const DATA_AGENT_PHASE_RULES: PhaseRules = {
+  effortDefaults: PHASE_EFFORT_DEFAULTS,
+  structuredOutputPhases: STRUCTURED_OUTPUT_PHASES,
+};
+
+const SEMANTIC_MODEL_PHASE_RULES: PhaseRules = {
+  effortDefaults: SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS,
+  structuredOutputPhases: SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES,
+};
 
 @Injectable()
 export class LlmService {
@@ -213,6 +245,29 @@ export class LlmService {
     config: LlmModelConfig | undefined,
     phase: PhaseModelKey,
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
+    return this.resolveAgentPhaseConfig(provider, config, phase, DATA_AGENT_PHASE_RULES);
+  }
+
+  /**
+   * The same resolution for one semantic model generation phase (SMQ.3):
+   * the phase's entry under `agentConfigs.semanticModel[provider].phases`,
+   * then the provider-level values. No code default effort: a phase without
+   * one sends the provider-level reasoning level, or none.
+   */
+  async resolveSemanticModelPhaseConfig(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    phase: SemanticModelPhaseKey,
+  ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
+    return this.resolveAgentPhaseConfig(provider, config, phase, SEMANTIC_MODEL_PHASE_RULES);
+  }
+
+  private async resolveAgentPhaseConfig(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    phase: string,
+    rules: PhaseRules,
+  ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
     const providerType = await this.resolveProviderType(provider);
     const entry = phase === 'default' ? undefined : config?.phases?.[phase];
 
@@ -229,7 +284,11 @@ export class LlmService {
       reasoningLevel = config?.reasoningLevel;
       effortIsDefault = !reasoningLevel;
     } else {
-      switch (PHASE_EFFORT_DEFAULTS[phase]) {
+      switch (rules.effortDefaults[phase]) {
+        case 'inherit':
+          reasoningLevel = config?.reasoningLevel;
+          effortIsDefault = !reasoningLevel;
+          break;
         case 'provider':
           if (config?.reasoningLevel) {
             reasoningLevel = config.reasoningLevel;
@@ -253,7 +312,7 @@ export class LlmService {
     if (
       providerType === 'anthropic' &&
       phase !== 'default' &&
-      STRUCTURED_OUTPUT_PHASES.has(phase)
+      rules.structuredOutputPhases.has(phase)
     ) {
       reasoningLevel = undefined;
     }
@@ -287,12 +346,34 @@ export class LlmService {
     config: LlmModelConfig | undefined,
   ): Promise<PhaseModels> {
     const keys: PhaseModelKey[] = ['default', ...DATA_AGENT_PHASES];
-    const models = {} as Record<PhaseModelKey, BaseChatModel>;
-    const info = {} as Record<PhaseModelKey, PhaseModelInfo>;
+    return this.buildPhaseModels(provider, config, keys, DATA_AGENT_PHASE_RULES);
+  }
+
+  /**
+   * One model per semantic model generation phase plus the provider-level
+   * `default` model (SMQ.3). Phases that resolve to the same settings share
+   * one model instance.
+   */
+  async getSemanticModelPhaseModels(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+  ): Promise<SemanticModelPhaseModels> {
+    const keys: SemanticModelPhaseKey[] = ['default', ...SEMANTIC_MODEL_PHASES];
+    return this.buildPhaseModels(provider, config, keys, SEMANTIC_MODEL_PHASE_RULES);
+  }
+
+  private async buildPhaseModels<K extends string>(
+    provider: string | undefined,
+    config: LlmModelConfig | undefined,
+    keys: K[],
+    rules: PhaseRules,
+  ): Promise<{ models: Record<K, BaseChatModel>; info: Record<K, PhaseModelInfo> }> {
+    const models = {} as Record<K, BaseChatModel>;
+    const info = {} as Record<K, PhaseModelInfo>;
     const cache = new Map<string, BaseChatModel>();
 
     for (const key of keys) {
-      const resolved = await this.resolvePhaseConfig(provider, config, key);
+      const resolved = await this.resolveAgentPhaseConfig(provider, config, key, rules);
       const cacheKey = JSON.stringify(resolved.config);
       let model = cache.get(cacheKey);
       if (!model) {

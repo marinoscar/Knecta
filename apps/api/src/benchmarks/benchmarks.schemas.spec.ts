@@ -39,6 +39,24 @@ describe('benchmark JSON schemas (BM.4)', () => {
     ).toBe(false);
   });
 
+  it('accepts agentMode on an ontology arm and refuses deep_research on a schema_only arm (DA4.15)', () => {
+    const research = benchmarkConfigSchema.parse({
+      ...validConfig,
+      arms: [{ ref: 'a', label: 'A', provider: 'openai', agentMode: 'deep_research' }],
+    });
+    expect(research.arms[0].agentMode).toBe('deep_research');
+    expect(benchmarkConfigSchema.parse(validConfig).arms[0]).not.toHaveProperty('agentMode');
+    expect(
+      benchmarkConfigSchema.safeParse({
+        ...validConfig,
+        arms: [{ ref: 'b', label: 'B', provider: 'openai', mode: 'schema_only', agentMode: 'deep_research' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      benchmarkConfigSchema.safeParse({ ...validConfig, arms: [{ ref: 'a', label: 'A', provider: 'openai', agentMode: 'fast' }] }).success,
+    ).toBe(false);
+  });
+
   it('accepts phase overrides and rejects unknown phases', () => {
     const arm = { ref: 'a', label: 'A', provider: 'openai' };
     expect(

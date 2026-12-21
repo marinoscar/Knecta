@@ -100,7 +100,7 @@ export function LlmTracesSection({
   if (isLoading) {
     return (
       <Box>
-        <Typography variant="subtitle2" fontWeight={600} mb={1}>
+        <Typography variant="subtitle2" component="h4" fontWeight={600} mb={1}>
           LLM Traces
         </Typography>
         <Typography variant="body2" color="text.secondary" fontStyle="italic">
@@ -113,7 +113,7 @@ export function LlmTracesSection({
   if (traces.length === 0) {
     return (
       <Box>
-        <Typography variant="subtitle2" fontWeight={600} mb={1}>
+        <Typography variant="subtitle2" component="h4" fontWeight={600} mb={1}>
           LLM Traces
         </Typography>
         <Typography variant="body2" color="text.secondary" fontStyle="italic">
@@ -127,7 +127,7 @@ export function LlmTracesSection({
     <Box>
       {/* Section Header */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-        <Typography variant="subtitle2" fontWeight={600}>
+        <Typography variant="subtitle2" component="h4" fontWeight={600}>
           LLM Traces
         </Typography>
         <Chip size="small" label={`${traces.length} calls`} variant="outlined" />

@@ -24,6 +24,16 @@ export const ARM_SEMANTICS = ['gold', 'generated'] as const;
 export const armSemanticsSchema = z.enum(ARM_SEMANTICS);
 export type ArmSemantics = z.infer<typeof armSemanticsSchema>;
 
+/**
+ * The Data Agent mode an `ontology` arm answers in (DA4.15, #348): `standard`
+ * (absent) or `deep_research` (the research graph; refused while
+ * `dataAgent.research.enabled` is off). A `schema_only` arm has no agent and
+ * must not say `deep_research`.
+ */
+export const ARM_AGENT_MODES = ['standard', 'deep_research'] as const;
+export const armAgentModeSchema = z.enum(ARM_AGENT_MODES);
+export type ArmAgentMode = z.infer<typeof armAgentModeSchema>;
+
 /** `benchmarks.semantics_state`: the gold state, or `generated` when every ontology arm used the generated variant. */
 export const SEMANTICS_STATES = ['factory', 'modified', 'generated'] as const;
 export type SemanticsState = (typeof SEMANTICS_STATES)[number];
@@ -55,6 +65,8 @@ export const benchmarkArmSchema = z.object({
   model: z.string().trim().min(1).max(100).optional(),
   mode: armModeSchema.default('ontology'),
   semantics: armSemanticsSchema.optional(),
+  /** DA4.15: absent means `standard`. */
+  agentMode: armAgentModeSchema.optional(),
   phases: armPhasesSchema.optional(),
 });
 export type BenchmarkArm = z.infer<typeof benchmarkArmSchema>;
@@ -95,6 +107,13 @@ export const benchmarkConfigSchema = z
           message: 'A schema_only arm has no semantics: use semantics "gold" (the default)',
         });
       }
+      if (arm.mode === 'schema_only' && arm.agentMode === 'deep_research') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['arms', i, 'agentMode'],
+          message: 'A schema_only arm has no agent: deep_research needs an ontology arm',
+        });
+      }
     });
   });
 export type BenchmarkConfig = z.infer<typeof benchmarkConfigSchema>;
@@ -122,6 +141,17 @@ export const benchmarkResultSummarySchema = z.object({
   expectedRowCount: z.number().int().min(0).nullable().optional(),
   actualRowCount: z.number().int().min(0).nullable().optional(),
   mismatchKind: z.string().max(100).nullable().optional(),
+  /** DA4.17: figures of a Deep research answer (absent for a Standard answer). */
+  research: z
+    .object({
+      subQuestions: z.number().int().min(0).nullable(),
+      queries: z.number().int().min(0).nullable(),
+      stoppedBy: z.string().max(100).nullable(),
+      findings: z.number().int().min(0),
+      answeredFindings: z.number().int().min(0),
+      unanswered: z.number().int().min(0),
+    })
+    .optional(),
 });
 export type BenchmarkResultSummary = z.infer<typeof benchmarkResultSummarySchema>;
 

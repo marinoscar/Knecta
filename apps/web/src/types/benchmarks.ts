@@ -358,6 +358,9 @@ export const BENCHMARK_CHECK_NAMES = {
  * - `semantic_model_vs_gold` (BM.19): `relationshipsPrecision`,
  *   `relationshipsRecall`, `relationshipsF1`, and the same three for
  *   `metrics…` and `primaryKeys…` (apps/api/src/benchmarks/checks/component-checks.service.ts).
+ *   SMQ.10 adds `uniqueKeysPrecision|Recall|F1`, `timeDimensionsPrecision|Recall|F1`,
+ *   `datatypeAccuracy`, `metricsMatchedViaDefaultAggregation`, `rejectedProposals`,
+ *   `rejectedRelationships` and `rejectedMetrics`.
  */
 export type BenchmarkCheckMetrics = Record<string, number | null>;
 
@@ -425,6 +428,9 @@ export type BenchmarkSemanticsState = 'factory' | 'modified' | 'generated';
 /** Semantics of an ontology arm (BM.19): the installed (gold) model or the generated variant. */
 export type BenchmarkArmSemantics = 'gold' | 'generated';
 
+/** Data Agent mode of an arm (DA4.15): `standard` unless set; ontology arms only. */
+export type BenchmarkArmAgentMode = 'standard' | 'deep_research';
+
 /** One arm: a provider, a model and a mode (with or without the ontology). */
 export interface BenchmarkArmSummary {
   /** Stable within the benchmark, e.g. `a1`. */
@@ -436,6 +442,8 @@ export interface BenchmarkArmSummary {
   mode: BenchmarkArmMode;
   /** Gold unless set; null for a schema-only arm (BM.19). Absent from older responses. */
   semantics?: BenchmarkArmSemantics | null;
+  /** Standard unless set (DA4.15). Absent from older responses. */
+  agentMode?: BenchmarkArmAgentMode;
 }
 
 export interface BenchmarkListProgress {
@@ -533,6 +541,8 @@ export interface CreateBenchmarkArm {
   label?: string;
   /** Ontology arms only; default `gold` (BM.19). `generated` needs a current generated variant (409 otherwise). */
   semantics?: BenchmarkArmSemantics;
+  /** Ontology arms only; default `standard` (DA4.15). `deep_research` while Deep research is off is 409 `RESEARCH_DISABLED`. */
+  agentMode?: BenchmarkArmAgentMode;
 }
 
 /**
@@ -601,6 +611,8 @@ export interface BenchmarkEstimateArm {
   mode: BenchmarkArmMode;
   /** Null for a schema-only arm (BM.19). Absent from older responses. */
   semantics?: BenchmarkArmSemantics | null;
+  /** Standard unless set (DA4.15). Absent from older responses. */
+  agentMode?: BenchmarkArmAgentMode;
   trials: number;
   spendUsd: { low: number; high: number };
   /** False when the arm's model has no price (it adds 0 to the spend). */

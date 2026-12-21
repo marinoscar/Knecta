@@ -3,6 +3,8 @@ import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
+  SEMANTIC_MODEL_PHASES,
+  SemanticModelPhase,
 } from '../types/agent-phases';
 
 // =============================================================================
@@ -53,6 +55,18 @@ export const agentPhasesSchema = z.object(
   ) as Record<DataAgentModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
 );
 
+/**
+ * Semantic model generation phases (SMQ.3, #311). Strict: a phase name of
+ * another agent (for example the Data Agent's `router`) is refused, not dropped.
+ */
+export const semanticModelPhasesSchema = z
+  .object(
+    Object.fromEntries(
+      SEMANTIC_MODEL_PHASES.map((phase) => [phase, agentPhaseConfigSchema.optional()]),
+    ) as Record<SemanticModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
+  )
+  .strict();
+
 export const agentProviderConfigSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
@@ -60,7 +74,18 @@ export const agentProviderConfigSchema = z.object({
   phases: agentPhasesSchema.optional(),
 });
 
+/** Provider-level values plus the semantic model phases (SMQ.3). */
+export const semanticModelProviderConfigSchema = agentProviderConfigSchema.extend({
+  phases: semanticModelPhasesSchema.optional(),
+});
+
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());
+
+/** `agentConfigs.semanticModel`: provider type → config with semantic model phases. */
+export const semanticModelAgentConfigSchema = z.record(
+  z.string(),
+  semanticModelProviderConfigSchema.optional(),
+);
 
 /**
  * MCP hosted-clients settings (epic #92). Optional block with defaults so that
@@ -136,6 +161,152 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
 }
 
 /**
+ * Password sign-in settings (epic #381 section 3.5, AUTH.8). Optional block
+ * with defaults so settings rows written before it existed still parse. The
+ * sign-in methods themselves are switched by environment variables, not here.
+ */
+export const passwordSettingsSchema = z.object({
+  /** Shortest password accepted (the hard maximum is 128). */
+  minLength: z.number().int().min(8).max(128).default(12),
+  /** Refuse passwords on the bundled common-password list. */
+  blockCommon: z.boolean().default(true),
+  /** Failed sign-ins in a row that lock the account. */
+  lockoutThreshold: z.number().int().min(3).max(20).default(5),
+  /** How long a locked account stays locked. */
+  lockoutMinutes: z.number().int().min(1).max(1440).default(15),
+});
+
+export type PasswordSettings = z.infer<typeof passwordSettingsSchema>;
+
+export const authSettingsSchema = z.object({
+  password: passwordSettingsSchema.default({}),
+});
+
+export type AuthSettings = z.infer<typeof authSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const authSettingsPatchSchema = z.object({
+  password: passwordSettingsSchema.partial().optional(),
+});
+
+export type AuthSettingsPatch = z.infer<typeof authSettingsPatchSchema>;
+
+/**
+ * Resolve a stored (possibly missing or partial) `auth` block to full
+ * settings. An invalid stored `password` block falls back to the defaults.
+ */
+export function resolveAuthSettings(raw: unknown): AuthSettings {
+  const block = raw && typeof raw === 'object' ? (raw as { password?: unknown }) : {};
+  const parsed = passwordSettingsSchema.safeParse(block.password ?? {});
+  return { password: parsed.success ? parsed.data : passwordSettingsSchema.parse({}) };
+}
+
+/**
+ * Password settings from a whole stored system settings value (or `undefined`
+ * when no row exists yet), fully defaulted.
+ */
+export function resolvePasswordSettings(systemSettings: unknown): PasswordSettings {
+  const auth =
+    systemSettings && typeof systemSettings === 'object'
+      ? (systemSettings as { auth?: unknown }).auth
+      : undefined;
+  return resolveAuthSettings(auth).password;
+}
+
+/**
+ * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
+ * section 5.4). Optional block with defaults so settings rows written before
+ * it existed still parse. Later SMQ issues add their own sub-blocks.
+ * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
+ *   the most sample values a low-cardinality text column passes to the model.
+ * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
+ * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
+ *   it enters the model; off, every relationship is kept `not_checked`.
+ * - `metrics` (SMQ.8, #316): the most metrics `propose_metrics` may propose
+ *   per model, and whether `check_metrics` dry-runs each metric on the
+ *   warehouse (off: every kept metric is `inconclusive`).
+ * - `verifier` (SMQ.9, #317): `verify_model` runs deterministic consistency
+ *   checks and one reviewer call, and may trigger one repair pass. Off, only
+ *   the structural and Ossie schema checks run (the review is recorded as
+ *   skipped). `tokenBudget`: the estimated prompt size above which the
+ *   reviewer sees one connected group of datasets per call.
+ */
+export const semanticModelProfilingSettingsSchema = z.object({
+  sampleRows: z.number().int().min(10).max(100000).default(1000),
+  maxSampleValues: z.number().int().min(0).max(20).default(5),
+});
+
+export const semanticModelDescribeSettingsSchema = z.object({
+  columnsPerCall: z.number().int().min(5).max(200).default(40),
+});
+
+/** SMQ.7 (#315): prove every relationship against the data before it enters the model. */
+export const semanticModelProveRelationshipsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+export const semanticModelMetricsSettingsSchema = z.object({
+  maxPerModel: z.number().int().min(0).max(50).default(15),
+  dryRun: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
+/** SMQ.9 (#317): verifier with one repair pass. */
+export const semanticModelVerifierSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  tokenBudget: z.number().int().min(1000).max(500000).default(30000),
+});
+
+export const semanticModelSettingsSchema = z.object({
+  profiling: semanticModelProfilingSettingsSchema.default({}),
+  describe: semanticModelDescribeSettingsSchema.default({}),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
+  metrics: semanticModelMetricsSettingsSchema.default({}),
+  verifier: semanticModelVerifierSettingsSchema.default({}),
+});
+
+export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings (merged per sub-block). */
+export const semanticModelSettingsPatchSchema = z.object({
+  profiling: semanticModelProfilingSettingsSchema.partial().optional(),
+  describe: semanticModelDescribeSettingsSchema.partial().optional(),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.partial().optional(),
+  metrics: z
+    .object({
+      maxPerModel: semanticModelMetricsSettingsSchema.shape.maxPerModel.removeDefault().optional(),
+      dryRun: z.object({ enabled: z.boolean() }).optional(),
+    })
+    .optional(),
+  verifier: z
+    .object({
+      enabled: z.boolean().optional(),
+      tokenBudget: semanticModelVerifierSettingsSchema.shape.tokenBudget.removeDefault().optional(),
+    })
+    .optional(),
+});
+
+export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
+
+/** Resolve a stored (possibly missing or partial) `semanticModel` block to full settings. */
+export function resolveSemanticModelSettings(raw: unknown): SemanticModelSettings {
+  const parsed = semanticModelSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : semanticModelSettingsSchema.parse({});
+}
+
+/** Merge a `semanticModel` patch over the current block, one sub-block at a time. */
+export function mergeSemanticModelSettings(
+  current: SemanticModelSettings,
+  patch?: SemanticModelSettingsPatch | null,
+): SemanticModelSettings {
+  const merged = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === undefined) continue;
+    merged[key] = { ...(current as Record<string, object>)[key], ...value };
+  }
+  return merged as SemanticModelSettings;
+}
+
+/**
  * Data Agent settings (epic #108). `grounding` tunes how the context pack is
  * built (DA2.6): how many retrieved datasets become candidates and the token
  * budget for their schemas before they are trimmed.
@@ -207,6 +378,25 @@ export const verifiedQuerySettingsSchema = z.object({
 });
 
 /**
+ * Evidence receipt (DA4.4, #337): `inPrompt` adds the "Definitions used"
+ * block to the Explainer's data-answer prompt. Off keeps the prompt
+ * byte-identical.
+ */
+export const evidenceSettingsSchema = z.object({
+  inPrompt: z.boolean().default(false),
+});
+
+/**
+ * Suggested questions (DA4.22, #356): starter questions of an ontology and
+ * follow-up questions under a data answer, both built in code (no model
+ * call, no prompt change). Off: the endpoint returns an empty list and no
+ * `followUps` is stored.
+ */
+export const suggestionsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
+/**
  * Fast path (DA2.13): a router call answers a question that one SQL statement
  * can answer with two LLM calls. Turning it off makes the Planner the entry
  * point again (rollback).
@@ -225,6 +415,8 @@ export const fastPathSettingsSchema = z.object({
  * - `requirementsCheck` (DA3.3, #170): check the answer meets the question's requirements.
  * - `answerNumbers` (DA3.4, #171): numbers in the answer come from the result rows.
  * - `information` (DA3.6, #173): metadata questions answered from the context pack.
+ * - `metricConformance` (DA4.4, #337): a pack metric the query uses is applied
+ *   as defined (detection only); `repair` sends the query back once.
  */
 export const guardsSettingsSchema = z.object({
   conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -238,6 +430,12 @@ export const guardsSettingsSchema = z.object({
   requirementsCheck: z.object({ enabled: z.boolean().default(false) }).default({}),
   answerNumbers: z.object({ enabled: z.boolean().default(false) }).default({}),
   information: z.object({ enabled: z.boolean().default(true) }).default({}),
+  metricConformance: z
+    .object({
+      enabled: z.boolean().default(true),
+      repair: z.boolean().default(false),
+    })
+    .default({}),
 });
 
 export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
@@ -253,6 +451,7 @@ export const guardsSettingsPatchSchema = z.object({
   requirementsCheck: guardsSettingsSchema.shape.requirementsCheck.removeDefault().partial().optional(),
   answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
   information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
+  metricConformance: guardsSettingsSchema.shape.metricConformance.removeDefault().partial().optional(),
 });
 
 export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
@@ -277,14 +476,44 @@ export const businessOntologySettingsSchema = z.object({
   enabled: z.boolean().default(false),
 });
 
+/**
+ * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
+ * Off by default. The caps are read once at the start of a run and bound it:
+ * sub-questions, warehouse and DuckDB statements, model calls, concept tool
+ * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
+ * and the rows of an intermediate result.
+ */
+export const researchSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  maxSubQuestions: z.number().int().min(1).max(20).default(8),
+  maxQueries: z.number().int().min(1).max(100).default(20),
+  maxLlmCalls: z.number().int().min(5).max(200).default(40),
+  maxConceptToolCalls: z.number().int().min(0).max(50).default(15),
+  maxDurationSeconds: z.number().int().min(30).max(1800).default(300),
+  maxParallel: z.number().int().min(1).max(8).default(3),
+  budgetUsd: z.number().min(0.05).max(100).default(2),
+  intermediateRowCap: z.number().int().min(100).max(50000).default(10000),
+});
+
+export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
+
+/** Every research setting at its default. */
+export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchema.parse({});
+
+/** Partial form of the research block: each key optional, ranges still enforced. */
+export const researchSettingsPatchSchema = researchSettingsSchema.partial();
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
+  evidence: evidenceSettingsSchema.default({}),
+  suggestions: suggestionsSettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
+  research: researchSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -295,9 +524,12 @@ export const dataAgentSettingsPatchSchema = z.object({
   conversation: conversationSettingsSchema.partial().optional(),
   valueIndex: valueIndexSettingsSchema.partial().optional(),
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
+  evidence: evidenceSettingsSchema.partial().optional(),
+  suggestions: suggestionsSettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),
+  research: researchSettingsPatchSchema.optional(),
 });
 
 /**
@@ -317,7 +549,7 @@ export const systemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
@@ -329,6 +561,8 @@ export const systemSettingsSchema = z.object({
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
+  auth: authSettingsSchema.optional(),
+  semanticModel: semanticModelSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

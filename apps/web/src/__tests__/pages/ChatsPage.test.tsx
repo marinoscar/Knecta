@@ -7,8 +7,13 @@ import { mockViewportWidth } from '../utils/viewport';
 import { ChatsPage, CHATS_PAGE_SIZE, groupChatsByDay, type ChatsPageOntology } from '../../pages/ChatsPage';
 import type { DataChat, DataChatsResponse, LastAnswer } from '../../types';
 
-vi.mock('../../services/api', () => ({ getDataChats: vi.fn() }));
-import { getDataChats } from '../../services/api';
+vi.mock('../../services/api', () => ({ getDataChats: vi.fn(), getDataAgentFeatures: vi.fn() }));
+import { getDataAgentFeatures, getDataChats } from '../../services/api';
+
+/** `GET /api/data-agent/features` with Deep research on or off. */
+function features(research: boolean) {
+  return { webSearch: { enabled: false }, research: { enabled: research }, suggestions: { enabled: true } };
+}
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -57,6 +62,7 @@ const now = new Date();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getDataAgentFeatures).mockResolvedValue(features(false));
   vi.mocked(getDataChats).mockResolvedValue(
     response([
       chat('c-1', 'Top customers by revenue', new Date(now.getTime() - 60_000), answer('answered', { verified: true })),
@@ -153,6 +159,52 @@ describe('ChatsPage', () => {
     await waitFor(() =>
       expect(getDataChats).toHaveBeenLastCalledWith({ page: 1, pageSize: 30, search: 'margin', ontologyId: 'ont-1' }),
     );
+  });
+
+  describe('the "Deep research" filter (HOME.10)', () => {
+    it('is not offered while Deep research is off', async () => {
+      renderPage();
+      await screen.findByText('Top customers by revenue');
+      await waitFor(() => expect(getDataAgentFeatures).toHaveBeenCalled());
+      expect(screen.queryByRole('group', { name: 'Filter by answer mode' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Deep research' })).not.toBeInTheDocument();
+    });
+
+    it('is a toggle chip that asks for mode=deep_research, alone or with the other filters', async () => {
+      vi.mocked(getDataAgentFeatures).mockResolvedValue(features(true));
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText('Top customers by revenue');
+      const group = await screen.findByRole('group', { name: 'Filter by answer mode' });
+      const chip = within(group).getByRole('button', { name: 'Deep research' });
+      expect(chip).toHaveAttribute('aria-pressed', 'false');
+
+      await user.click(chip);
+      await waitFor(() =>
+        expect(getDataChats).toHaveBeenLastCalledWith({ page: 1, pageSize: 30, mode: 'deep_research' }),
+      );
+      expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
+
+      await user.click(screen.getByRole('button', { name: 'Sales' }));
+      await waitFor(() =>
+        expect(getDataChats).toHaveBeenLastCalledWith({ page: 1, pageSize: 30, ontologyId: 'ont-1', mode: 'deep_research' }),
+      );
+
+      await user.click(within(group).getByRole('button', { name: 'Deep research' }));
+      await waitFor(() => expect(getDataChats).toHaveBeenLastCalledWith({ page: 1, pageSize: 30, ontologyId: 'ont-1' }));
+    });
+
+    it('"Clear filters" also clears it when nothing matches', async () => {
+      vi.mocked(getDataAgentFeatures).mockResolvedValue(features(true));
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByText('Top customers by revenue');
+      vi.mocked(getDataChats).mockResolvedValueOnce(response([]));
+      await user.click(await screen.findByRole('button', { name: 'Deep research' }));
+      await user.click(await screen.findByRole('button', { name: 'Clear filters' }));
+      await waitFor(() => expect(getDataChats).toHaveBeenLastCalledWith({ page: 1, pageSize: 30 }));
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+    });
   });
 
   it('shows at most 6 ontology chips, then a "More" menu', async () => {

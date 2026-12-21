@@ -7,6 +7,7 @@ import * as yaml from 'js-yaml';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { McpAuthContext } from './mcp-auth.types';
 import { McpToolsService } from './mcp-tools.service';
+import { KNECTA_EXTENSION_KEY } from '../semantic-models/agent/osi/knecta-extensions';
 
 /** Server instructions; the first 512 characters stand on their own */
 export const MCP_SERVER_INSTRUCTIONS =
@@ -18,8 +19,9 @@ export const MCP_SERVER_INSTRUCTIONS =
   '"partial" with the chat id.';
 
 /**
- * Removes `sample_data` from field ai_context so no data values leave
- * through MCP. Returns the YAML unchanged if it cannot be parsed.
+ * Removes `sample_data` from field ai_context (and from the Knecta extension,
+ * SMQ.4) so no data values leave through MCP. Returns the YAML unchanged if it
+ * cannot be parsed.
  */
 export function stripSampleData(datasetYaml: string): string {
   try {
@@ -28,11 +30,29 @@ export function stripSampleData(datasetYaml: string): string {
     for (const field of parsed.fields) {
       const ctx = field && typeof field === 'object' ? field.ai_context : null;
       if (ctx && typeof ctx === 'object') delete ctx.sample_data;
+      if (field && typeof field === 'object') stripExtensionSampleData(field as Record<string, unknown>);
     }
     return yaml.dump(parsed, { lineWidth: 120, noRefs: true, sortKeys: false });
   } catch {
     return datasetYaml;
   }
+}
+
+/** Drop `sample_data` from a field's Knecta extension (the graph inlines it, but be safe). */
+function stripExtensionSampleData(field: Record<string, unknown>): void {
+  if (!Array.isArray(field.custom_extensions)) return;
+  field.custom_extensions = field.custom_extensions.map((entry) => {
+    if (!entry || typeof entry !== 'object' || typeof (entry as { data?: unknown }).data !== 'string') return entry;
+    try {
+      const data = JSON.parse((entry as { data: string }).data);
+      const knecta = data && typeof data === 'object' ? data[KNECTA_EXTENSION_KEY] : null;
+      if (!knecta || typeof knecta !== 'object' || !('sample_data' in knecta)) return entry;
+      delete knecta.sample_data;
+      return { ...(entry as object), data: JSON.stringify(data) };
+    } catch {
+      return entry;
+    }
+  });
 }
 
 /**

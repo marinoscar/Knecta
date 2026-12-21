@@ -348,12 +348,12 @@ Each Data Agent provider entry (`agentConfigs.dataAgent[provider]`) may carry a 
 
 ```typescript
 phases?: Partial<Record<
-  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart',
+  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope' | 'research_reflect',
   { model?: string /* max 100 */; reasoningLevel?: string /* max 50 */; temperature?: number /* 0–2 */ }
 >>
 ```
 
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner` and `sql`; `low` for `verifier`). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
@@ -375,6 +375,60 @@ phases?: Partial<Record<
 }
 ```
 
+#### Per-phase model and effort for semantic model generation (`agentConfigs.semanticModel`, SMQ.3, #311)
+
+`agentConfigs.semanticModel[provider]` takes the same `phases` object, with its own phase list (strict schema; Data Agent phase names such as `sql` or `planner` are rejected here):
+
+```typescript
+phases?: Partial<Record<
+  'describe' | 'relationships' | 'metrics' | 'verifier' | 'repair',
+  { model?: string; reasoningLevel?: string; temperature?: number }
+>>
+```
+
+- A phase override wins over the provider-level `model`, `reasoningLevel` and `temperature`; a field left out falls back to the provider-level value. There is no default effort: with none set, the provider default is inherited.
+- The provider is the one of the run; when none is passed the default provider is used (`azure` and `azure_openai` are the same key).
+- Graph nodes map to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9, #317). `metrics` is used by `propose_metrics`.
+- On Anthropic, extended thinking is off for `relationships` (structured output).
+- PATCH replaces `phases` as a whole for the provider it is sent for, as for the Data Agent.
+
+```json
+{
+  "agentConfigs": {
+    "semanticModel": {
+      "openai": {
+        "model": "gpt-5.2",
+        "phases": {
+          "describe": { "model": "gpt-5.2-mini" },
+          "verifier": { "reasoningLevel": "high" }
+        }
+      }
+    }
+  }
+}
+```
+
+Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SEMANTIC-MODELS.md`, "Per-phase models and LLM traces").
+
+### Semantic model generation (`semanticModel`, SMQ.6, #314)
+
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `semanticModel.profiling.sampleRows` | Integer 10-100000 | `1000` | Rows read per table by `profile_tables` for column statistics |
+| `semanticModel.profiling.maxSampleValues` | Integer 0-20 | `5` | Most sample values (at most 25 characters each) passed to the model for a low-cardinality text column; 0 sends none. Columns matching `dataAgent.valueIndex.denyPatterns` never get any |
+| `semanticModel.describe.columnsPerCall` | Integer 5-200 | `40` | Columns per `describe_datasets` model call; wider tables are split into batches |
+| `semanticModel.proveRelationships.enabled` | Boolean | `true` | SMQ.7 (#315): prove each relationship in SQL before it enters the model (uniqueness, containment, join probe, better than chance). Off: the old overlap path runs, every relationship is `not_checked` and the `prove_relationships` phase is skipped |
+| `semanticModel.metrics.maxPerModel` | Integer 0-50 | `15` | Most metrics `propose_metrics` may propose per model (SMQ.8); 0 proposes none; extra entries are counted as truncated in the run report |
+| `semanticModel.metrics.dryRun.enabled` | Boolean | `true` | `check_metrics` runs each metric once on the warehouse (read-only, one row). Off: every kept metric is `inconclusive` and needs review |
+| `semanticModel.verifier.enabled` | Boolean | `true` | SMQ.9 (#317): `verify_model` runs deterministic consistency checks and one reviewer call (phase `verifier`), and `repair_model` may make one repair pass (phase `repair`). Off: only the structural and Ossie schema checks run, the review is recorded as `verifier_disabled`, both phases are `skipped` and the run outcome is not lowered |
+| `semanticModel.verifier.tokenBudget` | Integer 1000-500000 | `30000` | Estimated prompt tokens above which the reviewer sees one connected group of datasets per call; a group still over budget is skipped (`model_too_large`, outcome `completed_with_warnings`) |
+
+```json
+{ "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
+```
+
 ### Data Agent answer-time guards (`dataAgent.guards`, epic #166)
 
 The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds a `guards` object: one switch per answer-time guard. Every guard and every key has a default, so stored settings without `guards` keep working. The agent service reads the block on each question and passes it to the graph (`DataAgentGraphDeps.guards`; `DEFAULT_GUARD_SETTINGS` when absent).
@@ -388,6 +442,8 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.requirementsCheck.enabled` | `false` | DA3.3, #170 | Check the answer meets the question's stated requirements |
 | `guards.answerNumbers.enabled` | `false` | DA3.4, #171 | Check the numbers in the answer come from the result rows |
 | `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
+| `guards.metricConformance.enabled` | `true` | DA4.4, #337 | Detect a pack metric the query names but does not apply as defined (no model call, no change to the SQL) |
+| `guards.metricConformance.repair` | `false` | DA4.4, #337 | Send such a query back once with the definition, through the single repair of `runValidatedQuery` |
 
 What each key does:
 
@@ -400,8 +456,10 @@ What each key does:
 | `requirementsCheck.enabled` | Explicit requirements (year, top N, order, ratio, ...) are extracted and checked in SQL; unmet ones feed the existing repair or regeneration and become caveats. No extra call. | Agent unchanged. |
 | `answerNumbers.enabled` | Figures in the answer text are checked against the result rows; a failure costs one rewrite call, then a fallback table. | No check. |
 | `information.enabled` | A question about what the data holds or means is answered from the context pack, with no query. | The route does not exist; today's routes, schema and prompts. |
+| `metricConformance.enabled` | On a data answer, each pack metric the SQL names but computes differently from its definition adds the caveat "<metric> was not applied as defined" and the outcome `metadata.guards.metricConformance` (`{ checked, verbatim, adapted }`). An unparsed statement is `checked: false`, never a pass. Detection only: no model call, the SQL is unchanged, the prompt is unchanged. | Nothing recorded, no caveat. `metadata.evidence.metrics` still lists the metrics and their usage. |
+| `metricConformance.repair` | Needs `enabled` too. A statement whose dry run passed but that names a metric without applying it is sent back once with the definitions, using the query's one repair; the original runs when the repair is unusable. Adds at most one LLM call per query and a caveat. | No repair. |
 
-`requirementsCheck` and `answerNumbers` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers). No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+`requirementsCheck`, `answerNumbers` and `metricConformance.repair` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers; `metricConformance.repair` changes answers). `metricConformance.enabled` is on: it only detects and states. No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Business ontology in the Data Agent (`dataAgent.businessOntology`, BO.13)
 
@@ -410,6 +468,40 @@ What each key does:
 | `businessOntology.enabled` | `false` | BO.13, #215 | Grounding also matches business concepts (name, display name, synonyms, sentences; lexical and vector) and brings the datasets they map to into the pack with the reason `concept:<name>`; the pack carries `concepts` and `conceptRelationships` inside `grounding.schemaTokenBudget`; the Router, Planner and SQL Builder prompts get a "Business terms" block; a question about a concept with no data mapped yet is refused with `no_data_yet`; the information route quotes concept definitions, sentences and rules labelled by source. | No change: the pack and every prompt are byte-identical to before, and no business query runs. |
 
 It stays **off** until the Data Agent benchmark has run with it on (not run yet: no LLM key; see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)). PATCH merges the block: `{ "dataAgent": { "businessOntology": { "enabled": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#business-concepts-bo13-215).
+
+### Evidence in the Explainer prompt (`dataAgent.evidence`, DA4.4)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `evidence.inPrompt` | `false` | DA4.4, #337 | The Explainer's data-answer prompt gains a "Definitions used" block: the name and expression of each pack metric the query used (from `evidence.metrics`), and the instruction to state a definition only from that block. With no metric used the prompt is unchanged. | The prompt is byte-identical to before (snapshot test `apps/api/src/data-agent/agent/__tests__/evidence-in-prompt-off.spec.ts`). |
+
+The evidence receipt itself (`metadata.evidence`) is always built for a data answer; this switch only decides whether its metric definitions reach the prompt. It stays **off** until the benchmark has run with it (not run: no LLM key). PATCH merges the block: `{ "dataAgent": { "evidence": { "inPrompt": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#evidence-receipt-da44-337).
+
+### Suggested questions (`dataAgent.suggestions`, DA4.22)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `suggestions.enabled` | `true` | DA4.22, #356 | `GET /api/data-agent/ontologies/:id/starter-questions` returns up to 6 starter questions (active verified queries first, then "{metric} by {dimension}" templates), and a data answer stores up to 3 `metadata.followUps` (`drill`, `compare`, `detail`), all built in code. | The endpoint returns an empty list (still 409 for a switched-off ontology) and no `followUps` is stored. |
+
+No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
+
+### Deep research (`dataAgent.research`, epic #333)
+
+The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `research.enabled` | `false` | | Deep research exists. Off hides the toggle and refuses `mode: deep_research` with 409 `RESEARCH_DISABLED` |
+| `research.maxSubQuestions` | `8` | 1-20 | Sub-questions per run, planned and added by reflection together |
+| `research.maxQueries` | `20` | 1-100 | Warehouse and DuckDB statements per run |
+| `research.maxLlmCalls` | `40` | 5-200 | Model calls per run, all phases |
+| `research.maxConceptToolCalls` | `15` | 0-50 | Concept tool calls of the scope stage, shared by the four tools; 0 means scope uses only the starting concepts. Over it a tool returns "limit reached; write the brief with what you have" |
+| `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
+| `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
+| `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
+| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345) |
+
+PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`research.enabled` `false`, `guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
 ### Benchmarks settings (`benchmarks`, epic #237)
 
@@ -426,6 +518,23 @@ The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` i
 | `prices` | none | up to 200 entries | Optional price overrides: `{ provider, model, inputPerMTok, cachedInputPerMTok?, outputPerMTok }`, USD per million tokens; the built-in price table covers the rest |
 
 Permissions `benchmarks:read` and `benchmarks:run` are Admin only; the environment variable `BENCHMARK_DB_NAME` (default `knecta_benchmark`) names the database of the built-in suite and is not a system setting.
+
+### Password settings (`auth.password`, AUTH.8, epic #381)
+
+The optional `auth` block of system settings (`authSettingsSchema` and `passwordSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes email and password sign-in (epic #381 section 3.5). Every key has a default, so rows saved before the block existed still parse; an invalid stored `password` block falls back to the defaults (`resolveAuthSettings`, and `resolvePasswordSettings` for a whole stored settings value). `GET /api/system-settings` always returns the block filled with defaults. PATCH merges the `password` keys: a patch of one key keeps the others, and the merged value is validated against the bounds (400 when out of range).
+
+| Key | Default | Bounds | Effect |
+|-----|---------|--------|--------|
+| `password.minLength` | `12` | integer 8-128 | Shortest password accepted (the hard maximum is 128) |
+| `password.blockCommon` | `true` | boolean | Refuse passwords on the bundled common-password list |
+| `password.lockoutThreshold` | `5` | integer 3-20 | Failed sign-ins in a row that lock the account |
+| `password.lockoutMinutes` | `15` | integer 1-1440 | How long a locked account stays locked |
+
+```json
+{ "auth": { "password": { "minLength": 14 } } }
+```
+
+The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Which sign-in methods are on (password, Google, Microsoft) is decided by environment variables, never by system settings.
 
 ### Audit Trail
 

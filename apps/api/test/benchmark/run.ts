@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CliOptions, parseArgs, USAGE } from './lib/cli';
 import { checkEnvironment, benchmarkProvider } from './lib/env';
-import { loadQuestions, selectQuestions } from '../../src/benchmarks/suites/questions';
+import { gradedOnRows, loadQuestions, selectQuestions } from '../../src/benchmarks/suites/questions';
 import { QUESTIONS_PATH, VERIFIED_QUERIES_PATH } from './lib/pack';
 import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } from './lib/report';
 import { computeRunMetrics, countQueryCalls } from '../../src/benchmarks/grading/metrics';
@@ -79,12 +79,6 @@ async function main(): Promise<number> {
     console.error('\nSee docs/TESTING.md, "Benchmarks", for the full list.');
     return 2;
   }
-
-  // The application context registers the Google OAuth strategy, which refuses to
-  // construct without a client id. The benchmark never signs anyone in.
-  process.env.GOOGLE_CLIENT_ID ||= 'benchmark-unused';
-  process.env.GOOGLE_CLIENT_SECRET ||= 'benchmark-unused';
-  process.env.GOOGLE_CALLBACK_URL ||= 'http://localhost/api/auth/google/callback';
 
   // Loaded late: these modules need the application and its configuration.
   const { NestFactory } = await import('@nestjs/core');
@@ -224,7 +218,7 @@ async function main(): Promise<number> {
         const ref = references.get(q.id);
         let actual: ResultSet | null = null;
         let actualError: string | null = null;
-        if (!q.expect && metrics.finalSql) {
+        if (gradedOnRows(q) && metrics.finalSql) {
           try {
             actual = await warehouse.query(metrics.finalSql);
           } catch (err) {

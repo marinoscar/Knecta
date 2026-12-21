@@ -3,6 +3,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { ChatInput } from '../../../components/data-agent/ChatInput';
+import { MODE_HINT } from '../../../components/ask';
 
 describe('ChatInput', () => {
   const mockOnSend = vi.fn();
@@ -59,7 +60,7 @@ describe('ChatInput', () => {
       const sendButton = screen.getByRole('button');
       await user.click(sendButton);
 
-      expect(mockOnSend).toHaveBeenCalledWith('Test question');
+      expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
     });
 
     it('clears input after sending', async () => {
@@ -86,7 +87,7 @@ describe('ChatInput', () => {
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, 'Test question{Enter}');
 
-      expect(mockOnSend).toHaveBeenCalledWith('Test question');
+      expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
     });
 
     it('multiline input is supported', async () => {
@@ -112,7 +113,7 @@ describe('ChatInput', () => {
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, '  Test question  {Enter}');
 
-      expect(mockOnSend).toHaveBeenCalledWith('Test question');
+      expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
     });
 
     it('does not send empty or whitespace-only messages', () => {
@@ -345,4 +346,68 @@ describe('ChatInput', () => {
     });
   });
 
+  // #349's toggle now lives in the shared composer (HOME.10): ChatInput passes
+  // `modes` to AskComposer while Deep research is on.
+  describe('Standard / Deep research in the composer (DA4.16, HOME.10)', () => {
+    it('is absent while Deep research is off', () => {
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
+      expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Deep research' })).not.toBeInTheDocument();
+      expect(screen.queryByText(MODE_HINT.deep_research)).not.toBeInTheDocument();
+    });
+
+    it('starts on Standard, with the Standard hint', () => {
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      expect(screen.getByRole('group', { name: 'Answer mode' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByText(MODE_HINT.standard)).toBeInTheDocument();
+      expect(screen.queryByText(MODE_HINT.deep_research)).not.toBeInTheDocument();
+    });
+
+    it('shows the Deep research hint once it is chosen', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      await user.click(screen.getByRole('button', { name: 'Deep research' }));
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText(MODE_HINT.deep_research)).toBeInTheDocument();
+      // The hint describes the question box for screen readers
+      expect(screen.getByRole('textbox')).toHaveAccessibleDescription(MODE_HINT.deep_research);
+    });
+
+    it('sends the chosen mode and returns to Standard after sending', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      await user.click(screen.getByRole('button', { name: 'Deep research' }));
+      await user.type(screen.getByRole('textbox'), 'Why did cost rise?{Enter}');
+      expect(mockOnSend).toHaveBeenCalledWith('Why did cost rise?', 'deep_research');
+      expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText(MODE_HINT.deep_research)).not.toBeInTheDocument();
+
+      await user.type(screen.getByRole('textbox'), 'And in Q2?{Enter}');
+      expect(mockOnSend).toHaveBeenLastCalledWith('And in Q2?', 'standard');
+    });
+
+    it('is keyboard accessible', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      screen.getByRole('button', { name: 'Deep research' }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('sends Standard when the control is hidden', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
+      await user.type(screen.getByRole('textbox'), 'Hello{Enter}');
+      expect(mockOnSend).toHaveBeenCalledWith('Hello', 'standard');
+    });
+
+    it('is the only mode control: no separate toggle under the box', () => {
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      expect(screen.getAllByRole('group', { name: 'Answer mode' })).toHaveLength(1);
+      expect(screen.queryByTestId('mode-control')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('deep-research-hint')).not.toBeInTheDocument();
+    });
+  });
 });

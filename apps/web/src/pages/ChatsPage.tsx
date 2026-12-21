@@ -3,6 +3,7 @@ import { Box, Button, Chip, InputAdornment, Menu, MenuItem, Paper, Stack, TextFi
 import { Add as AddIcon, ForumOutlined as ChatsIcon, Search as SearchIcon, SearchOff as NoMatchIcon } from '@mui/icons-material';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { getDataChats } from '../services/api';
+import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
 import type { DataChat, LastAnswer } from '../types';
 import { chatOutcome } from '../utils/chatOutcome';
 import { formatRelativeTime } from '../utils/formatRelativeTime';
@@ -206,6 +207,9 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [ontologyId, setOntologyId] = useState<string | null>(null);
+  // "Deep research": only chats whose last answer was a Deep research run (HOME.10)
+  const [researchOnly, setResearchOnly] = useState(false);
+  const features = useDataAgentFeatures();
   const [chats, setChats] = useState<DataChat[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
@@ -234,6 +238,7 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
           pageSize: CHATS_PAGE_SIZE,
           ...(search ? { search } : {}),
           ...(ontologyId ? { ontologyId } : {}),
+          ...(researchOnly ? { mode: 'deep_research' as const } : {}),
         });
         if (id !== request.current) return;
         setChats((prev) => (pageNo === 1 ? res.items : [...prev, ...res.items]));
@@ -249,7 +254,7 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
         }
       }
     },
-    [search, ontologyId],
+    [search, ontologyId, researchOnly],
   );
 
   // A new search or filter starts again from the first page.
@@ -257,7 +262,9 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
     void load(1);
   }, [load]);
 
-  const filtered = search !== '' || ontologyId !== null;
+  const filtered = search !== '' || ontologyId !== null || researchOnly;
+  // Offered while Deep research is switched on, and kept while it filters the list.
+  const showModeFilter = features?.research?.enabled === true || researchOnly;
   const chipOntologies = ontologies ?? [];
   const shown = chipOntologies.slice(0, MAX_ONTOLOGY_CHIPS);
   const overflow = chipOntologies.slice(MAX_ONTOLOGY_CHIPS);
@@ -266,6 +273,7 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
     setSearchInput('');
     setSearch('');
     setOntologyId(null);
+    setResearchOnly(false);
   };
 
   const chip = (key: string, label: string, selected: boolean, onClick: (e: React.MouseEvent<HTMLDivElement>) => void, extra?: Record<string, unknown>) => (
@@ -363,6 +371,11 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
           }}
           sx={{ flex: 1, minWidth: 0, '& .MuiInputBase-root': { minHeight: 44 } }}
         />
+        {showModeFilter && (
+          <Stack direction="row" role="group" aria-label="Filter by answer mode" sx={{ flex: 'none' }}>
+            {chip('deep-research', 'Deep research', researchOnly, () => setResearchOnly((v) => !v))}
+          </Stack>
+        )}
         {chipOntologies.length > 0 && (
           <Stack
             direction="row"

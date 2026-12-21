@@ -7,6 +7,8 @@ export interface AuthCardProps {
   /** The page's `h1`, in the display face (theme `h4`). */
   title?: ReactNode;
   subtitle?: ReactNode;
+  /** An optional decorative icon between the brand and the title (forgot password). */
+  icon?: ReactNode;
   /** The card's widest; 420 px by default. */
   maxWidth?: number;
   children?: ReactNode;
@@ -16,7 +18,7 @@ export interface AuthCardProps {
  * The frame of a page outside the shell (sign-in, the sign-in callback, device
  * activation): a centred card on the app background, the brand on top.
  */
-export function AuthCard({ title, subtitle, maxWidth = 420, children }: AuthCardProps) {
+export function AuthCard({ title, subtitle, icon, maxWidth = 420, children }: AuthCardProps) {
   return (
     <Box
       sx={{
@@ -33,6 +35,11 @@ export function AuthCard({ title, subtitle, maxWidth = 420, children }: AuthCard
           <Box sx={{ display: 'flex', justifyContent: 'center', mb: 3 }}>
             <BrandLogo />
           </Box>
+          {icon && (
+            <Box aria-hidden sx={{ display: 'flex', justifyContent: 'center', mb: 2 }}>
+              {icon}
+            </Box>
+          )}
           {(title || subtitle) && (
             <Box sx={{ textAlign: 'center', mb: 4 }}>
               {title && (

@@ -56,8 +56,23 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    ```bash
    cd infra/compose
    cp .env.example .env
-   # Edit .env with your Google OAuth credentials and other settings
+   # Edit .env: switch on at least one sign-in method, plus the other settings
    ```
+
+   Every sign-in method is optional, but the API refuses to start with none:
+   - **Google**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_CALLBACK_URL`).
+   - **Microsoft**: set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (see `docs/specs/AZURE-AD-AUTH.md`).
+   - **Email and password**: set `AUTH_PASSWORD_ENABLED=true` (default `false`).
+
+   A provider whose client id or secret is missing is off: it is left out of
+   `GET /api/auth/providers` and its routes answer 404. With none on, the API
+   logs `No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or
+   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and
+   MICROSOFT_CLIENT_SECRET.` and exits.
+
+   `INITIAL_ADMIN_AUTH` (`sso` default, or `password`) and `INITIAL_ADMIN_PASSWORD`
+   choose how the initial administrator signs in. A temporary password must be
+   changed at first sign-in; remove `INITIAL_ADMIN_PASSWORD` from `.env` afterwards.
 
 3. **Start development environment**
    ```bash

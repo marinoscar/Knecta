@@ -1,0 +1,165 @@
+/**
+ * Describe one profiled table with the `describe` model (SMQ.6, #314).
+ *
+ * Columns go in batches of `columnsPerCall`, each with the table summary
+ * repeated. Each call asks for structured output validated with Zod. A call
+ * that throws (provider error) or an answer that fails the schema is retried
+ * once, with the validation error fed back; a second failure fails the table
+ * with a reason code. Columns still missing after the retry are filled by
+ * code and listed for review, never dropped. Field names the model invents
+ * are discarded and counted.
+ */
+import { HumanMessage } from '@langchain/core/messages';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { extractJson, extractTokenUsage } from '../utils';
+import type { OSIDataset } from '../osi/types';
+import type { TableProfile } from '../profile/table-profile';
+import { batchColumns, buildDescribeDatasetPrompt } from '../prompts/describe-dataset-prompt';
+import {
+  DescribeField,
+  DescribeOutput,
+  DescribeOutputSchema,
+  NeedsReview,
+  buildDataset,
+  validateDescribeAnswer,
+} from './describe-output';
+
+export interface DescribeTableOptions {
+  databaseName: string;
+  modelName: string;
+  instructions?: string;
+  columnsPerCall: number;
+}
+
+export interface DescribeStats {
+  calls: number;
+  batches: number;
+  retries: number;
+  droppedNames: number;
+  tokens: { prompt: number; completion: number; total: number };
+}
+
+export type DescribeTableResult =
+  | ({ ok: true; dataset: OSIDataset; needsReview: NeedsReview[] } & DescribeStats)
+  | ({ ok: false; reasonCode: 'llm_error' | 'invalid_response'; message: string } & DescribeStats);
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map((p: any) => (typeof p === 'string' ? p : typeof p?.text === 'string' ? p.text : '')).join('');
+  }
+  return content == null ? '' : JSON.stringify(content);
+}
+
+/** The answer a raw message carries: a tool call's arguments, else JSON in its text. */
+export function candidateFromRaw(raw: any): unknown {
+  const call = raw?.tool_calls?.[0];
+  if (call && call.args && typeof call.args === 'object') return call.args;
+  return extractJson(textOf(raw?.content));
+}
+
+/**
+ * One model call. Structured output when the model supports it (the raw
+ * message is kept so a schema-invalid answer can still be read and its error
+ * fed back); plain text with a JSON object otherwise. Throws on a provider error.
+ */
+export async function invokeDescribe(llm: BaseChatModel, prompt: string): Promise<{ candidate: unknown; raw: any }> {
+  let structured: { invoke: (input: unknown) => Promise<any> } | null = null;
+  try {
+    structured = llm.withStructuredOutput(DescribeOutputSchema, { name: 'describe_dataset', includeRaw: true }) as any;
+  } catch {
+    structured = null; // the model has no tool calling: plain text with JSON
+  }
+  if (structured) {
+    const result = await structured.invoke([new HumanMessage(prompt)]);
+    return { candidate: result?.parsed ?? candidateFromRaw(result?.raw), raw: result?.raw };
+  }
+  const raw = await llm.invoke([new HumanMessage(prompt)]);
+  return { candidate: candidateFromRaw(raw), raw };
+}
+
+export async function describeTable(
+  llm: BaseChatModel,
+  profile: TableProfile,
+  opts: DescribeTableOptions,
+): Promise<DescribeTableResult> {
+  const stats: DescribeStats = {
+    calls: 0,
+    batches: 0,
+    retries: 0,
+    droppedNames: 0,
+    tokens: { prompt: 0, completion: 0, total: 0 },
+  };
+  const addTokens = (raw: any) => {
+    const t = extractTokenUsage(raw ?? {});
+    stats.tokens.prompt += t.prompt;
+    stats.tokens.completion += t.completion;
+    stats.tokens.total += t.total;
+  };
+
+  const batches = batchColumns(profile.columns, opts.columnsPerCall);
+  stats.batches = batches.length;
+  let datasetPart: DescribeOutput['dataset'] | null = null;
+  const fields: DescribeField[] = [];
+
+  for (const batch of batches) {
+    const names = batch.columns.map((c) => c.name);
+    let previousError: string | undefined;
+    let accepted: DescribeOutput | null = null;
+
+    for (let attempt = 1; attempt <= 2 && !accepted; attempt++) {
+      if (attempt === 2) stats.retries++;
+      const prompt = buildDescribeDatasetPrompt({
+        profile,
+        databaseName: opts.databaseName,
+        modelName: opts.modelName,
+        batch,
+        instructions: opts.instructions,
+        previousError,
+      });
+      let call: { candidate: unknown; raw: any };
+      try {
+        stats.calls++;
+        call = await invokeDescribe(llm, prompt);
+      } catch (err) {
+        if (attempt === 2) {
+          return { ok: false, reasonCode: 'llm_error', message: `The model call failed twice (${(err as Error)?.name ?? 'error'})`, ...stats };
+        }
+        previousError = undefined; // a transient error: ask the same again
+        continue;
+      }
+      addTokens(call.raw);
+
+      const validation = validateDescribeAnswer(call.candidate, names);
+      if (validation.ok) {
+        stats.droppedNames += validation.unknownFields.length;
+        accepted = validation.value;
+      } else if (attempt === 1) {
+        previousError = call.candidate == null ? 'The answer was not a JSON object.' : validation.error;
+      } else if (validation.value) {
+        // Schema-valid but some columns missing after the retry: keep what
+        // was described; code fills the rest and lists them for review.
+        accepted = validation.value;
+      } else {
+        const issues = (call.candidate == null ? 'no JSON object' : `${validation.error.split('; ').length} schema issue(s)`);
+        return {
+          ok: false,
+          reasonCode: 'invalid_response',
+          message: `The answer did not match the output schema after one retry (${issues}; batch ${batch.index} of ${batch.count})`,
+          ...stats,
+        };
+      }
+    }
+    if (!accepted) {
+      return { ok: false, reasonCode: 'llm_error', message: 'The model call failed twice', ...stats };
+    }
+    if (!datasetPart) datasetPart = accepted.dataset;
+    fields.push(...accepted.fields);
+  }
+
+  const { dataset, needsReview } = buildDataset(profile, opts.databaseName, {
+    dataset: datasetPart ?? { name: profile.name, label: '', description: null, synonyms: [], instructions: null },
+    fields,
+  });
+  return { ok: true, dataset, needsReview, ...stats };
+}

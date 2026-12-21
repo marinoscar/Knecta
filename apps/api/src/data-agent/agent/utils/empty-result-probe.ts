@@ -21,7 +21,7 @@ import type { QueryResult } from '../../../connections/drivers';
 import type { FieldValueList, ValueMatch } from '../../../ontologies/value-index/value-index.types';
 import type { EmptyResultProbeInfo } from '../types';
 import { buildEmptyResultRepairPrompt, EmptyResultRepairFilter } from '../prompts/empty-result.prompt';
-import { runValidatedQuery, RunValidatedQueryOptions, WarehouseQueryMetrics } from './validated-query';
+import { QueryExecutionRecord, runValidatedQuery, RunValidatedQueryOptions, WarehouseQueryMetrics } from './validated-query';
 import {
   buildCaseInsensitiveSql,
   buildContainsSql,
@@ -64,6 +64,12 @@ export interface EmptyResultProbeOptions {
   maxRows: number;
   /** The one repair LLM call: gets the prompt, returns SQL or null. */
   repair: (prompt: string) => Promise<string | null>;
+  /**
+   * Called for each statement that ran (DA4.20, `metadata.executedQueries`):
+   * `probe` for the code-built probe and evidence queries, `repair` for the
+   * model's literal-only repair of the query.
+   */
+  onExecuted?: (role: 'probe' | 'repair', record: QueryExecutionRecord) => void;
 }
 
 export interface EmptyResultProbeRun {
@@ -104,7 +110,7 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
   if (!extraction.hasFilterClause) return null;
 
   let probeMs = 0;
-  const run = async (sql: string, maxRows: number) => {
+  const run = async (sql: string, maxRows: number, role: 'probe' | 'repair' = 'probe') => {
     const outcome = await runValidatedQuery({
       discoveryService: opts.discoveryService,
       connectionId: opts.connectionId,
@@ -112,6 +118,7 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
       sql,
       maxRows,
       repair: async () => null, // probes are never repaired
+      ...(opts.onExecuted ? { onExecuted: (record: QueryExecutionRecord) => opts.onExecuted!(role, record) } : {}),
     });
     probeMs += warehouseMs(outcome.metrics);
     return outcome;
@@ -209,7 +216,7 @@ export async function runEmptyResultProbe(opts: EmptyResultProbeOptions): Promis
     info.reason = `repair discarded: ${diff.reason}`;
     return finish();
   }
-  const outcome = await run(fixed, opts.maxRows);
+  const outcome = await run(fixed, opts.maxRows, 'repair');
   if (!outcome.ok) {
     info.reason = 'the repaired query failed';
     return finish();

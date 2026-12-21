@@ -1,0 +1,121 @@
+/**
+ * Prompt of one `describe_datasets` call (SMQ.6, #314). The model receives
+ * the evidence of one table (or of one batch of its columns, with the table
+ * summary repeated) and answers with labels, descriptions, `is_time` and
+ * synonyms. It is told not to guess: an unknown meaning is null, zero
+ * synonyms is a valid answer. No metrics (SMQ.8 owns them) and no spec text.
+ *
+ * Sample values reach this prompt only for low-cardinality text columns
+ * outside the deny patterns (see `profile/table-profile.ts`). The prompt is
+ * stored in the run's LLM traces and never logged.
+ */
+import type { ColumnProfile, TableProfile } from '../profile/table-profile';
+
+export interface DescribeBatch {
+  /** 1-based batch number and batch count */
+  index: number;
+  count: number;
+  columns: ColumnProfile[];
+}
+
+export interface DescribePromptParams {
+  profile: TableProfile;
+  databaseName: string;
+  modelName: string;
+  batch: DescribeBatch;
+  instructions?: string;
+  /** Validation error of the previous answer, for the one retry */
+  previousError?: string;
+}
+
+/** Split columns into batches of at most `columnsPerCall`. Pure. */
+export function batchColumns(columns: ColumnProfile[], columnsPerCall: number): DescribeBatch[] {
+  const size = Math.max(1, Math.floor(columnsPerCall));
+  const count = Math.max(1, Math.ceil(columns.length / size));
+  const batches: DescribeBatch[] = [];
+  for (let i = 0; i < count; i++) {
+    batches.push({ index: i + 1, count, columns: columns.slice(i * size, (i + 1) * size) });
+  }
+  return batches;
+}
+
+function pct(share: number | null): string | null {
+  return share === null ? null : `${Math.round(share * 1000) / 10}%`;
+}
+
+/** One line of evidence per column. Keys absent when unknown. */
+export function describeColumnLine(col: ColumnProfile, profile: TableProfile): string {
+  const fk = profile.foreignKeys.find((f) => f.fromTable === profile.name && f.fromColumns.includes(col.name));
+  const evidence: Record<string, unknown> = {
+    name: col.name,
+    type: col.dataType,
+    ...(col.isPrimaryKey ? { primary_key: true } : {}),
+    ...(fk ? { references: `${fk.toTable}.${fk.toColumns[fk.fromColumns.indexOf(col.name)] ?? fk.toColumns[0]}` } : {}),
+    ...(col.comment ? { comment: col.comment } : {}),
+  };
+  if (col.status === 'profiled') {
+    evidence.distinct = col.distinctCount;
+    evidence.empty = pct(col.emptyShare);
+    if (col.isUnique) evidence.unique = true;
+    if (col.allEmpty) evidence.all_empty = true;
+    if (col.min !== null || col.max !== null) evidence.range = [col.min, col.max];
+    if (col.dateFormat) evidence.date_format = col.dateFormat;
+    if (col.sampleValues.length > 0) evidence.values = col.sampleValues;
+  } else {
+    evidence.profile = 'unavailable';
+  }
+  return JSON.stringify(evidence);
+}
+
+const EXAMPLES = `Example 1 (columns with evidence):
+{"name":"ord_dt","type":"date","distinct":812,"empty":"0%","range":["2021-01-03","2024-06-30"]}
+{"name":"sts_cd","type":"character varying","distinct":3,"empty":"0%","values":["A","C","P"]}
+→ {"name":"ord_dt","label":"Order Date","description":"Date the order was placed.","is_time":true,"synonyms":["order date"]}
+→ {"name":"sts_cd","label":"Status Code","description":"Order status code (A, C or P); the meaning of each code is not documented.","is_time":false,"synonyms":["status"]}
+
+Example 2 (opaque name, no evidence of meaning):
+{"name":"x7_flag","type":"integer","distinct":2,"empty":"40%","range":["0","1"]}
+→ {"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[]}`;
+
+export function buildDescribeDatasetPrompt(params: DescribePromptParams): string {
+  const { profile, batch } = params;
+  const partial = batch.count > 1;
+  const header = [
+    `Table: ${profile.table}`,
+    `Database: ${params.databaseName}`,
+    `Model: ${params.modelName}`,
+    profile.comment ? `Table comment: ${profile.comment}` : null,
+    profile.rowCountEstimate !== null ? `Estimated rows: ${profile.rowCountEstimate}` : null,
+    profile.sampledRows !== null ? `Profiled rows (sample): ${profile.sampledRows}` : 'Profiled rows (sample): unavailable',
+    `Columns: ${profile.columns.length}`,
+  ].filter(Boolean).join('\n');
+
+  const summary = partial
+    ? `\n\nThis table is wide and is described in ${batch.count} parts. This is part ${batch.index} of ${batch.count}: describe only the ${batch.columns.length} columns listed below. All column names of the table, for context: ${profile.columns.map((c) => c.name).join(', ')}`
+    : '';
+
+  return `You describe one database table for a semantic model, from the evidence below.
+
+## Table
+${header}${summary}
+
+## Column evidence (one JSON object per line)
+"distinct" and "empty" are measured on the sample. "unique" means almost every non-empty value is different. "all_empty" means no sampled row has a value. "values" are the most frequent values (cut to 25 characters). "profile": "unavailable" means no evidence could be read.
+${batch.columns.map((c) => describeColumnLine(c, profile)).join('\n')}
+${params.instructions ? `\n## Instructions from the user\n${params.instructions}\n` : ''}
+## Rules
+- Describe what the evidence shows. Do not guess: when the meaning of the table or a column is unknown, return null for its description and say nothing more.
+- A synonym only when the name, a comment or the user's instructions support it. An empty list is a valid answer; never invent synonyms to fill a list.
+- Abbreviated or opaque names: describe them from their values and comments, or say that the meaning is unknown.
+- "is_time" is true only for date or time columns, or text columns with a "date_format".
+- A column with "all_empty" gets a label only; its description is written by the system.
+- Return exactly one entry in "fields" for each column listed above, with "name" exactly as given. Do not add columns.
+- "dataset.name" is the table name without the schema: ${profile.name}.
+- Labels are short and readable ("Customer ID" for customer_id). Descriptions are one or two plain sentences.
+
+## Output
+A JSON object: {"dataset": {"name", "label", "description" (string or null), "synonyms" (list), "instructions" (string or null)}, "fields": [{"name", "label", "description" (string or null), "is_time" (boolean), "synonyms" (list)}]}
+
+${EXAMPLES}
+${params.previousError ? `\n## Your previous answer was rejected\n${params.previousError}\nAnswer again, correcting this.\n` : ''}`;
+}

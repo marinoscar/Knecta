@@ -1,12 +1,14 @@
 import {
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
   ForbiddenException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AdminBootstrapService } from '../common/services/admin-bootstrap.service';
 import { AllowlistService } from '../allowlist/allowlist.service';
@@ -18,11 +20,55 @@ import { JwtPayload } from './strategies/jwt.strategy';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { TokenResponseDto } from './dto/auth-user.dto';
 import { AuthProviderDto } from './dto/auth-provider.dto';
+import { CredentialService } from './password/credential.service';
+import {
+  OAUTH_PROVIDERS,
+  isOAuthProviderEnabled,
+  isPasswordSignInEnabled,
+} from './sign-in-methods';
+
+/** A user with roles and permissions, the shape the token code expects. */
+const USER_WITH_ROLE_PERMISSIONS = {
+  userRoles: {
+    include: {
+      role: {
+        include: {
+          rolePermissions: {
+            include: {
+              permission: true,
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.UserInclude;
 
 export interface FullTokenResponse {
   accessToken: string;
   expiresIn: number;
   refreshToken?: string; // Only returned on initial auth, not refresh
+}
+
+/** Options of a new session's access token. */
+export interface AccessTokenOptions {
+  /**
+   * The user must choose a new password first: the access token carries
+   * `pcr: true` and is limited to the change route (AUTH.6 enforces it).
+   */
+  passwordChangeRequired?: boolean;
+  /**
+   * When the session signed in; becomes the token's `auth_time`. A new
+   * session uses now; a refresh keeps the session's original sign-in time.
+   */
+  authTime?: Date;
+}
+
+/** The sign-in methods, password status and sessions of `GET /api/auth/me`. */
+export interface SignInMethodDto {
+  provider: string;
+  email: string | null;
+  linkedAt: Date;
 }
 
 export interface OAuthProfile {
@@ -37,17 +83,15 @@ export interface OAuthProfile {
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
-  private readonly providerConfigs = [
-    { name: 'google', clientIdKey: 'google.clientId', secretKey: 'google.clientSecret' },
-    { name: 'microsoft', clientIdKey: 'microsoft.clientId', secretKey: 'microsoft.clientSecret' },
-  ];
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly adminBootstrapService: AdminBootstrapService,
     private readonly allowlistService: AllowlistService,
+    // Optional so unit-test modules without the password providers compile;
+    // without it a refreshed token never carries `pcr`.
+    @Optional() private readonly credentialService?: CredentialService,
   ) {}
 
   /**
@@ -197,7 +241,9 @@ export class AuthService {
       throw new ForbiddenException('User account is disabled');
     }
 
-    // Generate JWT tokens
+    // Generate JWT tokens. A user whose password must change gets the
+    // limited session here too: "must change" means nothing else until then
+    // (generateFullTokens checks the "must change" mark itself.)
     const tokens = await this.generateFullTokens(user);
 
     this.logger.log(`Login successful for user: ${user.email}`);
@@ -205,81 +251,28 @@ export class AuthService {
   }
 
   /**
-   * Creates a new user with default role, settings, and identity
-   * Handles admin bootstrap if applicable
+   * Creates a new user at first single sign-on: the invited role of the
+   * allowlist entry (AUTH.5), else the default role; default settings; the
+   * provider identity. INITIAL_ADMIN_EMAIL still becomes Admin (bootstrap).
    */
   private async createNewUser(profile: OAuthProfile) {
     // Check if this should be the initial admin
     const shouldGrantAdmin =
       await this.adminBootstrapService.shouldGrantAdminRole(profile.email);
 
-    // Get default role
-    const defaultRole = await this.prisma.role.findUnique({
-      where: { name: DEFAULT_ROLE },
-      include: {
-        rolePermissions: {
-          include: {
-            permission: true,
-          },
-        },
-      },
-    });
-
-    if (!defaultRole) {
-      this.logger.error(
-        `CRITICAL: Default role "${DEFAULT_ROLE}" not found in database. ` +
-          'Database seeds have not been run. Cannot create new users.',
-      );
-      throw new DatabaseSeedException(
-        `Role "${DEFAULT_ROLE}"`,
-        'npm run prisma:seed',
-      );
-    }
+    const role = await this.resolveFirstSignInRole(profile.email);
 
     // Create user with identity, role, and settings in transaction
     const user = await this.prisma.$transaction(async (tx) => {
-      // Create user
-      const newUser = await tx.user.create({
-        data: {
-          email: profile.email,
-          providerDisplayName: profile.displayName,
-          providerProfileImageUrl: profile.picture || null,
-          isActive: true,
-          // Create identity
-          identities: {
-            create: {
-              provider: profile.provider,
-              providerSubject: profile.id,
-              providerEmail: profile.email,
-            },
-          },
-          // Assign default role
-          userRoles: {
-            create: {
-              roleId: defaultRole.id,
-            },
-          },
-          // Create default user settings
-          userSettings: {
-            create: {
-              value: DEFAULT_USER_SETTINGS as any,
-            },
-          },
-        },
-        include: {
-          userRoles: {
-            include: {
-              role: {
-                include: {
-                  rolePermissions: {
-                    include: {
-                      permission: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
+      const newUser = await this.createUserInTransaction(tx, {
+        email: profile.email,
+        roleId: role.id,
+        providerDisplayName: profile.displayName,
+        providerProfileImageUrl: profile.picture || null,
+        identity: {
+          provider: profile.provider,
+          providerSubject: profile.id,
+          providerEmail: profile.email,
         },
       });
 
@@ -315,21 +308,7 @@ export class AuthService {
         // Reload user with admin role included
         const userWithAdmin = await tx.user.findUnique({
           where: { id: newUser.id },
-          include: {
-            userRoles: {
-              include: {
-                role: {
-                  include: {
-                    rolePermissions: {
-                      include: {
-                        permission: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
+          include: USER_WITH_ROLE_PERMISSIONS,
         });
 
         return userWithAdmin!;
@@ -338,8 +317,102 @@ export class AuthService {
       return newUser;
     });
 
-    this.logger.log(`User created successfully: ${user.email}`);
+    this.logger.log(`User created successfully: ${user.id}`);
     return user;
+  }
+
+  /**
+   * The role of a user created at first sign-in: the allowlist entry's
+   * invited role when it names a role that exists (an invitation, AUTH.5),
+   * else the default role. Entries added through the allowlist routes carry
+   * no invited role and keep meaning "default role".
+   */
+  private async resolveFirstSignInRole(email: string) {
+    const invitedRoleName = await this.allowlistService.getInvitedRole(email);
+    if (invitedRoleName && invitedRoleName !== DEFAULT_ROLE) {
+      const invitedRole = await this.prisma.role.findUnique({
+        where: { name: invitedRoleName },
+        include: { rolePermissions: { include: { permission: true } } },
+      });
+      if (invitedRole) return invitedRole;
+      this.logger.warn(
+        `Invited role "${invitedRoleName}" not found; the default role "${DEFAULT_ROLE}" is used`,
+      );
+    }
+
+    const defaultRole = await this.prisma.role.findUnique({
+      where: { name: DEFAULT_ROLE },
+      include: {
+        rolePermissions: {
+          include: {
+            permission: true,
+          },
+        },
+      },
+    });
+
+    if (!defaultRole) {
+      this.logger.error(
+        `CRITICAL: Default role "${DEFAULT_ROLE}" not found in database. ` +
+          'Database seeds have not been run. Cannot create new users.',
+      );
+      throw new DatabaseSeedException(
+        `Role "${DEFAULT_ROLE}"`,
+        'npm run prisma:seed',
+      );
+    }
+    return defaultRole;
+  }
+
+  /**
+   * Creates a user with one role inside `tx`: the path an administrator's
+   * "add user" (AUTH.5) shares with the first single sign-on. Default
+   * settings, active, no identity (the caller adds the `local` identity with
+   * the credential). Returns null when the role does not exist.
+   */
+  async createUserWithRole(
+    tx: Prisma.TransactionClient,
+    input: { email: string; roleName: string },
+  ) {
+    const role = await tx.role.findUnique({ where: { name: input.roleName } });
+    if (!role) return null;
+    return this.createUserInTransaction(tx, { email: input.email, roleId: role.id });
+  }
+
+  /** The user row, its role, its default settings and, when given, an identity. */
+  private async createUserInTransaction(
+    tx: Prisma.TransactionClient,
+    input: {
+      email: string;
+      roleId: string;
+      providerDisplayName?: string | null;
+      providerProfileImageUrl?: string | null;
+      identity?: { provider: string; providerSubject: string; providerEmail: string };
+    },
+  ) {
+    return tx.user.create({
+      data: {
+        email: input.email,
+        providerDisplayName: input.providerDisplayName ?? null,
+        providerProfileImageUrl: input.providerProfileImageUrl ?? null,
+        isActive: true,
+        // Create identity
+        ...(input.identity ? { identities: { create: input.identity } } : {}),
+        // Assign the role
+        userRoles: {
+          create: {
+            roleId: input.roleId,
+          },
+        },
+        // Create default user settings
+        userSettings: {
+          create: {
+            value: DEFAULT_USER_SETTINGS as any,
+          },
+        },
+      },
+      include: USER_WITH_ROLE_PERMISSIONS,
+    });
   }
 
   /**
@@ -376,13 +449,24 @@ export class AuthService {
   /**
    * Generate both access and refresh tokens
    */
-  async generateFullTokens(user: {
-    id: string;
-    email: string;
-    userRoles: Array<{ role: { name: string } }>;
-  }): Promise<FullTokenResponse> {
-    const accessToken = this.generateAccessToken(user);
-    const refreshToken = await this.createRefreshToken(user.id);
+  async generateFullTokens(
+    user: {
+      id: string;
+      email: string;
+      userRoles: Array<{ role: { name: string } }>;
+    },
+    options: AccessTokenOptions = {},
+  ): Promise<FullTokenResponse> {
+    // A new session: its sign-in time is now, stored on the refresh token row
+    // (created_at) and carried in the access token (auth_time).
+    const authTime = options.authTime ?? new Date();
+    // Callers that do not say (device code) get the limited token whenever
+    // the password is marked "must change".
+    const passwordChangeRequired =
+      options.passwordChangeRequired ??
+      (this.credentialService ? await this.credentialService.mustChange(user.id) : false);
+    const accessToken = this.generateAccessToken(user, { ...options, passwordChangeRequired, authTime });
+    const refreshToken = await this.createRefreshToken(user.id, authTime);
 
     return {
       accessToken: accessToken.token,
@@ -394,11 +478,14 @@ export class AuthService {
   /**
    * Generate access token only
    */
-  private generateAccessToken(user: {
-    id: string;
-    email: string;
-    userRoles: Array<{ role: { name: string } }>;
-  }) {
+  private generateAccessToken(
+    user: {
+      id: string;
+      email: string;
+      userRoles: Array<{ role: { name: string } }>;
+    },
+    options: AccessTokenOptions = {},
+  ) {
     const roles = user.userRoles.map((ur) => ur.role.name);
 
     const payload: JwtPayload = {
@@ -406,6 +493,12 @@ export class AuthService {
       email: user.email,
       roles,
     };
+    if (options.passwordChangeRequired) {
+      payload.pcr = true;
+    }
+    if (options.authTime) {
+      payload.auth_time = Math.floor(options.authTime.getTime() / 1000);
+    }
 
     const accessTtlMinutes = this.configService.get<number>(
       'jwt.accessTtlMinutes',
@@ -419,9 +512,11 @@ export class AuthService {
   }
 
   /**
-   * Create a new refresh token
+   * Create a new refresh token. `sessionStartedAt` is stored as the row's
+   * `created_at`: the session's sign-in time, which a rotation copies to the
+   * next row so that it survives refresh (AUTH.6, fresh-session rule).
    */
-  private async createRefreshToken(userId: string): Promise<string> {
+  private async createRefreshToken(userId: string, sessionStartedAt?: Date): Promise<string> {
     const refreshTtlDays = this.configService.get<number>(
       'jwt.refreshTtlDays',
       14,
@@ -439,6 +534,7 @@ export class AuthService {
         userId,
         tokenHash,
         expiresAt,
+        ...(sessionStartedAt ? { createdAt: sessionStartedAt } : {}),
       },
     });
 
@@ -498,8 +594,15 @@ export class AuthService {
     });
 
     // Generate new tokens
-    const newRefreshToken = await this.createRefreshToken(storedToken.userId);
-    const accessToken = this.generateAccessToken(storedToken.user);
+    // The new row keeps the session's sign-in time (created_at), and so does
+    // the access token (auth_time).
+    const authTime = storedToken.createdAt ?? new Date();
+    const newRefreshToken = await this.createRefreshToken(storedToken.userId, authTime);
+    // A user who still must change the password keeps the limited token.
+    const passwordChangeRequired = this.credentialService
+      ? await this.credentialService.mustChange(storedToken.userId)
+      : false;
+    const accessToken = this.generateAccessToken(storedToken.user, { passwordChangeRequired, authTime });
 
     return {
       accessToken: accessToken.token,
@@ -537,6 +640,44 @@ export class AuthService {
         revokedAt: null,
       },
       data: { revokedAt: new Date() },
+    });
+  }
+
+  /**
+   * Revokes every live refresh token of the user except the one presented
+   * (the caller's session, from the refresh cookie). Without one, all are
+   * revoked. Returns how many were revoked.
+   */
+  async revokeOtherSessions(userId: string, keepRefreshToken?: string): Promise<number> {
+    const where: { userId: string; revokedAt: null; NOT?: { tokenHash: string } } = {
+      userId,
+      revokedAt: null,
+    };
+    if (keepRefreshToken) {
+      where.NOT = { tokenHash: this.hashToken(keepRefreshToken) };
+    }
+    const result = await this.prisma.refreshToken.updateMany({
+      where,
+      data: { revokedAt: new Date() },
+    });
+    return result.count;
+  }
+
+  /** Audit row with ids and counts only; a failed write never fails the request. */
+  async recordAudit(action: string, userId: string, meta: Record<string, unknown>): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({
+        data: { actorUserId: userId, action, targetType: 'user', targetId: userId, meta: meta as any },
+      });
+    } catch (error) {
+      this.logger.error(`Audit write failed for ${action}: ${(error as Error).message}`);
+    }
+  }
+
+  /** Live sessions: refresh tokens neither revoked nor expired. */
+  async countActiveSessions(userId: string): Promise<number> {
+    return this.prisma.refreshToken.count({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
     });
   }
 
@@ -598,22 +739,29 @@ export class AuthService {
    * Returns list of enabled OAuth providers
    */
   async getEnabledProviders(): Promise<AuthProviderDto[]> {
-    return this.providerConfigs
-      .filter(
-        (p) =>
-          this.configService.get<string>(p.clientIdKey) &&
-          this.configService.get<string>(p.secretKey),
-      )
-      .map((p) => ({ name: p.name, enabled: true }));
+    return OAUTH_PROVIDERS.filter((p) =>
+      isOAuthProviderEnabled(this.configService, p.name),
+    ).map((p) => ({ name: p.name, enabled: true }));
+  }
+
+  /**
+   * Whether email and password sign-in is switched on (AUTH_PASSWORD_ENABLED)
+   */
+  isPasswordEnabled(): boolean {
+    return isPasswordSignInEnabled(this.configService);
   }
 
   /**
    * Returns current user details with computed display name and image
    */
-  async getCurrentUser(userId: string) {
+  async getCurrentUser(userId: string, options: { passwordChangeRequired?: boolean } = {}) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
+        identities: {
+          select: { provider: true, providerEmail: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        },
         userRoles: {
           include: {
             role: {
@@ -655,6 +803,17 @@ export class AuthService {
     });
     const permissions = Array.from(permissionsSet);
 
+    // How the user signs in (AUTH.6). Never a hash: only the status.
+    const signInMethods: SignInMethodDto[] = (user.identities ?? []).map((identity) => ({
+      provider: identity.provider,
+      email: identity.providerEmail ?? null,
+      linkedAt: identity.createdAt,
+    }));
+    const status = this.credentialService
+      ? await this.credentialService.getStatus(user.id)
+      : null;
+    const activeSessions = await this.countActiveSessions(user.id);
+
     return {
       id: user.id,
       email: user.email,
@@ -663,6 +822,14 @@ export class AuthService {
       isActive: user.isActive,
       roles,
       permissions,
+      signInMethods,
+      password: {
+        set: !!status,
+        changedAt: status?.passwordChangedAt ?? null,
+        mustChange: status?.mustChange ?? false,
+      },
+      activeSessions,
+      passwordChangeRequired: options.passwordChangeRequired === true || status?.mustChange === true,
     };
   }
 

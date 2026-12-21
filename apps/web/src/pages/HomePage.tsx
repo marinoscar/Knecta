@@ -8,12 +8,14 @@ import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotifications } from '../contexts/NotificationContext';
+import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
 import type { HomeSectionName } from '../types';
-import { AskComposer, type AskSubmission } from '../components/ask';
+import { AskComposer, type AskMode, type AskSubmission } from '../components/ask';
 import { FirstRun } from '../components/home/FirstRun';
 import { RecentChats } from '../components/home/RecentChats';
 import { AttentionList } from '../components/home/AttentionList';
 import { OntologyStatusLine } from '../components/home/OntologyStatusLine';
+import { StarterQuestions } from '../components/home/StarterQuestions';
 import { YourDataFooter } from '../components/home/YourDataFooter';
 import { SectionLoadError } from '../components/home/HomeSection';
 import { LLM_PROVIDERS_ADMIN_PATH } from '../components/data-agent/NoLlmProviderBanner';
@@ -21,6 +23,9 @@ import { ErrorBanner, ListSkeleton, PageContainer, useBreakpoint } from '../ui';
 
 /** Where home remembers the data the user last chose to ask. */
 export const HOME_ONTOLOGY_STORAGE_KEY = 'knecta.home.ontologyId';
+
+/** Offered when Deep research is switched on (`research.enabled` of GET /api/data-agent/features, #349). */
+const ASK_MODES: AskMode[] = ['standard', 'deep_research'];
 
 /** Home's column: one left edge, at most 860 px. */
 const COLUMN_MAX_WIDTH = 860;
@@ -71,6 +76,10 @@ export default function HomePage() {
   } = useLlmProviders(settings?.defaultProvider ?? undefined);
 
   const [question, setQuestion] = useState('');
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  // Deep research (epic #333): the composer offers the mode only while it is switched on
+  const features = useDataAgentFeatures();
+  const researchEnabled = features?.research?.enabled === true;
   const [chosenOntologyId, setChosenOntologyId] = useState<string | null>(readStoredOntologyId);
   // The first-run opt-in lives here so it survives the switch to the ready home.
   const [notifyWhenReady, setNotifyWhenReady] = useState(false);
@@ -147,6 +156,17 @@ export default function HomePage() {
       : 'No data is available to ask yet.';
   }
 
+  // A starter question fills the composer and focuses it; it is never sent for the user.
+  const handleChooseStarter = (text: string) => {
+    setQuestion(text);
+    const input = composerInputRef.current;
+    if (input) {
+      input.focus();
+      // The caret after the text, ready to edit or send.
+      requestAnimationFrame(() => input.setSelectionRange?.(text.length, text.length));
+    }
+  };
+
   const handleAsk = async ({ text, ontologyId, mode }: AskSubmission) => {
     // A failure is thrown on to the composer, which shows it with "Try again" and keeps the text.
     const chat = await createDataChat({
@@ -197,6 +217,8 @@ export default function HomePage() {
                   ontologies={ontologies.map((o) => ({ id: o.id, name: o.name }))}
                   ontologyId={selectedId}
                   onOntologyChange={handleOntologyChange}
+                  modes={researchEnabled ? ASK_MODES : undefined}
+                  inputRef={composerInputRef}
                   disabled={noProvider || ontologies.length === 0}
                   disabledReason={disabledReason}
                   placeholder={selected ? `Ask a question about ${selected.name}` : 'Ask a question about your data'}
@@ -210,6 +232,16 @@ export default function HomePage() {
                 )}
                 {failed('ontologies') && <SectionLoadError onRetry={retry} />}
                 {selected && <OntologyStatusLine ontology={selected} />}
+                {selected && (
+                  <Box sx={{ pt: 1 }}>
+                    <StarterQuestions
+                      ontologyId={selected.id}
+                      ontologyName={selected.name}
+                      onChoose={handleChooseStarter}
+                      disabled={noProvider}
+                    />
+                  </Box>
+                )}
               </Stack>
             )
           )}

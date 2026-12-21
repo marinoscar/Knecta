@@ -8,6 +8,8 @@ export const chatQuerySchema = z.object({
   ontologyId: z.string().uuid().optional(),
   sortBy: z.enum(['createdAt', 'updatedAt', 'name']).default('updatedAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  /** `deep_research`: only chats whose last assistant message is a Deep research run (HOME.10, #452). */
+  mode: z.enum(['deep_research']).optional(),
 });
 
 export class ChatQueryDto extends createZodDto(chatQuerySchema) {}

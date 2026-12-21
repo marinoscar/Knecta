@@ -17,6 +17,8 @@ import { LoadingSpinner } from './components/common/LoadingSpinner';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
 const ActivateDevicePage = lazy(() => import('./pages/ActivateDevicePage'));
 const OAuthConsentPage = lazy(() => import('./pages/oauth/OAuthConsentPage'));
 const OAuthErrorPage = lazy(() => import('./pages/oauth/OAuthErrorPage'));
@@ -27,16 +29,19 @@ const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSet
 const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
 const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
 const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
+const SignInSecurityPage = lazy(() => import('./pages/settings/SignInSecurityPage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
 const SemanticModelDetailPage = lazy(() => import('./pages/SemanticModelDetailPage'));
+const SemanticModelRunPage = lazy(() => import('./pages/SemanticModelRunPage'));
 const OntologiesPage = lazy(() => import('./pages/OntologiesPage'));
 const OntologyDetailPage = lazy(() => import('./pages/OntologyDetailPage'));
 const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
 const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
 const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
 const AllowlistPage = lazy(() => import('./pages/admin/AllowlistPage'));
+const AuthenticationPage = lazy(() => import('./pages/admin/AuthenticationPage'));
 const LlmProvidersPage = lazy(() => import('./pages/admin/LlmProvidersPage'));
 const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
 const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
@@ -73,6 +78,8 @@ function AppRoutes() {
             {/* Public routes */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            {/* Email and password sign-in (epic #381); redirects to /login when it is off */}
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/share/:shareToken" element={<SharedChatPage />} />
             {/* Where the OAuth authorize endpoint sends a request it cannot return to the app */}
             <Route path="/oauth/error" element={<OAuthErrorPage />} />
@@ -92,6 +99,8 @@ function AppRoutes() {
             >
               {/* Device activation page - without layout for full-screen experience */}
               <Route path="/activate" element={<ActivateDevicePage />} />
+              {/* A temporary password: ProtectedRoute sends every page here until it is changed */}
+              <Route path="/change-password" element={<ChangePasswordPage />} />
               {/* An AI app asks to use the account (MCP): full-screen card, outside the shell */}
               <Route path="/oauth/consent" element={<OAuthConsentPage />} />
 
@@ -100,13 +109,16 @@ function AppRoutes() {
                 <Route path="/settings" element={<UserSettingsHubPage />} />
                 <Route path="/settings/profile" element={<ProfileSettingsPage />} />
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
+                <Route path="/settings/security" element={<SignInSecurityPage />} />
                 <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/settings/tokens" element={<AccessTokensPage />} />
                 <Route path="/connections" element={<ConnectionsPage />} />
                 <Route path="/semantic-models" element={<SemanticModelsPage />} />
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
+                <Route path="/semantic-models/runs/:runId" element={<SemanticModelRunPage />} />
                 <Route path="/semantic-models/:id" element={<SemanticModelDetailPage />} />
+                <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
                 <Route path="/agent" element={<DataAgentPage />} />
@@ -120,6 +132,7 @@ function AppRoutes() {
                   <Route path="/admin/settings" element={<AdminSettingsHubPage />} />
                   <Route path="/admin/settings/users" element={<UsersPage />} />
                   <Route path="/admin/settings/allowlist" element={<AllowlistPage />} />
+                  <Route path="/admin/settings/authentication" element={<AuthenticationPage />} />
                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
                   <Route path="/admin/settings/agents" element={<AgentConfigPage />} />
                   <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Box,
   Paper,
@@ -31,7 +31,9 @@ import {
   ArrowBack as ArrowBackIcon,
   ArrowForward as ArrowForwardIcon,
   PlayArrow as PlayArrowIcon,
+  Search as SearchIcon,
 } from '@mui/icons-material';
+import InputAdornment from '@mui/material/InputAdornment';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useConnections } from '../hooks/useConnections';
 import { useDiscovery } from '../hooks/useDiscovery';
@@ -39,6 +41,7 @@ import { useDataImports } from '../hooks/useDataImports';
 import { usePermissions } from '../hooks/usePermissions';
 import { PageContainer, PageHeader, useBreakpoint } from '../ui';
 import { createSemanticModelRun } from '../services/api';
+import type { RetryRun } from '../services/semanticModelRuns';
 import type { DataConnection, DataImport, TableInfo } from '../types';
 import { AgentLog } from '../components/semantic-models/AgentLog';
 
@@ -76,6 +79,11 @@ export default function NewSemanticModelPage() {
   const [error, setError] = useState<string | null>(null);
   const [modelName, setModelName] = useState('');
   const [modelInstructions, setModelInstructions] = useState('');
+  const [tableSearch, setTableSearch] = useState('');
+  // SMQ.14: a retried run (Runs list, run page) brings its source, tables, name and instructions.
+  // The ref keeps the retry values alive across the effects that reset the downstream selections.
+  const retryRef = useRef<RetryRun | null>((location.state as { retryRun?: RetryRun } | null)?.retryRun ?? null);
+  const retryApplied = useRef(false);
 
   const { connections, fetchConnections, isLoading: connectionsLoading } = useConnections();
   const {
@@ -106,8 +114,10 @@ export default function NewSemanticModelPage() {
   // When connection changes, fetch databases and reset downstream state
   useEffect(() => {
     if (selectedConnection) {
-      setSelectedDatabase('');
-      setSelectedTables([]);
+      const retry = retryRef.current?.connectionId === selectedConnection.id ? retryRef.current : null;
+      setSelectedDatabase(retry ? retry.databaseName : '');
+      setSelectedTables(retry ? retry.selectedTables : []);
+      setTableSearch('');
       reset();
       fetchDatabases(selectedConnection.id);
     }
@@ -116,7 +126,13 @@ export default function NewSemanticModelPage() {
   // When database changes, fetch schemas
   useEffect(() => {
     if (selectedConnection && selectedDatabase) {
-      setSelectedTables([]);
+      const retry = retryRef.current;
+      if (retry && retry.connectionId === selectedConnection.id && retry.databaseName === selectedDatabase) {
+        setSelectedTables(retry.selectedTables);
+        retryRef.current = null;
+      } else {
+        setSelectedTables([]);
+      }
       fetchSchemas(selectedConnection.id, selectedDatabase);
     }
   }, [selectedConnection, selectedDatabase, fetchSchemas]);
@@ -130,19 +146,18 @@ export default function NewSemanticModelPage() {
     }
   }, [selectedConnection, selectedDatabase, schemas, fetchTables]);
 
-  // Handle retry state from location
+  // Handle retry state from location: same source and tables, and the run's name and instructions
   useEffect(() => {
-    const retryRun = (location.state as any)?.retryRun;
-    if (retryRun && connections.length > 0) {
-      const conn = connections.find((c) => c.id === retryRun.connectionId);
-      if (conn) {
-        setSelectedConnection(conn);
-        setSelectedDatabase(retryRun.databaseName);
-        setSelectedTables(retryRun.selectedTables);
-        setActiveStep(3); // Go directly to Review step
-      }
-    }
-  }, [location.state, connections]);
+    const retryRun = retryRef.current;
+    if (!retryRun || retryApplied.current || connections.length === 0) return;
+    const conn = connections.find((c) => c.id === retryRun.connectionId);
+    if (!conn) return;
+    retryApplied.current = true;
+    setModelName(retryRun.name ?? '');
+    setModelInstructions(retryRun.instructions ?? '');
+    setSelectedConnection(conn);
+    setActiveStep(3); // Go directly to Review step
+  }, [connections]);
 
   // Derive contextual step labels based on selected connection type
   const dbLabel = getDatabaseLabel(selectedConnection?.dbType);
@@ -190,15 +205,27 @@ export default function NewSemanticModelPage() {
     return grouped;
   }, [sourceType, importTables, tables]);
 
+  // The table step's search (SMQ.14): tables whose name or schema contains the text
+  const visibleTablesBySchema = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return activeTablesBySchema;
+    const out = new Map<string, TableInfo[]>();
+    activeTablesBySchema.forEach((list, schema) => {
+      const hits = list.filter((t) => t.name.toLowerCase().includes(q) || `${t.schema}.${t.name}`.toLowerCase().includes(q));
+      if (hits.length > 0) out.set(schema, hits);
+    });
+    return out;
+  }, [activeTablesBySchema, tableSearch]);
+
   // Check if all tables in a schema are selected
   const isSchemaFullySelected = (schemaName: string): boolean => {
-    const schemaTables = activeTablesBySchema.get(schemaName) || [];
+    const schemaTables = visibleTablesBySchema.get(schemaName) || [];
     if (schemaTables.length === 0) return false;
     return schemaTables.every((t) => selectedTables.includes(`${t.schema}.${t.name}`));
   };
 
   const handleSelectAllSchema = (schemaName: string) => {
-    const schemaTables = activeTablesBySchema.get(schemaName) || [];
+    const schemaTables = visibleTablesBySchema.get(schemaName) || [];
     const tableKeys = schemaTables.map((t) => `${t.schema}.${t.name}`);
 
     if (isSchemaFullySelected(schemaName)) {
@@ -546,8 +573,32 @@ export default function NewSemanticModelPage() {
                       </Typography>
                     </Box>
 
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type="search"
+                      label="Search tables"
+                      value={tableSearch}
+                      onChange={(e) => setTableSearch(e.target.value)}
+                      helperText={tableSearch.trim() ? 'Select All selects the tables that match the search.' : undefined}
+                      sx={{ mb: 2, '& .MuiInputBase-root': { minHeight: 44 } }}
+                      InputProps={{
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <SearchIcon fontSize="small" aria-hidden />
+                          </InputAdornment>
+                        ),
+                      }}
+                    />
+
+                    {visibleTablesBySchema.size === 0 && (
+                      <Alert severity="info" sx={{ mb: 2 }}>
+                        {`No table matches “${tableSearch.trim()}”.`}
+                      </Alert>
+                    )}
+
                     <Box sx={{ maxHeight: 500, overflow: 'auto' }}>
-                      {Array.from(activeTablesBySchema.entries()).map(([schemaName, schemaTables]) => (
+                      {Array.from(visibleTablesBySchema.entries()).map(([schemaName, schemaTables]) => (
                         <Box key={schemaName} sx={{ mb: 2 }}>
                           <Card variant="outlined">
                             <CardContent>

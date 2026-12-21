@@ -141,6 +141,17 @@ jobs:
         run: npx prisma generate
         working-directory: apps/api
 
+      # SMQ.17 (#325): export the gold and replayed generated models to Ossie
+      # 0.3.0.dev0 and validate them, and the official examples, against the
+      # schema pinned in apps/api/src/semantic-models/agent/osi/schema/. Fails
+      # on any schema error. Its own step so the result shows on its own line.
+      - name: Ossie 0.3 conformance
+        if: matrix.shard == 1
+        run: npx jest --config ./test/jest.config.js src/semantic-models/agent/osi/__tests__/ossie-03
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+
       - name: Run tests
         run: npm test --workspace=api -- --shard=${{ matrix.shard }}/2
         env:
@@ -211,6 +222,67 @@ jobs:
       - name: Run the benchmarks end-to-end test
         run: npx jest --config ./test/jest.config.js benchmarks-e2e.pg -w 1
         working-directory: apps/api
+
+  # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,
+  # the security properties, the first administrator both ways, mixed mode and
+  # the upgrade from a database before the epic, through the real HTTP API on a
+  # real PostgreSQL; then the same lifecycle through the real web UI in a
+  # headful Chromium under a virtual display. No Neo4j, no provider key.
+  password-e2e:
+    name: Password Sign-in End to End
+    needs: changes
+    if: needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      NODE_ENV: test
+      AUTH_E2E_PG_HOST: 127.0.0.1
+      AUTH_E2E_PG_PORT: '5432'
+      AUTH_E2E_PG_USER: postgres
+      AUTH_E2E_PG_PASSWORD: postgres
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: API lifecycle and security tests on PostgreSQL
+        # Each spec makes, migrates and drops its own database.
+        run: >-
+          npx jest --config ./test/jest.config.js -w 1
+          auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg
+        working-directory: apps/api
+        env:
+          AUTH_E2E_IT: '1'
+
+      - name: Install the Playwright runner and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Browser end-to-end test (headful, virtual display)
+        # Builds the API and the web app, starts a throwaway stack, drives Chromium.
+        run: xvfb-run -a node scripts/e2e-password.mjs --build
 
   web:
     name: Web Tests (${{ matrix.shard }}/4)
@@ -313,7 +385,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, scripts, typecheck, api, benchmarks-e2e, web, docker-api, docker-web]
+    needs: [changes, scripts, typecheck, api, benchmarks-e2e, password-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

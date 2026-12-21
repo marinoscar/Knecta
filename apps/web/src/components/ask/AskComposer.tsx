@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react';
 import {
   Box,
   Button,
@@ -59,6 +59,8 @@ export interface AskComposerProps {
   autoFocus?: boolean;
   /** The options menu content (model selector, web search). */
   options?: ReactNode;
+  /** Receives the text area, so the page can focus it (home's starter questions). */
+  inputRef?: MutableRefObject<HTMLTextAreaElement | null>;
 }
 
 export const MODE_LABEL: Record<AskMode, string> = {
@@ -102,6 +104,7 @@ export function AskComposer({
   placeholder,
   autoFocus = false,
   options,
+  inputRef: externalInputRef,
 }: AskComposerProps) {
   const { isPhone } = useBreakpoint();
   const baseId = useId();
@@ -127,7 +130,14 @@ export function AskComposer({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const setInputRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      inputRef.current = el;
+      if (externalInputRef) externalInputRef.current = el;
+    },
+    [externalInputRef],
+  );
 
   useEffect(() => {
     if (autoFocus && !busy && !disabled) inputRef.current?.focus();
@@ -475,7 +485,7 @@ export function AskComposer({
       </Box>
       <InputBase
         id={inputId}
-        inputRef={inputRef}
+        inputRef={setInputRef}
         multiline
         fullWidth
         minRows={variant === 'hero' ? 2 : 1}

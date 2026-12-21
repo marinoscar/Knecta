@@ -1,6 +1,11 @@
-import type { GroundedStep, JoinPath, JoinPlanArtifact, QuerySpec } from '../types';
+import type { GroundedStep, JoinCheckSource, JoinPath, JoinPlanArtifact, QuerySpec } from '../types';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { stepDatasetScope } from '../nodes/grounding.node';
+import { analyzeSql, datasetOfTable, tableKey } from '../sql/sql-analysis';
+import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
+
+export { datasetOfTable };
+export type { DatasetTableRef };
 
 /**
  * Join check after SQL generation (DA2.7). A query must declare the
@@ -16,8 +21,55 @@ function allowedEdges(step: GroundedStep): JoinTreeEdge[] {
   return [...(step.tree?.edges ?? []), ...step.alternatives.flatMap((a) => a.edges)];
 }
 
+/** SQL analysis input of the join check (DA4.3): the dialect and the datasets the tables map to. */
+export interface SqlJoinCheckInput {
+  /** Null when the connection type has no parser dialect: the check stands on the declaration. */
+  dialect: SqlDialect | null;
+  datasets: DatasetTableRef[];
+}
+
+/** The join check of one query. `source` says whether the joins of the statement itself were checked. */
+export interface QueryJoinCheck {
+  stepId: number;
+  violations: string[];
+  /** `parsed_sql`: every join of the statement was compared with the step's relationships; `declared`: only the declaration was. */
+  source: JoinCheckSource;
+  /** Why the statement's joins were not checked (reason code and text); set when `source` is `declared`. */
+  reason?: string;
+}
+
 /** The violations of one query against its step's grounding; empty when the query is valid. */
-export function checkQueryJoins(spec: QuerySpec, step: GroundedStep | undefined): string[] {
+export function checkQueryJoins(spec: QuerySpec, step: GroundedStep | undefined, sql?: SqlJoinCheckInput): string[] {
+  return checkQueryJoinsDetailed(spec, step, sql).violations;
+}
+
+/**
+ * The join check of one query (DA2.7, DA4.3). The declaration check always
+ * runs. With `sql`, the statement is also parsed and every join in it must be
+ * a relationship of the step's join tree or alternatives, on the same ON
+ * columns, and listed in `relationshipsUsed`. A statement that cannot be
+ * parsed, or a join whose tables cannot be matched to datasets, leaves the
+ * check to the declaration (`source: 'declared'`, with the reason).
+ */
+export function checkQueryJoinsDetailed(spec: QuerySpec, step: GroundedStep | undefined, sql?: SqlJoinCheckInput): QueryJoinCheck {
+  const declared = declaredViolations(spec, step);
+  if (!step) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: 'no_step: the query has no step' };
+  if (!sql) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: 'not_analysed: the statement was not analysed' };
+  if (!sql.dialect) {
+    return { stepId: spec.stepId, violations: declared, source: 'declared', reason: 'unsupported_dialect: the SQL parser does not support this database' };
+  }
+  const analysis = analyzeSql(spec.fullSql ?? '', sql.dialect);
+  if (!analysis.parsed) return { stepId: spec.stepId, violations: declared, source: 'declared', reason: analysis.reason };
+  const parsed = parsedJoinViolations(analysis, step, sql.datasets, spec);
+  return {
+    stepId: spec.stepId,
+    violations: [...declared, ...parsed.violations],
+    source: parsed.unverified ? 'declared' : 'parsed_sql',
+    ...(parsed.unverified ? { reason: parsed.unverified } : {}),
+  };
+}
+
+function declaredViolations(spec: QuerySpec, step: GroundedStep | undefined): string[] {
   if (!step) {
     return [`Step ${spec.stepId}: no SQL step with this id exists in the plan.`];
   }
@@ -100,11 +152,116 @@ export function checkQueryJoins(spec: QuerySpec, step: GroundedStep | undefined)
   return violations;
 }
 
-/** Violations of every SQL query of a version 2 join plan. Older join plans are not checked. */
-export function checkAllQueryJoins(querySpecs: QuerySpec[], joinPlan: JoinPlanArtifact | null): string[] {
-  if (!joinPlan?.steps || joinPlan.steps.length === 0) return [];
+/** Options of `checkAllQueryJoins`: with a dialect, the statements themselves are checked (DA4.3). */
+export interface JoinCheckOptions {
+  dialect: SqlDialect | null;
+}
+
+/**
+ * The join check of every SQL query of a version 2 join plan, per query.
+ * Without `options`, only the declarations are checked (the benchmark's
+ * `declared_joins` grading). Older join plans are not checked.
+ */
+export function joinCheckReport(
+  querySpecs: QuerySpec[],
+  joinPlan: JoinPlanArtifact | null,
+  options?: JoinCheckOptions,
+): { violations: string[]; checks: QueryJoinCheck[] } {
+  if (!joinPlan?.steps || joinPlan.steps.length === 0) return { violations: [], checks: [] };
   const byId = new Map(joinPlan.steps.map((s) => [s.stepId, s]));
-  return querySpecs.flatMap((spec) => checkQueryJoins(spec, byId.get(spec.stepId)));
+  const sql: SqlJoinCheckInput | undefined = options
+    ? { dialect: options.dialect, datasets: (joinPlan.relevantDatasets ?? []).map((d) => ({ name: d.name, source: d.source })) }
+    : undefined;
+  const checks = querySpecs.map((spec) => checkQueryJoinsDetailed(spec, byId.get(spec.stepId), sql));
+  return { violations: checks.flatMap((c) => c.violations), checks };
+}
+
+/** Violations of every SQL query of a version 2 join plan. Older join plans are not checked. */
+export function checkAllQueryJoins(querySpecs: QuerySpec[], joinPlan: JoinPlanArtifact | null, options?: JoinCheckOptions): string[] {
+  return joinCheckReport(querySpecs, joinPlan, options).violations;
+}
+
+// ─── Parsed joins (DA4.3) ───
+
+const pairKey = (l: string, r: string) => `${lower(l)}=${lower(r)}`;
+const sameSet = (a: string[], b: string[]) => a.length === b.length && new Set(a).size === new Set(b).size && a.every((x) => b.includes(x));
+
+/** Relationships of `edges` that are this join: same two datasets and exactly the same ON column pairs. */
+export function matchingEdges(left: string, right: string, on: Array<{ leftColumn: string; rightColumn: string }>, edges: JoinTreeEdge[]): JoinTreeEdge[][] {
+  const pairs = on.map((p) => pairKey(p.leftColumn, p.rightColumn));
+  if (pairs.length === 0) return [];
+  const matches: JoinTreeEdge[][] = [];
+  for (const e of edges) {
+    const forward = e.fromColumns.map((c, i) => pairKey(c, e.toColumns[i] ?? ''));
+    const backward = e.fromColumns.map((c, i) => pairKey(e.toColumns[i] ?? '', c));
+    if ((e.fromDataset === left && e.toDataset === right && sameSet(pairs, forward)) ||
+        (e.fromDataset === right && e.toDataset === left && sameSet(pairs, backward))) {
+      matches.push([e]);
+    }
+  }
+  if (matches.length > 0) return matches;
+  // Shared key (fan-out guard pattern): both sides are the "many" columns of relationships
+  // to the same dataset on the same key, e.g. two CTEs pre-aggregated per store joined on store_id.
+  for (const a of edges) {
+    if (a.fromDataset !== left) continue;
+    for (const b of edges) {
+      if (b === a || b.fromDataset !== right || b.toDataset !== a.toDataset) continue;
+      if (!sameSet(a.toColumns.map(lower), b.toColumns.map(lower))) continue;
+      const shared = a.toColumns.map((t, i) => pairKey(a.fromColumns[i], b.fromColumns[b.toColumns.map(lower).indexOf(lower(t))] ?? ''));
+      if (sameSet(pairs, shared)) matches.push([a, b]);
+    }
+  }
+  return matches;
+}
+
+function parsedJoinViolations(
+  analysis: SqlAnalysis,
+  step: GroundedStep,
+  datasets: DatasetTableRef[],
+  spec: QuerySpec,
+): { violations: string[]; unverified: string | null } {
+  const prefix = `Step ${spec.stepId}`;
+  const datasetByKey = new Map<string, string | null>();
+  for (const t of analysis.tables) datasetByKey.set(lower(tableKey(t)), datasetOfTable(t, datasets));
+  const edges = allowedEdges(step);
+  const used = new Set(spec.relationshipsUsed ?? []);
+  const violations: string[] = [];
+  let unverified: string | null = null;
+
+  for (const join of analysis.joins) {
+    const sides = [join.left, join.right].map((k) => ({ known: datasetByKey.has(lower(k)), dataset: datasetByKey.get(lower(k)) ?? null }));
+    if (!sides[0].known || !sides[1].known) {
+      unverified ??= 'join_not_traced: a join on a CTE or subquery could not be traced to its tables';
+      continue;
+    }
+    if (!sides[0].dataset || !sides[1].dataset) {
+      unverified ??= 'table_not_mapped: a joined table could not be matched to a dataset';
+      continue;
+    }
+    const left = sides[0].dataset;
+    const right = sides[1].dataset;
+    const onText = join.on.length > 0
+      ? `ON ${join.on.map((p) => `${left}.${p.leftColumn} = ${right}.${p.rightColumn}`).join(' AND ')}`
+      : 'without a column equality';
+    const matches = matchingEdges(left, right, join.on, edges);
+    if (matches.length === 0) {
+      const declaredForPair = edges.filter(
+        (e) => (e.fromDataset === left && e.toDataset === right) || (e.fromDataset === right && e.toDataset === left),
+      );
+      const hint = declaredForPair.length > 0
+        ? ` (the step allows: ${[...new Set(declaredForPair.map((e) => `"${e.relationshipName}" ON ${e.fromDataset}.${e.fromColumns.join(', ')} = ${e.toDataset}.${e.toColumns.join(', ')}`))].join('; ')})`
+        : '';
+      violations.push(
+        `${prefix}: the SQL joins ${left} and ${right} ${onText}, which is not a relationship of the step's join tree or alternatives${hint}.`,
+      );
+      continue;
+    }
+    if (!matches.some((m) => m.every((e) => used.has(e.relationshipName)))) {
+      const names = [...new Set(matches[0].map((e) => `"${e.relationshipName}"`))].join(' and ');
+      violations.push(`${prefix}: the SQL joins ${left} and ${right} through ${names}, but relationshipsUsed does not list it.`);
+    }
+  }
+  return { violations, unverified };
 }
 
 /**
@@ -112,9 +269,10 @@ export function checkAllQueryJoins(querySpecs: QuerySpec[], joinPlan: JoinPlanAr
  * its query used, and the top-level join paths (web panel, lineage) become the
  * edges actually joined.
  */
-export function applyUsedJoins(joinPlan: JoinPlanArtifact, querySpecs: QuerySpec[]): JoinPlanArtifact {
+export function applyUsedJoins(joinPlan: JoinPlanArtifact, querySpecs: QuerySpec[], checks?: QueryJoinCheck[]): JoinPlanArtifact {
   if (!joinPlan.steps || joinPlan.steps.length === 0) return joinPlan;
   const specById = new Map(querySpecs.map((q) => [q.stepId, q]));
+  const checkById = new Map((checks ?? []).map((c) => [c.stepId, c]));
   const joinPaths: JoinPath[] = [];
   const steps = joinPlan.steps.map((step) => {
     const spec = specById.get(step.stepId);
@@ -139,7 +297,13 @@ export function applyUsedJoins(joinPlan: JoinPlanArtifact, querySpecs: QuerySpec
         })),
       });
     }
-    return { ...step, relationshipsUsed: used };
+    const check = checkById.get(step.stepId);
+    return {
+      ...step,
+      relationshipsUsed: used,
+      // What the join check compared (DA4.3): the statement's joins, or only the declaration
+      ...(check ? { joinCheckSource: check.source, ...(check.reason ? { joinCheckReason: check.reason } : {}) } : {}),
+    };
   });
   return { ...joinPlan, steps, joinPaths };
 }

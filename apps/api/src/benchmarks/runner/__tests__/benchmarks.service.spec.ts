@@ -71,10 +71,10 @@ async function until(cond: () => boolean | Promise<boolean>, ms = 2000) {
   }
 }
 
-function deps(opts: { outOfDate?: string | null; maxArms?: number } = {}) {
+function deps(opts: { outOfDate?: string | null; maxArms?: number; research?: boolean } = {}) {
   const settings = {
     getSettings: jest.fn().mockResolvedValue({
-      dataAgent: { fastPath: { enabled: true } },
+      dataAgent: { fastPath: { enabled: true }, ...(opts.research !== undefined ? { research: { enabled: opts.research } } : {}) },
       agentConfigs: { dataAgent: { openai: { model: 'gpt-5' } } },
       benchmarks: {
         enabled: true,
@@ -216,6 +216,39 @@ describe('BenchmarksService.start', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.start(input({ questionIds: ['nope'] }), USER)).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.benchmark.rows).toHaveLength(0);
+  });
+
+  it('refuses a deep_research arm while research is switched off, and on a schema_only arm (DA4.15)', async () => {
+    const prisma = new FakePrisma();
+    const ex = new FakeExecutor(prisma);
+    const research = [{ label: 'GPT research', provider: 'openai', agentMode: 'deep_research' as const }];
+    await expect(makeService(prisma, ex).start(input({ arms: research }), USER)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'RESEARCH_DISABLED' },
+    });
+    await expect(makeService(prisma, ex, deps({ research: false })).start(input({ arms: research }), USER)).rejects.toMatchObject({
+      response: { code: 'RESEARCH_DISABLED' },
+    });
+    await expect(
+      makeService(prisma, ex, deps({ research: true })).start(
+        input({ arms: [{ label: 'Control', provider: 'openai', mode: 'schema_only', agentMode: 'deep_research' }] }),
+        USER,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.benchmark.rows).toHaveLength(0);
+  });
+
+  it('stores a deep_research arm when research is on (DA4.15)', async () => {
+    const prisma = new FakePrisma();
+    const service = makeService(prisma, new FakeExecutor(prisma), deps({ research: true }));
+    const b = await service.start(
+      input({ arms: [{ label: 'GPT', provider: 'openai' }, { label: 'GPT research', provider: 'openai', agentMode: 'deep_research' }] }),
+      USER,
+    );
+    const arms = prisma.benchmark.rows[0].config.arms;
+    expect(arms[0]).not.toHaveProperty('agentMode');
+    expect(arms[1].agentMode).toBe('deep_research');
+    await service.waitForIdle(b.id);
   });
 
   it('adds the parent of a selected follow-up', async () => {

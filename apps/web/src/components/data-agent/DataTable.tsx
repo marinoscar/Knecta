@@ -33,14 +33,24 @@ function DataTable({ children }: TableComponentProps) {
         borderColor: 'divider',
         borderRadius: 1,
         overflow: 'hidden',
+        // A wide result scrolls inside its own box, never the page (#357)
+        maxWidth: '100%',
+        minWidth: 0,
       }}
     >
       <TableContainer
         ref={tableRef}
+        // Focusable, so a keyboard can scroll a wide table
+        tabIndex={0}
+        role="group"
+        aria-label="Result table"
+        data-testid="result-table-scroll"
         sx={{
           maxHeight: 400,
+          maxWidth: '100%',
           overflowX: 'auto',
           overflowY: 'auto',
+          '&:focus-visible': { outline: 2, outlineStyle: 'solid', outlineColor: 'primary.main', outlineOffset: -2 },
         }}
       >
         <Table stickyHeader size="small">

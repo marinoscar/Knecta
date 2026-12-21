@@ -10,6 +10,12 @@
  * - verifier:  writes the verification Python
  * - explainer: writes the answer text
  * - chart:     builds the chart specification (structured output)
+ * - research_scope: Deep research scope stage (DA4.9, #342): the concept tool
+ *                loop and the structured research brief. Only a Deep research
+ *                run calls it.
+ * - research_reflect: Deep research reflection (DA4.11, #344): one structured
+ *                call after each sub-run or batch decides continue, add, drop
+ *                or stop. Only a Deep research run calls it.
  */
 export const DATA_AGENT_PHASES = [
   'router',
@@ -19,6 +25,8 @@ export const DATA_AGENT_PHASES = [
   'verifier',
   'explainer',
   'chart',
+  'research_scope',
+  'research_reflect',
 ] as const;
 
 export type DataAgentModelPhase = (typeof DATA_AGENT_PHASES)[number];
@@ -32,4 +40,31 @@ export interface AgentPhaseConfig {
 
 export type AgentPhasesConfig = Partial<
   Record<DataAgentModelPhase, AgentPhaseConfig>
+>;
+
+/**
+ * Phases of semantic model generation that can each have their own model,
+ * reasoning effort and temperature (SMQ.3, #311). Stored under
+ * `agentConfigs.semanticModel[provider].phases[phase]` in system settings.
+ * A separate list from `DATA_AGENT_PHASES`: each agent block accepts only its
+ * own phase names.
+ *
+ * - describe:      describes a dataset, its fields and metrics
+ * - relationships: names and describes relationships (and model metrics)
+ * - metrics:       writes model-level metrics (resolved, used from a later SMQ issue)
+ * - verifier:      reviews the assembled model
+ * - repair:        repairs an element that failed a check (resolved, used from a later SMQ issue)
+ */
+export const SEMANTIC_MODEL_PHASES = [
+  'describe',
+  'relationships',
+  'metrics',
+  'verifier',
+  'repair',
+] as const;
+
+export type SemanticModelPhase = (typeof SEMANTIC_MODEL_PHASES)[number];
+
+export type SemanticModelPhasesConfig = Partial<
+  Record<SemanticModelPhase, AgentPhaseConfig>
 >;

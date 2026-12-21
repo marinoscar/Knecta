@@ -13,6 +13,13 @@ export interface VerifiedExample {
   score: number;
   /** Datasets of the ontology the SQL references (they join the candidate set). */
   datasets: string[];
+  /**
+   * Who saved the verified query (display name; never the email) and when
+   * (ISO 8601), for the evidence receipt (DA4.4). Absent when unknown. Never
+   * put in a prompt.
+   */
+  verifiedBy?: string | null;
+  verifiedAt?: string | null;
 }
 
 /** Recorded in `metadata.verifiedQueryUsed` when the generated SQL matches an example. */

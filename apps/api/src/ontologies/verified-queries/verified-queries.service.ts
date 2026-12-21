@@ -82,6 +82,21 @@ export class VerifiedQueriesService {
     return { items, total: items.length };
   }
 
+  /**
+   * Question text of the ontology's active verified queries, most recently
+   * validated first (never validated last), at most `limit` (DA4.22 starter
+   * questions). Read only: no SQL, no embedding.
+   */
+  async listActiveQuestions(ontologyId: string, limit: number): Promise<Array<{ id: string; question: string }>> {
+    if (limit <= 0) return [];
+    return this.prisma.dataAgentVerifiedQuery.findMany({
+      where: { ontologyId, status: 'active' },
+      orderBy: [{ lastValidatedAt: { sort: 'desc', nulls: 'last' } }, { updatedAt: 'desc' }],
+      take: limit,
+      select: { id: true, question: true },
+    });
+  }
+
   async getById(ontologyId: string, id: string) {
     const item = await this.prisma.dataAgentVerifiedQuery.findFirst({
       where: { id, ontologyId },
@@ -110,17 +125,31 @@ export class VerifiedQueriesService {
     const excluded = new Set(options.excludeIds ?? []);
     const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
       where: { ontologyId, status: 'active', ...(excluded.size > 0 ? { id: { notIn: [...excluded] } } : {}) },
-      select: { id: true, question: true, sql: true, notes: true, embedding: true },
+      select: {
+        id: true,
+        question: true,
+        sql: true,
+        notes: true,
+        embedding: true,
+        // Who saved it and when (DA4.4 evidence receipt); never the email
+        createdAt: true,
+        createdByUser: { select: { displayName: true, providerDisplayName: true } },
+      },
     });
     return rows
       .filter((r) => !excluded.has(r.id))
-      .map((r) => ({
-        id: r.id,
-        question: r.question,
-        sql: r.sql,
-        notes: r.notes,
-        score: Math.round(cosineSimilarity(questionEmbedding, r.embedding) * 1e4) / 1e4,
-      }))
+      .map((r) => {
+        const verifiedBy = r.createdByUser?.displayName ?? r.createdByUser?.providerDisplayName ?? null;
+        return {
+          id: r.id,
+          question: r.question,
+          sql: r.sql,
+          notes: r.notes,
+          score: Math.round(cosineSimilarity(questionEmbedding, r.embedding) * 1e4) / 1e4,
+          ...(r.createdByUser !== undefined ? { verifiedBy } : {}),
+          ...(r.createdAt ? { verifiedAt: new Date(r.createdAt).toISOString() } : {}),
+        };
+      })
       .filter((r) => r.score >= options.threshold)
       .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
       .slice(0, options.limit);

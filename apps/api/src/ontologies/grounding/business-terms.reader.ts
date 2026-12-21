@@ -3,6 +3,7 @@ import neo4j from 'neo4j-driver';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BusinessProjectionService } from '../business/business-projection.service';
+import { expressionFieldRefs } from '../business/business-expressions';
 import type { BusinessTermsCatalog, CatalogConcept, CatalogRelationship } from './business-terms';
 import type { ContextPackConceptStatus } from './grounding.types';
 
@@ -19,8 +20,9 @@ export interface BusinessVectorHit {
  * `MAPS_TO`) with read transactions, always filtered by `ontologyId`, and the
  * concepts' rules (`requires`) from PostgreSQL. It never writes: the write
  * surface (`BusinessOntologyService`) is not imported here
- * (`test/architecture/business-ontology.spec.ts`). Only called while
- * `dataAgent.businessOntology.enabled` is on.
+ * (`test/architecture/business-ontology.spec.ts`). Called while
+ * `dataAgent.businessOntology.enabled` is on, and by the Locate stage of a
+ * Deep research run whatever that switch says (#343).
  */
 @Injectable()
 export class BusinessTermsReader {
@@ -122,6 +124,71 @@ export class BusinessTermsReader {
     this.logger.debug(`Loaded rules of ${out.size} concepts for ontology ${ontologyId}`);
     return out;
   }
+
+  /**
+   * The fields each named concept's mapping reads, per dataset (Deep research
+   * Locate, #343), from the stored mappings in PostgreSQL. Expressions are
+   * parsed for `dataset.field` references, never evaluated. A concept with no
+   * mapping is absent. Empty without Prisma or names.
+   */
+  async loadMappingFields(
+    ontologyId: string,
+    names: string[],
+  ): Promise<Map<string, Array<{ dataset: string; fields: string[] }>>> {
+    const out = new Map<string, Array<{ dataset: string; fields: string[] }>>();
+    if (!this.prisma || names.length === 0) return out;
+    const rows = await this.prisma.ontologyConcept.findMany({
+      where: { ontologyId, name: { in: names } },
+      select: { name: true, mapping: { select: { objectMappings: true, linkMappings: true } } },
+    });
+    for (const row of rows) {
+      if (!row.mapping) continue;
+      const fields = mappingFieldsByDataset(
+        mappingExpressions([row.mapping.objectMappings, row.mapping.linkMappings]),
+      );
+      if (fields.length > 0) out.set(row.name, fields);
+    }
+    this.logger.debug(`Loaded mapping fields of ${out.size} concepts for ontology ${ontologyId}`);
+    return out;
+  }
+}
+
+/**
+ * Every mapping expression of a stored concept mapping (object mappings, link
+ * mappings and their referent mappings, at any depth).
+ */
+export function mappingExpressions(value: unknown): string[] {
+  const out: string[] = [];
+  const visit = (v: unknown, depth: number) => {
+    if (depth > 32 || v === null || typeof v !== 'object') return;
+    if (Array.isArray(v)) {
+      for (const item of v) visit(item, depth + 1);
+      return;
+    }
+    for (const [key, child] of Object.entries(v as Record<string, unknown>)) {
+      if (key === 'expression' && typeof child === 'string') out.push(child);
+      else visit(child, depth + 1);
+    }
+  };
+  visit(value, 0);
+  return out;
+}
+
+/**
+ * The `dataset.field` references of mapping expressions, grouped by dataset
+ * in first-seen order (names as the expressions spell them).
+ */
+export function mappingFieldsByDataset(expressions: string[]): Array<{ dataset: string; fields: string[] }> {
+  const out = new Map<string, { dataset: string; fields: string[] }>();
+  for (const expression of expressions) {
+    for (const ref of expressionFieldRefs(expression)) {
+      const key = ref.dataset.toLowerCase();
+      const entry = out.get(key) ?? { dataset: ref.dataset, fields: [] };
+      if (!entry.fields.some((f) => f.toLowerCase() === ref.field.toLowerCase())) entry.fields.push(ref.field);
+      out.set(key, entry);
+    }
+  }
+  return [...out.values()];
 }
 
 function strOrNull(v: unknown): string | null {
