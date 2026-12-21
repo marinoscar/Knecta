@@ -256,7 +256,8 @@ const STREAMING_EVENTS = [
 
 // Sends the question from the composer and waits for the early table.
 const askStreamingQuestion = async (p) => {
-  const input = p.getByPlaceholder('Ask a question about your data...');
+  // The docked composer's placeholder names the chat's ontology ("Ask a follow-up about …").
+  const input = p.getByPlaceholder(/^Ask a /);
   await input.fill(STREAMING_QUESTION);
   await input.press('Enter');
   await p.getByTestId('step-result-preview').waitFor();
@@ -546,7 +547,11 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
-  { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // HOME.7 (#404): every chat starts from home; /agent with no chat open is the list
+  // (a rail and "Pick a chat, or ask a new question" on a desktop, the list itself on a phone).
+  { name: 'agent-chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
