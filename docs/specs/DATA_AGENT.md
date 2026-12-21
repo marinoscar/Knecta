@@ -220,6 +220,18 @@ On, `GroundingService` reads the business projection of BO.6 through `BusinessTe
 
 The Router, Planner and SQL Builder prompts get a **Business terms** block after the model context and metrics, starting with the sentence "These describe meaning. Use only the datasets, fields and joins listed above to write SQL." Each concept is one line (definition, "Also called", "Data: <datasets>" or "Data: none mapped yet"), each relationship one sentence. No tool lists concepts and no LLM call navigates the business layer.
 
+### Research sub-question packs (DA4.10, #343)
+
+A Deep research run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#locate-as-built-343)) grounds each sub-question of its brief with `GroundingService.buildContextPackForSubQuestion({ ontologyId, text, concepts, contextConcepts?, carryDatasets, settings?, businessCatalog?, mappingFields? })`. Standard `buildContextPack` is not changed (both share one private builder; with no research input the code path is the Standard one, and `business-terms-off.spec.ts` passes unchanged).
+
+- **Retrieval** is the Standard retrieval for the sub-question text: one embedding call, vector and lexical matching, bridges, value matches, verified examples, metrics, trimming and the budget.
+- **Business layer always on.** The business concepts are read whatever `dataAgent.businessOntology.enabled` says. The sub-question's `concepts`, then the brief's context concepts, lead the matched concepts (so the Business terms block holds them first), then the concepts the text matches.
+- **Required datasets.** Every dataset a sub-question concept `MAPS_TO` joins the candidates with the reason `concept:<name>`, beyond `maxDatasets` and the 4-dataset concept cap. `carryDatasets` (the datasets of the findings it depends on) join with the reason `dependency`, also beyond every cap. Context concepts and concepts matched by the text add datasets as in BO.13 (at most 4).
+- **Trimming** never removes a dataset; for a research pack the fields the concepts' mappings read (`mappingFields`, parsed from the stored mappings by `BusinessTermsReader.loadMappingFields`) are kept with the matched, key, time and join columns.
+- **Joins** are unchanged: only the resolver's declared paths. A business relationship never becomes a join.
+
+`GroundingService.loadBusinessCatalog` and `loadConceptMappingFields` let the Locate stage read the catalog and the mapping fields once per run. No Cypher query was added: the catalog read is the BO.13 one (filtered by `ontologyId`), the mapping fields come from PostgreSQL.
+
 ### Value matches
 
 The value index ([ONTOLOGY.md](ONTOLOGY.md#value-index-da214)) holds the distinct values of low-cardinality text fields. For the question's phrases (one to three words, at most 120 characters) the pack lists matches against fields of the pack's datasets, in three kinds:
