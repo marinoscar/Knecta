@@ -88,10 +88,11 @@ function serve(runs: RunWithReport[]) {
   return elementQueries;
 }
 
-function renderTab(user = writer, route = '/semantic-models/model-1/run-report') {
-  return render(<RunReportTab model={MODEL} metricCounts={METRICS} canWrite={user.permissions.includes('semantic_models:write')} />, {
-    wrapperOptions: { user, route },
-  });
+function renderTab(user = writer, route = '/semantic-models/model-1/run-report', onRetryTable = vi.fn()) {
+  return render(
+    <RunReportTab model={MODEL} metricCounts={METRICS} canWrite={user.permissions.includes('semantic_models:write')} onRetryTable={onRetryTable} />,
+    { wrapperOptions: { user, route } },
+  );
 }
 
 describe('RunReportTab (SMQ.14)', () => {
@@ -114,7 +115,7 @@ describe('RunReportTab (SMQ.14)', () => {
     const review = screen.getByRole('region', { name: 'Review these first' });
     expect(within(review).getByText('public.inventory_snapshots')).toBeInTheDocument();
     expect(within(review).getByText(/The warehouse did not answer in time\. The model is saved without this table\./)).toBeInTheDocument();
-    expect(within(review).getByRole('button', { name: 'Retry this table' })).toBeDisabled();
+    expect(within(review).getByRole('button', { name: 'Retry this table' })).toBeEnabled();
     expect(await within(review).findByText('customers.region_id → stores.region_id')).toBeInTheDocument();
     expect(within(review).getByText('1 relationship is not proven')).toBeInTheDocument();
     expect(within(review).getByRole('link', { name: 'Open relationships' })).toHaveAttribute('href', '/semantic-models/model-1/relationships?check=inconclusive');
@@ -196,12 +197,71 @@ describe('RunReportTab (SMQ.14)', () => {
     expect(screen.getByText('No check rejected an element of this run.')).toBeInTheDocument();
   });
 
-  it('hides the retry button without semantic_models:write and the traces link without read', async () => {
+  it('hides the retry button without semantic_models:generate and the traces link without read', async () => {
     serve([run()]);
-    render(<RunReportTab model={MODEL} metricCounts={METRICS} canWrite={false} />, { wrapperOptions: { user: mockUser } });
+    render(<RunReportTab model={MODEL} metricCounts={METRICS} canWrite={false} onRetryTable={vi.fn()} />, { wrapperOptions: { user: mockUser } });
     await screen.findByText('Finished with warnings');
     expect(screen.queryByRole('button', { name: 'Retry this table' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open the trace of each model call' })).not.toBeInTheDocument();
+  });
+
+  // SMQ.16: a failed table is retried through the model page's regeneration flow
+  it('retries a failed table through the regeneration flow', async () => {
+    const user = userEvent.setup();
+    const onRetryTable = vi.fn();
+    serve([run()]);
+    renderTab(writer, '/semantic-models/model-1/run-report', onRetryTable);
+    const review = await screen.findByRole('region', { name: 'Review these first' });
+    await user.click(within(review).getByRole('button', { name: 'Retry this table' }));
+    expect(onRetryTable).toHaveBeenCalledWith('public.inventory_snapshots');
+  });
+
+  it('offers no retry for a table a later run recovered, or without a regeneration flow', async () => {
+    serve([run()]);
+    const { unmount } = render(
+      <RunReportTab model={MODEL} metricCounts={METRICS} canWrite onRetryTable={vi.fn()} retryableTables={['public.other']} />,
+      { wrapperOptions: { user: writer } },
+    );
+    await screen.findByText('Finished with warnings');
+    expect(screen.queryByRole('button', { name: 'Retry this table' })).not.toBeInTheDocument();
+    unmount();
+    render(<RunReportTab model={MODEL} metricCounts={METRICS} canWrite />, { wrapperOptions: { user: writer } });
+    await screen.findByText('Finished with warnings');
+    expect(screen.queryByRole('button', { name: 'Retry this table' })).not.toBeInTheDocument();
+  });
+
+  it('shows the merge report of a regeneration run', async () => {
+    serve([
+      run({
+        report: {
+          ...WARNINGS_REPORT,
+          regeneration: {
+            semanticModelId: 'model-1',
+            scope: 'failed_tables',
+            datasets: [],
+            tables: ['public.inventory_snapshots'],
+            includeMetrics: false,
+            baseModelVersion: 7,
+            modelVersion: 8,
+            merge: { replaced: 0, unchanged: 0, added: 1, keptProtected: 0, proposals: 0, keptRejected: 0, noLongerGenerated: 0, columnMissing: 0, notRegenerated: 0, renamed: 0 },
+            items: { added: ['dataset:inventory_snapshots'] },
+            renamed: [],
+            outOfDateOntologies: [{ id: 'o-1', name: 'Sales graph' }],
+          },
+        },
+      }),
+    ]);
+    renderTab();
+    const merge = await screen.findByRole('region', { name: 'Retried failed tables' });
+    expect(within(merge).getByText('Version 7 → 8')).toBeInTheDocument();
+    expect(within(merge).getByRole('link', { name: 'Sales graph' })).toHaveAttribute('href', '/ontologies/o-1');
+  });
+
+  it('shows no merge report for a first generation run', async () => {
+    serve([run()]);
+    renderTab();
+    await screen.findByText('Finished with warnings');
+    expect(screen.queryByRole('region', { name: /Retried failed tables|Regenerated datasets|Added new tables/ })).not.toBeInTheDocument();
   });
 
   it('opens the traces of the run', async () => {

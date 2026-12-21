@@ -25,6 +25,7 @@ import {
 } from './agent/osi/ossie-03';
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
+import { outstandingFailedTables } from './regeneration/regeneration-types';
 
 /** One semantic model export (`GET /api/semantic-models/:id/export`). */
 export interface SemanticModelExport {
@@ -139,7 +140,16 @@ export class SemanticModelsService {
       ? { id: latestRun.id, ...summarizeStoredReport(latestRun.report) }
       : null;
 
-    return { ...this.mapModel(model), lastRun };
+    // SMQ.16: tables that failed in any completed run and are still not in the model
+    const completedRuns = await this.prisma.semanticModelRun.findMany({
+      where: { semanticModelId: id, status: 'completed' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, report: true },
+      take: 50,
+    });
+    const failedTables = outstandingFailedTables(model.model, completedRuns);
+
+    return { ...this.mapModel(model), lastRun, failedTables };
   }
 
   /**

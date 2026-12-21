@@ -53,7 +53,7 @@ function setup(stored: Record<string, unknown> = {}) {
       findUnique: jest.fn(async () => row),
       update: jest.fn(async (args: any) => ({ ...row, ...args.data })),
     },
-    semanticModelRun: { findFirst: jest.fn(async () => null) },
+    semanticModelRun: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
     auditEvent: { create: jest.fn(async () => ({})) },
     // SMQ.5: a new document reconciles the element rows in the same transaction
     semanticModelElement: {

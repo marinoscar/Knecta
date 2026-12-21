@@ -9,6 +9,7 @@ import type { RelationshipOutcome, RunRelationshipsDetail } from './relationship
 import type { MetricOutcome, ProposedMetric } from './metrics/metric-checks';
 import type { MetricsProposalReport, RunRepairsReport } from './report/run-report';
 import type { VerifyFinding } from './verify/verify-findings';
+import type { RegenerationContext } from '../regeneration/regeneration-types';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -169,6 +170,23 @@ export const AgentState = Annotation.Root({
   repairs: Annotation<RunRepairsReport | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+
+  // SMQ.16: set for a run that regenerates part of an existing model; null for a new model
+  regeneration: Annotation<RegenerationContext | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // SMQ.16: the run's own partial document (datasets in scope, relationships
+  // touching them, metrics when asked) before it was merged into the model
+  regenerationGenerated: Annotation<Record<string, unknown> | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // SMQ.16: element ids (`kind:key`) whose content this run produced in the merged document
+  regenerationOwned: Annotation<string[]>({
+    reducer: (_, next) => next,
+    default: () => [],
   }),
 
   // SMQ.2: one entry per finished phase (appended by the phase wrapper in graph.ts)

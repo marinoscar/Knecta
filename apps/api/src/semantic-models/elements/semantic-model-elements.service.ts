@@ -21,6 +21,7 @@ import {
   extractElements,
   insertElement,
   metricContext,
+  replaceElementFragment,
   referencesTo,
   removeElement,
   summarizeFragment,
@@ -29,6 +30,15 @@ import { syncElements } from './element-sync';
 import { datasetLabel } from '../agent/osi/knecta-extensions';
 
 type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
+
+/** SMQ.16: the regenerated version of an element in the model, held in `proposal`. */
+export type RegenerationProposal = ElementProposal & { source: 'regeneration'; runId?: string | null };
+
+/** The regenerated version on a row, when it holds one (in the model, `proposal.source` regeneration). */
+export function regenerationProposalOf(row: { inModel: boolean; proposal: unknown }): RegenerationProposal | null {
+  const p = row.proposal as RegenerationProposal | null;
+  return row.inModel && p && typeof p === 'object' && p.source === 'regeneration' && p.fragment ? p : null;
+}
 
 /** Order of rejection: dependants leave first, so their parents are free to go. */
 const REJECT_ORDER: Record<ElementKind, number> = { metric: 0, relationship: 1, field: 2, dataset: 3 };
@@ -142,6 +152,10 @@ export class SemanticModelElementsService {
           decidedAt: r.decidedAt,
           runId: r.runId,
           updatedAt: r.updatedAt,
+          // SMQ.16: a regeneration's version of an accepted or edited element, to compare and apply
+          regeneratedProposal: regenerationProposalOf(r)
+            ? { runId: (proposal as RegenerationProposal).runId ?? null, summary: summarizeFragment(r.kind as ElementKind, proposal!.fragment) }
+            : null,
           // SMQ.12: a dataset's own review state plus its fields', for the dataset list chip
           ...(r.kind === 'dataset' ? { reviewCounts: reviewCounts.get(r.key) } : {}),
         };
@@ -201,6 +215,122 @@ export class SemanticModelElementsService {
     const result = await this.decide(semanticModelId, [row], reviewStatus, expectedVersion, userId, 'single');
     const updated = await this.prisma.semanticModelElement.findUnique({ where: { id: elementId } });
     return { ...result, element: updated };
+  }
+
+  /** `GET /elements/:elementId`: one element with its whole fragment and any regenerated version (SMQ.16). */
+  async get(semanticModelId: string, elementId: string) {
+    const model = await this.ensureRows(semanticModelId);
+    const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
+    if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
+    const el = extractElements(model.model).find((e) => e.kind === row.kind && e.key === row.key);
+    const regenerated = regenerationProposalOf(row);
+    const proposal = row.proposal as unknown as ElementProposal | null;
+    return {
+      id: row.id,
+      kind: row.kind,
+      key: row.key,
+      origin: row.origin,
+      reviewStatus: row.reviewStatus,
+      checkStatus: row.checkStatus,
+      reasonCode: row.reasonCode,
+      evidence: row.evidence,
+      inModel: row.inModel,
+      editedByUser: row.editedByUser,
+      decidedByUserId: row.decidedByUserId,
+      decidedAt: row.decidedAt,
+      runId: row.runId,
+      updatedAt: row.updatedAt,
+      // The element as it is in the model, or the fragment of a rejected proposal
+      fragment: el?.fragment ?? (row.inModel ? null : proposal?.fragment ?? null),
+      regeneratedProposal: regenerated ? { runId: regenerated.runId ?? null, fragment: regenerated.fragment } : null,
+      modelVersion: model.modelVersion,
+    };
+  }
+
+  /**
+   * `POST /elements/:elementId/proposal` (SMQ.16): apply the regenerated
+   * version of an accepted or edited element (it replaces the element, which
+   * becomes accepted by this person), or dismiss it (the element stays as it
+   * is). Needs `If-Match`; 409 NO_PROPOSAL when the row holds none.
+   */
+  async resolveProposal(
+    semanticModelId: string,
+    elementId: string,
+    action: 'apply' | 'dismiss',
+    expectedVersion: number | undefined,
+    userId: string,
+  ) {
+    const version = this.requireVersion(expectedVersion);
+    const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
+    if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
+    const model = await this.prisma.semanticModel.findUnique({
+      where: { id: semanticModelId },
+      select: { id: true, model: true, modelVersion: true },
+    });
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    this.checkVersion(model.modelVersion, version);
+    const proposal = regenerationProposalOf(row);
+    if (!proposal) {
+      throw new ConflictException({ code: 'NO_PROPOSAL', message: 'The element has no regenerated version to apply or dismiss' });
+    }
+    const evidence = (row.evidence && typeof row.evidence === 'object' && !Array.isArray(row.evidence) ? row.evidence : {}) as Record<string, unknown>;
+    let stored: unknown = null;
+    let checked: CheckedOssieDocument | undefined;
+    if (action === 'apply') {
+      let doc: unknown;
+      try {
+        doc = replaceElementFragment(model.model, row.kind as ElementKind, row.key, proposal.fragment);
+      } catch (e) {
+        if (e instanceof ElementDocumentError) {
+          throw new ConflictException({ code: 'ELEMENT_CONFLICT', message: e.message, details: { conflicts: [{ key: row.key, kind: row.kind, reason: e.reason, keys: e.keys }] } });
+        }
+        throw e;
+      }
+      checked = this.checkForStore(semanticModelId, doc, 'applying the regenerated version');
+      stored = checked.document;
+    }
+    const newVersion = await this.prisma.$transaction(async (tx) => {
+      const bumped = await tx.semanticModel.updateMany({
+        where: { id: semanticModelId, modelVersion: version },
+        data: {
+          modelVersion: { increment: 1 },
+          ...(checked
+            ? { model: stored as Prisma.InputJsonValue, ...computeModelStats(stored as Record<string, unknown>), ...ossieSpecColumns(checked) }
+            : {}),
+        },
+      });
+      if (bumped.count === 0) this.stale();
+      await tx.semanticModelElement.update({
+        where: { id: row.id },
+        data: {
+          proposal: Prisma.DbNull,
+          evidence: { ...evidence, regeneration: { status: action === 'apply' ? 'proposal_applied' : 'proposal_dismissed', runId: proposal.runId ?? null } } as Prisma.InputJsonValue,
+          ...(action === 'apply'
+            ? {
+                reviewStatus: 'accepted' as const,
+                editedByUser: false,
+                origin: 'generated' as const,
+                decidedAt: new Date(),
+                decidedByUser: { connect: { id: userId } },
+              }
+            : {}),
+        },
+      });
+      if (checked) await syncElements(tx, semanticModelId, model.model, stored, { origin: 'user' });
+      return version + 1;
+    });
+    await this.audit(userId, semanticModelId, {
+      action: action === 'apply' ? 'apply_proposal' : 'dismiss_proposal',
+      count: 1,
+      elementIds: [row.id],
+      keys: [row.key],
+      runId: proposal.runId ?? null,
+      documentChanged: action === 'apply',
+      modelVersion: newVersion,
+    });
+    this.logger.log(`Model ${semanticModelId}: regenerated version of ${row.kind} ${row.key} ${action === 'apply' ? 'applied' : 'dismissed'} (version ${newVersion})`);
+    const element = await this.prisma.semanticModelElement.findUnique({ where: { id: row.id } });
+    return { action, modelVersion: newVersion, element };
   }
 
   /** `POST /elements/bulk`. */
@@ -350,32 +480,7 @@ export class SemanticModelElementsService {
     let stored: unknown = doc;
     let checked: CheckedOssieDocument | undefined;
     if (docChanged) {
-      const copy = JSON.parse(JSON.stringify(doc));
-      const validation = validateAndFixModel(copy);
-      if (!validation.isValid) {
-        throw new UnprocessableEntityException({
-          code: 'MODEL_INVALID',
-          message: 'The semantic model would not be valid after this change',
-          details: { fatalIssues: validation.fatalIssues },
-        });
-      }
-      // The document must also stay valid against the Ossie schema (SMQ.4):
-      // normalize, validate, and store the normalized copy with its spec columns
-      checked = checkOssieDocument(copy);
-      if (!checked.schema.valid) {
-        this.logger.warn(
-          `Model ${semanticModelId}: review change refused, ${checked.schema.problems.length} Ossie schema problem(s)`,
-        );
-        throw new UnprocessableEntityException({
-          code: 'OSSIE_SCHEMA_INVALID',
-          message: `The semantic model would not match the Ossie ${checked.schema.specVersion} schema after this change`,
-          details: {
-            specVersion: checked.schema.specVersion,
-            problems: checked.schema.problems,
-            truncated: checked.schema.truncated,
-          },
-        });
-      }
+      checked = this.checkForStore(semanticModelId, doc, 'this change');
       stored = checked.document;
     }
 
@@ -486,6 +591,39 @@ export class SemanticModelElementsService {
   }
 
   // -------------------------------------------------------------- helpers
+
+  /**
+   * The structural checks and the Ossie schema check a document passes before
+   * it is stored (422 MODEL_INVALID or OSSIE_SCHEMA_INVALID); returns the
+   * normalized copy to store.
+   */
+  private checkForStore(semanticModelId: string, doc: unknown, what: string): CheckedOssieDocument {
+    const copy = JSON.parse(JSON.stringify(doc));
+    const validation = validateAndFixModel(copy);
+    if (!validation.isValid) {
+      throw new UnprocessableEntityException({
+        code: 'MODEL_INVALID',
+        message: `The semantic model would not be valid after ${what}`,
+        details: { fatalIssues: validation.fatalIssues },
+      });
+    }
+    // The document must also stay valid against the Ossie schema (SMQ.4):
+    // normalize, validate, and store the normalized copy with its spec columns
+    const checked = checkOssieDocument(copy);
+    if (!checked.schema.valid) {
+      this.logger.warn(`Model ${semanticModelId}: change refused, ${checked.schema.problems.length} Ossie schema problem(s)`);
+      throw new UnprocessableEntityException({
+        code: 'OSSIE_SCHEMA_INVALID',
+        message: `The semantic model would not match the Ossie ${checked.schema.specVersion} schema after ${what}`,
+        details: {
+          specVersion: checked.schema.specVersion,
+          problems: checked.schema.problems,
+          truncated: checked.schema.truncated,
+        },
+      });
+    }
+    return checked;
+  }
 
   /**
    * SMQ.12: review counts of each dataset on a page, the dataset row and its

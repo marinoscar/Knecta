@@ -745,6 +745,42 @@ describe('AgentLog', () => {
     });
   });
 
+  // SMQ.16: a regeneration run is shown on the model's own page
+  describe('Regeneration run view', () => {
+    it('reports the end of the run and opens the model through the callback, not a navigation', async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        body: createSSEStream([{ type: 'run_start' }, { type: 'run_complete', semanticModelId: 'model-1', failedTables: [], duration: 2000 }]),
+      } as Response);
+      const onFinished = vi.fn();
+      const onViewModel = vi.fn();
+      const user = userEvent.setup();
+      render(<AgentLog runId="test-run-1" onFinished={onFinished} onViewModel={onViewModel} viewModelLabel="Back to the model" />);
+      await waitFor(() => expect(onFinished).toHaveBeenCalledWith('completed'));
+      await user.click(await screen.findByRole('button', { name: /Back to the model/ }));
+      expect(onViewModel).toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('reports a failed run', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, body: createSSEStream([{ type: 'run_start' }, { type: 'run_error', message: 'boom' }]) } as Response);
+      const onFinished = vi.fn();
+      render(<AgentLog runId="test-run-1" onFinished={onFinished} />);
+      await waitFor(() => expect(onFinished).toHaveBeenCalledWith('error'));
+    });
+
+    it('reports a cancelled run and says the model was not changed', async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        body: createSSEStream([{ type: 'run_start' }, { type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' }]),
+      } as Response);
+      const onFinished = vi.fn();
+      render(<AgentLog runId="test-run-1" onFinished={onFinished} onViewModel={vi.fn()} />);
+      await waitFor(() => expect(onFinished).toHaveBeenCalledWith('cancelled'));
+      expect(await screen.findByText('The run was cancelled. The model was not changed.')).toBeInTheDocument();
+    });
+  });
+
   describe('Cancel (SMQ.14)', () => {
     const generator = { ...mockUser, permissions: [...mockUser.permissions, 'semantic_models:generate'] };
 

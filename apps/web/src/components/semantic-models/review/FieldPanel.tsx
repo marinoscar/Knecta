@@ -51,6 +51,7 @@ import {
   type FieldValues,
 } from './datasetDocument';
 import { fragmentProblems, isOwnFragmentProblem, problemsOf } from './ossieProblems';
+import { ProposalNotice } from '../regeneration/ProposalCompare';
 
 export interface FieldPanelProps {
   modelId: string;
@@ -296,6 +297,15 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
           <CloseIcon />
         </IconButton>
       </Box>
+
+      <ProposalNotice
+        modelId={modelId}
+        element={field}
+        modelVersion={modelVersion}
+        canWrite={canWrite}
+        onResolved={(message) => onSaved(message)}
+        onReload={onReload}
+      />
 
       {notInModel && (
         <Alert severity="info">

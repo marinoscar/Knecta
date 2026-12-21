@@ -173,6 +173,37 @@ const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field'
   evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
     : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
 }));
+// SMQ.16: a regeneration produced a new version of the accepted, edited orders.status field.
+const SM16_STATUS_FIELD = SM12_ORDER_FIELDS.find((f) => f.name === 'status');
+const SM16_STATUS_PROPOSAL = {
+  ...SM16_STATUS_FIELD,
+  description: 'Stage of the order in its lifecycle: placed, paid, shipped, delivered or returned.',
+  ai_context: { synonyms: ['order state', 'fulfilment stage'], instructions: 'Use "delivered" for completed orders; "returned" orders are not revenue.' },
+};
+for (const row of SM12_FIELD_ROWS) {
+  if (row.key === 'orders.status') Object.assign(row, { editedByUser: true, regeneratedProposal: { runId: 'r-2', summary: { description: SM16_STATUS_PROPOSAL.description } } });
+}
+const smElementDetail = (elementId) => {
+  const row = [...SM12_FIELD_ROWS, ...SM12_DATASET_ROWS].find((r) => r.id === elementId) ?? SM12_FIELD_ROWS[0];
+  const fragment = SM12_ORDER_FIELDS.find((f) => `orders.${f.name}` === row.key) ?? null;
+  return { ...row, fragment, regeneratedProposal: row.key === 'orders.status' ? { runId: 'r-2', fragment: SM16_STATUS_PROPOSAL } : null, modelVersion: 7 };
+};
+// SMQ.16: schema drift of the model against the live catalog (names and types only, never a value).
+const SM16_DRIFT = {
+  semanticModelId: 'm-1', modelVersion: 7, checkedAt: ago(1), status: 'partial',
+  schemas: [{ schema: 'public', status: 'checked' }, { schema: 'sales', status: 'checked' }],
+  newTables: [
+    { table: 'public.gift_cards', type: 'TABLE', previouslyFailed: false },
+    { table: 'sales.returns_archive', type: 'TABLE', previouslyFailed: true },
+  ],
+  removedTables: [],
+  newColumns: [{ dataset: 'orders', table: 'public.orders', column: 'sales_channel', dataType: 'character varying' }],
+  removedColumns: [{ dataset: 'orders', table: 'public.orders', field: 'orders.legacy_flag', column: 'legacy_flag' }],
+  changedTypes: [{ dataset: 'customers', table: 'public.customers', field: 'customers.postal_code', column: 'postal_code', modelType: 'integer', liveType: 'character varying' }],
+  inconclusiveTables: [{ dataset: 'stores', table: 'public.stores', reasonCode: 'permission_denied' }],
+  uncheckedFields: 2,
+  counts: { newTables: 2, removedTables: 0, newColumns: 1, removedColumns: 1, changedTypes: 1 },
+};
 function smDatasetElements(q) {
   let rows = q.get('kind') === 'field' ? SM12_FIELD_ROWS : SM12_DATASET_ROWS;
   const ds = q.get('dataset');
@@ -285,7 +316,24 @@ const smRun = (id, minutes, over = {}) => ({
   status: 'completed', plan: null, progress: null, errorMessage: null, startedAt: ago(minutes), completedAt: ago(minutes - 4.2),
   createdAt: ago(minutes), updatedAt: ago(minutes - 4.2), report: SM_REPORT, promptTokens: 212400, completionTokens: 38900, llmCalls: 19, ...over,
 });
-const SM_RUNS = [smRun('r-1', 95), smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
+// SMQ.16: a regeneration of the orders dataset, with its merge report (the `regeneration` block of the run report).
+const SM_REGENERATION_RUN = smRun('r-2', 60 * 20, {
+  instructions: 'Status codes follow the order lifecycle.', selectedTables: ['SALES.ORDERS'], promptTokens: 18400, completionTokens: 4100, llmCalls: 3,
+  report: {
+    ...SM_REPORT, outcome: 'completed_with_warnings',
+    phases: SM_PHASES.map((ph) => (ph.status === 'partial' ? { ...ph, status: 'done' } : ph)),
+    datasets: { selected: 1, generated: 1, failed: [] },
+    relationships: { kept: 3, rejected: 0, proofEnabled: true, checks: { passed: 3, inconclusive: 0, failed: 0, notChecked: 0 } },
+    metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
+    regeneration: {
+      semanticModelId: 'm-1', scope: 'datasets', datasets: ['orders'], tables: ['SALES.ORDERS'], includeMetrics: false, baseModelVersion: 6, modelVersion: 7,
+      merge: { replaced: 6, unchanged: 9, added: 1, keptProtected: 2, proposals: 1, keptRejected: 1, noLongerGenerated: 0, columnMissing: 1, notRegenerated: 0, renamed: 0 },
+      items: { added: ['field:orders.sales_channel'], proposals: ['field:orders.status'], columnMissing: ['field:orders.legacy_flag'], keptRejected: ['relationship:orders_to_promotions'] },
+      renamed: [], outOfDateOntologies: [{ id: 'o-1', name: 'Sales knowledge graph' }],
+    },
+  },
+});
+const SM_RUNS = [smRun('r-1', 95), SM_REGENERATION_RUN, smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
 const SM_LIVE_RUN = smRun('r-live', 3, {
   semanticModelId: null, name: 'General ledger', databaseName: 'gl', status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null,
   progress: { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 5, totalTables: 13, percentComplete: 40, failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 } },
@@ -311,7 +359,7 @@ const RUN_STREAM_EVENTS = [
 ];
 
 const smModel = (m) => (m.id === 'm-1'
-  ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }] } }
+  ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
 
 const ontologies = [
@@ -722,6 +770,8 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
     [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
+    [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
+    [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
     [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
     [/^\/ontologies$/, () => page(ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
@@ -810,11 +860,23 @@ const SHOTS = [
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
   { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-report-regeneration', path: '/semantic-models/m-1/run-report?run=r-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.16: regenerate one dataset (confirm dialog), schema changes (drift), and the compare view of a regenerated version.
+  { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(500); } },
+  {
+    name: 'semantic-model-drift', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      if (vp === 'phone') { await p.getByRole('button', { name: 'More', exact: true }).click(); await p.getByRole('menuitem', { name: 'Schema changes', exact: true }).click(); }
+      else await p.getByRole('button', { name: 'Schema changes', exact: true }).click();
+      await p.waitForTimeout(800);
+    },
+  },
+  { name: 'semantic-model-proposal', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.status', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Compare' }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.

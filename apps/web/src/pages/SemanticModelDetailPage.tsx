@@ -6,10 +6,13 @@
  * `/semantic-models/:id/<overview|datasets|relationships|metrics|run-report|yaml>`.
  *
  * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12 and
- * the Relationships tab is SMQ.13; the Run report shows the last run's
- * outcome until SMQ.14. Write controls need `semantic_models:write`.
+ * the Relationships tab is SMQ.13; the Run report tab is SMQ.14. Write
+ * controls need `semantic_models:write`.
+ * SMQ.16: "Schema changes" (drift), "Keep the model up to date" on Overview
+ * and regeneration of datasets or failed tables (`semantic_models:generate`),
+ * also "Retry this table" on the Run report.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
@@ -31,6 +34,7 @@ import {
   FactCheckOutlined as ValidateIcon,
   FileDownload as DownloadIcon,
   FileUpload as ImportIcon,
+  Sync as DriftIcon,
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
 import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
@@ -47,6 +51,10 @@ import { MetricsReviewTab } from '../components/semantic-models/review/MetricsRe
 import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
+import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
+import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
+import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
+import type { OutstandingFailedTable } from '../services/semanticModelRegeneration';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
@@ -164,6 +172,8 @@ export default function SemanticModelDetailPage() {
   const { hasPermission } = usePermissions();
   const canDelete = hasPermission('semantic_models:delete');
   const canWrite = hasPermission('semantic_models:write');
+  const canGenerate = hasPermission('semantic_models:generate');
+  const [driftOpen, setDriftOpen] = useState(false);
 
   const loadSummary = useCallback(async (modelId: string) => {
     try {
@@ -203,6 +213,18 @@ export default function SemanticModelDetailPage() {
     }
     await loadSummary(id);
   }, [id, loadSummary]);
+
+  // SMQ.16: tables no run could generate yet (older APIs: the last run's list)
+  const failedTables: OutstandingFailedTable[] = useMemo(
+    () => model?.failedTables ?? (model?.lastRun?.failedTables ?? []).map((t) => ({ ...t, runId: model!.lastRun!.id })),
+    [model],
+  );
+  const regeneration = useRegenerationFlow({
+    modelId: model?.id ?? id ?? '',
+    modelVersion: model?.modelVersion ?? 0,
+    failedTables,
+    onFinished: () => void refresh(),
+  });
 
   useEffect(() => {
     if (!id || tab !== 'yaml' || yaml) return;
@@ -334,6 +356,7 @@ export default function SemanticModelDetailPage() {
             onClick: () => setImportOpen(true),
             hidden: !canWrite,
           },
+          { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model },
           {
             key: 'export',
             label: 'Export',
@@ -376,14 +399,24 @@ export default function SemanticModelDetailPage() {
       </Tabs>
 
       <Box role="tabpanel" aria-label={TAB_LABEL[tab]}>
-        {tab === 'overview' && <OverviewTab model={model} />}
+        {tab === 'overview' && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <OverviewTab model={model} />
+            {model.model && (
+              <KeepUpToDateCard failedTables={failedTables} canGenerate={canGenerate} onRegenerate={regeneration.start} onCheckDrift={() => setDriftOpen(true)} />
+            )}
+          </Box>
+        )}
         {tab === 'datasets' && (
           <DatasetsReviewTab
             modelId={model.id}
             document={model.model}
             modelVersion={model.modelVersion}
             lastRun={model.lastRun}
+            failedTables={failedTables}
             canWrite={canWrite}
+            canGenerate={canGenerate}
+            onRegenerate={regeneration.start}
             onChanged={() => void refresh()}
             onReload={() => void refresh()}
           />
@@ -410,7 +443,16 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         )}
-        {tab === 'run-report' && <RunReportTab model={model} metricCounts={summary?.byKind.metric ?? null} canWrite={canWrite} />}
+        {tab === 'run-report' && (
+          <RunReportTab
+            key={model.modelVersion}
+            model={model}
+            metricCounts={summary?.byKind.metric ?? null}
+            canWrite={canWrite}
+            onRetryTable={canGenerate ? (table) => regeneration.start({ scope: 'failed_tables', tables: [table] }) : undefined}
+            retryableTables={failedTables.map((t) => t.table)}
+          />
+        )}
         {tab === 'yaml' &&
           (isLoadingYaml ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
@@ -444,6 +486,8 @@ export default function SemanticModelDetailPage() {
           onReload={() => void refresh()}
         />
       )}
+      <SchemaDriftDialog open={driftOpen} modelId={model.id} canGenerate={canGenerate} onClose={() => setDriftOpen(false)} onRegenerate={regeneration.start} />
+      {regeneration.dialogs}
 
       <Snackbar
         open={snackbar.open}

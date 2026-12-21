@@ -33,6 +33,8 @@ export interface RelationshipPanelProps {
   onRecheck: () => void;
   onClose: () => void;
   headingId?: string;
+  /** SMQ.16: the "New version available" notice, when a regenerated version waits. */
+  proposalSlot?: React.ReactNode;
 }
 
 /** The status of a relationship as a chip: words and an icon, coloured from the theme. */
@@ -60,7 +62,7 @@ export function relationshipTitle(r: Pick<ModelElement, 'summary' | 'name'>): st
   return r.summary.from && r.summary.to ? `${r.summary.from} to ${r.summary.to}` : r.name;
 }
 
-export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onEdit, onRecheck, onClose, headingId }: RelationshipPanelProps) {
+export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onEdit, onRecheck, onClose, headingId, proposalSlot }: RelationshipPanelProps) {
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
@@ -81,6 +83,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           <CloseIcon />
         </IconButton>
       </Box>
+      {proposalSlot}
 
       <PanelField label={<>Join (Ossie <code>from_columns</code>, <code>to_columns</code>)</>}>
         <CodeText block>{joinConditions(r).join('\nAND ') || 'No columns'}</CodeText>

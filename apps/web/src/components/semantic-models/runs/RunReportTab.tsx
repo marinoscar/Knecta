@@ -21,6 +21,10 @@ export interface RunReportTabProps {
   /** Metric counts of the review summary, for "metrics wait for your decision". */
   metricCounts?: ElementCounts | null;
   canWrite: boolean;
+  /** Retry one failed table through the page's regeneration flow (SMQ.16); needs `semantic_models:generate`. */
+  onRetryTable?: (table: string) => void;
+  /** Tables still on the model's failed list. */
+  retryableTables?: readonly string[];
 }
 
 function runLabel(r: RunWithReport): string {
@@ -28,7 +32,7 @@ function runLabel(r: RunWithReport): string {
   return `${runTitleDate(r.startedAt ?? r.createdAt)} · ${what}`;
 }
 
-export function RunReportTab({ model, metricCounts, canWrite }: RunReportTabProps) {
+export function RunReportTab({ model, metricCounts, canWrite, onRetryTable, retryableTables }: RunReportTabProps) {
   const [params, setParams] = useSearchParams();
   const [runs, setRuns] = useState<RunWithReport[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +101,8 @@ export function RunReportTab({ model, metricCounts, canWrite }: RunReportTabProp
           spec={isLatest ? { version: model.specVersion, valid: model.specValid } : null}
           metricsWaiting={isLatest && metricCounts ? { needsReview: metricCounts.needs_review, rejected: metricCounts.rejected } : null}
           canWrite={canWrite}
+          onRetryTable={onRetryTable}
+          retryableTables={retryableTables}
         />
       )}
     </Box>

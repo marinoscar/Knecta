@@ -1,0 +1,149 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../../../__tests__/mocks/server';
+import { render } from '../../../../__tests__/utils/test-utils';
+import { useRegenerationFlow } from '../useRegenerationFlow';
+import type { RegenerationTarget } from '../RegenerateDialog';
+import type { OutstandingFailedTable, RegenerationReport } from '../../../../services/semanticModelRegeneration';
+
+// The run view's log streams over SSE; a stub ends the run on a click.
+vi.mock('../../AgentLog', () => ({
+  AgentLog: ({ runId, onFinished, onViewModel }: { runId: string; onFinished?: (o: 'completed' | 'error') => void; onViewModel?: () => void }) => (
+    <div data-testid="agent-log">
+      Streaming {runId}
+      <button onClick={() => onFinished?.('completed')}>finish run</button>
+      <button onClick={() => onViewModel?.()}>Back to the model</button>
+    </div>
+  ),
+}));
+
+const MODEL = 'model-1';
+const FAILED: OutstandingFailedTable[] = [
+  { table: 'public.inventory', reasonCode: 'timeout', message: 'timed out', runId: 'r-0' },
+  { table: 'public.returns', reasonCode: 'permission_denied', message: 'denied', runId: 'r-0' },
+];
+
+const REPORT: RegenerationReport = {
+  semanticModelId: MODEL,
+  scope: 'datasets',
+  datasets: ['orders'],
+  tables: ['public.orders'],
+  includeMetrics: true,
+  baseModelVersion: 7,
+  modelVersion: 8,
+  merge: { replaced: 3, unchanged: 4, added: 1, keptProtected: 2, proposals: 2, keptRejected: 1, noLongerGenerated: 1, columnMissing: 1, notRegenerated: 0, renamed: 0 },
+  items: { proposals: ['field:orders.status', 'dataset:orders'], columnMissing: ['field:orders.legacy_flag'], added: ['field:orders.channel'] },
+  renamed: [],
+  outOfDateOntologies: [{ id: 'o-1', name: 'Sales graph' }],
+};
+
+function Harness({ target, onFinished }: { target: RegenerationTarget; onFinished: () => void }) {
+  const flow = useRegenerationFlow({ modelId: MODEL, modelVersion: 7, failedTables: FAILED, onFinished });
+  return (
+    <>
+      <button onClick={() => flow.start(target)}>open</button>
+      {flow.dialogs}
+    </>
+  );
+}
+
+let posted: { body: unknown; ifMatch: string | null }[] = [];
+
+function serve(create: () => Response = () => HttpResponse.json({ data: { id: 'run-9', status: 'pending' } }, { status: 201 })) {
+  posted = [];
+  server.use(
+    http.post('*/api/semantic-models/:id/runs', async ({ request }) => {
+      posted.push({ body: await request.json(), ifMatch: request.headers.get('if-match') });
+      return create();
+    }),
+    http.get('*/api/semantic-models/runs/:runId', () => HttpResponse.json({ data: { id: 'run-9', status: 'completed', report: { outcome: 'completed', regeneration: REPORT } } })),
+  );
+}
+
+describe('regeneration flow', () => {
+  beforeEach(() => serve());
+
+  it('regenerates one dataset: explains what is kept, sends the scope with If-Match, streams the run and shows the merge report', async () => {
+    const user = userEvent.setup();
+    const onFinished = vi.fn();
+    render(<Harness target={{ scope: 'datasets', datasets: ['orders'] }} onFinished={onFinished} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
+    expect(within(dialog).getByText(/Elements you accepted or edited are kept as they are/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Other datasets are not changed/)).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Instructions for this run (optional)'), 'Amounts are in cents');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Propose metrics again/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toEqual({ scope: 'datasets', datasets: ['orders'], instructions: 'Amounts are in cents', includeMetrics: true });
+    expect(posted[0].ifMatch).toBe('"7"');
+
+    const run = await screen.findByRole('dialog', { name: 'Regenerate orders' });
+    expect(within(run).getByTestId('agent-log')).toHaveTextContent('Streaming run-9');
+    expect(within(run).getByText(/the run keeps working on the server/)).toBeInTheDocument();
+    await user.click(within(run).getByRole('button', { name: 'finish run' }));
+
+    const summary = await within(run).findByRole('region', { name: 'Regenerated datasets' });
+    expect(within(summary).getByText('Version 7 → 8')).toBeInTheDocument();
+    expect(within(summary).getByText('New versions to compare').nextSibling).toHaveTextContent('2');
+    expect(within(summary).getByText('Needs your attention')).toBeInTheDocument();
+    expect(within(summary).getByRole('link', { name: 'Sales graph' })).toHaveAttribute('href', '/ontologies/o-1');
+
+    await user.click(within(run).getByRole('button', { name: 'Close' }));
+    expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('retries failed tables: lists them ticked, sends only the ticked ones', async () => {
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'failed_tables' }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Retry failed tables' });
+    const boxes = within(dialog).getAllByRole('checkbox', { name: /public\./ });
+    expect(boxes).toHaveLength(2);
+    boxes.forEach((b) => expect(b).toBeChecked());
+    expect(within(dialog).getByText('Knecta may not read this table.')).toBeInTheDocument();
+    await user.click(boxes[1]);
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toEqual({ scope: 'failed_tables', tables: ['public.inventory'], includeMetrics: false });
+  });
+
+  it('retries one table without a picker', async () => {
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'failed_tables', tables: ['public.returns'] }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Retry public.returns' });
+    expect(within(dialog).queryByRole('checkbox', { name: /public\./ })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(posted[0]?.body).toEqual({ scope: 'failed_tables', tables: ['public.returns'], includeMetrics: false }));
+  });
+
+  it('shows a refused run in words and keeps the dialog open', async () => {
+    serve(() => HttpResponse.json({ message: 'busy', code: 'RUN_IN_PROGRESS', details: { runId: 'r-5' } }, { status: 409 }));
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'new_tables', tables: ['public.returns', 'public.refunds'] }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add 2 new tables' });
+    await user.click(within(dialog).getByRole('button', { name: 'Add tables' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another run of this model is still working');
+    expect(posted[0].body).toEqual({ scope: 'new_tables', tables: ['public.returns', 'public.refunds'], includeMetrics: false });
+    expect(screen.queryByTestId('agent-log')).not.toBeInTheDocument();
+  });
+
+  it('refuses instructions over 2,000 characters', async () => {
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'datasets', datasets: ['orders', 'customers'] }} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate 2 datasets' });
+    const box = within(dialog).getByLabelText('Instructions for this run (optional)');
+    await user.click(box);
+    await user.paste('x'.repeat(2001));
+    expect(within(dialog).getByText('At most 2,000 characters')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Regenerate' })).toBeDisabled();
+  });
+});

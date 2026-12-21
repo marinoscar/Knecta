@@ -107,7 +107,8 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   timeout: 'The warehouse did not answer in time.',
   unknown_error: 'Something went wrong; the run log has the details.',
   // Failed tables and the metrics answer of a run report (SMQ.2, SMQ.8; shown by SMQ.14)
-  discovery_failed: 'Reading the table from the warehouse failed.',
+  // Also the schema drift code for a schema or table the catalog did not list (SMQ.16)
+  discovery_failed: 'Reading from the warehouse failed, so it could not be checked.',
   llm_error: 'The model call failed (a provider error or a timeout).',
   invalid_response: 'The model did not answer in the expected shape, even after one retry.',
   // Fields (SMQ.6, SMQ.12)

@@ -17,9 +17,15 @@ if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
   Range.prototype.getBoundingClientRect = () => empty;
 }
 
+// The regeneration run view (AgentLog) scrolls to its last line; jsdom has no scrollIntoView
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => undefined;
+}
+
 const mockNavigate = vi.fn();
 let mockCanDelete = true;
 let mockCanWrite = true;
+let mockCanGenerate = true;
 let mockParams: { id: string; tab?: string } = { id: 'model-1' };
 
 vi.mock('react-router-dom', async () => {
@@ -34,7 +40,13 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     hasPermission: (perm: string) =>
-      perm === 'semantic_models:delete' ? mockCanDelete : perm === 'semantic_models:write' ? mockCanWrite : true,
+      perm === 'semantic_models:delete'
+        ? mockCanDelete
+        : perm === 'semantic_models:write'
+          ? mockCanWrite
+          : perm === 'semantic_models:generate'
+            ? mockCanGenerate
+            : true,
   }),
 }));
 
@@ -52,6 +64,7 @@ describe('SemanticModelDetailPage', () => {
     vi.clearAllMocks();
     mockCanDelete = true;
     mockCanWrite = true;
+    mockCanGenerate = true;
     mockParams = { id: 'model-1' };
   });
 
@@ -289,6 +302,95 @@ describe('SemanticModelDetailPage', () => {
       // The table the last run could not build is listed, failed
       const list = await screen.findByRole('list', { name: 'Datasets of the model' });
       expect(within(list).getByRole('button', { name: /returns/ })).toHaveTextContent('Failed');
+    });
+
+    it('keeps the model up to date from Overview and the header: failed tables to retry and schema changes (SMQ.16)', async () => {
+      const user = userEvent.setup();
+      serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+      server.use(
+        http.get('*/api/semantic-models/model-1/drift', () =>
+          HttpResponse.json({
+            data: {
+              semanticModelId: 'model-1', modelVersion: 7, checkedAt: '2026-12-21T10:00:00Z', status: 'checked', schemas: [],
+              newTables: [{ table: 'public.refunds', type: 'TABLE', previouslyFailed: false }], removedTables: [], newColumns: [], removedColumns: [], changedTypes: [],
+              inconclusiveTables: [], uncheckedFields: 0, counts: { newTables: 1, removedTables: 0, newColumns: 0, removedColumns: 0, changedTypes: 0 },
+            },
+          }),
+        ),
+      );
+      renderPage();
+      const card = await screen.findByRole('region', { name: 'Keep the model up to date' });
+      expect(within(card).getByText('1 table could not be generated')).toBeInTheDocument();
+      expect(within(card).getByText('public.returns')).toBeInTheDocument();
+      await user.click(within(card).getByRole('button', { name: 'Retry failed tables' }));
+      expect(await screen.findByRole('dialog', { name: 'Retry failed tables' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      await user.click(screen.getByRole('button', { name: 'Schema changes' }));
+      const drift = await screen.findByRole('dialog', { name: 'Schema changes' });
+      expect(await within(drift).findByText('1 change found')).toBeInTheDocument();
+      await user.click(within(drift).getByRole('button', { name: 'Add the new tables' }));
+      expect(await screen.findByRole('dialog', { name: 'Add public.refunds' })).toBeInTheDocument();
+    });
+
+    describe('Run report: Retry this table (SMQ.16)', () => {
+      const report = {
+        version: 1,
+        outcome: 'completed_with_warnings',
+        datasets: { selected: 13, generated: 12, failed: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x' }] },
+        relationships: { kept: 14, rejected: 0 },
+        metrics: { kept: 0, rejected: 0 },
+        validation: { fatal: [], warnings: [], autoFixes: [] },
+        review: { ran: false, findings: [] },
+        phases: [],
+      };
+      function serveRuns() {
+        const created: unknown[] = [];
+        server.use(
+          http.get('*/api/semantic-models/model-1/runs', () =>
+            HttpResponse.json({
+              data: [
+                {
+                  id: 'run-1', semanticModelId: 'model-1', connectionId: 'conn-1', databaseName: 'retail', selectedSchemas: ['public'], selectedTables: [],
+                  status: 'completed', plan: null, progress: null, errorMessage: null, startedAt: '2026-12-21T09:14:00Z', completedAt: '2026-12-21T09:18:12Z',
+                  createdAt: '2026-12-21T09:13:58Z', updatedAt: '2026-12-21T09:18:12Z', report,
+                },
+              ],
+            }),
+          ),
+          http.get('*/api/semantic-models/model-1/elements', () => HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 10, totalPages: 0, modelVersion: 7 } })),
+          http.post('*/api/semantic-models/model-1/runs', async ({ request }) => {
+            created.push(await request.json());
+            return HttpResponse.json({ data: { id: 'run-9', status: 'pending' } }, { status: 201 });
+          }),
+          http.post('*/api/semantic-models/runs/run-9/stream', () => new HttpResponse(null, { status: 500 })),
+        );
+        return created;
+      }
+
+      it('opens the retry of that one table and starts a failed_tables run', async () => {
+        const user = userEvent.setup();
+        serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+        const created = serveRuns();
+        mockParams = { id: 'model-1', tab: 'run-report' };
+        renderPage();
+        const review = await screen.findByRole('region', { name: 'Review these first' });
+        await user.click(within(review).getByRole('button', { name: 'Retry this table' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Retry public.returns' });
+        await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(created).toEqual([{ scope: 'failed_tables', tables: ['public.returns'], includeMetrics: false }]));
+      });
+
+      it('hides the button without semantic_models:generate', async () => {
+        mockCanGenerate = false;
+        serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+        serveRuns();
+        mockParams = { id: 'model-1', tab: 'run-report' };
+        renderPage();
+        await screen.findByRole('region', { name: 'Review these first' });
+        expect(screen.getByText('public.returns')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Retry this table' })).not.toBeInTheDocument();
+      });
     });
 
     it('validates the stored model against Ossie and Knecta and links each problem to its element', async () => {

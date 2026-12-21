@@ -20,6 +20,36 @@ export interface RunPhaseReport {
   ms: number;
 }
 
+/** What a regeneration run covers (SMQ.16). */
+export type RegenerationScope = 'datasets' | 'failed_tables' | 'new_tables';
+
+/** `report.regeneration` of a regeneration run (SMQ.16): scope, merge counts and element ids per outcome. */
+export interface RegenerationReport {
+  semanticModelId: string;
+  scope: RegenerationScope;
+  datasets: string[];
+  tables: string[];
+  includeMetrics: boolean;
+  baseModelVersion: number;
+  modelVersion: number;
+  merge: {
+    replaced: number;
+    unchanged: number;
+    added: number;
+    keptProtected: number;
+    proposals: number;
+    keptRejected: number;
+    noLongerGenerated: number;
+    columnMissing: number;
+    notRegenerated: number;
+    renamed: number;
+  };
+  /** Element ids `kind:key` per outcome; a capped list ends with "+N more elements not listed". */
+  items: Partial<Record<'added' | 'replaced' | 'unchanged' | 'proposals' | 'keptRejected' | 'noLongerGenerated' | 'columnMissing' | 'notRegenerated', string[]>>;
+  renamed: { from: string; to: string }[];
+  outOfDateOntologies: { id: string; name: string }[];
+}
+
 /** `semantic_model_runs.report`, version 1 (docs/research/semantic-model-quality.md §5.4). Counts, names and reason codes; never a value. */
 export interface SemanticModelRunReport {
   version: 1;
@@ -45,6 +75,8 @@ export interface SemanticModelRunReport {
   validation: { fatal: string[]; warnings: string[]; autoFixes: string[] };
   review: { ran: boolean; skippedReason?: string; findings: { elementKey?: string; message: string }[] };
   phases: RunPhaseReport[];
+  /** Only on a regeneration run (SMQ.16). */
+  regeneration?: RegenerationReport;
 }
 
 /** What the run row carries while it runs (written by the agent as it goes). */
@@ -59,7 +91,7 @@ export interface RunLiveProgress {
 }
 
 /** A run as `GET /semantic-models/runs/:runId` and `GET /semantic-models/:id/runs` return it. */
-export interface RunWithReport extends Omit<SemanticModelRun, 'progress'> {
+export interface RunWithReport extends Omit<SemanticModelRun, 'progress' | 'report'> {
   progress: RunLiveProgress | null;
   report?: SemanticModelRunReport | null;
   promptTokens?: number | null;

@@ -47,3 +47,7 @@ export const bulkElementsSchema = z
   .strict();
 export class BulkElementsDto extends createZodDto(bulkElementsSchema) {}
 export type BulkElementsBody = z.infer<typeof bulkElementsSchema>;
+
+/** SMQ.16: apply or dismiss the regenerated version of an element. */
+export const resolveProposalSchema = z.object({ action: z.enum(['apply', 'dismiss']) }).strict();
+export class ResolveProposalDto extends createZodDto(resolveProposalSchema) {}

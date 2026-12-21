@@ -4,11 +4,13 @@
  * Relationships, Metrics, Ossie schema); "Review these first"; "Rejected by
  * checks"; the steps of the run; and its cost with the traces. Everything is
  * read from the stored report (SMQ.2); a run recorded before reports existed
- * shows an empty state that says so.
+ * shows an empty state that says so. A regeneration run (SMQ.16) adds its
+ * merge report, and a failed table can be retried from here.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import { Box, Button, Chip, Divider, Link, Paper, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Divider, Link, Paper, Typography } from '@mui/material';
+import { Replay as RetryIcon } from '@mui/icons-material';
 import { Assessment as ReportIcon, Block as CancelledIcon } from '@mui/icons-material';
 import type { RunWithReport, SemanticModelRunReport } from '../../../services/semanticModelRuns';
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
@@ -18,6 +20,7 @@ import { reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { RejectedByChecks } from './RejectedByChecks';
 import { RunTracesDialog } from './RunTracesDialog';
+import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
   OUTCOME_CHIP,
   formatDuration,
@@ -42,6 +45,13 @@ export interface RunReportViewProps {
   metricsWaiting?: { needsReview: number; rejected: number } | null;
   /** `semantic_models:write`: write controls show. */
   canWrite: boolean;
+  /**
+   * Retry one failed table through the model page's regeneration flow (SMQ.16).
+   * The button shows only with this, `semantic_models:generate` and a model.
+   */
+  onRetryTable?: (table: string) => void;
+  /** Tables still on the model's failed list; a table a later run recovered offers no retry. Omitted: every failed table of the run. */
+  retryableTables?: readonly string[];
 }
 
 function tabPath(modelId: string, tab: string, query = ''): string {
@@ -175,9 +185,11 @@ function relName(e: ModelElement): string {
   return e.name;
 }
 
-export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, canWrite }: RunReportViewProps) {
+export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, onRetryTable, retryableTables }: RunReportViewProps) {
   const { hasPermission } = usePermissions();
   const canReadTraces = hasPermission('semantic_models:read');
+  const canRetry = Boolean(onRetryTable && modelId && hasPermission('semantic_models:generate'));
+  const retryable = (table: string) => canRetry && (!retryableTables || retryableTables.includes(table));
   const [tracesOpen, setTracesOpen] = useState(false);
   const report = run.report ?? null;
   const unproven = report?.relationships.checks?.inconclusive ?? 0;
@@ -231,14 +243,10 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, ca
         }
         body={`${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()}
         action={
-          canWrite ? (
-            <Tooltip title="Retrying one table comes in a later release">
-              <span>
-                <Button variant="outlined" disabled>
-                  Retry this table
-                </Button>
-              </span>
-            </Tooltip>
+          retryable(t.table) ? (
+            <Button variant="outlined" startIcon={<RetryIcon aria-hidden />} onClick={() => onRetryTable?.(t.table)}>
+              Retry this table
+            </Button>
           ) : undefined
         }
       />,
@@ -328,6 +336,8 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, ca
           </Box>
         ))}
       </Box>
+
+      {report.regeneration && <RegenerationSummary report={report.regeneration} />}
 
       <Box sx={{ display: 'grid', gap: { xs: 2, sm: 3 }, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 2fr) minmax(0, 1fr)' }, alignItems: 'start' }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 2, sm: 3 }, minWidth: 0 }}>
