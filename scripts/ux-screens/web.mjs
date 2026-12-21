@@ -265,6 +265,51 @@ function smElements(q) {
   const pageSize = Number(q.get('pageSize') ?? 50);
   return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
 }
+// SMQ.14: the run report (mock 4) of m-1's newest run, an older run, and a run that is still going.
+const SM_PHASES = [
+  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
+  ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
+  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
+  ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
+].map(([name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms]) => ({ name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms }));
+const SM_REPORT = {
+  version: 1, outcome: 'completed_with_warnings',
+  datasets: { selected: 13, generated: 12, failed: [{ table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] },
+  relationships: { kept: 14, rejected: 3, proofEnabled: true, checks: { passed: 13, inconclusive: 1, failed: 3, notChecked: 0 } },
+  metrics: { kept: 5, rejected: 5, proposed: 10, answer: 'proposed', items: [] },
+  validation: { fatal: [], warnings: ['w1', 'w2'], autoFixes: [] }, review: { ran: true, findings: [] }, phases: SM_PHASES,
+};
+const smRun = (id, minutes, over = {}) => ({
+  id, semanticModelId: 'm-1', connectionId: 'c-1', databaseName: 'ANALYTICS', selectedSchemas: ['SALES'],
+  selectedTables: Array.from({ length: 13 }, (_, i) => `SALES.T${i}`), name: 'Sales and customers', instructions: 'Amounts are in US dollars.',
+  status: 'completed', plan: null, progress: null, errorMessage: null, startedAt: ago(minutes), completedAt: ago(minutes - 4.2),
+  createdAt: ago(minutes), updatedAt: ago(minutes - 4.2), report: SM_REPORT, promptTokens: 212400, completionTokens: 38900, llmCalls: 19, ...over,
+});
+const SM_RUNS = [smRun('r-1', 95), smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
+const SM_LIVE_RUN = smRun('r-live', 3, {
+  semanticModelId: null, name: 'General ledger', databaseName: 'gl', status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null,
+  progress: { currentStep: 'describe_datasets', currentStepLabel: 'Describing Datasets', completedTables: 5, totalTables: 13, percentComplete: 40, failedTables: [], tokensUsed: { prompt: 64200, completion: 11800, total: 76000 } },
+});
+const SM_ALL_RUNS = [SM_LIVE_RUN, ...SM_RUNS, smRun('r-failed', 60 * 30, { semanticModelId: null, name: 'Inventory snapshot', status: 'failed', errorMessage: 'The generated model has 1 fatal issue(s) and was not saved', report: { ...SM_REPORT, outcome: 'failed' } })];
+// The wizard (SMQ.14 search box): databases, schemas and tables of the Snowflake connection.
+const WIZ_TABLES = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'STORES', 'REGIONS', 'INVENTORY_SNAPSHOTS', 'PROMOTIONS']
+  .map((name, i) => ({ name, schema: 'SALES', database: 'ANALYTICS', type: 'TABLE', rowCountEstimate: [1_204_331, 4_871_002, 81_220, 92_410, 12, 3_420, 214, 9, 2_660_140, 310][i] }));
+// The run view (AgentLog) of a new run: still going, so Cancel shows.
+const RUN_STREAM_EVENTS = [
+  { type: 'run_start' },
+  { type: 'step_start', step: 'profile_tables', label: 'Profiling Tables' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDERS', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDERS', tableIndex: 0, totalTables: 3, datasetName: 'orders' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDER_LINES', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDER_LINES', tableIndex: 1, totalTables: 3, datasetName: 'order_lines' },
+  { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'SALES.ORDER_RETURNS', phase: 'discover', percentComplete: 20 },
+  { type: 'table_complete', tableName: 'SALES.ORDER_RETURNS', tableIndex: 2, totalTables: 3, datasetName: 'order_returns' },
+  { type: 'step_end', step: 'profile_tables' },
+  { type: 'step_start', step: 'describe_datasets', label: 'Describing Datasets' },
+  { type: 'progress', currentTable: 1, totalTables: 3, tableName: 'SALES.ORDERS', phase: 'generate', percentComplete: 45 },
+  { type: 'token_update', tokensUsed: { prompt: 18400, completion: 3100, total: 21500 } },
+];
+
 const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }] } }
   : m);
@@ -503,6 +548,32 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
+/** SMQ.14: the wizard up to its table step (Production warehouse, ANALYTICS), searching the tables. */
+async function wizardToTables(p, search) {
+  await p.getByRole('combobox').first().click();
+  await p.getByRole('option', { name: /Production warehouse/ }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByRole('combobox').first().click();
+  await p.getByRole('option', { name: 'ANALYTICS' }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByText('ORDERS', { exact: true }).waitFor();
+  if (search) {
+    await p.getByRole('searchbox', { name: 'Search tables' }).fill(search);
+    await p.waitForTimeout(300);
+  }
+}
+
+/** SMQ.14: start a run from the wizard; the stream stays open mid-run, so the run view shows Cancel. */
+async function startWizardRun(p) {
+  await wizardToTables(p, 'order');
+  await p.getByRole('button', { name: 'Select All' }).click();
+  await p.getByRole('button', { name: 'Next' }).click();
+  await p.getByRole('textbox', { name: /Model Name/ }).fill('Sales orders');
+  await p.getByRole('button', { name: 'Start Agent' }).click();
+  await p.getByRole('button', { name: 'Cancel run' }).waitFor();
+  await p.waitForTimeout(600);
+}
+
 async function editYamlWithProblem(p, vp) {
   // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
   if (vp === 'phone') return;
@@ -618,6 +689,7 @@ function respond(method, path) {
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
+    if (p === '/semantic-models/runs') return smRun('r-new', 0, { semanticModelId: null, status: 'pending', report: null, completedAt: null });
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
@@ -640,8 +712,13 @@ function respond(method, path) {
     [/^\/connections$/, () => page(connections)],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
-    [/^\/semantic-models\/runs$/, () => page([])],
-    [/^\/semantic-models\/([^/]+)\/runs$/, () => []],
+    [/^\/semantic-models\/runs$/, () => ({ runs: SM_ALL_RUNS, total: SM_ALL_RUNS.length, page: 1, pageSize: 20 })],
+    [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
+    [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
+    [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
+    [/^\/connections\/([^/]+)\/databases$/, () => [{ name: 'ANALYTICS' }, { name: 'MARKETING' }]],
+    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas$/, () => [{ name: 'SALES', database: 'ANALYTICS' }]],
+    [/^\/connections\/([^/]+)\/databases\/([^/]+)\/schemas\/([^/]+)\/tables$/, () => WIZ_TABLES],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
     [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
@@ -731,6 +808,12 @@ const SHOTS = [
   { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.14: the run report (mock 4), a run that is still going (reopened, polled), the Runs list, the wizard's table step with its search, and the run view.
+  { name: 'semantic-model-run-report', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  { name: 'semantic-model-run-live', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
+  { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
+  { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
@@ -830,6 +913,9 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
+            return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
+          }
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }

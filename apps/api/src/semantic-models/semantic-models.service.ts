@@ -566,6 +566,11 @@ export class SemanticModelsService {
       throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
     }
 
+    // SMQ.14: a cancelled run stays cancelled when the aborted graph reports an error
+    if (run.status === 'cancelled' && status === 'failed') {
+      return this.mapRun(run);
+    }
+
     const data: Record<string, any> = { status };
     if (status === 'executing') {
       data.startedAt = new Date();
@@ -594,6 +599,12 @@ export class SemanticModelsService {
     });
 
     return this.mapRun(updatedRun);
+  }
+
+  /** The status of a run, or null when it does not exist (SMQ.14: the SSE controller watches for `cancelled`). */
+  async getRunStatus(runId: string): Promise<string | null> {
+    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { status: true } });
+    return run?.status ?? null;
   }
 
   /**
