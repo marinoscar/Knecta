@@ -112,6 +112,9 @@ export type GroundedStepStatus =
   | 'no_datasets'
   | 'not_resolved';
 
+/** What a join check compared: the joins parsed from the SQL, or only the model's declaration. */
+export type JoinCheckSource = 'parsed_sql' | 'declared';
+
 export interface GroundedStep {
   stepId: number;
   strategy: PlanStep['strategy'];
@@ -131,6 +134,15 @@ export interface GroundedStep {
   warnings: string[];
   /** Relationship names the generated query used (set by the SQL Builder's join check). */
   relationshipsUsed?: string[];
+  /**
+   * What the SQL Builder's join check compared (DA4.3): `parsed_sql` when every
+   * join of the statement was checked against the step's relationships,
+   * `declared` when only `relationshipsUsed` was (the statement could not be
+   * analysed; a caveat says so). Absent on older plans.
+   */
+  joinCheckSource?: JoinCheckSource;
+  /** Why the statement's joins were not checked (reason code and text); set with `joinCheckSource: 'declared'`. */
+  joinCheckReason?: string;
   /** Fan-out guard (DA2.8): how the step's joins treat its measure datasets. Absent on older plans. */
   fanOut?: { classification: FanOutClass; measureDatasets: string[]; reasons: string[] };
 }
@@ -313,6 +325,12 @@ export interface VerificationReport {
 // ─── Explainer Artifacts ───
 
 export interface DataLineage {
+  /**
+   * Where datasets, joins and filters come from (DA4.3): `parsed_sql`, the SQL
+   * that ran (after any repair); `plan`, the plan (a statement could not be
+   * analysed). Absent on older messages and on answers with no query.
+   */
+  source?: 'parsed_sql' | 'plan';
   datasets: string[];
   joins: Array<{ from: string; to: string; on: string }>;
   timeWindow: string | null;

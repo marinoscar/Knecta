@@ -9,7 +9,8 @@ import { NeoOntologyService } from '../../../ontologies/neo-ontology.service';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
-import { applyUsedJoins, checkAllQueryJoins } from '../utils/join-check';
+import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-check';
+import { sqlDialectOf } from '../sql/sql-analysis';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import {
   acceptedUnmetKeys,
@@ -208,8 +209,12 @@ export function createSqlBuilderNode(
       const requirementViolations = unmetRequirementViolations(requirementChecks, acceptedUnmetKeys(state.requirementsReport));
       const requirementsSentBack = requirementViolations.length > 0;
 
-      // ── Join check: relationships must come from the step's join tree or alternatives ──
-      let violations = checkAllQueryJoins(querySpecs, joinPlan);
+      // ── Join check: relationships must come from the step's join tree or alternatives,
+      //    and the joins parsed from each statement must be those relationships (DA4.3) ──
+      const joinCheckOptions = { dialect: sqlDialectOf(databaseType) };
+      let joinReport = joinCheckReport(querySpecs, enrichedJoinPlan, joinCheckOptions);
+      let joinChecks: QueryJoinCheck[] = joinReport.checks;
+      let violations = joinReport.violations;
       if (violations.length > 0 || requirementsSentBack) {
         // The one regeneration: join violations, unmet requirements, or both
         const joinFailed = violations.length > 0;
@@ -253,7 +258,9 @@ export function createSqlBuilderNode(
         }
         if (regenerated.length > 0) {
           querySpecs = regenerated;
-          violations = checkAllQueryJoins(querySpecs, joinPlan);
+          joinReport = joinCheckReport(querySpecs, enrichedJoinPlan, joinCheckOptions);
+          joinChecks = joinReport.checks;
+          violations = joinReport.violations;
         } else if (!violations.some((v) => v.startsWith('Regeneration failed'))) {
           violations = [...violations, 'Regeneration produced no queries.'];
         }
@@ -264,6 +271,7 @@ export function createSqlBuilderNode(
         if (!joinFailed && (violations.length > 0 || regenerated.length === 0)) {
           querySpecs = originalSpecs;
           violations = [];
+          joinChecks = joinCheckReport(querySpecs, enrichedJoinPlan, joinCheckOptions).checks;
         }
         requirementChecks = checkSpecs(querySpecs);
 
@@ -320,7 +328,7 @@ export function createSqlBuilderNode(
           ? { requirementsReport: buildRequirementsReport(grounded, requirementChecks, requirementsSentBack || previouslySentBack) }
           : {}),
         // Record the relationships used; join paths become the edges actually joined
-        ...(joinPlan?.steps?.length ? { joinPlan: applyUsedJoins(joinPlan, querySpecs) } : {}),
+        ...(joinPlan?.steps?.length ? { joinPlan: applyUsedJoins(joinPlan, querySpecs, joinChecks) } : {}),
         currentPhase: 'sql_builder',
         error: undefined,
         tokensUsed: nodeTokens,
