@@ -1,0 +1,288 @@
+import { AsyncLocalStorage } from 'async_hooks';
+import { costOfCall, type PriceOverride } from '../../../llm/pricing';
+import type { EmitFn } from '../graph';
+import type { CollectedTrace } from '../types';
+import type { DataAgentTracer } from '../utils/data-agent-tracer';
+import type { ResearchBudgetSnapshot, ResearchCap, ResearchLimits, ResearchStop } from './types';
+
+/**
+ * The budget of a Deep research run (DA4.11, #344;
+ * docs/specs/DATA_AGENT_RESEARCH.md sections 6 and 7). One object tracks
+ * sub-questions, warehouse statements (probes, reconcile and corroboration
+ * queries included), model calls, spend (`llm/pricing.ts`) and elapsed time
+ * against `dataAgent.research.*`, and the run's abort signal ("Answer now").
+ *
+ * The loop asks it before each sub-run (`check('sub_question')`). The
+ * wrappers ask it before each statement (`wrapDiscovery`) and each model call
+ * (`wrapTracer`), so a cap reached inside a sub-run refuses the next
+ * statement or call: the node that made it fails as on any error and the
+ * sub-run ends with what it has.
+ *
+ * The first stop is latched: once a cap is reached (or the signal aborts),
+ * every later check returns the same stop and the loop emits
+ * `research_stopped` once.
+ */
+
+/** Thrown by the wrappers when a cap refuses a statement or a model call. */
+export class ResearchBudgetStopError extends Error {
+  constructor(readonly stop: ResearchStop) {
+    super(`Research budget reached: ${stop.cap}`);
+    this.name = 'ResearchBudgetStopError';
+  }
+}
+
+/** What is about to happen: decides which count caps it. */
+export type BudgetCheckKind = 'sub_question' | 'query' | 'llm_call';
+
+/** Per sub-run counts, fed by that sub-run's wrappers. */
+export interface BudgetCounter {
+  queries: number;
+  llmCalls: number;
+}
+
+export interface ResearchBudgetOptions {
+  /** Start of the run (ms); default now. The scope stage counts against the same wall time. */
+  startedAt?: number;
+  /** Clock (tests). */
+  now?: () => number;
+  /** The run's abort signal ("Answer now"). */
+  signal?: AbortSignal;
+  /** `benchmarks.prices` overrides, when the caller has them. */
+  priceOverrides?: readonly PriceOverride[];
+}
+
+/** One model call's usage, as a trace records it. */
+export interface BudgetCallUsage {
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+}
+
+const CAP_WORDS: Record<Exclude<ResearchCap, 'user'>, string> = {
+  maxSubQuestions: 'sub-questions',
+  maxQueries: 'queries',
+  maxLlmCalls: 'model calls',
+  maxDurationSeconds: 'seconds',
+  budgetUsd: 'USD of spend',
+};
+
+export class ResearchBudget {
+  subQuestions = 0;
+  queries = 0;
+  llmCalls = 0;
+  /** Spend of the priced calls. */
+  costUsd = 0;
+  /** False once a call had no price: `costUsd` is then a lower bound and cannot trip `budgetUsd` for that call. */
+  costKnown = true;
+  private stop: ResearchStop | null = null;
+  private readonly startedAt: number;
+  private readonly now: () => number;
+
+  constructor(
+    readonly limits: ResearchLimits,
+    private readonly options: ResearchBudgetOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.startedAt = options.startedAt ?? this.now();
+  }
+
+  /** The stop reached so far, or null. */
+  get stopped(): ResearchStop | null {
+    return this.stop;
+  }
+
+  elapsedSeconds(): number {
+    return Math.max(0, (this.now() - this.startedAt) / 1000);
+  }
+
+  /**
+   * Whether `kind` may happen now. Returns the stop (and latches it) when a
+   * cap is reached or the signal aborted; null when it may go ahead.
+   */
+  check(kind: BudgetCheckKind): ResearchStop | null {
+    if (this.stop) return this.stop;
+    const l = this.limits;
+    let stop: ResearchStop | null = null;
+    if (this.options.signal?.aborted) {
+      stop = { cap: 'user', limit: null, used: null, message: 'Stopped at your request.' };
+    } else if (this.elapsedSeconds() >= l.maxDurationSeconds) {
+      stop = capStop('maxDurationSeconds', l.maxDurationSeconds, Math.round(this.elapsedSeconds()));
+    } else if (this.costUsd >= l.budgetUsd) {
+      stop = capStop('budgetUsd', l.budgetUsd, round4(this.costUsd));
+    } else if (kind === 'sub_question' && this.subQuestions >= l.maxSubQuestions) {
+      stop = capStop('maxSubQuestions', l.maxSubQuestions, this.subQuestions);
+    } else if ((kind === 'sub_question' || kind === 'query') && this.queries >= l.maxQueries) {
+      // A sub-run needs at least one statement: none left stops before it starts
+      stop = capStop('maxQueries', l.maxQueries, this.queries);
+    } else if ((kind === 'sub_question' || kind === 'llm_call') && this.llmCalls >= l.maxLlmCalls) {
+      stop = capStop('maxLlmCalls', l.maxLlmCalls, this.llmCalls);
+    }
+    if (stop) this.stop = stop;
+    return stop;
+  }
+
+  /** Throws `ResearchBudgetStopError` when `kind` may not happen. */
+  require(kind: BudgetCheckKind): void {
+    const stop = this.check(kind);
+    if (stop) throw new ResearchBudgetStopError(stop);
+  }
+
+  recordSubQuestion(): void {
+    this.subQuestions += 1;
+  }
+
+  recordQuery(counter?: BudgetCounter): void {
+    this.queries += 1;
+    if (counter) counter.queries += 1;
+  }
+
+  /**
+   * One model call. `usage` null (a failed call) counts the call with no
+   * spend. A model with no price makes `costKnown` false.
+   */
+  recordLlmCall(usage: BudgetCallUsage | null, counter?: BudgetCounter): void {
+    this.llmCalls += 1;
+    if (counter) counter.llmCalls += 1;
+    if (!usage) return;
+    const cost = costOfCall(
+      { provider: usage.provider, model: usage.model, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens },
+      this.options.priceOverrides ?? [],
+    );
+    if (cost.known) this.costUsd += cost.usd;
+    else this.costKnown = false;
+  }
+
+  /**
+   * Calls made outside the wrappers (for example a scope stage run with the
+   * plain tracer): counted from their traces.
+   */
+  recordTraces(traces: ReadonlyArray<Pick<CollectedTrace, 'provider' | 'model' | 'promptTokens' | 'completionTokens' | 'error'>>): void {
+    for (const t of traces) this.recordLlmCall(t.error ? null : t);
+  }
+
+  snapshot(): ResearchBudgetSnapshot {
+    return {
+      subQuestions: this.subQuestions,
+      maxSubQuestions: this.limits.maxSubQuestions,
+      queries: this.queries,
+      maxQueries: this.limits.maxQueries,
+      llmCalls: this.llmCalls,
+      maxLlmCalls: this.limits.maxLlmCalls,
+      elapsedSeconds: Math.round(this.elapsedSeconds()),
+      costUsd: this.costKnown || this.costUsd > 0 ? round4(this.costUsd) : null,
+      costKnown: this.costKnown,
+    };
+  }
+
+  /**
+   * The discovery service of a sub-run (or of corroboration): every
+   * `executeQuery` (a statement: the full query, an empty-result probe, a
+   * reconcile query) asks the budget first and is counted. Dry runs
+   * (`validateQuery`) are part of their statement and are not counted.
+   */
+  wrapDiscovery<T extends { executeQuery: (...args: any[]) => Promise<any>; validateQuery: (...args: any[]) => Promise<any> }>(
+    discovery: T,
+    counter?: BudgetCounter,
+  ): T {
+    const budget = this;
+    return new Proxy(discovery, {
+      get(target, prop, receiver) {
+        if (prop === 'executeQuery') {
+          return async (...args: any[]) => {
+            budget.require('query');
+            budget.recordQuery(counter);
+            return target.executeQuery(...args);
+          };
+        }
+        if (prop === 'validateQuery') {
+          return async (...args: any[]) => {
+            // A dry run after a stop would only lead to a statement the budget refuses
+            budget.require('query');
+            return target.validateQuery(...args);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  }
+
+  /**
+   * The tracer of a sub-run or a research stage: each model call asks the
+   * budget first and is counted with its spend. Traces still go to the run's
+   * tracer (one trace list per message).
+   */
+  wrapTracer(tracer: DataAgentTracer, counter?: BudgetCounter): DataAgentTracer {
+    const budget = this;
+    const count = (trace: CollectedTrace | undefined) =>
+      budget.recordLlmCall(trace && !trace.error ? trace : null, counter);
+    const wrapped = {
+      async trace(...args: Parameters<DataAgentTracer['trace']>) {
+        budget.require('llm_call');
+        try {
+          const result = await tracer.trace(...args);
+          count(result.trace);
+          return result;
+        } catch (err) {
+          count(undefined);
+          throw err;
+        }
+      },
+      async traceStream(...args: Parameters<DataAgentTracer['traceStream']>) {
+        budget.require('llm_call');
+        try {
+          const result = await tracer.traceStream(...args);
+          count((result as { trace?: CollectedTrace }).trace);
+          return result;
+        } catch (err) {
+          count(undefined);
+          throw err;
+        }
+      },
+      getTraces: () => tracer.getTraces(),
+    };
+    return wrapped as unknown as DataAgentTracer;
+  }
+}
+
+function capStop(cap: Exclude<ResearchCap, 'user'>, limit: number, used: number): ResearchStop {
+  return {
+    cap,
+    limit,
+    used,
+    message: `Stopped at the ${cap} cap: ${used} of ${limit} ${CAP_WORDS[cap]} used.`,
+  };
+}
+
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+// ─── subQuestionId on events ───
+
+const subQuestionContext = new AsyncLocalStorage<{ subQuestionId: string }>();
+
+/** Runs `fn` with `subQuestionId` as the current sub-question (read by `tagSubQuestionEvents`). */
+export function runInSubQuestion<T>(subQuestionId: string, fn: () => Promise<T>): Promise<T> {
+  return subQuestionContext.run({ subQuestionId }, fn);
+}
+
+/** The sub-question the current async context runs, or null. */
+export function currentSubQuestionId(): string | null {
+  return subQuestionContext.getStore()?.subQuestionId ?? null;
+}
+
+/**
+ * An emit function that adds `subQuestionId` to every event sent while a
+ * sub-run is in progress (section 5, "Reused events carry subQuestionId").
+ * The research graph (#348) builds the run's `DataAgentTracer` with it, so
+ * `llm_call_start` and `llm_call_end` of a sub-run are tagged too; events
+ * outside a sub-run are sent unchanged.
+ */
+export function tagSubQuestionEvents(emit: EmitFn): EmitFn {
+  return (event) => {
+    const id = currentSubQuestionId();
+    emit(id && event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
+  };
+}

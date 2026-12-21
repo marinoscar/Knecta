@@ -32,6 +32,9 @@ export function phaseForTrace(input: Pick<LlmTraceInput, 'phase' | 'purpose'>): 
     case 'research_scope':
       // Deep research scope (DA4.9): the tool loop and the brief
       return 'research_scope';
+    case 'research_reflect':
+      // Deep research reflection (DA4.11)
+      return 'research_reflect';
     case 'executor':
       if (input.purpose.startsWith('sql_repair')) return 'repair';
       if (input.purpose.includes('chart')) return 'chart';
@@ -64,5 +67,7 @@ export function resolveGraphModels(deps: {
     router: p.router ?? structuredLlm,
     /** Deep research scope (DA4.9): tool loop and structured brief; not used by the Standard graph. */
     researchScope: p.research_scope ?? structuredLlm,
+    /** Deep research reflection (DA4.11): one structured decision per sub-run or batch; not used by the Standard graph. */
+    researchReflect: p.research_reflect ?? structuredLlm,
   };
 }

@@ -172,6 +172,9 @@ export default function SharedChatPage() {
                 }
               : undefined,
             cannotAnswer: msg.metadata.cannotAnswer,
+            // Limitations and the evidence receipt (DA4.5); the share's evidence has no ids, timings or names.
+            caveats: msg.metadata.caveats,
+            evidence: msg.metadata.evidence,
             durationMs: msg.metadata.durationMs,
             revisionsUsed: msg.metadata.revisionsUsed,
           }

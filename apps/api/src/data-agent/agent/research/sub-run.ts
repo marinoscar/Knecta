@@ -1,0 +1,245 @@
+import { StateGraph, START, END } from '@langchain/langgraph';
+import { DataAgentState, type DataAgentStateType } from '../state';
+import {
+  createDataPathNodes,
+  resolveGraphGuards,
+  routeAfterGrounding,
+  routeAfterPlanner,
+  routeAfterRouter,
+  routeAfterSqlBuilder,
+  routeAfterValidate,
+  routeAfterVerification,
+  type DataAgentGraphDeps,
+} from '../graph';
+import type {
+  CannotAnswerArtifact,
+  PlanArtifact,
+  QuerySpec,
+  RoutingInfo,
+  StepResult,
+  StepResultData,
+  VerificationReport,
+} from '../types';
+import { buildResultCaveats, noDataYetCaveats } from '../utils/result-caveats';
+import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
+import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
+import type { LocateResult } from './locate';
+import type { ResearchStop, ResearchSubQuestion } from './types';
+
+/**
+ * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
+ * section 2). A sub-question is answered by the data path of the Standard
+ * graph: Router with the located pack → Validate → Executor → Verifier, the
+ * Planner path (Grounding, SQL Builder) on escalation. The run stops before
+ * the Explainer: the report (#347) writes the text.
+ *
+ * The nodes are the Standard graph's own (`createDataPathNodes`); only the
+ * wiring differs (every edge to the Explainer ends the sub-run). Every guard
+ * and check applies; `requirementsCheck` runs whatever its Standard switch
+ * says (section 2, "Rules that hold in every stage").
+ *
+ * Clarification is not available inside a sub-run: the sub-run starts at the
+ * clarification round limit, so the Router and the Planner proceed and record
+ * their clarifying questions as assumptions. A clarify route that still ends
+ * the graph is turned into an assumption on the finding.
+ *
+ * The run's tracer and discovery service are wrapped by the budget: each
+ * model call and each warehouse statement is checked and counted, and every
+ * event carries `subQuestionId`.
+ */
+
+/** Round at which the Router and the Planner stop asking and proceed with assumptions. */
+export const SUB_RUN_CLARIFICATION_ROUND = 3;
+
+export interface SubRunDeps {
+  /** The run's graph deps: models, services, the run's emit and tracer. `fastPath` is ignored (a sub-run starts at the Router). */
+  graph: DataAgentGraphDeps;
+  budget: ResearchBudget;
+  /** Row cap of the sub-run's queries: `research.intermediateRowCap` when another sub-question depends on it, else `FULL_QUERY_ROW_CAP`. */
+  rowCap: number;
+  /** Run inputs that do not change per sub-question. */
+  run: {
+    chatId: string;
+    messageId: string;
+    userId: string;
+    userPreferences: Array<{ key: string; value: string; source: string }>;
+    ontologyDatasetNames: string[];
+  };
+  /** Context of the sub-run's prompts (the research question and its dependencies' findings; #345 fills it). Default empty. */
+  conversationContext?: string;
+}
+
+export interface SubRunResult {
+  querySpecs: QuerySpec[];
+  stepResults: StepResult[];
+  verificationReport: VerificationReport | null;
+  routing: RoutingInfo | null;
+  /** The Standard caveat list, plus step errors and no-data refusals. */
+  caveats: string[];
+  cannotAnswer: CannotAnswerArtifact | null;
+  /** The plan's ambiguities and a clarification turned into an assumption. */
+  assumptions: string[];
+  plan: PlanArtifact | null;
+  /** Rows by step id, up to `rowCap`. */
+  resultData: Record<number, StepResultData>;
+  /** The sub-run failed (a node error, or the graph threw). */
+  error: string | null;
+  /** A cap or "Answer now" refused a statement or a model call inside the sub-run. */
+  stoppedBy: ResearchStop | null;
+  /** True when the clarify route ended the sub-run (its questions are in `assumptions`). */
+  clarificationAsAssumption: boolean;
+  queries: number;
+  llmCalls: number;
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+}
+
+const toEnd = <T extends string>(route: T): T | '__end__' => (route === 'explainer' ? '__end__' : route);
+
+/**
+ * Compiles the sub-run graph from the Standard node factories. Exported for
+ * the tests that compare its wiring with the Standard graph.
+ */
+export function buildSubRunGraph(deps: DataAgentGraphDeps, rowCap: number) {
+  const nodes = createDataPathNodes(deps, { executorRowCap: rowCap, fastPath: true });
+  const g = new StateGraph(DataAgentState) as unknown as StateGraph<any, any, any, string>;
+  g.addNode('router', nodes.router!)
+    .addNode('validate', nodes.validate!)
+    .addNode('planner', nodes.planner)
+    .addNode('grounding', nodes.grounding)
+    .addNode('sql_builder', nodes.sql_builder)
+    .addNode('executor', nodes.executor)
+    .addNode('verifier', nodes.verifier)
+    .addEdge(START, 'router')
+    .addConditionalEdges('router', (s: DataAgentStateType) => toEnd(routeAfterRouter(s)), {
+      validate: 'validate',
+      planner: 'planner',
+      __end__: END,
+    })
+    .addConditionalEdges('validate', routeAfterValidate, { executor: 'executor', planner: 'planner' })
+    .addConditionalEdges('planner', (s: DataAgentStateType) => toEnd(routeAfterPlanner(s)), {
+      grounding: 'grounding',
+      __end__: END,
+    })
+    .addConditionalEdges('grounding', (s: DataAgentStateType) => toEnd(routeAfterGrounding(s)), {
+      sql_builder: 'sql_builder',
+      __end__: END,
+    })
+    .addConditionalEdges('sql_builder', (s: DataAgentStateType) => toEnd(routeAfterSqlBuilder(s)), {
+      executor: 'executor',
+      __end__: END,
+    })
+    .addEdge('executor', 'verifier')
+    .addConditionalEdges('verifier', (s: DataAgentStateType) => toEnd(routeAfterVerification(s)), {
+      sql_builder: 'sql_builder',
+      __end__: END,
+    });
+  return g.compile();
+}
+
+/**
+ * Runs one located sub-question through the Standard data path and returns
+ * its raw outputs. Never throws: a failure is returned in `error`.
+ */
+export async function runSubQuestion(
+  subQuestion: ResearchSubQuestion,
+  located: LocateResult,
+  deps: SubRunDeps,
+): Promise<SubRunResult> {
+  const started = Date.now();
+  const counter: BudgetCounter = { queries: 0, llmCalls: 0 };
+  const id = subQuestion.id;
+  const base = deps.graph;
+  const emit: DataAgentGraphDeps['emit'] = (event) =>
+    base.emit(event.subQuestionId === undefined ? { ...event, subQuestionId: id } : event);
+  const guards = resolveGraphGuards(base);
+  const graphDeps: DataAgentGraphDeps = {
+    ...base,
+    emit,
+    tracer: deps.budget.wrapTracer(base.tracer, counter),
+    discoveryService: deps.budget.wrapDiscovery(base.discoveryService, counter),
+    fastPath: true,
+    // A research run checks requirements for each finding whatever the Standard switch says
+    guards: { ...guards, requirementsCheck: { ...guards.requirementsCheck, enabled: true } },
+  };
+
+  const empty = (error: string | null, stoppedBy: ResearchStop | null, partial?: Partial<DataAgentStateType>): SubRunResult => {
+    const s = partial ?? {};
+    return assemble(s, error, stoppedBy, false, counter, started);
+  };
+
+  const pack = located.pack;
+  if (!pack) return empty('the sub-question has no context pack', null);
+
+  let finalState: DataAgentStateType;
+  try {
+    const graph = buildSubRunGraph(graphDeps, deps.rowCap);
+    finalState = (await runInSubQuestion(id, () =>
+      graph.invoke({
+        userQuestion: subQuestion.text,
+        chatId: deps.run.chatId,
+        messageId: deps.run.messageId,
+        userId: deps.run.userId,
+        ontologyId: base.ontologyId,
+        connectionId: base.connectionId,
+        databaseName: base.databaseName,
+        databaseType: base.databaseType,
+        conversationContext: deps.conversationContext ?? '',
+        previousTurn: null,
+        relevantDatasets: pack.datasets.map((d) => d.name),
+        relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml })),
+        semanticContext: semanticContextFromPack(pack),
+        contextPack: pack,
+        ontologyDatasetNames: deps.run.ontologyDatasetNames,
+        userPreferences: deps.run.userPreferences,
+        clarificationRound: SUB_RUN_CLARIFICATION_ROUND,
+      }),
+    )) as DataAgentStateType;
+  } catch (err) {
+    const stop = err instanceof ResearchBudgetStopError ? err.stop : deps.budget.stopped;
+    return empty(err instanceof Error ? err.message : String(err), stop);
+  }
+
+  const clarified = !!(finalState.plan?.shouldClarify && (finalState.plan.clarificationQuestions?.length ?? 0) > 0);
+  return assemble(finalState, finalState.error ?? null, deps.budget.stopped, clarified, counter, started);
+}
+
+function assemble(
+  s: Partial<DataAgentStateType>,
+  error: string | null,
+  stoppedBy: ResearchStop | null,
+  clarified: boolean,
+  counter: BudgetCounter,
+  started: number,
+): SubRunResult {
+  const stepResults = s.stepResults ?? [];
+  const verificationReport = s.verificationReport ?? null;
+  const routing = s.routing ?? null;
+  const plan = s.plan ?? null;
+  const assumptions = [
+    ...(plan?.ambiguities ?? []).map((a) => a.assumption).filter((a): a is string => !!a),
+    ...(clarified ? (plan?.clarificationQuestions ?? []).map((q) => q.assumption) : []),
+  ];
+  const caveats = [...buildResultCaveats(stepResults, verificationReport, routing, s.requirementsReport ?? null)];
+  for (const r of stepResults) if (r.error) caveats.push(`Step ${r.stepId} error: ${r.error}`);
+  caveats.push(...noDataYetCaveats(s.cannotAnswer ?? null));
+  if (clarified) caveats.push('A clarifying question is not asked inside a research sub-question; its assumption was used.');
+  return {
+    querySpecs: s.querySpecs ?? [],
+    stepResults,
+    verificationReport,
+    routing,
+    caveats: [...new Set(caveats)],
+    cannotAnswer: s.cannotAnswer ?? null,
+    assumptions: [...new Set(assumptions)],
+    plan,
+    resultData: s.resultData ?? {},
+    error,
+    stoppedBy,
+    clarificationAsAssumption: clarified,
+    queries: counter.queries,
+    llmCalls: counter.llmCalls,
+    tokensUsed: s.tokensUsed ?? { prompt: 0, completion: 0, total: 0 },
+    durationMs: Date.now() - started,
+  };
+}
