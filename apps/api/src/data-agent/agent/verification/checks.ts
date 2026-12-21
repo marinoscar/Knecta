@@ -7,7 +7,14 @@ import type { FanOutClass } from '../utils/fan-out';
  * cost no LLM call and run for every tier.
  */
 
-export type CodeCheckName = 'row_count' | 'grain' | 'null_keys' | 'fan_out_reconcile' | 'truncated';
+export type CodeCheckName =
+  | 'row_count'
+  | 'grain'
+  | 'null_keys'
+  | 'fan_out_reconcile'
+  | 'truncated'
+  /** DA3.2: the filters of an empty result, probed one by one (`verification/empty-result-check.ts`). */
+  | 'empty_result_probe';
 
 /**
  * - `ok`: the check ran and found nothing.

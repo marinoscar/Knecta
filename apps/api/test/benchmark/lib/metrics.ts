@@ -137,7 +137,8 @@ export function computeRunMetrics(input: MetricsInput): RunMetrics {
         // warehouse: dry runs, connecting and executing), apart from LLM time.
         if (event.warehouse && typeof event.warehouse === 'object') {
           const w = event.warehouse;
-          addTo(phaseDurationsMs, 'warehouse', (w.validateMs ?? 0) + (w.connectMs ?? 0) + (w.executeMs ?? 0));
+          // DA3.2: `probeMs` is the empty-result probe's warehouse time (probes, evidence, the query not kept)
+          addTo(phaseDurationsMs, 'warehouse', (w.validateMs ?? 0) + (w.connectMs ?? 0) + (w.executeMs ?? 0) + (w.probeMs ?? 0));
         }
         break;
       case 'message_complete':

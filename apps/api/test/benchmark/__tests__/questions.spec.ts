@@ -9,8 +9,8 @@ describe('questions.yaml', () => {
     expect(questions.length).toBeGreaterThanOrEqual(60);
   });
 
-  // Categories added by epic #166 start smaller (information: 4 questions, DA3.6)
-  const MIN_QUESTIONS: Partial<Record<string, number>> = { information: 4 };
+  // Categories added by epic #166 start smaller (empty_result: 3, DA3.2; information: 4, DA3.6)
+  const MIN_QUESTIONS: Partial<Record<string, number>> = { empty_result: 3, information: 4 };
   it.each(CATEGORIES)('has enough questions in category %s', (category) => {
     expect(questions.filter((q) => q.category === category).length).toBeGreaterThanOrEqual(MIN_QUESTIONS[category] ?? 6);
   });

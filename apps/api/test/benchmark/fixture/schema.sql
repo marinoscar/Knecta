@@ -16,6 +16,10 @@
 --     stores.manager_id: manages)
 --   * stored values that differ from how people say them: customers.state_code
 --     holds 'CA' not 'California'; orders.status holds 'Cancelled'.
+--   * stored values the value index does not hold (DA3.2 empty-result probe):
+--     promotions.promo_code is a lower-case unique code ('holiday24'; a key, so
+--     not indexed) and customers.postal_code is a zero-padded text code
+--     ('02108'; number-like, so not indexed).
 
 DROP SCHEMA IF EXISTS knecta_bench CASCADE;
 CREATE SCHEMA knecta_bench;
@@ -48,6 +52,7 @@ CREATE TABLE knecta_bench.products (
 CREATE TABLE knecta_bench.promotions (
   promotion_id    INTEGER PRIMARY KEY,
   promotion_name  VARCHAR NOT NULL,
+  promo_code      VARCHAR NOT NULL UNIQUE,
   discount_pct    NUMERIC(5, 2) NOT NULL,
   start_date      DATE NOT NULL,
   end_date        DATE NOT NULL
@@ -96,6 +101,7 @@ CREATE TABLE knecta_bench.customers (
   email          VARCHAR NOT NULL,
   state_code     VARCHAR NOT NULL REFERENCES knecta_bench.states (state_code),
   city           VARCHAR NOT NULL,
+  postal_code    VARCHAR NOT NULL,
   segment        VARCHAR NOT NULL,
   signup_date    DATE NOT NULL
 );

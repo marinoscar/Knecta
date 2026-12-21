@@ -12,7 +12,7 @@ import {
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
-import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../common/schemas/settings.schema';
+import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
@@ -48,6 +48,11 @@ export interface DataAgentGraphDeps {
    * (`DEFAULT_GUARD_SETTINGS`); see `resolveGraphGuards`.
    */
   guards?: GuardSettings;
+  /**
+   * `dataAgent.valueIndex.denyPatterns` (DA3.2): the empty-result probe offers
+   * no stored values of a field that matches one. Absent means the defaults.
+   */
+  valueIndexDenyPatterns?: string[];
 }
 
 /** The guards a graph runs with: the deps' guards, or the defaults when absent. */
@@ -160,7 +165,11 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
     .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.information.enabled))
     .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
     .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
-    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
+    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, {
+      // Empty-result probe (DA3.2, #169)
+      ...guards.emptyResultProbe,
+      denyPatterns: deps.valueIndexDenyPatterns ?? DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+    }))
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
     .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, { answerNumbers: guards.answerNumbers.enabled }));
 

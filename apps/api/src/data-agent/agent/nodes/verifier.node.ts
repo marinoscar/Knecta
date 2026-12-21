@@ -2,6 +2,7 @@ import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
 import { VerificationReport, VerificationCheck, StepResultData } from '../types';
 import { CodeCheckResult, reconcileTotals, runCodeChecks } from '../verification/checks';
+import { checkEmptyResultProbe } from '../verification/empty-result-check';
 import { EmitFn } from '../graph';
 import { buildVerifierPrompt } from '../prompts/verifier.prompt';
 import { SandboxService } from '../../../sandbox/sandbox.service';
@@ -89,6 +90,8 @@ export function runStepCodeChecks(state: DataAgentStateType): CodeCheckResult[] 
       classification,
       reconcile,
     });
+    // DA3.2: the empty-result probe's outcome, when the Executor probed the step's filters
+    if (r.emptyResultProbe) checks.push(checkEmptyResultProbe(r.emptyResultProbe));
     for (const c of checks) {
       results.push({ ...c, stepId: r.stepId, source: 'code', message: `Step ${r.stepId}: ${c.message}` });
     }
