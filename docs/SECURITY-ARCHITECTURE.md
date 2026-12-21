@@ -148,7 +148,7 @@ Email and password is one more way into the same Knecta account, next to Google 
 - **Safeguards when turning it off.** 409 `NO_OTHER_SIGN_IN_METHOD` without a single sign-on provider; 409 `WOULD_LOCK_OUT_SUPER_ADMIN` when the super administrator has no single sign-on identity.
 - **Effect.** Existing sessions are not revoked. Password sign-in and the password routes answer 404 from then on; stored hashes are kept.
 - **Audit.** `auth.password_sign_in_switched` `{ enabled, previous }`, with the administrator as actor (no actor for the bootstrap).
-- **Limits.** The identity check proves that the super administrator has a single sign-on identity, not that the provider still works; recovery is to remove the provider variables, which forces passwords on. A user marked "must change" keeps that mark while passwords are off: their single sign-on session is limited to the change route, which answers 404, until passwords are turned on again.
+- **Limits.** The identity check proves that the super administrator has a single sign-on identity, not that the provider still works; recovery is to remove the provider variables, which forces passwords on. While passwords are off, the "must change" mark is ignored (no `pcr` is issued, refresh drops it, `JwtAuthGuard` does not block, `/me` reports `passwordChangeRequired: false`), so a single sign-on user is never stuck on a change route that answers 404; the mark applies again when passwords are turned back on.
 
 ### Three ways to set a password
 

@@ -52,7 +52,7 @@ Turning it off:
 - makes password sign-in and every password route answer 404 from then on. Stored passwords are kept and work again when it is turned on;
 - is refused while no single sign-on provider is configured (409 `NO_OTHER_SIGN_IN_METHOD`; the switch is locked on);
 - is refused while the super administrator has no Google or Microsoft identity (409 `WOULD_LOCK_OUT_SUPER_ADMIN`). Sign in once with single sign-on as `INITIAL_ADMIN_EMAIL` first;
-- can leave a user stuck whose password is marked "must change": their single sign-on session still asks for a new password, and the change route answers 404. Turn password sign-in on until they have changed it.
+- suspends the "must change" mark: a user marked "must change" who signs in with single sign-on is not asked for a new password while passwords are off. The mark applies again when password sign-in is turned back on.
 
 The route behind the switch is `PUT /api/admin/auth/password-sign-in` `{ "enabled": true }` ([API.md](../API.md)). Each change is audited as `auth.password_sign_in_switched`. `PATCH /api/system-settings` cannot change it (400 `USE_SIGN_IN_METHOD_ROUTE`).
 
