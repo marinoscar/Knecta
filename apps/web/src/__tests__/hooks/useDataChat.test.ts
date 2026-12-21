@@ -201,3 +201,81 @@ describe('useDataChat — preference events', () => {
     });
   });
 });
+
+describe('useDataChat — ontology switched off for the Data Agent', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const onOntology = (dataAgentEnabled: boolean): DataChat => ({
+    ...chat,
+    ontology: { id: 'ont-1', name: 'Legacy CRM', status: 'ready', datasetCount: 2, semanticModelId: 'sm-1', dataAgentEnabled },
+  });
+
+  it('is unavailable when the chat says its ontology is off', async () => {
+    vi.mocked(api.getDataChat).mockResolvedValue(onOntology(false));
+    const hook = renderHook(() => useDataChat());
+    await act(async () => {
+      await hook.result.current.loadChat('chat-1');
+    });
+    expect(hook.result.current.ontologyUnavailable).toBe(true);
+  });
+
+  it('is available for an ontology that is on, or a chat without the flag', async () => {
+    vi.mocked(api.getDataChat).mockResolvedValue(onOntology(true));
+    const hook = renderHook(() => useDataChat());
+    await act(async () => {
+      await hook.result.current.loadChat('chat-1');
+    });
+    expect(hook.result.current.ontologyUnavailable).toBe(false);
+
+    vi.mocked(api.getDataChat).mockResolvedValue(chat);
+    await act(async () => {
+      await hook.result.current.loadChat('chat-1');
+    });
+    expect(hook.result.current.ontologyUnavailable).toBe(false);
+  });
+
+  it('turns unavailable on a 409 ONTOLOGY_NOT_AVAILABLE, without an error banner, and resets on the next load', async () => {
+    vi.mocked(api.getDataChat).mockResolvedValue(chat);
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValue(
+      Object.assign(new Error('Ontology is not available in the Data Agent'), { status: 409, code: 'ONTOLOGY_NOT_AVAILABLE' }),
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const hook = renderHook(() => useDataChat());
+    await act(async () => {
+      await hook.result.current.loadChat('chat-1');
+    });
+
+    await act(async () => {
+      await hook.result.current.sendMessage('Revenue by region?');
+    });
+    expect(hook.result.current.ontologyUnavailable).toBe(true);
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.messages).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await hook.result.current.loadChat('chat-1');
+    });
+    expect(hook.result.current.ontologyUnavailable).toBe(false);
+  });
+
+  it('keeps other send errors as errors', async () => {
+    vi.mocked(api.getDataChat).mockResolvedValue(chat);
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('Boom'), { status: 500 }));
+    const hook = renderHook(() => useDataChat());
+    await act(async () => {
+      await hook.result.current.loadChat('chat-1');
+    });
+    await act(async () => {
+      await hook.result.current.sendMessage('Revenue by region?');
+    });
+    expect(hook.result.current.ontologyUnavailable).toBe(false);
+    expect(hook.result.current.error).toBe('Boom');
+  });
+});
