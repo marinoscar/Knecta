@@ -2350,6 +2350,25 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | DELETE | `/preferences` | write | Clear all (204) |
 | POST | `/api/data-agent/mcp` | MCP access token | Tools for hosted AI clients, see `docs/specs/MCP.md` |
 
+#### GET /data-agent/chats
+The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) and other users' chats never appear, in the items or in `total`.
+
+**Query Parameters:** `page` (default 1), `pageSize` (default 20, at most 100), `search` (chat name, case-insensitive contains), `ontologyId`, `sortBy` (`createdAt`, `updatedAt`, `name`; default `updatedAt`), `sortOrder` (`asc`, `desc`; default `desc`). **The search text is never logged**: request URLs of this endpoint are logged and traced with `search=[redacted]`.
+
+**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`) and `lastAnswer`:
+
+```json
+{
+  "id": "c0ffee00-0000-4000-8000-000000000001",
+  "name": "Revenue by region",
+  "ontology": { "name": "Sales", "status": "ready", "dataAgentEnabled": true },
+  "updatedAt": "2026-12-21T10:00:00.000Z",
+  "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
+}
+```
+
+`lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
 Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
 

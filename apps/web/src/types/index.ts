@@ -608,6 +608,11 @@ export interface DataChat {
   createdAt: string;
   updatedAt: string;
   messages?: DataChatMessage[];
+  /**
+   * Outcome of the chat's last assistant message (HOME.8, #405); null when the
+   * chat has no answer yet. Set on `GET /api/data-agent/chats` items only.
+   */
+  lastAnswer?: LastAnswer | null;
 }
 
 /** A kind of explicit requirement the question states (DA3.3). */

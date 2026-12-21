@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
-import { Add as AddIcon, ForumOutlined as ChatsIcon } from '@mui/icons-material';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ChatSidebar, NEW_QUESTION_PATH } from '../components/data-agent/ChatSidebar';
+import { ChatSidebar } from '../components/data-agent/ChatSidebar';
 import { ChatView } from '../components/data-agent/ChatView';
 import { ChatInput } from '../components/data-agent/ChatInput';
 import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel';
@@ -14,7 +13,8 @@ import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnav
 import { FirstRun } from '../components/home/FirstRun';
 import { useNotifications } from '../contexts/NotificationContext';
 import { getHomeSummary } from '../services/api';
-import type { HomeSetup } from '../types';
+import type { HomeOntology, HomeSetup } from '../types';
+import { ChatsPage } from './ChatsPage';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -22,7 +22,7 @@ import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import { useShellMainVariant } from '../components/shell';
-import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, EmptyState, ErrorBanner } from '../ui';
+import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, ErrorBanner } from '../ui';
 
 /**
  * The shell's top bar on a phone: the theme's toolbar height plus the bar's
@@ -36,8 +36,6 @@ function phoneAppBarHeight(toolbarMinHeight: unknown): string {
 }
 
 export default function DataAgentPage() {
-  // A chat renders edge to edge: no shell padding, and only the thread scrolls.
-  useShellMainVariant('full-bleed');
   const { chatId } = useParams<{ chatId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -153,6 +151,8 @@ export default function DataAgentPage() {
   // Not ready: home's first-run guidance is shown here too (#404), polled while a run is active.
   const [setupState, setSetupState] = useState<'loading' | 'ready' | 'not_ready' | 'unknown'>('loading');
   const [setup, setSetup] = useState<HomeSetup | null>(null);
+  // The ontologies the Chats page offers as filter chips (the summary's ready ontologies).
+  const [summaryOntologies, setSummaryOntologies] = useState<HomeOntology[] | null>(null);
   const summaryRequest = useRef(0);
   const refreshSummary = useCallback(async () => {
     const request = ++summaryRequest.current;
@@ -160,6 +160,7 @@ export default function DataAgentPage() {
       const summary = await getHomeSummary();
       if (request !== summaryRequest.current) return;
       setSetup(summary.setup);
+      setSummaryOntologies(summary.ontologies);
       setSetupState(summary.state === 'ready' ? 'ready' : 'not_ready');
     } catch {
       // A failed poll keeps what is shown; a failed first read falls back to the plain state.
@@ -276,6 +277,19 @@ export default function DataAgentPage() {
 
   const noChatOpen = !chatId;
   const needsSetup = noChatOpen && setupState === 'not_ready';
+  // `/agent` with no chat open is the Chats history page (#405), on every width, unless
+  // no ontology is ready yet (first-run guidance instead). It is an ordinary padded page
+  // that scrolls; a chat (and the first-run guidance beside the rail) renders edge to edge.
+  const showHistory = noChatOpen && !needsSetup;
+  useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
+
+  if (showHistory) {
+    return (
+      <Box data-testid="data-agent-page">
+        <ChatsPage ontologies={summaryOntologies} />
+      </Box>
+    );
+  }
 
   return (
     <Box
@@ -334,25 +348,7 @@ export default function DataAgentPage() {
                 onNotifyWhenReadyChange={setNotifyWhenReady}
               />
             </Box>
-          ) : setupState === 'loading' ? null : hasRail ? (
-            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <EmptyState
-                Icon={ChatsIcon}
-                title="Pick a chat, or ask a new question"
-                action={{ key: 'new-question', label: 'New question', Icon: AddIcon, to: NEW_QUESTION_PATH }}
-              />
-            </Box>
-          ) : (
-            // Below `md` there is no rail: the list is this screen.
-            <ChatSidebar
-              variant="page"
-              chats={chats}
-              onSelectChat={handleSelectChat}
-              onDeleteChat={handleDeleteChat}
-              onRenameChat={renameChat}
-              isLoading={chatsLoading}
-            />
-          )
+          ) : null
         ) : (
           <>
             <ChatView

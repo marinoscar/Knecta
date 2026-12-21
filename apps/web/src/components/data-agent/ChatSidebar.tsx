@@ -26,7 +26,7 @@ import {
   MoreHoriz as MoreIcon,
   Search as SearchIcon,
 } from '@mui/icons-material';
-import type { DataChat, LastAnswer } from '../../types';
+import type { DataChat } from '../../types';
 import { useConfirm } from '../../ui';
 import { chatOutcome } from '../../utils/chatOutcome';
 
@@ -43,9 +43,6 @@ interface ChatSidebarProps {
    */
   variant?: 'rail' | 'page';
 }
-
-/** A chat as the list may receive it once the list endpoint returns the last answer (#405). */
-type ChatWithLastAnswer = DataChat & { lastAnswer?: LastAnswer | null };
 
 /** Where "New question" goes: every chat starts from home's composer (epic #397). */
 export const NEW_QUESTION_PATH = '/';
@@ -95,7 +92,7 @@ function groupChatsByDate(chats: DataChat[]): DateGroup[] {
 
 /** The row's status line: the ontology, then the outcome of the last answer when the list carries it. */
 function ChatStatusLine({ chat }: { chat: DataChat }) {
-  const outcome = chatOutcome((chat as ChatWithLastAnswer).lastAnswer);
+  const outcome = chatOutcome(chat.lastAnswer);
   const ontologyName = chat.ontology?.name;
   if (!ontologyName && !outcome) return null;
   return (

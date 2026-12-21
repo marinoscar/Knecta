@@ -111,11 +111,28 @@ const imports = [
   { id: 'i-2', name: 'Supplier price list', sourceFileName: 'suppliers.csv', sourceFileType: 'csv', sourceFileSizeBytes: 310_000, sourceStoragePath: 'x', status: 'importing', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: 'c-2', connection: { id: 'c-2', name: 'Operations Postgres', dbType: 'postgresql' }, createdByUserId: 'u-1', createdAt: ago(6), updatedAt: ago(1) },
   { id: 'i-3', name: 'Crew roster', sourceFileName: 'crews.csv', sourceFileType: 'csv', sourceFileSizeBytes: 54_000, sourceStoragePath: 'x', status: 'pending', config: null, parseResult: null, outputTables: null, totalRowCount: null, totalSizeBytes: null, errorMessage: null, connectionId: null, connection: null, createdByUserId: 'u-1', createdAt: ago(2), updatedAt: ago(2) },
 ];
+// GET /api/data-agent/chats items carry `lastAnswer` (HOME.8, #405): the Chats page and the rail show it.
+const SALES = { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' };
+const ASSETS = { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' };
+const LEDGER = { id: 'o-4', name: 'Ledger', status: 'ready', datasetCount: 9, semanticModelId: 'm-3' };
+const answer = (status, mode = 'standard', extra = {}) => ({ status, mode, verified: false, caveatCount: 0, ...extra });
 const chats = [
-  { id: 'ch-1', name: 'Top customers by revenue', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' }, ownerId: 'u-1', createdAt: ago(30), updatedAt: ago(25) },
-  { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(60 * 3), updatedAt: ago(60 * 3) },
-  { id: 'ch-3', name: 'Returns trend this quarter', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' }, ownerId: 'u-1', createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
-];
+  { id: 'ch-1', name: 'Top customers by revenue', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(30), updatedAt: ago(25), lastAnswer: answer('answered', 'standard', { verified: true }) },
+  { id: 'ch-4', name: 'Why did returns rise in the third quarter?', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(9), updatedAt: ago(1), lastAnswer: answer('running', 'deep_research') },
+  { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontology: ASSETS, ownerId: 'u-1', createdAt: ago(60 * 3), updatedAt: ago(60 * 3), lastAnswer: answer('answered', 'standard', { caveatCount: 1 }) },
+  { id: 'ch-3', name: 'Returns trend this quarter', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(60 * 26), updatedAt: ago(60 * 26), lastAnswer: answer('answered') },
+  { id: 'ch-5', name: 'Crew hours by supervisor, Lucía Hernández', ontologyId: 'o-2', ontology: ASSETS, ownerId: 'u-1', createdAt: ago(60 * 27), updatedAt: ago(60 * 27), lastAnswer: answer('clarification') },
+  { id: 'ch-6', name: 'Unreconciled entries by account', ontologyId: 'o-4', ontology: LEDGER, ownerId: 'u-1', createdAt: ago(60 * 28), updatedAt: ago(60 * 28), lastAnswer: answer('cannot_answer') },
+  { id: 'ch-7', name: 'Contractor cost per work order', ontologyId: 'o-2', ontology: ASSETS, ownerId: 'u-1', createdAt: ago(60 * 24 * 9), updatedAt: ago(60 * 24 * 9), lastAnswer: answer('answered') },
+  { id: 'ch-8', name: 'Accounts managed by Carlos Ramírez', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(60 * 24 * 12), updatedAt: ago(60 * 24 * 12), lastAnswer: answer('failed') },
+  { id: 'ch-9', name: 'Customers with no order in 90 days', ontologyId: 'o-1', ontology: SALES, ownerId: 'u-1', createdAt: ago(60 * 24 * 40), updatedAt: ago(60 * 24 * 40), lastAnswer: null },
+].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+/** The list honours the page's `search` and `ontologyId` filters. */
+function chatList(q) {
+  const search = (q.get('search') ?? '').toLowerCase();
+  const ontologyId = q.get('ontologyId');
+  return page(chats.filter((c) => (!search || c.name.toLowerCase().includes(search)) && (!ontologyId || c.ontologyId === ontologyId)));
+}
 // HOME.4 (epic #397): GET /api/home/summary for a workspace that is ready to ask.
 const HOME_SUMMARY = {
   state: 'ready',
@@ -511,7 +528,7 @@ function respond(method, path) {
     [/^\/data-imports\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
-    [/^\/data-agent\/chats$/, () => page(chats)],
+    [/^\/data-agent\/chats$/, () => chatList(q)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
     [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : chatDetail)],
@@ -563,9 +580,9 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
-  // HOME.7 (#404): every chat starts from home; /agent with no chat open is the list
-  // (a rail and "Pick a chat, or ask a new question" on a desktop, the list itself on a phone).
-  { name: 'agent-chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // HOME.8 (#405, mock 6): `/agent` with no chat open is the Chats history page on every
+  // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
+  { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
