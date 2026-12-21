@@ -7,7 +7,8 @@ import type { TableProfile } from './profile/table-profile';
 import type { ProposedRelationship } from './relationships/relationship-proposals';
 import type { RelationshipOutcome, RunRelationshipsDetail } from './relationships/relationship-outcome';
 import type { MetricOutcome, ProposedMetric } from './metrics/metric-checks';
-import type { MetricsProposalReport } from './report/run-report';
+import type { MetricsProposalReport, RunRepairsReport } from './report/run-report';
+import type { VerifyFinding } from './verify/verify-findings';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -140,12 +141,32 @@ export const AgentState = Annotation.Root({
     default: () => null,
   }),
 
-  // SMQ.2: structural validation and quality review outcome (validate_model)
+  // SMQ.2: structural validation and review outcome (verify_model, SMQ.9)
   validation: Annotation<RunValidationReport | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),
   review: Annotation<RunReviewReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // SMQ.9: findings of verify_model (with the reviewer's suggested fixes, in
+  // memory only: never logged), how many verify passes ran, and the single
+  // repair pass
+  verifyFindings: Annotation<VerifyFinding[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+  verifyPasses: Annotation<number>({
+    reducer: (_, next) => next,
+    default: () => 0,
+  }),
+  repairAttempted: Annotation<boolean>({
+    reducer: (_, next) => next,
+    default: () => false,
+  }),
+  repairs: Annotation<RunRepairsReport | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),
@@ -167,7 +188,7 @@ export const AgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => null,
   }),
-  // Ossie schema result of the stored document (SMQ.4), set by validate_model
+  // Ossie schema result of the stored document (SMQ.4), set by verify_model
   specValidation: Annotation<{
     specVersion: string;
     valid: boolean;

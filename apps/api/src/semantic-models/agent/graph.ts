@@ -8,7 +8,9 @@ import { createProveRelationshipsNode } from './nodes/prove-relationships';
 import { createAssembleModelNode } from './nodes/assemble-model';
 import { createProposeMetricsNode } from './nodes/propose-metrics';
 import { createCheckMetricsNode } from './nodes/check-metrics';
-import { createValidateModelNode } from './nodes/validate-model';
+import { createVerifyModelNode } from './nodes/verify-model';
+import { createRepairModelNode, routeAfterRepair } from './nodes/repair-model';
+import { isRepairable } from './verify/verify-findings';
 import { createPersistNode } from './nodes/persist-model';
 import { createFailRunNode } from './nodes/fail-run';
 import { PhaseTracker } from './report/phase-tracker';
@@ -33,6 +35,10 @@ export interface GenerationSettings {
   metricsMaxPerModel: number;
   /** SMQ.8: `semanticModel.metrics.dryRun.enabled` */
   metricsDryRunEnabled: boolean;
+  /** SMQ.9: `semanticModel.verifier.enabled` */
+  verifierEnabled: boolean;
+  /** SMQ.9: `semanticModel.verifier.tokenBudget` */
+  verifierTokenBudget: number;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
@@ -43,6 +49,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   proveRelationships: semanticModelSettingsSchema.parse({}).proveRelationships.enabled,
   metricsMaxPerModel: semanticModelSettingsSchema.parse({}).metrics.maxPerModel,
   metricsDryRunEnabled: semanticModelSettingsSchema.parse({}).metrics.dryRun.enabled,
+  verifierEnabled: semanticModelSettingsSchema.parse({}).verifier.enabled,
+  verifierTokenBudget: semanticModelSettingsSchema.parse({}).verifier.tokenBudget,
 };
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
@@ -83,12 +91,37 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
       if (outcomes.length === 0) return 'skipped';
       return outcomes.some((o) => o.kept && o.checkStatus === 'inconclusive') ? 'partial' : 'done';
     }
-    case 'validate_model':
+    case 'verify_model': {
       if (out.validation?.fatal?.length > 0 || out.error) return 'failed';
-      return out.review && !out.review.ran ? 'partial' : 'done';
+      // SMQ.9: this pass's reviewer; switched off counts as skipped
+      if (out.review?.skippedReason === 'verifier_disabled') return 'skipped';
+      const passes: any[] = out.review?.passes ?? [];
+      const last = passes[passes.length - 1];
+      return !last || last.reviewer !== 'ran' ? 'partial' : 'done';
+    }
+    case 'repair_model': {
+      const repairs = out.repairs;
+      if (!repairs || !repairs.ran) return 'failed';
+      return repairs.notApplied > 0 ? 'partial' : 'done';
+    }
     default:
       return 'done';
   }
+}
+
+/**
+ * Route after verification (SMQ.9): a fatal issue fails the run; open
+ * findings with a suggested fix on the first pass go to the single repair;
+ * otherwise the model is saved (findings left open are recorded). A second
+ * verify pass never triggers a second repair.
+ */
+export function routeAfterVerify(state: AgentStateType): 'persist_model' | 'fail_run' | 'repair_model' {
+  const route = routeAfterValidation(state);
+  if (route === 'fail_run') return route;
+  if (!state.repairAttempted && (state.verifyPasses ?? 0) <= 1 && (state.verifyFindings ?? []).some(isRepairable)) {
+    return 'repair_model';
+  }
+  return 'persist_model';
 }
 
 /** Route after validation: a fatal issue (or no model) fails the run; nothing is saved as ready. */
@@ -118,7 +151,7 @@ export function buildAgentGraph(
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
   const tracker = new PhaseTracker();
   const models = resolveGenerationModels(llm);
-  for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier])) tracker.attachTo(model);
+  for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier, models.repair])) tracker.attachTo(model);
   const discovery = tracker.countingProxy(discoveryService);
 
   const phase = (name: string, node: NodeFn) => async (state: AgentStateType) => {
@@ -166,8 +199,13 @@ export function buildAgentGraph(
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,
     ) as NodeFn))
-    .addNode('validate_model', phase('validate_model', createValidateModelNode(
+    // SMQ.9: verify (structural, Ossie, consistency, reviewer), then at most one repair
+    .addNode('verify_model', phase('verify_model', createVerifyModelNode(
       models.verifier, semanticModelsService, runId, emitProgress,
+      { enabled: settings.verifierEnabled, tokenBudget: settings.verifierTokenBudget },
+    ) as NodeFn))
+    .addNode('repair_model', phase('repair_model', createRepairModelNode(
+      models.repair, semanticModelsService, runId, emitProgress,
     ) as NodeFn))
     .addNode('persist_model', createPersistNode(prisma))
     .addNode('fail_run', createFailRunNode(prisma))
@@ -180,8 +218,9 @@ export function buildAgentGraph(
     .addEdge('prove_relationships', 'propose_metrics')
     .addEdge('propose_metrics', 'check_metrics')
     .addEdge('check_metrics', 'assemble_model')
-    .addEdge('assemble_model', 'validate_model')
-    .addConditionalEdges('validate_model', routeAfterValidation, ['persist_model', 'fail_run'])
+    .addEdge('assemble_model', 'verify_model')
+    .addConditionalEdges('verify_model', routeAfterVerify, ['repair_model', 'persist_model', 'fail_run'])
+    .addConditionalEdges('repair_model', routeAfterRepair, ['verify_model', 'persist_model'])
     .addEdge('persist_model', END)
     .addEdge('fail_run', END);
 

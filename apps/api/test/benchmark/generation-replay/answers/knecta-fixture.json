@@ -880,5 +880,7 @@
       }
     ]
   },
-  "review": "QUALITY_OK"
+  "review": {
+    "findings": []
+  }
 }

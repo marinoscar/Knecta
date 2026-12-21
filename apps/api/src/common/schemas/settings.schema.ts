@@ -172,6 +172,11 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
  * - `metrics` (SMQ.8, #316): the most metrics `propose_metrics` may propose
  *   per model, and whether `check_metrics` dry-runs each metric on the
  *   warehouse (off: every kept metric is `inconclusive`).
+ * - `verifier` (SMQ.9, #317): `verify_model` runs deterministic consistency
+ *   checks and one reviewer call, and may trigger one repair pass. Off, only
+ *   the structural and Ossie schema checks run (the review is recorded as
+ *   skipped). `tokenBudget`: the estimated prompt size above which the
+ *   reviewer sees one connected group of datasets per call.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -192,11 +197,18 @@ export const semanticModelMetricsSettingsSchema = z.object({
   dryRun: z.object({ enabled: z.boolean().default(true) }).default({}),
 });
 
+/** SMQ.9 (#317): verifier with one repair pass. */
+export const semanticModelVerifierSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  tokenBudget: z.number().int().min(1000).max(500000).default(30000),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
   proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
   metrics: semanticModelMetricsSettingsSchema.default({}),
+  verifier: semanticModelVerifierSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -210,6 +222,12 @@ export const semanticModelSettingsPatchSchema = z.object({
     .object({
       maxPerModel: semanticModelMetricsSettingsSchema.shape.maxPerModel.removeDefault().optional(),
       dryRun: z.object({ enabled: z.boolean() }).optional(),
+    })
+    .optional(),
+  verifier: z
+    .object({
+      enabled: z.boolean().optional(),
+      tokenBudget: semanticModelVerifierSettingsSchema.shape.tokenBudget.removeDefault().optional(),
     })
     .optional(),
 });
