@@ -248,6 +248,21 @@ describe('SystemSettingsService', () => {
       expect(mockPrisma.ontologyFieldValue.deleteMany).not.toHaveBeenCalled();
     });
 
+    it('should turn the business ontology switch on with a patch (BO.13), keeping the other blocks', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.patchSettings({ dataAgent: { businessOntology: { enabled: true } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent.businessOntology).toEqual({ enabled: true });
+      expect(result.dataAgent.grounding).toEqual({ maxDatasets: 12, schemaTokenBudget: 30000 });
+    });
+
     describe('value index switch (DA2.14)', () => {
       beforeEach(() => {
         (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
