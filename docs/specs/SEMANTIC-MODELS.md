@@ -186,6 +186,10 @@ model SemanticModel {
   specValid           Boolean?             @map("spec_valid")
   specProblems        Json?                @map("spec_problems")
   specValidatedAt     DateTime?            @map("spec_validated_at") @db.Timestamptz
+  generationContext            String?   @map("generation_context") @db.Text
+  generationContextCreatedById String?   @map("generation_context_created_by_id") @db.Uuid
+  generationContextUpdatedById String?   @map("generation_context_updated_by_id") @db.Uuid
+  generationContextUpdatedAt   DateTime? @map("generation_context_updated_at") @db.Timestamptz
   createdByUserId     String?              @map("created_by_user_id") @db.Uuid
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz
@@ -222,6 +226,10 @@ model SemanticModel {
 | `specValid` | Boolean | No | Whether the stored document passed the vendored Ossie JSON Schema at its last validation; null before the first |
 | `specProblems` | JSONB | No | `[{ pointer, message }]` (JSON Pointer into the document), capped; messages never carry field values |
 | `specValidatedAt` | Timestamp | No | When the last validation ran |
+| `generationContext` | Text | No | Generation context (SMS.1): text every AI run on the model reads with the run instructions; at most 8,000 characters (checked in the API); null when none. Never logged or audited, and not returned by the list or detail routes (they carry `hasGenerationContext`) |
+| `generationContextCreatedById` | UUID | No | Who first wrote the context (users.id, set null on delete) |
+| `generationContextUpdatedById` | UUID | No | Who last changed it (users.id, set null on delete) |
+| `generationContextUpdatedAt` | Timestamp | No | When it last changed |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking) |
 | `createdAt` | Timestamp | Yes | Record creation time |
 | `updatedAt` | Timestamp | Yes | Last update time |
@@ -582,6 +590,7 @@ POST /api/semantic-models/runs
 **Side Effects:**
 - Creates `SemanticModelRun` record with status "pending"
 - Agent execution happens asynchronously via SSE streaming endpoint
+- The model the run creates stores the run's `instructions` as its generation context (SMS.1, see [Generation context](#generation-context-sms1))
 
 ---
 
@@ -1991,6 +2000,23 @@ Generation persists the model, the spec columns, the element rows and the run re
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
 
+## Generation context (SMS.1)
+
+Each semantic model can hold a **generation context**: text written by a person (business definitions, naming rules, what to ignore) that every AI run on the model reads. It is read in the same prompt block as the run instructions ("Instructions from the user" in describe, "Business Context" in relationships, "Business context from the user" in metrics, and the verifier's instructions block), context first, then the run's one-off instructions, separated by a blank line (`context/generation-context.ts`, `effectiveRunInstructions`). With no context the prompts are byte-identical to before. The Data Agent never reads it.
+
+- **Created by the wizard.** A model created by `POST /api/semantic-models/runs` stores the run's `instructions` (trimmed) as its context, with the run's user as author (`persist_model`).
+- **Read and edited** through `GET` and `PUT /api/semantic-models/:id/context`:
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context, length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
+| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ context }` (string, at most 8,000 characters, trimmed; an empty string clears it to null). `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`, 400 unreadable. 200 the same shape plus `changed` |
+
+- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model: the version is the model's one concurrency token, so two people editing the context cannot overwrite each other. Saving the text already stored changes nothing (`changed: false`, same version, no audit).
+- **Audit and logs.** Audited `semantic_model.context_updated` with `{ semanticModelId, source: context_route | regeneration_run, length, previousLength, cleared, modelVersion }`. The text is never logged or audited. `GET /api/semantic-models` and `GET /api/semantic-models/:id` carry only `hasGenerationContext`.
+- **Regeneration** reads the saved context unless the request overrides it; see `contextMode` under [Starting a run](#starting-a-run).
+- Code: `apps/api/src/semantic-models/context/` (`generation-context.ts`, `generation-context.service.ts`, `generation-context.controller.ts`); tests `context/__tests__/` and `apps/api/test/semantic-model-context.integration.spec.ts`.
+
 ## Regenerating part of a model (SMQ.16)
 
 A person can regenerate one or more datasets of a stored model, retry the tables that failed in an earlier run, or add new tables, without losing their review work. The run is bound to the existing model (`semantic_model_runs.semantic_model_id`) and merges into it; nothing else of the model is regenerated.
@@ -2008,6 +2034,16 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 | `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
 
 The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selectedTables` holds the tables. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
+
+**Generation context (SMS.1).** Three more fields choose the context the run reads:
+
+| Field | Type | Notes |
+|---|---|---|
+| `contextMode` | `model` \| `override` (default `model`) | `model` reads the model's saved generation context; `override` reads `context` for this run only |
+| `context` | string (at most 8,000) | Required with `override` (an empty string runs without a context); refused with `model` |
+| `saveContext` | boolean (default `false`) | Only with `override`: also save `context` as the model's generation context (same write as `PUT /:id/context`: audited `semantic_model.context_updated` with `source: "regeneration_run"`, raises the model version; the plan's `baseModelVersion` is the version after it) |
+
+The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
 
 **Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
 

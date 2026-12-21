@@ -28,6 +28,7 @@ import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-docum
 import { definitionOf } from '../src/semantic-models/elements/element-document';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
+import { GenerationContextService } from '../src/semantic-models/context/generation-context.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 const database = process.env.SMQ_REGEN_IT_DATABASE;
@@ -105,7 +106,12 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     });
 
     const models = new SemanticModelsService(prisma as unknown as PrismaService);
-    service = new SemanticModelRegenerationService(prisma as unknown as PrismaService, discovery, models);
+    service = new SemanticModelRegenerationService(
+      prisma as unknown as PrismaService,
+      discovery,
+      models,
+      new GenerationContextService(prisma as unknown as PrismaService),
+    );
 
     // The warehouse moves on: a new table, a new column, a removed column, a changed type
     await sql(`
@@ -172,7 +178,10 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     expect(ctx!.baseRows).toEqual([]);
 
     const audit = await prisma.auditEvent.findFirst({ where: { action: 'semantic_models:run:create', targetId: run.id } });
-    expect(audit!.meta).toEqual({ semanticModelId: modelId, scope: 'datasets', datasets: 1, tables: 1, includeMetrics: false, baseModelVersion: 1 });
+    expect(audit!.meta).toEqual({
+      semanticModelId: modelId, scope: 'datasets', datasets: 1, tables: 1, includeMetrics: false, baseModelVersion: 1,
+      contextMode: 'model', contextLength: 0, contextSaved: false,
+    });
 
     expect(await errorOf(service.createRun(modelId, { scope: 'new_tables', tables: [`${FIXTURE_SCHEMA}.returns`] } as any, userId))).toMatchObject({
       status: 409, body: { code: 'RUN_IN_PROGRESS', details: { runId: run.id } },

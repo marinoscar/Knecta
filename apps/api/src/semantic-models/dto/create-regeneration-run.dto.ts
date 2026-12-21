@@ -1,6 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { REGENERATION_SCOPES } from '../regeneration/regeneration-types';
+import { CONTEXT_MODES, GENERATION_CONTEXT_MAX_LENGTH } from '../context/generation-context';
 
 /** `schema.table`: two non-empty parts. */
 const tableName = z
@@ -21,6 +22,15 @@ export const createRegenerationRunSchema = z
     instructions: z.string().max(2000).optional(),
     /** Propose metrics again for the datasets in scope (default false). */
     includeMetrics: z.boolean().optional().default(false),
+    /**
+     * SMS.1: `model` (default) reads the model's saved generation context;
+     * `override` reads `context` for this run only.
+     */
+    contextMode: z.enum(CONTEXT_MODES).optional().default('model'),
+    /** Scope `override`: the context of this run (an empty string runs without one). */
+    context: z.string().max(GENERATION_CONTEXT_MAX_LENGTH).optional(),
+    /** With `override`: also save `context` as the model's generation context. */
+    saveContext: z.boolean().optional().default(false),
   })
   .strict()
   .superRefine((body, ctx) => {
@@ -32,6 +42,15 @@ export const createRegenerationRunSchema = z
     }
     if (body.scope !== 'datasets' && body.datasets) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['datasets'], message: 'datasets is only read with scope datasets' });
+    }
+    if (body.contextMode === 'override' && body.context === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['context'], message: 'contextMode override needs the context' });
+    }
+    if (body.contextMode !== 'override' && body.context !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['context'], message: 'context is only read with contextMode override' });
+    }
+    if (body.contextMode !== 'override' && body.saveContext) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['saveContext'], message: 'saveContext is only read with contextMode override' });
     }
     if (body.scope === 'datasets' && body.tables) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tables'], message: 'tables is not read with scope datasets' });

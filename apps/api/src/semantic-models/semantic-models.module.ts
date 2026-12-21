@@ -15,6 +15,8 @@ import { RelationshipRecheckController } from './elements/relationship-recheck.c
 import { RelationshipRecheckService } from './elements/relationship-recheck.service';
 import { SemanticModelRegenerationController } from './regeneration/regeneration.controller';
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
+import { GenerationContextController } from './context/generation-context.controller';
+import { GenerationContextService } from './context/generation-context.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule],
@@ -24,6 +26,7 @@ import { SemanticModelRegenerationService } from './regeneration/regeneration.se
     SemanticModelElementsController,
     RelationshipRecheckController,
     SemanticModelRegenerationController,
+    GenerationContextController,
   ],
   providers: [
     SemanticModelsService,
@@ -33,6 +36,7 @@ import { SemanticModelRegenerationService } from './regeneration/regeneration.se
     SemanticModelInterchangeService,
     RelationshipRecheckService,
     SemanticModelRegenerationService,
+    GenerationContextService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
 })
