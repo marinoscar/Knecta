@@ -2081,6 +2081,14 @@ After a successful rebuild every active verified query of the ontology is dry-ru
 "verifiedQueries": { "checked": 4, "disabled": [ { "id": "uuid", "question": "Net revenue by quarter", "error": "column \"net\" does not exist" } ] }
 ```
 
+The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings are checked against the new semantic model; concepts whose mapping references a dataset or field the model no longer has are listed (and kept), and the projection is refreshed:
+
+```json
+"business": { "checked": true, "concepts": 143, "mappings": 13, "gaps": [ { "concept": "Inventory", "missingDatasets": ["inventory"], "missingFields": [] } ] }
+```
+
+`checked: false` (with `reason`) when the check could not run; the rebuild still succeeds. `POST /ontologies` likewise answers `businessSeed: { status: "seeded" | "skipped" | "failed", conceptCount, reason? }`: a draft business model is seeded once the graph is built, and a failed seed never fails the ontology.
+
 **Error Cases:**
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data
 - 403 Forbidden - Missing `ontologies:write`
@@ -2179,6 +2187,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing |
 | GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... |
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
+| POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" }` (body optional) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept. 400 when the semantic model has no data. See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
 | POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
 
 **Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
@@ -2213,7 +2222,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 
 **Import.** `replace` makes the document the layer (without a mapping document, the mappings of concepts that remain are kept); `merge` adds or replaces concepts and concept mappings by name, keeps the rest and the current name, merges `prefixes` and `annotations` key by key and unions `requires`. A dry run returns 200 with the diff and every problem (errors included) and writes nothing. Added concepts get `origin: import`. The export writes `version: 0.3.0.dev0`; the mapping document is named `<ontology>_mapping` with `semantic_model_ref` the Knecta semantic model's name (the imported mapping's own name and description are not stored). Unknown annotation keys survive the round trip.
 
-**Audit** (`targetType: ontology`): `ontology.concept_created`, `ontology.concept_updated` (with `renamedFrom`, `referencesRewritten`), `ontology.concept_deleted`, `ontology.mapping_updated` (mapping counts), `ontology.business_imported` (`mode`, added/changed/removed counts). Ids, names and counts only; never descriptions, expressions or documents.
+**Audit** (`targetType: ontology`): `ontology.concept_created`, `ontology.concept_updated` (with `renamedFrom`, `referencesRewritten`), `ontology.concept_deleted`, `ontology.mapping_updated` (mapping counts), `ontology.business_imported` (`mode`, added/changed/removed counts), `ontology.business_seeded` (`mode`, added/changed/removed counts). Ids, names and counts only; never descriptions, expressions or documents.
 
 **Error Cases:**
 - 400 Bad Request - Invalid envelope (import mode, export query), unreadable `If-Match`

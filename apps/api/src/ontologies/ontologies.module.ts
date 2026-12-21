@@ -14,10 +14,11 @@ import { BusinessOntologyController } from './business/business-ontology.control
 import { BusinessOntologyService } from './business/business-ontology.service';
 import { BusinessOntologyReadService } from './business/business-ontology-read.service';
 import { BusinessProjectionService } from './business/business-projection.service';
+import { BusinessSeedService } from './business/business-seed.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
-// only its controller (and the seed of BO.5) writes the business layer;
+// only its controller and BusinessSeedService (BO.5) write the business layer;
 // BusinessOntologyReadService is the exported read surface.
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule],
@@ -32,6 +33,7 @@ import { BusinessProjectionService } from './business/business-projection.servic
     BusinessOntologyService,
     BusinessOntologyReadService,
     BusinessProjectionService,
+    BusinessSeedService,
   ],
   exports: [
     OntologiesService,
