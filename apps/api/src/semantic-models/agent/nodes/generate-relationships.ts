@@ -3,34 +3,26 @@ import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { HumanMessage } from '@langchain/core/messages';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { OSIRelationship, OSIMetric, OSIAIContext } from '../osi/types';
+import { OSIMetric, OSIAIContext } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
+import {
+  RelationshipSelectionSchema,
+  numberCandidates,
+  sanitiseSelection,
+} from '../relationships/relationship-proposals';
 import { extractJson, extractTokenUsage } from '../utils';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('GenerateRelationships');
 
-const RelationshipOutputSchema = z.object({
-  relationships: z.array(z.object({
-    name: z.string(),
-    from: z.string(),
-    to: z.string(),
-    from_columns: z.array(z.string()),
-    to_columns: z.array(z.string()),
-    ai_context: z.record(z.unknown()).optional(),
-  })),
-  model_metrics: z.array(z.object({
-    name: z.string(),
-    expression: z.record(z.unknown()),
-    description: z.string().optional(),
-    ai_context: z.record(z.unknown()).optional(),
-  })).optional().default([]),
-  model_ai_context: z.object({
-    instructions: z.string().optional(),
-    synonyms: z.array(z.string()).optional(),
-  }).nullable().optional().default(null),
-});
+const RelationshipOutputSchema = RelationshipSelectionSchema;
+
+function parseSelection(extracted: Record<string, any> | null): z.infer<typeof RelationshipOutputSchema> | null {
+  if (!extracted) return null;
+  const parsed = RelationshipOutputSchema.safeParse(extracted);
+  return parsed.success ? parsed.data : null;
+}
 
 export function createGenerateRelationshipsNode(
   llm: BaseChatModel,
@@ -48,19 +40,12 @@ export function createGenerateRelationshipsNode(
         includeRaw: true,
       });
       const result = await structured.invoke([new HumanMessage(prompt)]);
-      return { parsed: result.parsed as z.infer<typeof RelationshipOutputSchema>, rawResponse: result.raw };
+      return { parsed: parseSelection(result.parsed as Record<string, any>), rawResponse: result.raw };
     } catch (err) {
       logger.warn(`withStructuredOutput failed, falling back to plain invoke: ${(err as Error).message}`);
       const response = await llmInstance.invoke([new HumanMessage(prompt)]);
       const content = extractTextContent(response.content);
-      const extracted = extractJson(content);
-      const parsed = extracted
-        ? ({
-            relationships: (extracted.relationships || []) as any[],
-            model_metrics: (extracted.model_metrics || []) as any[],
-            model_ai_context: (extracted.model_ai_context || null) as any,
-          } as z.infer<typeof RelationshipOutputSchema>)
-        : null;
+      const parsed = parseSelection(extractJson(content));
       return { parsed, rawResponse: response };
     }
   }
@@ -70,6 +55,7 @@ export function createGenerateRelationshipsNode(
       logger.warn('No datasets available for relationship generation');
       return {
         relationships: [],
+        relationshipProposals: [],
         modelMetrics: [],
         modelAiContext: null,
       };
@@ -83,19 +69,39 @@ export function createGenerateRelationshipsNode(
       columns: (ds.fields || []).map(f => f.name),
     }));
 
+    // SMQ.7: candidates built in code, numbered; the model may only pick ids
+    // or propose a pair by exact names. Junction tables are flagged, never a
+    // many-to-many relationship.
+    const junctionKeys = new Set((state.junctionTables ?? []).map((t) => t.toLowerCase()));
+    for (const c of state.relationshipCandidates) {
+      if (junctionKeys.has(`${c.fromSchema}.${c.fromTable}`.toLowerCase())) c.fromJunction = true;
+    }
+    const numbered = numberCandidates(state.relationshipCandidates, state.datasets);
+    const junctionDatasets = state.datasets
+      .filter((d) => [...junctionKeys].some((k) => d.source.toLowerCase().endsWith(k)))
+      .map((d) => d.name);
+
     const prompt = buildGenerateRelationshipsPrompt({
       modelName: state.modelName || `Model for ${state.databaseName}`,
       databaseName: state.databaseName,
       datasetSummaries,
-      relationshipCandidates: state.relationshipCandidates,
+      candidates: numbered,
+      junctionDatasets,
       instructions: state.instructions || undefined,
       osiSpecText: state.osiSpecText || undefined,
     });
 
-    const { parsed, rawResponse } = await invokeAndParse(llm, prompt);
+    let selectionFailed = false;
+    let parsed: z.infer<typeof RelationshipOutputSchema> | null = null;
+    let rawResponse: any = null;
+    try {
+      ({ parsed, rawResponse } = await invokeAndParse(llm, prompt));
+    } catch (err) {
+      logger.warn(`Relationship selection call failed (${(err as Error)?.name ?? 'error'})`);
+    }
 
-    const callTokens = extractTokenUsage(rawResponse);
-    let tokensUsed = {
+    const callTokens = extractTokenUsage(rawResponse ?? {});
+    const tokensUsed = {
       prompt: state.tokensUsed.prompt + callTokens.prompt,
       completion: state.tokensUsed.completion + callTokens.completion,
       total: state.tokensUsed.total + callTokens.total,
@@ -103,59 +109,50 @@ export function createGenerateRelationshipsNode(
 
     emitProgress({ type: 'token_update', tokensUsed });
 
-    let relationships: OSIRelationship[] = [];
-    let modelMetrics: OSIMetric[] = [];
-    let modelAiContext: OSIAIContext | null = null;
+    // Retry once at temperature 0.2 when the call answered nothing despite candidates
+    const answeredNothing = (p: typeof parsed) =>
+      !p || ((p.selected_candidate_ids ?? []).length === 0 && (p.proposed_relationships ?? []).length === 0);
+    const hadCandidates = numbered.length > 0;
+    let retried = false;
 
-    if (parsed) {
-      relationships = (parsed.relationships || []) as OSIRelationship[];
-      modelMetrics = ((parsed as any).model_metrics || []) as OSIMetric[];
-      modelAiContext = ((parsed as any).model_ai_context || null) as OSIAIContext | null;
-    } else {
-      logger.warn('Failed to parse relationship generation response');
-    }
-
-    // Retry if candidates existed but zero relationships were produced
-    const hadCandidates = state.relationshipCandidates.length > 0;
-    const gotZeroRelationships = relationships.length === 0;
-
-    if (hadCandidates && gotZeroRelationships) {
-      logger.warn(
-        `Got 0 relationships from ${state.relationshipCandidates.length} candidates. Retrying with temperature=0.2...`,
-      );
-
+    if (hadCandidates && answeredNothing(parsed)) {
+      retried = true;
+      logger.warn(`Relationship selection answered nothing from ${numbered.length} candidates. Retrying with temperature=0.2...`);
       emitProgress({
         type: 'text',
-        content: `Relationship generation produced no results from ${state.relationshipCandidates.length} candidates. Retrying...`,
+        content: `Relationship selection produced no results from ${numbered.length} candidates. Retrying...`,
       });
 
-      // Retry with slightly elevated temperature to get different output
-      const retryLlm = (llm as any).bind({ temperature: 0.2 });
-      const retryResult = await invokeAndParse(retryLlm, prompt);
-
-      const retryTokens = extractTokenUsage(retryResult.rawResponse);
-      tokensUsed.prompt += retryTokens.prompt;
-      tokensUsed.completion += retryTokens.completion;
-      tokensUsed.total += retryTokens.total;
-
-      if (retryResult.parsed) {
-        relationships = (retryResult.parsed.relationships || []) as OSIRelationship[];
-        modelMetrics = ((retryResult.parsed as any).model_metrics || []) as OSIMetric[];
-        modelAiContext = ((retryResult.parsed as any).model_ai_context || null) as OSIAIContext | null;
-        logger.log(`Retry succeeded: ${relationships.length} relationships generated`);
-      } else {
-        logger.error(
-          `Retry also failed to generate relationships from ${state.relationshipCandidates.length} candidates`,
-        );
+      try {
+        const retryLlm = (llm as any).bind({ temperature: 0.2 });
+        const retryResult = await invokeAndParse(retryLlm, prompt);
+        const retryTokens = extractTokenUsage(retryResult.rawResponse);
+        tokensUsed.prompt += retryTokens.prompt;
+        tokensUsed.completion += retryTokens.completion;
+        tokensUsed.total += retryTokens.total;
+        if (retryResult.parsed) parsed = retryResult.parsed;
+      } catch (err) {
+        logger.warn(`Relationship selection retry failed (${(err as Error)?.name ?? 'error'})`);
       }
-
       emitProgress({ type: 'token_update', tokensUsed });
     }
+    if (!parsed) {
+      selectionFailed = true;
+      logger.warn('Failed to parse relationship selection response; only declared keys go on to the proof');
+    }
 
-    if (hadCandidates && relationships.length === 0) {
+    const selection = sanitiseSelection(parsed, numbered, state.datasets);
+    for (const r of selection.relationships) {
+      const c = numbered.find((n) => n.id === r.id)?.candidate;
+      if (c?.fromJunction) r.junction = true;
+    }
+    const modelMetrics = ((parsed?.model_metrics ?? []) as unknown) as OSIMetric[];
+    const modelAiContext = ((parsed?.model_ai_context ?? null) as unknown) as OSIAIContext | null;
+
+    if (hadCandidates && selection.relationships.length === 0) {
       emitProgress({
         type: 'text',
-        content: `Warning: Could not generate relationships despite ${state.relationshipCandidates.length} candidates being available. The model will be saved without relationships.`,
+        content: `Warning: no relationship was selected from ${numbered.length} candidates. The model will be saved without relationships.`,
       });
     }
 
@@ -166,27 +163,41 @@ export function createGenerateRelationshipsNode(
       completedTables: state.datasets.length,
       totalTables: state.selectedTables.length,
       failedTables: state.failedTables,
-      percentComplete: 88,
+      percentComplete: 85,
       tokensUsed,
-      elapsedMs: Date.now() - new Date(state.runId ? Date.now() : Date.now()).getTime(),
       partialModel: {
         datasets: state.datasets,
         foreignKeys: state.foreignKeys,
         tableMetrics: state.tableMetrics,
-        relationships,
+        relationships: [],
         modelMetrics,
       },
       tableStatus: [],
       steps: [],
     }).catch(() => {});
 
-    logger.log(`Generated ${relationships.length} relationships and ${modelMetrics.length} model metrics from ${state.relationshipCandidates.length} candidates (${callTokens.total} tokens)`);
+    logger.log(
+      `Selected ${selection.relationships.length} relationships from ${numbered.length} candidates ` +
+        `(${selection.unknownIds} unknown ids, ${selection.droppedNames} proposals with unknown names dropped; ${callTokens.total} tokens)`,
+    );
 
     return {
-      relationships,
+      relationshipProposals: selection.relationships,
       modelMetrics,
       modelAiContext,
       tokensUsed,
+      relationshipDetail: {
+        candidates: numbered.length,
+        declared: numbered.filter((n) => n.candidate.source === 'database_constraint').length,
+        picked: selection.relationships.filter((r) => r.origin !== 'model_suggested').length,
+        modelProposed: selection.relationships.filter((r) => r.origin === 'model_suggested').length,
+        unknownIds: selection.unknownIds,
+        droppedNames: selection.droppedNames,
+        duplicateProposals: selection.duplicateProposals,
+        notPicked: selection.notPicked,
+        retried,
+        selectionFailed,
+      },
     };
   };
 }

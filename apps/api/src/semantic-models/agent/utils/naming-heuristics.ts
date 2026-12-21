@@ -562,6 +562,7 @@ export function generateFKCandidates(
                 source: 'naming_pattern',
                 confidence: 'medium',
                 namingScore: 0.3, // Low score: FK suffix + type-compatible but no name match
+                typeOnly: true, // SMQ.7: dropped unless the target is a declared unique key
               });
             }
           }

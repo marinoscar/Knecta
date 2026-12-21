@@ -1,7 +1,8 @@
 import { Prisma } from '@prisma/client';
 import { RelationshipCandidate } from '../agent/types/relationship-candidate';
-import { DocElement, ElementKind, definitionOf, elementId, extractElements } from './element-document';
+import { DocElement, ElementKind, ElementProposal, definitionOf, elementId, extractElements } from './element-document';
 import { ElementDb, ElementOrigin } from './element-sync';
+import type { RelationshipOutcome } from '../agent/relationships/relationship-outcome';
 
 /**
  * SMQ.5: the element rows a generation run writes for the document it
@@ -11,6 +12,12 @@ import { ElementDb, ElementOrigin } from './element-sync';
  * overlap is `inferred` (with the overlap numbers as evidence), one the model
  * proposed without a candidate is `model_suggested`; everything else is
  * `generated`. Every row is `not_checked`. Evidence holds numbers only.
+ *
+ * SMQ.7: a relationship that went through `prove_relationships` takes its
+ * origin, check status, reason code, review status and evidence from its
+ * outcome. A relationship that failed the proof is not in the document: it
+ * gets a row with `in_model` false, review status `rejected` and its Ossie
+ * fragment as the proposal, so accepting it puts it back.
  */
 
 export interface GenerationElementRow {
@@ -18,6 +25,12 @@ export interface GenerationElementRow {
   key: string;
   origin: ElementOrigin;
   evidence: Record<string, unknown>;
+  /** SMQ.7; default `not_checked`, `needs_review`, in the model. */
+  checkStatus?: 'passed' | 'failed' | 'inconclusive' | 'not_checked';
+  reasonCode?: string | null;
+  reviewStatus?: 'needs_review' | 'accepted' | 'rejected';
+  inModel?: boolean;
+  proposal?: ElementProposal | null;
 }
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
@@ -62,14 +75,38 @@ function relationshipEvidence(c: RelationshipCandidate): Record<string, unknown>
   return ev;
 }
 
-export function buildGenerationRows(doc: unknown, candidates: RelationshipCandidate[] = []): GenerationElementRow[] {
+function rowFromOutcome(o: RelationshipOutcome, proposalIndex?: number): GenerationElementRow {
+  return {
+    kind: 'relationship',
+    key: o.key,
+    origin: o.origin,
+    evidence: o.evidence,
+    checkStatus: o.checkStatus,
+    reasonCode: o.reasonCode ?? null,
+    reviewStatus: o.reviewStatus,
+    inModel: o.inModel,
+    proposal: o.inModel
+      ? null
+      : { kind: 'relationship', key: o.key, index: proposalIndex ?? 0, fragment: o.fragment as unknown as Record<string, unknown> },
+  };
+}
+
+export function buildGenerationRows(
+  doc: unknown,
+  candidates: RelationshipCandidate[] = [],
+  outcomes: RelationshipOutcome[] = [],
+): GenerationElementRow[] {
   const def = definitionOf(doc);
   const sources = new Map<string, string>();
   for (const ds of Array.isArray(def?.datasets) ? def!.datasets : []) {
     if (ds && typeof ds.name === 'string') sources.set(ds.name, schemaTable(ds.source));
   }
-  return extractElements(doc).map((e: DocElement) => {
+  const byKey = new Map(outcomes.map((o) => [o.key, o]));
+  const relationshipCount = Array.isArray(def?.relationships) ? def!.relationships.length : 0;
+  const rows: GenerationElementRow[] = extractElements(doc).map((e: DocElement) => {
     if (e.kind !== 'relationship') return { kind: e.kind, key: e.key, origin: 'generated' as const, evidence: {} };
+    const outcome = byKey.get(e.key);
+    if (outcome && outcome.inModel) return rowFromOutcome(outcome);
     const c = candidateFor(e.fragment, sources, candidates);
     if (!c) return { kind: e.kind, key: e.key, origin: 'model_suggested' as const, evidence: {} };
     return {
@@ -79,6 +116,11 @@ export function buildGenerationRows(doc: unknown, candidates: RelationshipCandid
       evidence: relationshipEvidence(c),
     };
   });
+  const present = new Set(rows.filter((r) => r.kind === 'relationship').map((r) => r.key));
+  for (const o of outcomes) {
+    if (!o.inModel && !present.has(o.key)) rows.push(rowFromOutcome(o, relationshipCount));
+  }
+  return rows;
 }
 
 /**
@@ -115,8 +157,11 @@ export async function writeGenerationRows(
       data: {
         origin: row.origin,
         evidence: row.evidence as Prisma.InputJsonValue,
-        checkStatus: 'not_checked',
-        reasonCode: null,
+        checkStatus: row.checkStatus ?? 'not_checked',
+        reasonCode: row.reasonCode ?? null,
+        ...(row.reviewStatus ? { reviewStatus: row.reviewStatus } : {}),
+        inModel: row.inModel ?? true,
+        proposal: row.proposal ? (row.proposal as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
         runId,
       },
     });
@@ -129,10 +174,12 @@ export async function writeGenerationRows(
         kind: r.kind,
         key: r.key,
         origin: r.origin,
-        reviewStatus: 'needs_review' as const,
-        checkStatus: 'not_checked' as const,
+        reviewStatus: r.reviewStatus ?? ('needs_review' as const),
+        checkStatus: r.checkStatus ?? ('not_checked' as const),
+        reasonCode: r.reasonCode ?? null,
         evidence: r.evidence as Prisma.InputJsonValue,
-        inModel: true,
+        inModel: r.inModel ?? true,
+        ...(r.proposal ? { proposal: r.proposal as unknown as Prisma.InputJsonValue } : {}),
         runId,
       })),
       skipDuplicates: true,

@@ -4,6 +4,7 @@ import { createProfileTablesNode } from './nodes/profile-tables';
 import { createDescribeDatasetsNode } from './nodes/describe-datasets';
 import { createDiscoverRelationshipsNode } from './nodes/discover-relationships';
 import { createGenerateRelationshipsNode } from './nodes/generate-relationships';
+import { createProveRelationshipsNode } from './nodes/prove-relationships';
 import { createAssembleModelNode } from './nodes/assemble-model';
 import { createValidateModelNode } from './nodes/validate-model';
 import { createPersistNode } from './nodes/persist-model';
@@ -24,6 +25,8 @@ export interface GenerationSettings {
   columnsPerCall: number;
   /** `dataAgent.valueIndex.denyPatterns`: matching columns get no sample values */
   denyPatterns: string[];
+  /** SMQ.7: `semanticModel.proveRelationships.enabled` */
+  proveRelationships: boolean;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
@@ -31,6 +34,7 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   maxSampleValues: semanticModelSettingsSchema.parse({}).profiling.maxSampleValues,
   columnsPerCall: semanticModelSettingsSchema.parse({}).describe.columnsPerCall,
   denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+  proveRelationships: semanticModelSettingsSchema.parse({}).proveRelationships.enabled,
 };
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
@@ -55,6 +59,12 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
     case 'discover_relationships':
     case 'generate_relationships':
       return state.datasets.length === 0 ? 'skipped' : 'done';
+    case 'prove_relationships':
+      // SMQ.7: off, or nothing to prove: skipped; a statement that could not run: partial
+      if (!state.relationshipProposals?.length || out.relationshipDetail?.proofEnabled === false) return 'skipped';
+      return (out.relationshipOutcomes ?? []).some((o: any) => ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed'].includes(o.reasonCode))
+        ? 'partial'
+        : 'done';
     case 'validate_model':
       if (out.validation?.fatal?.length > 0 || out.error) return 'failed';
       return out.review && !out.review.ran ? 'partial' : 'done';
@@ -117,9 +127,14 @@ export function buildAgentGraph(
     ) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId, emitProgress,
+      { proveRelationships: settings.proveRelationships },
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
       models.relationships, semanticModelsService, runId, emitProgress,
+    ) as NodeFn))
+    .addNode('prove_relationships', phase('prove_relationships', createProveRelationshipsNode(
+      discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
+      { enabled: settings.proveRelationships },
     ) as NodeFn))
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,
@@ -133,7 +148,8 @@ export function buildAgentGraph(
     .addEdge('profile_tables', 'describe_datasets')
     .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
-    .addEdge('generate_relationships', 'assemble_model')
+    .addEdge('generate_relationships', 'prove_relationships')
+    .addEdge('prove_relationships', 'assemble_model')
     .addEdge('assemble_model', 'validate_model')
     .addConditionalEdges('validate_model', routeAfterValidation, ['persist_model', 'fail_run'])
     .addEdge('persist_model', END)

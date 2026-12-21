@@ -167,6 +167,8 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
  * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
  *   the most sample values a low-cardinality text column passes to the model.
  * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
+ * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
+ *   it enters the model; off, every relationship is kept `not_checked`.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -177,9 +179,15 @@ export const semanticModelDescribeSettingsSchema = z.object({
   columnsPerCall: z.number().int().min(5).max(200).default(40),
 });
 
+/** SMQ.7 (#315): prove every relationship against the data before it enters the model. */
+export const semanticModelProveRelationshipsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -188,6 +196,7 @@ export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
 export const semanticModelSettingsPatchSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.partial().optional(),
   describe: semanticModelDescribeSettingsSchema.partial().optional(),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.partial().optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;

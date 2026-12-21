@@ -1,0 +1,106 @@
+import { Logger } from '@nestjs/common';
+import { AgentStateType } from '../state';
+import { SemanticModelsService } from '../../semantic-models.service';
+import { createConcurrencyLimiter } from '../utils/concurrency';
+import { ProofRunner, ProveContext, proveRelationship, RelationshipProof } from '../relationships/prove-relationship';
+import { countChecks, markJunctionDatasets, outcomeOf, RelationshipOutcome } from '../relationships/relationship-outcome';
+
+const logger = new Logger('ProveRelationships');
+
+export interface ProveRelationshipsOptions {
+  /** `semanticModel.proveRelationships.enabled`; off: every relationship `not_checked`, as before SMQ.7. */
+  enabled: boolean;
+  /** Time limit of one proof statement. */
+  timeoutMs?: number;
+  /** Relationships proven at once (default `SEMANTIC_MODEL_CONCURRENCY`, else 5). */
+  concurrency?: number;
+}
+
+/**
+ * `prove_relationships` (SMQ.7, #315): every proposed relationship, whatever
+ * its origin, is checked against the data in code (`prove-relationship.ts`).
+ * Passed and inconclusive relationships go in the model; failed ones stay out
+ * and become rejected proposals (element rows written at persist). Logs hold
+ * relationship names, outcomes and reason codes; never a value or SQL.
+ */
+export function createProveRelationshipsNode(
+  runner: ProofRunner,
+  semanticModelsService: SemanticModelsService,
+  connectionId: string,
+  databaseName: string,
+  runId: string,
+  emitProgress: (event: object) => void,
+  options: ProveRelationshipsOptions,
+) {
+  return async (state: AgentStateType) => {
+    const proposals = state.relationshipProposals ?? [];
+    emitProgress({ type: 'step_start', step: 'prove_relationships', label: 'Proving Relationships' });
+
+    let proofs: Array<RelationshipProof | null>;
+    if (!options.enabled || proposals.length === 0) {
+      proofs = proposals.map(() => null);
+      if (!options.enabled && proposals.length > 0) {
+        emitProgress({ type: 'text', content: `Relationship proof is switched off: ${proposals.length} relationships kept unchecked` });
+      }
+    } else {
+      const ctx: ProveContext = {
+        connectionId,
+        database: databaseName,
+        datasets: state.datasets,
+        profiles: state.tableProfiles ?? [],
+        timeoutMs: options.timeoutMs,
+      };
+      const concurrency =
+        options.concurrency ?? Math.min(Math.max(parseInt(process.env.SEMANTIC_MODEL_CONCURRENCY || '5', 10) || 5, 1), 20);
+      const limit = createConcurrencyLimiter(concurrency);
+      proofs = await Promise.all(
+        proposals.map((r) =>
+          limit(async () => {
+            const proof = await proveRelationship(r, ctx, runner);
+            logger.log(`Relationship ${r.name} (${r.origin}): ${proof.checkStatus}${proof.reasonCode ? ` ${proof.reasonCode}` : ''}`);
+            emitProgress({
+              type: 'text',
+              content: `Relationship ${r.name}: ${proof.checkStatus}${proof.reasonCode ? ` (${proof.reasonCode})` : ''}`,
+            });
+            return proof;
+          }),
+        ),
+      );
+    }
+
+    const outcomes: RelationshipOutcome[] = proposals.map((r, i) => outcomeOf(r, proofs[i]));
+    const kept = proposals.filter((_, i) => outcomes[i].inModel);
+    const relationships = outcomes.filter((o) => o.inModel).map((o) => o.fragment);
+    const { datasets, marked } = markJunctionDatasets(state.datasets, kept);
+    const { checks, reasons } = countChecks(outcomes);
+
+    logger.log(
+      `Relationships of run ${runId}: ${relationships.length} kept, ${checks.failed} rejected ` +
+        `(${checks.passed} passed, ${checks.inconclusive} inconclusive, ${checks.notChecked} not checked)`,
+    );
+
+    await semanticModelsService
+      .updateRunProgress(runId, {
+        currentStep: 'prove_relationships',
+        currentStepLabel: 'Proving Relationships',
+        completedTables: state.datasets.length,
+        totalTables: state.selectedTables.length,
+        failedTables: state.failedTables,
+        percentComplete: 88,
+        tokensUsed: state.tokensUsed,
+        tableStatus: [],
+        steps: [],
+      })
+      .catch(() => {});
+
+    emitProgress({ type: 'step_end', step: 'prove_relationships' });
+
+    return {
+      relationships,
+      relationshipOutcomes: outcomes,
+      datasets,
+      ...(options.enabled ? { rejectedRelationshipCandidates: checks.failed } : {}),
+      relationshipDetail: { proofEnabled: options.enabled, checks, reasons, junctionDatasets: marked.length },
+    };
+  };
+}

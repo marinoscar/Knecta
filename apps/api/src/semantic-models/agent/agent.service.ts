@@ -80,6 +80,7 @@ export class AgentService {
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
       columnsPerCall: semanticModelSettings.describe.columnsPerCall,
       denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
+      proveRelationships: semanticModelSettings.proveRelationships.enabled,
     };
 
     // Fetch OSI spec text before building graph

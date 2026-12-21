@@ -32,7 +32,7 @@ export function createPersistNode(prisma: PrismaService) {
     // The model, its spec columns (SMQ.4), one element row per dataset, field,
     // relationship and metric (SMQ.5) and the run with its report (SMQ.2) are
     // written in one transaction: either all of them are stored or none.
-    const elementRows = buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? []);
+    const elementRows = buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? [], state.relationshipOutcomes ?? []);
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 

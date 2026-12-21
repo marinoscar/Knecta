@@ -4,6 +4,8 @@ import { ForeignKeyInfo } from '../../connections/drivers/driver.interface';
 import { RelationshipCandidate } from './types/relationship-candidate';
 import type { FailedTable, RunDescribeReport, RunPhaseReport, RunReviewReport, RunValidationReport } from './report/run-report';
 import type { TableProfile } from './profile/table-profile';
+import type { ProposedRelationship } from './relationships/relationship-proposals';
+import type { RelationshipOutcome, RunRelationshipsDetail } from './relationships/relationship-outcome';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -75,6 +77,30 @@ export const AgentState = Annotation.Root({
   rejectedRelationshipCandidates: Annotation<number>({
     reducer: (_, next) => next,
     default: () => 0,
+  }),
+
+  // SMQ.7: junction (bridge) tables found among the candidates (`schema.table`)
+  junctionTables: Annotation<string[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // SMQ.7: relationships to prove (picked candidates, declared keys, model proposals)
+  relationshipProposals: Annotation<ProposedRelationship[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // SMQ.7: one outcome per proposal (prove_relationships): element rows and the report
+  relationshipOutcomes: Annotation<RelationshipOutcome[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // SMQ.7: selection and proof counts for the run report
+  relationshipDetail: Annotation<RunRelationshipsDetail | null>({
+    reducer: (prev, next) => (next === null ? null : { ...(prev ?? {}), ...next }),
+    default: () => null,
   }),
 
   // Model assembly results
