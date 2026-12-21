@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GRADING_RULE_NAMES } from './grading/pack-rules';
 
 /**
  * Zod schemas for the JSON columns of the benchmark tables
@@ -68,6 +69,13 @@ export const benchmarkConfigSchema = z
     budgetUsd: z.number().min(0).max(100000),
     trialTimeoutSeconds: z.number().int().min(10).max(3600),
     orderSeed: z.number().int(),
+    /**
+     * BM.21 (#258): per-question hints of a public pack, given to every arm
+     * (true) or to none (false or absent). Recorded so the scorecard says which.
+     */
+    hints: z.boolean().optional(),
+    /** BM.21: the `rows` check's rule (`grading/pack-rules.ts`); absent is Knecta's own. */
+    gradingRule: z.enum(GRADING_RULE_NAMES).optional(),
   })
   .superRefine((cfg, ctx) => {
     const seen = new Set<string>();

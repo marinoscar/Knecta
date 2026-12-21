@@ -1,5 +1,5 @@
 /**
- * The generated scale pack (BM.22, #259; docs/specs/BENCHMARKS.md §4.3):
+ * The generated scale pack (BM.22, #259; docs/specs/BENCHMARKS.md §4.4):
  * deterministic, wide, exact gold model, and every reference SQL runs and
  * returns rows on a DuckDB copy of the warehouse.
  */

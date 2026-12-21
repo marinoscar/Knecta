@@ -37,3 +37,6 @@ logs/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Downloaded benchmark public packs: never in the image
+data/benchmark-packs

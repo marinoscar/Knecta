@@ -2,7 +2,14 @@
 // docs/specs/BENCHMARKS.md §11.2, §13). Pure functions: the page holds the
 // state, these turn it into errors and into the body of
 // `POST /api/benchmarks` and `POST /api/benchmarks/estimate`.
-import type { BenchmarkArmMode, CreateBenchmarkArm, CreateBenchmarkBody, EstimateBenchmarkBody } from '../../../types/benchmarks';
+import type {
+  BenchmarkArmMode,
+  BenchmarkArmSummary,
+  BenchmarkDetail,
+  CreateBenchmarkArm,
+  CreateBenchmarkBody,
+  EstimateBenchmarkBody,
+} from '../../../types/benchmarks';
 import type { LLMProviderInfo } from '../../../types';
 
 /** The `benchmarks` settings the form defaults from (`settings.schema.ts`). */
@@ -206,4 +213,62 @@ export function formatTimeRange(low: number, high: number): string {
 /** "747 trials", "1 trial". */
 export function trialsText(n: number): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? 'trial' : 'trials'}`;
+}
+
+// ─── "Run again": the form prefilled from a benchmark (#254, `?from=<id>`) ───
+
+/** What a prefill could not carry over, in words for the notice above the form. */
+export interface PrefillResult {
+  state: BenchmarkFormState;
+  /** Categories to tick once the suite's categories are known; null: all of them. */
+  categories: string[] | null;
+  /** Labels of the arms whose provider is no longer configured. */
+  missingProviders: string[];
+  /** The source ran a hand-picked set of questions; the form selects whole categories. */
+  questionIdsDropped: boolean;
+}
+
+/** The configured provider an arm of a past benchmark ran on: by type, else by name; the one with the arm's model first. */
+export function matchProvider(arm: Pick<BenchmarkArmSummary, 'provider' | 'model'>, providers: readonly LLMProviderInfo[]): LLMProviderInfo | null {
+  const wanted = arm.provider.toLowerCase();
+  const candidates = providers.filter((p) => p.type?.toLowerCase() === wanted || p.name.toLowerCase() === wanted);
+  return candidates.find((p) => !!arm.model && p.model === arm.model) ?? candidates[0] ?? null;
+}
+
+/**
+ * The form as the benchmark `source` was configured: name, suite, categories,
+ * arms (label, provider, model, mode), trials per question, budget and timeout.
+ * A value the source did not record takes the settings' default. The model is
+ * left empty when it is the provider's saved model.
+ */
+export function formFromBenchmark(
+  source: BenchmarkDetail,
+  providers: readonly LLMProviderInfo[],
+  defaults: BenchmarkFormDefaults,
+  suite: string,
+): PrefillResult {
+  const missingProviders: string[] = [];
+  const arms: ArmDraft[] = source.arms.map((a) => {
+    const p = matchProvider(a, providers);
+    if (!p) missingProviders.push(a.label);
+    const model = a.model && a.model !== p?.model ? a.model.slice(0, LIMITS.model) : '';
+    return { key: newArmKey(), label: a.label.slice(0, LIMITS.label), providerId: p?.id ?? '', model, mode: a.mode };
+  });
+  const suffix = ' (again)';
+  const name = `${source.name.slice(0, LIMITS.name - suffix.length)}${suffix}`;
+  const filter = source.questionFilter;
+  return {
+    state: {
+      name,
+      suite,
+      categories: [],
+      arms: arms.length > 0 ? arms : [newArm(defaultProviderId(providers))],
+      trials: String(source.trialsPerQuestion || defaults.defaultTrials),
+      budget: String(source.budgetUsd ?? defaults.defaultBudgetUsd),
+      timeout: String(source.trialTimeoutSeconds ?? defaults.trialTimeoutSeconds),
+    },
+    categories: filter?.categories && filter.categories.length > 0 ? [...filter.categories] : null,
+    missingProviders,
+    questionIdsDropped: !!filter?.questionIds && filter.questionIds.length > 0,
+  };
 }

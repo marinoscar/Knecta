@@ -15,6 +15,11 @@ vi.mock('../../../services/benchmarks', () => ({
   startBenchmarkChecks: vi.fn(),
   installBenchmarkSuite: vi.fn(),
 }));
+// Public packs (BM.21, #258) load on their own; PublicPacksSection.test.tsx covers them.
+vi.mock('../../../services/benchmark-public-packs', () => ({
+  getPublicPacks: vi.fn().mockResolvedValue([]),
+  installPublicPack: vi.fn(),
+}));
 
 import {
   getBenchmarkSuites,

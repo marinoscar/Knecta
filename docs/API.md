@@ -2470,6 +2470,70 @@ Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontol
 
 **Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY` (also while the semantic model is being generated).
 
+#### Public packs
+
+Downloadable public benchmarks (spec §4.6): BIRD Mini-Dev (`bird-minidev`) and LiveSQLBench Base-Lite (`livesqlbench-base-lite`). Knecta ships none of their data; an administrator downloads a pack from its publisher with the install route below, after the page has shown the source, the licence and the size. Nothing is downloaded at build or start time. Once installed, a pack is listed by `GET /benchmarks/suites` with `kind: "public"`, its semantics are generated with `POST /benchmarks/suites/:key/generated`, and benchmarks run on it with `semantics: "generated"` arms. The built-in suite routes `install`, `reload-data`, `restore`, `DELETE /benchmarks/suites/:key` and `POST /benchmarks/checks` answer **409 `PUBLIC_PACK`** for a public pack.
+
+##### GET /benchmarks/public-packs
+Every public pack with its source and install state (`benchmarks:read`). `GET /benchmarks/public-packs/:key` returns one (404 for an unknown key).
+
+**Response (200):**
+```json
+{
+  "data": [
+    {
+      "key": "bird-minidev",
+      "version": 1,
+      "title": "BIRD Mini-Dev (PostgreSQL)",
+      "description": "...",
+      "source": {
+        "publisher": "BIRD team (HKU and Alibaba DAMO)",
+        "homepage": "https://github.com/bird-bench/mini_dev",
+        "licence": { "name": "CC-BY-SA-4.0", "url": "https://creativecommons.org/licenses/by-sa/4.0/", "note": "..." },
+        "verifiedOn": "2026-12-21"
+      },
+      "artifacts": [
+        {
+          "id": "archive", "fileName": "minidev.zip", "description": "...",
+          "url": "https://bird-bench.oss-cn-beijing.aliyuncs.com/minidev.zip", "host": "bird-bench.oss-cn-beijing.aliyuncs.com",
+          "sizeBytes": 800943648, "sha256": "cc48ba16838204e4e214512030cb572eeb5f7bcdd999bae4b9b6ff12ec13b92f",
+          "checksum": { "known": true, "source": "pinned", "envVar": "BENCHMARK_PACK_SHA256_BIRD_MINIDEV_ARCHIVE" },
+          "downloaded": false
+        }
+      ],
+      "downloadBytes": 800943648,
+      "suppliedFiles": [],
+      "folder": "/app/data/benchmark-packs/bird-minidev",
+      "gradingRule": { "name": "bird_ex", "title": "BIRD execution accuracy (EX)", "description": "..." },
+      "hints": { "available": true, "description": "BIRD's per-question evidence (expert-written external knowledge)." },
+      "sampling": { "defaultSize": 150, "strata": "difficulty" },
+      "expected": { "questions": 500, "usableQuestions": 498, "databases": 11, "tables": 75 },
+      "databaseName": "knecta_benchmark_bird",
+      "blockers": [],
+      "state": "not_installed",
+      "install": null,
+      "installed": null
+    }
+  ]
+}
+```
+`state` is `not_installed`, `installing`, `ready` or `failed`. `checksum.source` is `pinned` (the adapter's value), `override` (the `envVar` environment variable) or `null` (unknown: the install is refused). `suppliedFiles` lists files the publisher does not serve publicly (LiveSQLBench's ground truth), each with `howToObtain`, `present` and `path`. `blockers` says, in words, why an install cannot start yet. `install` (or `null`) holds `status`, `suiteVersion`, `databaseName`, `connectionId`, `dataFingerprint`, `errorMessage`, `adminSql`, `installedAt` and `generatedStatus`; `installed` (once ready) holds `questions`, `sourceQuestions`, `sampleSize`, `excluded`, `excludedQuestions` (`[{ sourceId, reason }]`), `tables`, `rows` and `files` (name, SHA-256 and whether the checksum was `pinned`, `override` or `supplied`).
+
+##### POST /benchmarks/public-packs/:key/install
+Download, verify and install a pack in the background (`benchmarks:run`; **202**). Body:
+
+```json
+{ "acknowledgeSourceAndLicence": true, "sampleSize": 150 }
+```
+`acknowledgeSourceAndLicence` must be `true`: the administrator saw the source, the licence and the size. `sampleSize` (10-5000) installs a stratified sample (BIRD: by difficulty, default 150); `null` installs every question; omitted uses the pack's default. Each file is downloaded from the publisher to `BENCHMARK_PACKS_DIR/<key>/` and its SHA-256 checked: **a mismatch deletes the file and fails the install** before anything is read. The pack then loads into its own database with a read-only login, and each gold SQL runs once; questions whose gold SQL fails or returns more than 10,000 rows are excluded. A refused download fails the install with the blocked host in `errorMessage`. Audited as `benchmark.public_pack_installed` (`outcome`, and the error class on failure).
+
+**Response (202):** `{ "data": { "key": "bird-minidev", "status": "installing", "started": true, "sampleSize": 150 } }` (`started: false` when already ready).
+
+**Error Cases:** 400 `VALIDATION_ERROR` (no acknowledgement, bad `sampleSize`) or `INVALID_SAMPLE` (the pack has no sample option); 403; 404 unknown pack; 409 `CHECKSUM_UNKNOWN` (names the variable that sets it), `SUPPLIED_FILE_MISSING` (names the file and how to obtain it), `SUITE_BUSY`. Nothing is downloaded on any of these.
+
+##### DELETE /benchmarks/public-packs/:key?deleteFiles=true
+Uninstall (`benchmarks:run`): drops the pack's database and login, deletes its connection and generated variant; benchmark rows are kept. The downloads stay unless `deleteFiles=true`. Audited as `benchmark.public_pack_uninstalled`. **Error Cases:** 404 not installed; 409 `SUITE_BUSY`, `BENCHMARK_RUNNING`.
+
 #### Generated semantics
 
 Knecta's semantic-model agent can generate the suite's semantic model itself; the benchmark then answers on an ontology built from it (arms with `semantics: "generated"`) and scores the model against the gold one (spec §4.3). Generation spends LLM tokens on the default provider; the result is cached per suite version, data fingerprint and generation settings (provider, model, `agentConfigs.semanticModel`).
@@ -2666,7 +2730,7 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "trialTimeoutSeconds": 180
 }
 ```
-`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.3): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
 
 **Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
@@ -2677,13 +2741,13 @@ The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{
 Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd`, `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
 
 ##### GET /benchmarks/:id/trials/:trialId
-One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts) and `traceAvailable`. On an ontology suite `question` is `null` (the text and SQL stay on the ontology's Verified queries tab); a reference SQL that failed is verdict `error`, `failureReason` `reference_error`, with the dry-run or (redacted) execution error in the `reference` check. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
+One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts), `grounding` and `traceAvailable`. `grounding` (BM.27) is `{ datasets: [{ name, needed }], neededKnown, joinPath: [{ from, to, relationship }] | null } | null`: the context pack's datasets with the ones the reference SQL reads marked `needed` (`neededKnown` is `false` when there is no reference SQL, as on an ontology suite), and the join path the resolver returned (`from` the many side; `[]` when every step reads one dataset, `null` when no join plan was recorded). It is read from the trial's stored message metadata only (no LLM call, no warehouse query), holds names only (never a value), and is `null` when nothing was recorded, the trial has no message, or the arm is schema-only (spec §11.5). On an ontology suite `question` is `null` (the text and SQL stay on the ontology's Verified queries tab); a reference SQL that failed is verdict `error`, `failureReason` `reference_error`, with the dry-run or (redacted) execution error in the `reference` check. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
 
 ##### GET /benchmarks/:id/trials/:trialId/traces
 The full LLM trace of one trial (BM.25, #281). Needs both `benchmarks:read` and `data_agent:read`. Benchmark chats belong to the benchmark system user, so the owner-only `GET /data-agent/chats/:chatId/messages/:messageId/traces` cannot serve them; that route stays owner-only. Returns the same JSON array as that route (ordered by `callIndex`, same fields), for the trial's own chat and message only. Prompts can hold value-index values: treat the response as sensitive; it is never logged. Audited as `benchmark.trace_viewed` (`trialId`, `chatId`, `messageId`, `traceCount`: ids and a count only). **Error Cases:** 400 not a UUID; 403 missing either permission; 404 unknown benchmark or trial, a trial with no chat or message (for example a control trial, or one that never ran), or a chat whose `benchmark_id` is not `:id`.
 
 ##### GET /benchmarks/:id/scorecard
-The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark is queued or running, cached in `benchmarks.summary` when it ends (recomputed when the cached one is of another format version). `{ format: "benchmark-scorecard", version, computedAt, trialsPerQuestion, progress, health, arms, categories, matrix, notAlwaysPassed, ontologyLift }`; `arms` are in ranking order, each with accuracy, all-trials-pass, reliability score, cost, latency, model calls, recall, guards, failure and error reasons, ranking and per-category figures.
+The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark is queued or running, cached in `benchmarks.summary` when it ends (recomputed when the cached one is of another format version). `{ format: "benchmark-scorecard", version, computedAt, trialsPerQuestion, progress, health, arms, categories, matrix, notAlwaysPassed, ontologyLift }`; Optional `gradingRule` (`{ name, title, description }`: `knecta`, or a public pack's `bird_ex` or `livesqlbench_soft_ex`) and `hints` (`true`/`false` for a public pack, else `null`) name how the `rows` check graded and whether hints were given. `arms` are in ranking order, each with accuracy, all-trials-pass, reliability score, cost, latency, model calls, recall, guards, failure and error reasons, ranking and per-category figures.
 
 ##### GET /benchmarks/:id/export?format=json|csv
 Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachment (`Content-Disposition: attachment; filename="benchmark-<id>.<ext>"`), not in the `{ data }` envelope.

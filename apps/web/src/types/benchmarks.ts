@@ -97,7 +97,8 @@ export interface BenchmarkSuite {
   version: number;
   title: string;
   description: string;
-  kind: 'built_in';
+  /** `public` for an installed public pack (BM.21, #258). */
+  kind: 'built_in' | 'public';
   counts: BenchmarkSuiteCounts;
   changelog: BenchmarkSuiteChangelogEntry[];
   /** Null until the suite was ever installed. */
@@ -587,10 +588,32 @@ export interface BenchmarkTrialListResponse {
   totalPages: number;
 }
 
+/** One join the resolver returned: `from` is the many side, `to` the one side. */
+export interface BenchmarkTrialGroundingJoin {
+  from: string;
+  to: string;
+  /** Declared relationship name. */
+  relationship: string;
+}
+
+/** A trial's grounding (BM.27, #293): `apps/api/src/benchmarks/api/trial-grounding.ts`. */
+export interface BenchmarkTrialGrounding {
+  /** Datasets of the context pack, in pack order; `needed` = read by the reference SQL. */
+  datasets: Array<{ name: string; needed: boolean }>;
+  /** False when the question has no reference SQL: no dataset is marked needed. */
+  neededKnown: boolean;
+  /** `[]` when every step reads one dataset; null when no join plan was recorded. */
+  joinPath: BenchmarkTrialGroundingJoin[] | null;
+}
+
 /** `GET /api/benchmarks/:id/trials/:trialId` (the trial page, #254). */
 export interface BenchmarkTrialDetail extends BenchmarkTrialSummary {
-  /** The named checks of the grading (§8.2). */
-  checks: Array<{ name: string; outcome: string; detail?: string; [key: string]: unknown }>;
+  /**
+   * The named checks of the grading (§8.2): `outcome`, `rows`, `no_sql`,
+   * `declared_joins`. The API sends `pass` (`benchmarkCheckSchema`); `outcome`
+   * is kept for older fixtures. `detail` never holds a result value.
+   */
+  checks: Array<{ name: string; pass?: boolean; outcome?: string; detail?: string | null; [key: string]: unknown }>;
   /** Can hold warehouse literals (`benchmarks:read`). */
   finalSql: string | null;
   /** Row counts and the kind of mismatch: never a row. */
@@ -630,6 +653,12 @@ export interface BenchmarkTrialDetail extends BenchmarkTrialSummary {
     failureReason: string | null;
   }>;
   traceAvailable: boolean;
+  /**
+   * The context pack and the join path (BM.27, #293; spec §11.5). Dataset and
+   * relationship names only, never a value. Null when nothing was recorded
+   * (schema-only arm, no assistant message).
+   */
+  grounding: BenchmarkTrialGrounding | null;
   /** Only for a caller who also has `data_agent:read`. */
   trace: { chatId: string; messageId: string } | null;
 }

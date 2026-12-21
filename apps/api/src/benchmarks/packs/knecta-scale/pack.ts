@@ -1,6 +1,6 @@
 /**
  * Manifest of the built-in Knecta scale suite (BM.22, #259;
- * docs/specs/BENCHMARKS.md §4.3).
+ * docs/specs/BENCHMARKS.md §4.4).
  *
  * A generated pack: `generator.ts` builds the warehouse (120+ tables over
  * sales, finance, supply and people), its seeded data, the gold semantic

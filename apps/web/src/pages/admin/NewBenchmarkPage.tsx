@@ -7,6 +7,7 @@
 // Start confirms with `useConfirm`, then opens the benchmark's page. Reading the
 // page needs `benchmarks:read` (the Benchmarks card's guard); starting needs
 // `benchmarks:run`. `?suite=<key>` preselects a suite (the suite page's Run benchmark).
+// `?from=<id>` prefills the form from that benchmark (the detail page's Run again, #254).
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import {
   Alert,
@@ -25,7 +26,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { ArmsEditor } from '../../components/benchmarks/new/ArmsEditor';
@@ -34,6 +35,7 @@ import {
   FALLBACK_DEFAULTS,
   LIMITS,
   defaultProviderId,
+  formFromBenchmark,
   formatSpendRange,
   isValid,
   newArm,
@@ -50,9 +52,9 @@ import { useBenchmarkEstimate } from '../../hooks/useBenchmarkEstimate';
 import { isSuiteInstalled } from '../../hooks/useBenchmarksOverview';
 import { usePermissions } from '../../hooks/usePermissions';
 import { api, ApiError, getLlmProviders } from '../../services/api';
-import { createBenchmark, getBenchmarkSuite, getBenchmarkSuites, getBenchmarks } from '../../services/benchmarks';
+import { createBenchmark, getBenchmark, getBenchmarkSuite, getBenchmarkSuites, getBenchmarks } from '../../services/benchmarks';
 import type { LLMProviderInfo } from '../../types';
-import { isBenchmarkLive, type BenchmarkSuite, type BenchmarkSuiteDetail } from '../../types/benchmarks';
+import { isBenchmarkLive, type BenchmarkDetail, type BenchmarkSuite, type BenchmarkSuiteDetail } from '../../types/benchmarks';
 import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint, useConfirm } from '../../ui';
 import { BENCHMARKS_PATH } from './BenchmarksPage';
 
@@ -93,6 +95,23 @@ async function loadDefaults(): Promise<BenchmarkFormDefaults> {
     };
   } catch {
     return FALLBACK_DEFAULTS;
+  }
+}
+
+/** What the "Run again" prefill (`?from=`) carried over, and what it could not. */
+interface PrefillNotice {
+  sourceName: string;
+  notes: string[];
+}
+
+/** The benchmark `?from=` names; null (with the reason in `onError`) when it cannot be read. */
+async function loadSource(id: string | null, onError: (text: string) => void): Promise<BenchmarkDetail | null> {
+  if (!id) return null;
+  try {
+    return await getBenchmark(id);
+  } catch (err) {
+    onError(`Could not prefill the form from that benchmark: ${message(err, 'it could not be read')}. Fill it in below.`);
+    return null;
   }
 }
 
@@ -144,31 +163,54 @@ export default function NewBenchmarkPage() {
   const [attempted, setAttempted] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<StartError | null>(null);
+  const [prefill, setPrefill] = useState<PrefillNotice | null>(null);
+  const [prefillError, setPrefillError] = useState<string | null>(null);
+  // Categories of the `?from=` benchmark, ticked once its suite's categories load (then cleared).
+  const prefillCategories = useRef<{ suite: string; categories: string[] } | null>(null);
+  // The form once built: a reload (Retry) never prefills over what was typed.
+  const formRef = useRef<BenchmarkFormState | null>(null);
+  formRef.current = form;
 
   // ─── Load suites, providers and defaults; then build the form ─────────────
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [s, p, d] = await Promise.all([getBenchmarkSuites(), getLlmProviders(), loadDefaults()]);
+      const [s, p, d, source] = await Promise.all([
+        getBenchmarkSuites(),
+        getLlmProviders(),
+        loadDefaults(),
+        loadSource(params.get('from'), setPrefillError),
+      ]);
       const enabled = (p.providers ?? []).filter((x) => x.enabled !== false);
       setSuites(s);
       setProviders(enabled);
       setDefaults(d);
-      setForm((current) => {
-        if (current) return current;
-        const wanted = params.get('suite');
-        const installed = s.filter(isSuiteInstalled);
-        const suite = installed.find((x) => x.key === wanted)?.key ?? installed[0]?.key ?? '';
-        return {
-          name: '',
-          suite,
-          categories: [],
-          arms: [newArm(defaultProviderId(enabled))],
-          trials: String(d.defaultTrials),
-          budget: String(d.defaultBudgetUsd),
-          timeout: String(d.trialTimeoutSeconds),
-        };
-      });
+      const wanted = source?.suiteKey ?? params.get('suite');
+      const installed = s.filter(isSuiteInstalled);
+      const suite = installed.find((x) => x.key === wanted)?.key ?? installed[0]?.key ?? '';
+      let initial: BenchmarkFormState = {
+        name: '',
+        suite,
+        categories: [],
+        arms: [newArm(defaultProviderId(enabled))],
+        trials: String(d.defaultTrials),
+        budget: String(d.defaultBudgetUsd),
+        timeout: String(d.trialTimeoutSeconds),
+      };
+      if (source && !formRef.current) {
+        const result = formFromBenchmark(source, enabled, d, suite);
+        const notes: string[] = [];
+        if (suite !== source.suiteKey) notes.push(`Its suite ${source.suiteKey} is not installed, so another suite is selected.`);
+        if (result.missingProviders.length > 0) {
+          const which = result.missingProviders.length === 1 ? 'that arm' : 'those arms';
+          notes.push(`No configured provider matches ${result.missingProviders.join(', ')}: choose one for ${which}.`);
+        }
+        if (result.questionIdsDropped) notes.push('It ran a hand-picked set of questions; this form selects whole categories.');
+        prefillCategories.current = result.categories && suite === source.suiteKey ? { suite, categories: result.categories } : null;
+        setPrefill({ sourceName: source.name, notes });
+        initial = result.state;
+      }
+      setForm((current) => current ?? initial);
     } catch (err) {
       setLoadError(message(err, 'Could not load the suites and providers'));
     }
@@ -189,7 +231,13 @@ export default function NewBenchmarkPage() {
     try {
       const d = await getBenchmarkSuite(key);
       setDetail(d);
-      if (!keepCategories) setForm((f) => (f && f.suite === key ? { ...f, categories: Object.keys(d.categories ?? {}) } : f));
+      if (!keepCategories) {
+        const all = Object.keys(d.categories ?? {});
+        const pending = prefillCategories.current?.suite === key ? prefillCategories.current.categories : null;
+        prefillCategories.current = null;
+        const picked = pending ? all.filter((c) => pending.includes(c)) : all;
+        setForm((f) => (f && f.suite === key ? { ...f, categories: picked.length > 0 ? picked : all } : f));
+      }
     } catch (err) {
       setDetail(null);
       setDetailError(message(err, 'Could not load the suite'));
@@ -370,6 +418,22 @@ export default function NewBenchmarkPage() {
           }
         >
           {startError.message}
+        </Alert>
+      )}
+
+      {prefillError && (
+        <Alert severity="warning" sx={{ mb: 2, overflowWrap: 'anywhere' }} onClose={() => setPrefillError(null)}>
+          {prefillError}
+        </Alert>
+      )}
+      {prefill && (
+        <Alert severity={prefill.notes.length > 0 ? 'warning' : 'info'} sx={{ mb: 2, overflowWrap: 'anywhere' }} onClose={() => setPrefill(null)}>
+          Prefilled from {prefill.sourceName}: its suite, categories, arms, trials, budget and timeout. Check them, then start.
+          {prefill.notes.map((note) => (
+            <Box component="span" key={note} sx={{ display: 'block', mt: 0.5 }}>
+              {note}
+            </Box>
+          ))}
         </Alert>
       )}
 

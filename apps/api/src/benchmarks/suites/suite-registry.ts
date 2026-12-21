@@ -69,7 +69,7 @@ export const SUITE_PACKS = Symbol('SUITE_PACKS');
 
 @Injectable()
 export class SuiteRegistry {
-  private readonly packs: ReadonlyMap<string, BenchmarkPackManifest>;
+  private readonly packs: Map<string, BenchmarkPackManifest>;
   private readonly loaded = new Map<string, LoadedSuite>();
 
   constructor(@Optional() @Inject(SUITE_PACKS) packs?: readonly BenchmarkPackManifest[]) {
@@ -83,7 +83,7 @@ export class SuiteRegistry {
       version: p.version,
       title: p.title,
       description: p.description,
-      kind: 'built_in',
+      kind: p.publicPack ? 'public' : 'built_in',
       counts: p.counts,
       changelog: p.changelog,
     }));
@@ -98,6 +98,26 @@ export class SuiteRegistry {
     const pack = this.packs.get(key);
     if (!pack) throw new NotFoundException(`Benchmark suite "${key}" does not exist`);
     return pack;
+  }
+
+  /**
+   * Register a downloaded public pack (BM.21, #258), already read and
+   * validated by the public pack install. A built-in key cannot be replaced.
+   */
+  register(suite: LoadedSuite): void {
+    const key = suite.manifest.key;
+    const existing = this.packs.get(key);
+    if (existing && !existing.publicPack) throw new Error(`Suite ${key} is built in and cannot be replaced`);
+    if (!suite.manifest.publicPack) throw new Error(`Suite ${key} is not a public pack`);
+    this.packs.set(key, suite.manifest);
+    this.loaded.set(key, suite);
+  }
+
+  /** Forget a public pack (after uninstall). Built-in packs stay. */
+  unregister(key: string): void {
+    if (!this.packs.get(key)?.publicPack) return;
+    this.packs.delete(key);
+    this.loaded.delete(key);
   }
 
   /** A suite with its files read and validated (cached; pack files never change at run time). */

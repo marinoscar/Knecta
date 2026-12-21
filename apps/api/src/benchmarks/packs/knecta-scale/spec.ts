@@ -1,6 +1,6 @@
 /**
  * Table specification of the Knecta scale pack (BM.22, #259;
- * docs/specs/BENCHMARKS.md §4.3).
+ * docs/specs/BENCHMARKS.md §4.4).
  *
  * An invented enterprise warehouse over four business domains (sales,
  * finance, supply, people), conformed dimensions shared by all of them
