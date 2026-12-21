@@ -128,7 +128,48 @@ describe('Data Agent per-phase settings (DA2.9)', () => {
       { wrapperOptions: { user: mockAdminUser } },
     );
     await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
-    expect(screen.getAllByText('No effort setting for this provider')).toHaveLength(7);
+    expect(screen.getAllByText('No effort setting for this provider')).toHaveLength(9);
     expect(screen.queryByLabelText('Router effort')).not.toBeInTheDocument();
+  });
+
+  it('lists the Deep research phases with their default effort (DRD.1)', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({})} onSave={onSave} />,
+      { wrapperOptions: { user: mockAdminUser } },
+    );
+    await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
+    expect(screen.getByLabelText('Research scope model')).toBeInTheDocument();
+    expect(screen.getByLabelText('Research reflection model')).toBeInTheDocument();
+    expect(screen.getAllByText('Deep research only')).toHaveLength(2);
+
+    await user.click(screen.getByLabelText('Research scope effort'));
+    expect(within(screen.getByRole('listbox')).getByText('Default (provider setting)')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByLabelText('Research reflection effort'));
+    expect(within(screen.getByRole('listbox')).getByText('Default (low)')).toBeInTheDocument();
+  });
+
+  it('saves a research phase override under phases', async () => {
+    const user = userEvent.setup();
+    render(
+      <AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={settingsWith({})} onSave={onSave} />,
+      { wrapperOptions: { user: mockAdminUser } },
+    );
+    await user.click(await screen.findByRole('button', { name: /Advanced: per phase/i }));
+    await user.type(screen.getByLabelText('Research scope model'), 'gpt-5.5');
+    await user.click(screen.getByLabelText('Research reflection effort'));
+    await user.click(within(screen.getByRole('listbox')).getByText('Minimal'));
+    await user.click(screen.getByRole('button', { name: /Save Changes/i }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith({
+        openai: {
+          phases: {
+            research_scope: { model: 'gpt-5.5' },
+            research_reflect: { reasoningLevel: 'minimal' },
+          },
+        },
+      });
+    });
   });
 });
