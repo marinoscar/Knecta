@@ -91,6 +91,10 @@ export class DataAgentAgentService {
   /**
    * Execute the multi-phase data agent for a given message.
    * Streams events via the onEvent callback.
+   *
+   * `options.excludeVerifiedQueryIds` (BM.20): verified queries left out of
+   * this run's verified examples, so a benchmark trial never sees the query
+   * it is tested on. Chats never pass it; without it grounding is unchanged.
    */
   async executeAgent(
     chatId: string,
@@ -101,6 +105,7 @@ export class DataAgentAgentService {
     provider?: string,
     providerConfig?: LlmModelConfig,
     webSearchEnabled: boolean = false,
+    options: { excludeVerifiedQueryIds?: string[] } = {},
   ): Promise<void> {
     // ── Step 1: Load the chat and related data ──
     const chat = await this.prisma.dataChat.findFirst({
@@ -187,7 +192,9 @@ export class DataAgentAgentService {
       userQuestion,
       previousMessages.map((m) => ({ role: m.role, content: m.content, metadata: m.metadata })),
       effectivePreferences,
-      { databaseType },
+      options.excludeVerifiedQueryIds?.length
+        ? { databaseType, excludeVerifiedQueryIds: options.excludeVerifiedQueryIds }
+        : { databaseType },
     );
 
     if (contextPack.ontologyDatasetCount === 0) {

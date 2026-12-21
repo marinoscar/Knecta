@@ -72,8 +72,8 @@ export class BenchmarksController {
   })
   @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK)' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
-  async estimate(@Body() body: EstimateBenchmarkDto) {
-    return this.service.estimate(body);
+  async estimate(@Body() body: EstimateBenchmarkDto, @CurrentUser() user: RequestUser) {
+    return this.service.estimate(body, user);
   }
 
   @Get()
@@ -96,14 +96,17 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Start a benchmark (benchmarks:run)',
     description:
-      'Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
+      'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
   @ApiResponse({ status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
   @ApiResponse({
     status: 400,
     description: 'INVALID_BENCHMARK (bad body, unknown question or category, duplicate arm label, too many arms) or PROVIDER_NOT_CONFIGURED',
   })
-  @ApiResponse({ status: 403, description: 'BENCHMARKS_DISABLED (benchmarks.enabled is false), or missing permission' })
+  @ApiResponse({
+    status: 403,
+    description: 'BENCHMARKS_DISABLED (benchmarks.enabled is false), or missing permission (an ontology suite, ontology:<id>, also needs ontologies:read)',
+  })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({
     status: 409,
