@@ -234,6 +234,16 @@ export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettings
   return merged as GuardSettings;
 }
 
+/**
+ * Business ontology in the Data Agent (BO.13, #215): concept retrieval in
+ * grounding, the "Business terms" prompt block, the `no_data_yet` refusal and
+ * concept definitions on the information route. Off by default until the
+ * benchmark has run with it; off, nothing changes and no extra query runs.
+ */
+export const businessOntologySettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+});
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -241,6 +251,7 @@ export const dataAgentSettingsSchema = z.object({
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
+  businessOntology: businessOntologySettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -253,6 +264,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
+  businessOntology: businessOntologySettingsSchema.partial().optional(),
 });
 
 /**
