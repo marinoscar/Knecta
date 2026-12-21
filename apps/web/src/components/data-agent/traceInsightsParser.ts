@@ -78,7 +78,7 @@ function parseRouterTrace(traces: LlmTraceRecord[]): any | null {
 
 /**
  * The plan of a fast path answer (DA2.13): the simple tier is one SQL step
- * written by the router; a conversational answer has no step.
+ * written by the router; a conversational or information answer has no step.
  */
 export function extractPlanFromRouterTrace(traces: LlmTraceRecord[]): PlanData | null {
   const output = parseRouterTrace(traces);
@@ -90,8 +90,8 @@ export function extractPlanFromRouterTrace(traces: LlmTraceRecord[]): PlanData |
       steps: [{ id: 1, description: output.query.description || output.intent || '', strategy: 'sql' }],
     };
   }
-  if (output.route === 'conversational') {
-    return { complexity: 'conversational', intent: output.intent || '', steps: [] };
+  if (output.route === 'conversational' || output.route === 'information') {
+    return { complexity: output.route, intent: output.intent || '', steps: [] };
   }
   return null;
 }

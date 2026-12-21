@@ -309,7 +309,7 @@ export function ChatMessage({
             {message.metadata.dataLineage && (
               <Typography variant="caption" color="text.secondary" component="span">
                 {message.metadata.dataLineage.datasets.length} dataset(s)
-                {message.metadata.dataLineage.rowCount !== null && ` · ${message.metadata.dataLineage.rowCount} rows`}
+                {message.metadata.dataLineage.rowCount != null && ` · ${message.metadata.dataLineage.rowCount} rows`}
                 {message.metadata.dataLineage.grain && ` · ${message.metadata.dataLineage.grain}`}
               </Typography>
             )}
