@@ -1,0 +1,124 @@
+import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
+
+/**
+ * In-memory stand-in for the four business layer tables on the shared Prisma
+ * mock (BO.4). Supports only the query shapes BusinessOntologyService and
+ * BusinessOntologyReadService use. `$transaction` runs the callback against
+ * the mock itself (no rollback: the services validate before they write).
+ */
+export interface BusinessStore {
+  ontologies: Map<string, any>;
+  models: any[];
+  concepts: any[];
+  relationships: any[];
+  mappings: any[];
+}
+
+function normalize(data: Record<string, any>, current?: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined) continue;
+    if (v === Prisma.DbNull || v === Prisma.JsonNull) out[k] = null;
+    else if (v && typeof v === 'object' && !Array.isArray(v) && 'increment' in v && Object.keys(v).length === 1) {
+      out[k] = (current?.[k] ?? 0) + v.increment;
+    } else out[k] = JSON.parse(JSON.stringify(v));
+  }
+  return out;
+}
+
+function matches(row: Record<string, any>, where: Record<string, any> = {}): boolean {
+  return Object.entries(where).every(([k, cond]) => {
+    if (cond && typeof cond === 'object' && !Array.isArray(cond) && Array.isArray(cond.in)) return cond.in.includes(row[k]);
+    return row[k] === cond;
+  });
+}
+
+function table(rows: any[], defaults: () => Record<string, any>) {
+  return {
+    create: async ({ data }: any) => {
+      const row = { id: randomUUID(), ...defaults(), createdAt: new Date(), updatedAt: new Date(), ...normalize(data) };
+      rows.push(row);
+      return { ...row };
+    },
+    createMany: async ({ data }: any) => {
+      for (const d of data) rows.push({ id: randomUUID(), ...defaults(), createdAt: new Date(), updatedAt: new Date(), ...normalize(d) });
+      return { count: data.length };
+    },
+    update: async ({ where, data }: any) => {
+      const row = rows.find((r) => matches(r, where));
+      if (!row) throw new Error('Record to update not found');
+      Object.assign(row, normalize(data, row), { updatedAt: new Date() });
+      return { ...row };
+    },
+    updateMany: async ({ where, data }: any) => {
+      const hit = rows.filter((r) => matches(r, where));
+      for (const row of hit) Object.assign(row, normalize(data, row), { updatedAt: new Date() });
+      return { count: hit.length };
+    },
+    deleteMany: async ({ where }: any) => {
+      let count = 0;
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (matches(rows[i], where)) {
+          rows.splice(i, 1);
+          count++;
+        }
+      }
+      return { count };
+    },
+    count: async ({ where }: any = {}) => rows.filter((r) => matches(r, where)).length,
+    findUnique: async ({ where }: any) => {
+      const row = rows.find((r) => matches(r, where));
+      return row ? { ...row } : null;
+    },
+  };
+}
+
+export function installBusinessStore(prismaMock: any): BusinessStore {
+  const store: BusinessStore = { ontologies: new Map(), models: [], concepts: [], relationships: [], mappings: [] };
+
+  const install = (delegate: any, impl: Record<string, (...args: any[]) => any>) => {
+    for (const [name, fn] of Object.entries(impl)) delegate[name].mockImplementation(fn);
+  };
+
+  prismaMock.ontology.findUnique.mockImplementation(async ({ where }: any) => {
+    const o = store.ontologies.get(where.id);
+    return o ? JSON.parse(JSON.stringify(o)) : null;
+  });
+
+  install(prismaMock.ontologyBusinessModel, table(store.models, () => ({ version: 1, specVersion: '0.3.0.dev0', requires: [] })));
+
+  const concepts = table(store.concepts, () => ({ version: 1, position: 0, origin: 'user', reviewStatus: 'draft' }));
+  install(prismaMock.ontologyConcept, {
+    ...concepts,
+    deleteMany: async ({ where }: any) => {
+      const ids = store.concepts.filter((c) => matches(c, where)).map((c) => c.id);
+      // ON DELETE CASCADE
+      for (const list of [store.relationships, store.mappings]) {
+        for (let i = list.length - 1; i >= 0; i--) if (ids.includes(list[i].conceptId)) list.splice(i, 1);
+      }
+      return concepts.deleteMany({ where });
+    },
+    findMany: async ({ where, include }: any) => {
+      return store.concepts
+        .filter((c) => matches(c, where))
+        .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+        .map((c) => {
+          const row: any = JSON.parse(JSON.stringify(c));
+          row.updatedAt = c.updatedAt;
+          if (include?.relationships) row.relationships = store.relationships.filter((r) => r.conceptId === c.id).map((r) => ({ ...r }));
+          if (include?.mapping) {
+            const m = store.mappings.find((x) => x.conceptId === c.id);
+            row.mapping = m ? { ...m } : null;
+          }
+          return row;
+        });
+    },
+  });
+  install(prismaMock.ontologyConceptRelationship, table(store.relationships, () => ({ roles: [], derivedBy: [], requires: [], position: 0 })));
+  install(prismaMock.ontologyConceptMapping, table(store.mappings, () => ({ objectMappings: [], linkMappings: [] })));
+
+  prismaMock.$transaction.mockImplementation(async (arg: any) => (typeof arg === 'function' ? arg(prismaMock) : Promise.all(arg)));
+  prismaMock.auditEvent.create.mockResolvedValue({});
+  return store;
+}

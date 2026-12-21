@@ -1165,10 +1165,89 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 <td align="center"><b>Semantic model detail</b><br><img src="ux/screenshots/web-semantic-model-detail-desktop-light.png" width="420" alt="Semantic model detail"></td>
 </tr>
 <tr>
-<td align="center"><b>Ontology detail (graph canvas), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
+<td align="center"><b>Ontology detail (Business view), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
 <td align="center"><b>Ontology detail, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Ontology detail, dark"></td>
 </tr>
+<tr>
+<td align="center"><b>Ontology detail, phone, light</b><br><img src="ux/screenshots/web-ontology-detail-phone-light.png" width="200" alt="Ontology detail on a phone, light"></td>
+<td align="center"><b>Ontology detail, phone, dark</b><br><img src="ux/screenshots/web-ontology-detail-phone-dark.png" width="200" alt="Ontology detail on a phone, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Mapping view, dark</b><br><img src="ux/screenshots/web-ontology-mapping-desktop-dark.png" width="420" alt="Mapping view, dark"></td>
+<td align="center"><b>Physical view, light</b><br><img src="ux/screenshots/web-ontology-physical-desktop-light.png" width="420" alt="Physical view, light"></td>
+</tr>
+<tr>
+<td align="center"><b>Selected concept, neighbours lit, light</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-light.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, light"></td>
+<td align="center"><b>Selected concept, dark</b><br><img src="ux/screenshots/web-ontology-highlight-desktop-dark.png" width="420" alt="A selected concept with its neighbours lit and the rest faded, dark"></td>
+</tr>
 </table>
+
+**Graph canvas (ontology detail, Data Agent join graph).** The graph is drawn with Cytoscape in `apps/web/src/components/ontologies/graph/` (the canvas, layout, card text, the dataset view) and `apps/web/src/components/ontologies/business/` (the business view), each loaded as its own chunk (`React.lazy`; the fallback is a centred `CircularProgress`). `GraphCanvas` knows nothing about what it draws; each view supplies elements, stylesheet, layout, legend, toolbar and an optional overlay.
+
+- **Three views, one switch.** The Graph tab opens on **Business** (concepts), with **Mapping** (the same graph tinted by data status) and **Physical** (datasets) one click away. The view and the selected concept live in the URL (`?view=mapping&concept=Order`; Business is the default and is left out), so a view can be shared. The entry switch (Domains, Explore, Browse, Overview) chooses where the Business and Mapping views start (`?entry=`); an ontology of more than 60 concepts opens at Domains, a small one at Explore. On a phone the tab opens on Browse (the list), with a **Show graph** action.
+- **Toolbar** (`business/GraphToolbar.tsx`, one for all views): entry switch, search, view switch, Fit (`fit` with 52 px padding), Zoom in and out (×1.25 around the canvas centre, within the zoom limits), Re-arrange (runs the layout again and fits), view-specific toggles (Physical: Join labels, `aria-pressed`), and a count on the right (`7 concepts · 7 relationships · 3 KPIs`; Mapping: `4 mapped · 1 partial · 1 conflicting · 1 no data`; Physical: `7 datasets · 7 joins · 3 metrics · 42 fields`). Every button has an `aria-label` and a tooltip. On a phone it collapses to the view switch, search, Fit and an overflow menu (44 px targets). The legend moves to the bottom left so it never sits under the toolbar.
+
+**Business view** (`business/BusinessGraph.tsx`, model `businessGraphModel.ts`, look `businessGraphStyle.ts`). It draws the neighbourhood of one concept (default: the most connected); no table or column name ever appears in it.
+
+| Element | Drawing |
+|---|---|
+| Concept card | Fixed width (248 px). Bold display name (two lines at most), the description clamped to **two lines** with an ellipsis in `text.secondary`, flags as chips (at most two, then `+N`), and a status line: a dot plus its label. Border 1.5 px `primary.main`; selected: 3 px with a halo. |
+| Data status | Mapped (`success`), Partly mapped (`warning`), Sources disagree (`error`), No data yet (hollow dot, **dashed border**, muted title). Colour is never the only signal: the label is always written. |
+| Calculated concept | Dashed `secondary.main` border and a "Calculated" tag (ƒ icon) on the title row; no status of its own. |
+| Link between two concepts | A line from the first role with an arrow, labelled with the verb of the first sentence (italic, on a `background.paper` label). Hover shows every sentence with names filled in and the multiplicity in words ("Each order is placed by at most one customer."). |
+| Three or more roles | A pill holding the sentence with "…" for the roles ("closed … for … on …") and a second line counting the concepts and naming the value roles; joined to each concept (no arrow from the owner). Values are never drawn as cards. |
+| Same concept twice | A loop with the verb and the role name ("feeds (downstream)"). |
+| Calculated relationship | Dashed `secondary.main` line. Inherited relationship: dotted line; the hover says "Inherited from <parent>". |
+| Large fan-out | A dashed group card ("14 kinds of equipment · Click to show them"); a tap fetches its members. |
+| KPI | A `secondary.main` pill joined by a dashed accent line to the concept it is measured on (metric → dataset → the concept mapped to it). |
+| Not connected | A side panel "Not connected to anything · N" (below the canvas on a phone) lists the first few; a tap draws that concept alone. "Show all" opens Browse filtered to the unconnected concepts. |
+| No business model | `EmptyState` "No business model yet" with **Create from the semantic model** for `ontologies:write`, and a "Show the Physical view" button for everyone. |
+
+- **Card text is HTML over the canvas** (`business/CardLabelLayer.tsx`): a canvas label has one font and colour, a card needs three. The layer draws only the cards in view, scaled with the zoom, and follows every render and viewport change; it takes no pointer events. Card size is computed in code from the same fonts, so the layout knows it. Below zoom 0.5 the layer hides and the canvas draws each card's title alone.
+- **Mapping view.** Same layout and elements; cards are tinted by status (fill `alpha(status, 0.1–0.16)`, border the status colour), the description is replaced by the mapped sources in monospace (two at most, then `+N`), and every line's label adds its status ("contains · Partly mapped").
+- **Legend** lists only what is drawn: Business concept, Calculated concept, KPI, Relationship, Relationship of 3 or more, Calculated relationship, Inherited relationship, Group, then the statuses present, each with a dot (hollow for No data yet).
+- **Interaction.** Tap a card: select it (`?concept=`), which highlights it with its neighbours (see All views). Tap a relationship pill: it and every concept playing a role in it stay lit (not in the URL). Tap the background or press `Esc`: clear. Hover a line, a pill or a card: a hover card (`role="tooltip"`).
+- **Recentring.** Double tap a card, or select it and use **Centre here** (toolbar, `CenterFocusStrong`; disabled with nothing selected or on the centre itself), or a concept in the shelf (and the Relationships rows of the concept drawer, #212): one neighbourhood request for that concept at the current depth. A chip at the top left reads "Centred on <display name>"; beside it a 1 / 2 / 3 switch sets the hops around the centre (one request per change). There is no client-side focus filter in these views: the API already returns a neighbourhood.
+
+**Physical view** (`OntologyGraph.tsx`, model `graph/graphModel.ts`, look `graph/graphStyle.ts`; the Data Agent join graph uses the same component with its toolbar).
+
+- **Cards, not dots.** Each node is a card sized to its text (`graphLabel.ts` wraps and clamps lines in code, measured in the body font): the display name, up to two lines, then the technical name when it differs. Datasets: rounded rectangle, 2 px `primary.main` border, semibold. Metrics: cut-corner rectangle, 2 px `secondary.main` border, so shape alone tells them apart. Card fill `background.paper`, text `text.primary`, canvas `background.default`; the selected card takes a 3.5 px `text.primary` border.
+- **Fields inside cards.** Show Fields opens every dataset card (no field nodes, no has-field lines): below the names and a rule, one line per field, primary keys first marked `PK`, time fields marked `⏱`, at most 12 then `+N more`, left aligned in 11 px. A double tap opens or closes one card alone. Every field is reached through the dataset's inspector (a Fields list; each row opens the field, with Back).
+- **Metric groups.** More than 6 metrics that use only one dataset collapse into one dashed cut-corner card `N metrics`; a tap lists them in the inspector, a double tap expands the group. Metrics on several datasets are always drawn.
+- **Edges.** Joins: solid `text.secondary` with an arrow, labelled with their columns (`customer_id = id`; `customer_id` when both sides match; two pairs then `+N`; the relationship name when there are no columns) on a `background.paper` label at 90 %, rotated along the line, hidden when zoomed far out; the Join labels toggle hides them. Hover or select a join: its name and full column list. Metric uses: dashed `secondary.main` with an arrow. Bezier curves.
+- **Search** (Autocomplete) finds a dataset or metric by display name or technical name, selects it, centres it at a readable zoom and opens the inspector.
+- **Focus.** With a node selected, **Focus** (toolbar toggle, `CenterFocusStrong`, pressed while on) keeps only the nodes within 1 or 2 hops over joins and metric uses, in either direction (`GraphViewOptions.focus` in `graphModel.ts`), re-lays them out and fits. A chip "Focused on <display label>" with a clear (×) action and a 1 / 2 hop switch sit at the top left. Selecting another node moves the focus to it; a new graph resets it. Hidden below 6 datasets (a short Data Agent join graph fits on screen anyway).
+- **Related datasets.** A dataset's inspector lists the datasets it joins to, with the join columns read from its side; a row selects and centres that dataset in the graph and opens it in the inspector.
+
+**Scale views** (BO.12 #214; `business/DomainsView.tsx`, `OverviewView.tsx`, `ExploreView.tsx`, `SearchResultsPanel.tsx`, `BrowseView.tsx`, `KindTree.tsx`, `GlossaryPanel.tsx`; each view's pure model sits beside it in `*Model.ts` / `overviewLayout.ts`). None of them draws the whole ontology.
+
+- **Domains.** One bubble per domain on the shared canvas, sized by concept count and coloured with `domainColour` from the theme (`theme/brand.ts`), the domain name always written on it (colour is never the only signal). The number on a line is the links crossing two domains; amber text names how many concepts lack data or disagree. A tap opens Explore on that domain's most connected concept. Below `sm` the bubbles are replaced by a list, one 56 px row per domain with its concept count and attention text; the bubble canvas stays for screen-reader users as a list of buttons.
+- **Overview.** Every concept as a dot, clustered by domain (a sunflower spiral per cluster, most connected first), the domain name over each cluster, and names only on the most connected concepts. Computed in a worker (`overviewLayout.worker.ts`) from the compact `overview` payload.
+- **Explore.** Search field (meaning, not keywords), results grouped Concepts, Relationships, KPIs, Rules in rank order with a "matched by" hint and a relevance bar; choosing one draws that concept's neighbourhood ("12 of 2,900 concepts", never more than 150 cards, "Show more" widens in steps of 60). A lexical answer says so. Filters (domain, hops) live in the URL.
+- **Browse.** "Kinds of things" (a tree of "is a kind of"; a concept with two parents appears under both) beside a `ResponsiveList` of concepts (50 per page) filtered by domain, Calculated, Not connected and Needs attention, with a name search. On a phone the tree collapses behind a "Kinds of things" button.
+- **Glossary.** A tab beside Graph and Verified queries: every concept A to Z with its domain and meaning, a letter index, "Read more", and a print layout.
+
+**Concept drawer** (BO.10 #212, BO.11 #213; `business/ConceptDrawer.tsx`, one `Concept*Tab.tsx` per tab).
+
+- **Shape.** A right `Drawer` (`variant="persistent"`, so the graph stays usable beside it; selecting another card swaps the concept): 640 px from `sm`, full width below it, under the app bar and above the bottom bar. Header: the concept's display name (`h5`), a "Concept" or "Value type" chip, the mapping status, Download, Edit YAML (`ontologies:write`, not on a phone) and Close (44 px). `Esc` closes it and focus returns to where it was. State is in the URL (`?concept=Order&tab=data`; the Overview tab is left out).
+- **Tabs** (`variant="scrollable" allowScrollButtonsMobile`, with counts where they mean something): Overview (meaning first: the description clamped and expandable, the facts grid, a few attributes and rules, KPIs), Attributes (the kind of value and a sentence), Relationships (own and inherited, each a sentence; a row recentres the graph), Rules, Data (the only tab that names tables: business item, source expression, status with the reason in words, the mapping as YAML) and YAML. Meaning first, data last.
+- **Unconnected concept.** The Relationships tab opens with a notice: the concept can be found and read, but the Data Agent cannot combine it with others until a relationship is declared.
+- **Phone.** The tabs scroll sideways, the YAML and the mapping are read-only with Copy and Download, and the editing entry points say "Edit on a larger screen" instead of opening the editor. Touch targets are at least 44 px and the page never scrolls sideways (`scripts/ux-screens/web.mjs` fails a phone shot whose page is wider than the window).
+
+**YAML, editing and downloads** (concept drawer, BO.11 #213; `business/ConceptYamlTab.tsx`, `YamlDocumentEditor.tsx`, `ConceptMappingEditor.tsx`, `DownloadMenu.tsx`, `downloads.ts`, `ImportBusinessDialog.tsx`).
+
+- **One editor.** Every YAML in the app uses `ui/YamlCodeEditor` (CodeMirror, YAML highlighting, theme mode, line marks in the gutter with the line tinted `error`/`warning` at low alpha). Never add a second editor library.
+- **YAML tab.** A scope switch "This concept" / "Whole ontology" / "Its mapping", read-only, with Copy. The whole ontology is read-only here and says so: whole-document changes go through **Import business model** (page action, `ontologies:write`): pick the ontology file (and optionally the mapping), Merge or Replace, **Check** runs a dry run listing added, changed and removed concepts and the problems; **Import** stays disabled until a check without errors for the same files and mode.
+- **Editing** (`ontologies:write`; "Edit YAML" in the header, or Edit in the tab). A `warning` banner "Editing YAML · Unsaved changes · checked against the ontology spec as you type". 400 ms after the last keystroke the text is parsed (a syntax error is flagged on its line and never sent) and checked with `POST /business/validate`; problems of this concept are flagged on the line of their `conceptPath`, and listed below ("1 problem · line 28", the message with the suggested name). Save is disabled while there is an error; warnings do not block. Under the buttons: "Saving changes the business model only. The data mapping is not touched." A stale version (409) shows "Someone else changed this concept" with Reload and Keep my text. Leaving with unsaved edits (another card, close, another tab or view) asks through `useConfirm` ("Discard your changes?"). After a save a toast says what happened, with the number of other concepts a rename rewrote, and the drawer and graph reload. **Edit mapping** on the Data tab opens the same editor on the concept mapping.
+- **Download** (header button) is a menu: "This concept" as YAML or JSON, then "Whole model, as YAML | JSON": Ontology, Mapping, Semantic model. Each item shows the file it saves (`Customer.yaml`, `<model>.ontology.yaml`, `<model>.mapping.yaml`, `<semantic model>.semantic_model.yaml`). Viewers can view and download, not edit.
+
+**All views.**
+
+- **Layout.** Layered, top to bottom (dagre), one connected component at a time; the components are then shelf-packed into rows that follow the canvas shape, so unconnected cards never form one long row. The same graph gives the same picture on every load. The view fits the canvas (52 px padding) on first render, when nodes are added and on resize, until the user pans or zooms; turning a switch off keeps their zoom.
+- **Legend.** Lists only the kinds on screen, with swatches drawn like the cards and edges. With a toolbar: a strip at the bottom left; without one (none today): a small card at the top right. Phone: a strip under the drawing, so it never hides a card.
+- **Neighbour highlight** (`graph/graphHighlight.ts`, applied by `GraphCanvas`, so every view and the Data Agent join graph get it). The selected node keeps its closed neighbourhood (itself, its lines and the cards at their other ends); everything else takes the `faded` class (opacity 0.18, the HTML card text too) and the lines inside it the `highlighted` class (a slightly thicker line). With nothing selected, hovering a card previews the same highlight (pointer only). A tap on the background, or `Esc` while the graph has the keyboard, clears it. It is applied with classes on the instance, never by rebuilding the elements: no re-layout, no flicker.
+- **Empty.** A graph with nothing to draw shows the kit `EmptyState`, not a blank canvas.
+- **Colour.** Every colour comes from the theme (`graphStyle.ts`, `businessGraphStyle.ts`); no hex or rgba literal in the graph files.
 
 ### 9.3 Wizard (New semantic model, New data import)
 
@@ -1666,7 +1745,24 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-models` | `/semantic-models` | desktop | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light |
 | `ontologies` | `/ontologies` | desktop, phone | light |
-| `ontology-detail` | `/ontologies/o-1` | desktop | light, dark |
+| `ontology-detail` | `/ontologies/o-1 (Business view; a phone opens on Browse)` | desktop, phone | light, dark |
+| `ontology-business` | `/ontologies/o-1?entry=explore (the graph on a phone)` | phone | light, dark |
+| `ontology-mapping` | `/ontologies/o-1?view=mapping` | desktop, phone | light, dark |
+| `ontology-physical` | `/ontologies/o-1?view=physical` | desktop, phone | light, dark |
+| `ontology-physical-fields` | `/ontologies/o-1?view=physical (turns on Show Fields)` | desktop | light |
+| `ontology-highlight` | `/ontologies/o-1?concept=Customer (neighbours lit)` | desktop | light, dark |
+| `ontology-domains` | `/ontologies/o-2 (a phone: ?entry=domains)` | desktop, phone | light, dark |
+| `ontology-overview` | `/ontologies/o-2?entry=overview` | desktop, phone | light, dark |
+| `ontology-explore-search` | `/ontologies/o-2?entry=explore with a search` | desktop, phone | light, dark |
+| `ontology-browse` | `/ontologies/o-2?entry=browse` | desktop, phone | light, dark |
+| `ontology-glossary` | `/ontologies/o-2?section=glossary` | desktop, phone | light, dark |
+| `ontology-concept` | `/ontologies/o-1?concept=Customer (drawer, Overview)` | desktop, phone | light, dark |
+| `ontology-concept-data` | ...?concept=Customer&tab=data | desktop, phone | light, dark |
+| `ontology-concept-unconnected` | ...?concept=WeatherReading (the unconnected case) | desktop, phone | light, dark |
+| `ontology-concept-yaml` | ...?concept=Customer&tab=yaml | desktop, phone | light, dark |
+| `ontology-concept-download` | the YAML tab with the Download menu open | desktop | light, dark |
+| `ontology-concept-yaml-edit` | the YAML editor with a problem on its line | desktop, phone | light, dark |
+| `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
 | `agent` | `/agent/ch-1` | desktop, phone | light, dark |
 | `data-imports` | `/data-imports` | desktop | light |
 | `settings-hub` | `/settings` | desktop, phone | light |

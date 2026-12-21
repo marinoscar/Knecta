@@ -16,12 +16,33 @@
  * hold the concept. Reimplemented here over the context pack; no code copied.
  */
 import * as yaml from 'js-yaml';
-import type { ContextPack, ContextPackDataset } from '../../../ontologies/grounding/grounding.types';
+import type {
+  ContextPack,
+  ContextPackConcept,
+  ContextPackDataset,
+} from '../../../ontologies/grounding/grounding.types';
 import { normalizeText, questionTerms, tokenize } from '../../../ontologies/grounding/lexical';
-import type { CannotAnswerArtifact, ConceptCoverageInfo, RequiredConcept, RequiredConceptKind } from '../types';
+import { noDataYetCaveats, noDataYetSentence } from './result-caveats';
+import type {
+  CannotAnswerArtifact,
+  CannotAnswerConcept,
+  ConceptCoverageInfo,
+  RequiredConcept,
+  RequiredConceptKind,
+} from '../types';
 
 /** Reason code of a question whose measure or entity has no ontology term. */
 export const NO_MATCHING_DATA = 'no_matching_data';
+
+/**
+ * Reason code of a question whose measure or entity is a business concept
+ * with no data mapped to it yet (status `none`; BO.13, #215). Only with
+ * `dataAgent.businessOntology.enabled`, which puts concepts in the pack.
+ */
+export const NO_DATA_YET = 'no_data_yet';
+
+/** Longest concept definition quoted in a `no_data_yet` refusal (characters). */
+export const MAX_DEFINITION_CHARS = 600;
 
 /** Related datasets the refusal lists, at most. */
 export const MAX_RELATED_DATASETS = 5;
@@ -38,7 +59,7 @@ const MAX_PHRASE_LENGTH = 120;
 const GENERIC_WORDS = new Set(['id', 'name', 'code', 'key', 'type', 'num', 'value', 'flag', 'desc', 'description', 'date']);
 
 /** How a covered concept was covered. */
-export type ConceptCoverageSource = 'mapped' | 'term' | 'lexical_hit' | 'value_match';
+export type ConceptCoverageSource = 'mapped' | 'term' | 'lexical_hit' | 'value_match' | 'concept';
 
 export interface CoveredConcept extends RequiredConcept {
   coveredBy: ConceptCoverageSource;
@@ -50,6 +71,11 @@ export interface ConceptCoverageResult {
   covered: CoveredConcept[];
   /** Uncovered measures and entities: any one makes the question unanswerable. */
   missing: RequiredConcept[];
+  /**
+   * Missing concepts that name a business concept with no data mapped to it
+   * yet (status `none`, BO.13), with that concept. Each is also in `missing`.
+   */
+  noDataYet?: Array<{ phrase: string; concept: ContextPackConcept }>;
   /** Uncovered attributes and filter values: a plan ambiguity, not a refusal. */
   unresolved: RequiredConcept[];
   /** Concepts dropped as malformed or not taken from the question. */
@@ -166,6 +192,12 @@ export function phraseMatchesTerm(phrase: string, term: string): boolean {
   return p.every((w) => t.has(w));
 }
 
+/** True when a phrase names a business concept by name, display name or synonym (BO.13). */
+export function phraseMatchesConcept(phrase: string, concept: Pick<ContextPackConcept, 'name' | 'displayName' | 'synonyms'>): boolean {
+  const terms = [concept.name, ...(concept.displayName ? [concept.displayName] : []), ...(concept.synonyms ?? [])];
+  return terms.some((t) => phraseMatchesTerm(phrase, t));
+}
+
 /** Resolve a model's `mappedTo` to a pack object; null when it names nothing in the pack. */
 function resolveMappedTo(mappedTo: string | null | undefined, index: PackIndex): string | null {
   if (typeof mappedTo !== 'string' || !mappedTo.trim()) return null;
@@ -228,10 +260,19 @@ export function normalizeRequiredConcepts(raw: unknown): { concepts: RequiredCon
  * phrases must be the user's words, so a concept the model made up never
  * causes a refusal.
  */
+export interface ConceptCoverageOptions {
+  /**
+   * Information questions (DA3.6) ask what a term means, not for its data: a
+   * business concept in the pack covers its phrase whatever its status.
+   */
+  definitionsOnly?: boolean;
+}
+
 export function checkConceptCoverage(
   requiredConcepts: unknown,
   pack: ContextPack | null | undefined,
   question?: string,
+  options: ConceptCoverageOptions = {},
 ): ConceptCoverageResult {
   const { concepts, ignored: malformed } = normalizeRequiredConcepts(requiredConcepts);
   const result: ConceptCoverageResult = { covered: [], missing: [], unresolved: [], ignored: malformed };
@@ -245,6 +286,9 @@ export function checkConceptCoverage(
   const index = buildPackIndex(p);
   const lexicalHits = (p.retrieval ?? []).filter((h) => h.source === 'lexical' || h.source === 'both');
   const questionTokens = question !== undefined ? new Set(tokenize(question)) : null;
+  // Business concepts (BO.13): only in the pack while dataAgent.businessOntology.enabled is on
+  const packConcepts = p.concepts ?? [];
+  const packDatasets = new Set((p.datasets ?? []).map((d) => d.name));
 
   for (const concept of concepts) {
     if (questionTokens && !tokenize(concept.phrase).some((t) => questionTokens.has(t))) {
@@ -274,8 +318,24 @@ export function checkConceptCoverage(
         continue;
       }
     }
-    if (BLOCKING_CONCEPT_KINDS.has(concept.kind)) result.missing.push(concept);
-    else result.unresolved.push(concept);
+    // A business concept with data in the pack covers its synonyms too (BO.13)
+    const business = packConcepts.filter((c) => phraseMatchesConcept(concept.phrase, c));
+    const withData = business.find((c) => c.status !== 'none' && c.mapsTo.some((d) => packDatasets.has(d)));
+    if (withData) {
+      result.covered.push({ ...concept, coveredBy: 'concept', object: withData.mapsTo.find((d) => packDatasets.has(d))! });
+      continue;
+    }
+    if (options.definitionsOnly && business.length > 0) {
+      result.covered.push({ ...concept, coveredBy: 'concept', object: business[0].name });
+      continue;
+    }
+    if (BLOCKING_CONCEPT_KINDS.has(concept.kind)) {
+      result.missing.push(concept);
+      const noData = business.find((c) => c.status === 'none');
+      if (noData) (result.noDataYet ??= []).push({ phrase: concept.phrase, concept: noData });
+    } else {
+      result.unresolved.push(concept);
+    }
   }
   return result;
 }
@@ -284,7 +344,8 @@ export function checkConceptCoverage(
 
 /** `metadata.routing.conceptCoverage` of a check that ran. */
 export function conceptCoverageInfo(result: ConceptCoverageResult): ConceptCoverageInfo {
-  return { checked: true, missing: result.missing.map((c) => c.phrase) };
+  const noDataYet = [...new Set((result.noDataYet ?? []).map((n) => n.concept.name))];
+  return { checked: true, missing: result.missing.map((c) => c.phrase), ...(noDataYet.length ? { noDataYet } : {}) };
 }
 
 /** The pack's best datasets, at most `MAX_RELATED_DATASETS` (candidates first, then by score). */
@@ -302,13 +363,40 @@ export function noMatchingDataArtifact(
   pack: ContextPack | null | undefined,
 ): CannotAnswerArtifact {
   const missingConcepts = result.missing.map((c) => c.phrase);
+  const noDataYet = result.noDataYet ?? [];
+  const availableDatasets = relatedDatasets(pack).map((d) => d.name);
+  if (noDataYet.length === 0) {
+    return {
+      reason: NO_MATCHING_DATA,
+      detail: `The ontology has no data for: ${missingConcepts.join(', ')}`,
+      missingConcepts,
+      availableDatasets,
+    };
+  }
+  // BO.13: the business model defines the concept, but no data is mapped to it yet.
+  // `no_data_yet` when every missing concept is such a concept; else no_matching_data with the concepts named.
+  const concepts: CannotAnswerConcept[] = [];
+  for (const { concept } of noDataYet) {
+    if (concepts.some((c) => c.name === concept.name)) continue;
+    concepts.push({
+      name: concept.name,
+      displayName: concept.displayName ?? concept.name,
+      definition: concept.description ? oneLine(concept.description, MAX_DEFINITION_CHARS) : null,
+    });
+  }
+  const allNoData = result.missing.every((m) => noDataYet.some((n) => n.phrase === m.phrase));
   return {
-    reason: NO_MATCHING_DATA,
-    detail: `The ontology has no data for: ${missingConcepts.join(', ')}`,
+    reason: allNoData ? NO_DATA_YET : NO_MATCHING_DATA,
+    detail: allNoData
+      ? concepts.map(noDataYetSentence).join(' ')
+      : `The ontology has no data for: ${missingConcepts.join(', ')}`,
     missingConcepts,
-    availableDatasets: relatedDatasets(pack).map((d) => d.name),
+    availableDatasets,
+    concepts,
   };
 }
+
+
 
 const oneLine = (text: string, max: number): string => {
   const t = (text || '').replace(/\s+/g, ' ').trim();
@@ -324,11 +412,23 @@ export function buildNoMatchingDataAnswer(
   cannotAnswer: CannotAnswerArtifact,
   pack: ContextPack | null | undefined,
 ): { narrative: string; caveats: string[] } {
+  const concepts = cannotAnswer.concepts ?? [];
   const missing = cannotAnswer.missingConcepts?.length ? cannotAnswer.missingConcepts : [];
   const quoted = missing.map((m) => `"${m}"`);
-  const lead = quoted.length
-    ? `I cannot answer this question: the data available to me has nothing for ${quoted.join(', ')}. No query was run.`
-    : 'I cannot answer this question: the data available to me does not hold what it asks about. No query was run.';
+  const lead =
+    cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
+      ? `I cannot answer this question yet. ${concepts.map(noDataYetSentence).join(' ')} No query was run.`
+      : quoted.length
+        ? `I cannot answer this question: the data available to me has nothing for ${quoted.join(', ')}. No query was run.`
+        : 'I cannot answer this question: the data available to me does not hold what it asks about. No query was run.';
+  // Business definitions of the concepts that have no data yet (BO.13)
+  const definitions = concepts.length
+    ? `\n\n${concepts
+        .map((c) => `**${c.displayName}** (business model): ${c.definition ?? 'No definition recorded.'}`)
+        .join('\n\n')}${
+        cannotAnswer.reason !== NO_DATA_YET ? `\n\n${concepts.map(noDataYetSentence).join(' ')}` : ''
+      }`
+    : '';
 
   const byName = new Map((pack?.datasets ?? []).map((d) => [d.name, d]));
   const names = cannotAnswer.availableDatasets?.length
@@ -339,15 +439,22 @@ export function buildNoMatchingDataAnswer(
     return description ? `- **${n}**: ${description}` : `- **${n}**`;
   });
   const relatedSection = related.length ? `\n\n**Related data that does exist**:\n${related.join('\n')}` : '';
-  const suggestion = `\n\n**Suggestion**: Ask about the data above, or add a dataset that holds ${quoted.length ? quoted.join(', ') : 'this data'} to the semantic model.`;
+  const suggestion =
+    cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
+      ? `\n\n**Suggestion**: Ask about the data above, or map ${concepts.map((c) => c.displayName).join(', ')} to a dataset in the business model.`
+      : `\n\n**Suggestion**: Ask about the data above, or add a dataset that holds ${quoted.length ? quoted.join(', ') : 'this data'} to the semantic model.`;
 
   return {
-    narrative: `${lead}${relatedSection}${suggestion}`,
-    caveats: [
-      quoted.length
-        ? `The ontology has no data for ${quoted.join(', ')}; no query was run.`
-        : 'The ontology has no data for this question; no query was run.',
-    ],
+    narrative: `${lead}${definitions}${relatedSection}${suggestion}`,
+    caveats:
+      cannotAnswer.reason === NO_DATA_YET && concepts.length > 0
+        ? noDataYetCaveats(cannotAnswer)
+        : [
+            quoted.length
+              ? `The ontology has no data for ${quoted.join(', ')}; no query was run.`
+              : 'The ontology has no data for this question; no query was run.',
+            ...noDataYetCaveats(cannotAnswer),
+          ],
   };
 }
 

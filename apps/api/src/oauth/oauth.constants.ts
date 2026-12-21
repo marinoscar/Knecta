@@ -27,6 +27,8 @@ export const MCP_TOOL_SCOPES: Record<string, McpScope> = {
   list_ontologies: 'ontologies:read',
   get_ontology: 'ontologies:read',
   get_dataset_schema: 'ontologies:read',
+  list_concepts: 'ontologies:read',
+  get_concept: 'ontologies:read',
   ask_question: 'data_agent:write',
 };
 

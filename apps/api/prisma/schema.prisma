@@ -55,6 +55,14 @@ model User {
   oauthClientsCreated   OAuthClient[]            @relation("UserOAuthClientsCreated")
   oauthGrants           OAuthGrant[]             @relation("UserOAuthGrants")
   mcpSessions           McpSession[]             @relation("UserMcpSessions")
+  businessModelsCreated       OntologyBusinessModel[]       @relation("UserBusinessModelsCreated")
+  businessModelsUpdated       OntologyBusinessModel[]       @relation("UserBusinessModelsUpdated")
+  conceptsCreated             OntologyConcept[]             @relation("UserConceptsCreated")
+  conceptsUpdated             OntologyConcept[]             @relation("UserConceptsUpdated")
+  conceptRelationshipsCreated OntologyConceptRelationship[] @relation("UserConceptRelationshipsCreated")
+  conceptRelationshipsUpdated OntologyConceptRelationship[] @relation("UserConceptRelationshipsUpdated")
+  conceptMappingsCreated      OntologyConceptMapping[]      @relation("UserConceptMappingsCreated")
+  conceptMappingsUpdated      OntologyConceptMapping[]      @relation("UserConceptMappingsUpdated")
 
   @@map("users")
 }
@@ -655,6 +663,10 @@ model Ontology {
   fieldValueStats      OntologyFieldValueStat[] @relation("OntologyFieldValueStats")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallOntology")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedOntology")
+  businessModel        OntologyBusinessModel?        @relation("OntologyBusinessModel")
+  concepts             OntologyConcept[]             @relation("OntologyConcepts")
+  conceptRelationships OntologyConceptRelationship[] @relation("OntologyConceptRelationships")
+  conceptMappings      OntologyConceptMapping[]      @relation("OntologyConceptMappings")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -701,6 +713,158 @@ model OntologyFieldValueStat {
 
   @@unique([ontologyId, datasetName, fieldName])
   @@map("ontology_field_value_stats")
+}
+
+// =============================================================================
+// Business layer (epic #202, BO.3): concepts, relationships and mappings
+// =============================================================================
+// Shaped field for field after the Apache Ossie ontology and mapping drafts
+// (0.3.0.dev0, commit ed7f5afd). Postgres is the source of truth; Neo4j holds
+// a projection. Every row is deleted with its ontology (cascade). Knecta-only
+// data lives in `annotations` under `knecta:` keys; `domain`, `display_name`
+// and `synonyms` are read-optimised copies of those annotations.
+
+enum BusinessConceptType {
+  entity
+  value
+}
+
+enum BusinessConceptOrigin {
+  seeded
+  user
+  import
+}
+
+enum BusinessReviewStatus {
+  draft
+  reviewed
+}
+
+enum BusinessMultiplicity {
+  many_to_one
+  one_to_one
+}
+
+model OntologyBusinessModel {
+  id              String   @id @default(uuid()) @db.Uuid
+  ontologyId      String   @unique @map("ontology_id") @db.Uuid
+  name            String
+  description     String?  @db.Text
+  /// Ossie ai_context: a string or { instructions, synonyms, examples }
+  aiContext       Json?    @map("ai_context")
+  /// Namespace prefix -> IRI, for iri QNames
+  prefixes        Json?
+  /// Ontology-level rules (expressions)
+  requires        String[] @default([])
+  /// Open key/value map; unknown keys are preserved
+  annotations     Json?
+  specVersion     String   @default("0.3.0.dev0") @map("spec_version") @db.VarChar(20)
+  /// Incremented on every change to the business layer
+  version         Int      @default(1)
+  /// True after a failed Neo4j projection refresh; the next read or write re-projects the whole layer
+  projectionStale Boolean  @default(false) @map("projection_stale")
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  ontology      Ontology @relation("OntologyBusinessModel", fields: [ontologyId], references: [id], onDelete: Cascade)
+  createdByUser User?    @relation("UserBusinessModelsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?    @relation("UserBusinessModelsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@map("ontology_business_models")
+}
+
+model OntologyConcept {
+  id              String                @id @default(uuid()) @db.Uuid
+  ontologyId      String                @map("ontology_id") @db.Uuid
+  name            String
+  type            BusinessConceptType
+  description     String?               @db.Text
+  extends         String[]              @default([])
+  identifyBy      String[]              @default([]) @map("identify_by")
+  derivedBy       String[]              @default([]) @map("derived_by")
+  requires        String[]              @default([])
+  iri             String?
+  annotations     Json?
+  /// Read-optimised copies of annotations knecta:domain, knecta:display_name, knecta:synonyms
+  domain          String?
+  displayName     String?               @map("display_name")
+  synonyms        String[]              @default([])
+  origin          BusinessConceptOrigin @default(user)
+  reviewStatus    BusinessReviewStatus  @default(draft) @map("review_status")
+  position        Int                   @default(0)
+  /// Incremented on every change to the concept (If-Match on edits)
+  version         Int                   @default(1)
+  createdByUserId String?               @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?               @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+
+  ontology      Ontology                      @relation("OntologyConcepts", fields: [ontologyId], references: [id], onDelete: Cascade)
+  createdByUser User?                         @relation("UserConceptsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?                         @relation("UserConceptsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  relationships OntologyConceptRelationship[] @relation("ConceptRelationships")
+  mapping       OntologyConceptMapping?       @relation("ConceptMapping")
+
+  @@unique([ontologyId, name])
+  @@index([ontologyId, domain])
+  @@index([ontologyId, type])
+  @@map("ontology_concepts")
+}
+
+model OntologyConceptRelationship {
+  id              String                @id @default(uuid()) @db.Uuid
+  conceptId       String                @map("concept_id") @db.Uuid
+  ontologyId      String                @map("ontology_id") @db.Uuid
+  name            String
+  description     String?               @db.Text
+  /// Additional roles, in order: [{ concept, name?, annotations? }]
+  roles           Json                  @default("[]")
+  /// Null means many to many
+  multiplicity    BusinessMultiplicity?
+  /// Sentence patterns; at least one
+  verbalizes      String[]
+  derivedBy       String[]              @default([]) @map("derived_by")
+  requires        String[]              @default([])
+  iri             String?
+  annotations     Json?
+  position        Int                   @default(0)
+  createdByUserId String?               @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?               @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+
+  concept       OntologyConcept @relation("ConceptRelationships", fields: [conceptId], references: [id], onDelete: Cascade)
+  ontology      Ontology        @relation("OntologyConceptRelationships", fields: [ontologyId], references: [id], onDelete: Cascade)
+  createdByUser User?           @relation("UserConceptRelationshipsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?           @relation("UserConceptRelationshipsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([conceptId, name])
+  @@index([ontologyId])
+  @@map("ontology_concept_relationships")
+}
+
+model OntologyConceptMapping {
+  id              String   @id @default(uuid()) @db.Uuid
+  ontologyId      String   @map("ontology_id") @db.Uuid
+  conceptId       String   @unique @map("concept_id") @db.Uuid
+  /// Ossie ObjectMapping[]
+  objectMappings  Json     @default("[]") @map("object_mappings")
+  /// Ossie LinkMapping[]
+  linkMappings    Json     @default("[]") @map("link_mappings")
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  ontology      Ontology        @relation("OntologyConceptMappings", fields: [ontologyId], references: [id], onDelete: Cascade)
+  concept       OntologyConcept @relation("ConceptMapping", fields: [conceptId], references: [id], onDelete: Cascade)
+  createdByUser User?           @relation("UserConceptMappingsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?           @relation("UserConceptMappingsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([ontologyId])
+  @@map("ontology_concept_mappings")
 }
 
 // =============================================================================

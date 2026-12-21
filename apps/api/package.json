@@ -19,6 +19,7 @@
     "benchmark:fixture": "ts-node --transpile-only --project tsconfig.json test/benchmark/fixture/load.ts",
     "benchmark:data-agent": "ts-node --transpile-only --project tsconfig.json test/benchmark/run.ts",
     "benchmark:verify-dist": "node scripts/verify-benchmark-packs.js",
+    "business:seed-backfill": "ts-node --transpile-only --project tsconfig.json src/cli/backfill-business-seed.ts",
     "test:ci": "jest --config ./test/jest.config.js --coverage --ci --reporters=default --reporters=jest-junit --testPathIgnorePatterns='e2e'",
     "prisma": "node scripts/prisma-env.js",
     "prisma:generate": "node scripts/prisma-env.js generate",
