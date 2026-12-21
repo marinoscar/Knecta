@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic model: domains with AI suggestions (mock)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:rgba(74,222,128,.14);color:#4ade80}.wa{background:rgba(251,191,36,.14);color:#fbbf24}.er{background:rgba(248,113,113,.14);color:#f87171}.in{background:rgba(108,180,232,.16);color:#6cb4e8}.ne{background:#253047;color:#c3cbd9}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #33415c;background:#141d2e;color:#e8edf5;font:500 14px Inter,sans-serif;cursor:pointer}
+.btn.p{background:#6cb4e8;border-color:#6cb4e8;color:#0b1220;font-weight:600}
+.btn.d{color:#f87171;border-color:rgba(248,113,113,.5)}
+.tab{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;color:#a0aabb;text-decoration:none;font-weight:500;border-bottom:2px solid transparent}
+.tab:hover{color:#e8edf5}.tab.on,.tab.on:hover{color:#6cb4e8;border-bottom-color:#6cb4e8}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}
+.t th{text-align:left;font-size:12px;font-weight:600;color:#a0aabb;padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t td{padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+code,.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;overflow-wrap:anywhere}
+.card{background:#141d2e;border:1px solid #253047;border-radius:12px}
+.k{font-size:12px;color:#a0aabb;margin:0 0 4px;font-weight:500}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;letter-spacing:-.01em;margin:0}
+</style>
+</head>
+<body>
+<!-- Static design mock for epic SMQ. Not application code. -->
+<div id="top" style="background: #0b1220; color: #e8edf5; font-family: Inter, sans-serif; font-size: 14px; line-height: 1.5; min-height: 100vh; box-sizing: border-box; padding: 28px 32px 48px">
+<div style="max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="font-size: 13px; color: #a0aabb"><a href="#top">Semantic models</a> / adventure_works</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between">
+<div style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<h1 style="font-size: 30px">adventure_works</h1>
+<span class="chip in">Ossie 0.1.1</span>
+<span class="chip ok">Valid against the Ossie schema</span>
+<span class="chip ne">Version 7</span>
+</div>
+<p style="margin: 0; color: #a0aabb; max-width: 720px">Sales, production, purchasing and people data of a bicycle maker. Source: SQL Server, database <span class="m">AdventureWorks</span>.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn">Validate against Ossie</button>
+<button class="btn">Import</button>
+<button class="btn">Export YAML or JSON</button>
+</div>
+</div>
+<div class="card" style="padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+<div style="flex: 1 1 320px; min-width: 0">
+<div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px"><span style="font-weight: 600">Review progress</span><span style="color: #a0aabb">118 of 540 elements reviewed</span></div>
+<div style="height: 8px; border-radius: 4px; background: #253047"><div style="width: 22%; height: 8px; border-radius: 4px; background: #6cb4e8"></div></div>
+</div>
+<span class="chip wa">14 need review</span>
+<span class="chip er">8 rejected by checks</span>
+<span class="chip wa">1 table failed</span>
+</div>
+<nav style="display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #253047">
+<a class="tab" href="#top">Overview</a>
+<a class="tab " href="02-dataset-field-editor.html">Datasets <span class="chip ne">71</span></a>
+<a class="tab on" href="#top">Domains <span class="chip ne">6</span></a>
+<a class="tab " href="03-relationships-evidence.html">Relationships <span class="chip ne">14</span></a>
+<a class="tab " href="01-metrics-review.html">Metrics <span class="chip ne">10</span></a>
+<a class="tab " href="04-run-report.html">Run report</a>
+<a class="tab" href="#top">YAML</a>
+</nav>
+<div class="card" style="padding: 16px 18px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; border-color: rgba(251,146,60,.5)">
+<div style="flex: 1 1 420px; min-width: 0">
+<div style="font-weight: 600">AI suggested 6 domains for 71 datasets</div>
+<div style="color: #a0aabb">Five come from the database schemas. One was split by meaning. Nothing is applied until you accept it.</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn p">Accept all suggestions</button>
+<button class="btn">Suggest again</button>
+<button class="btn">New domain</button>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+<div style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px; border-color: #6cb4e8; background: rgba(108,180,232,.08)">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">Sales orders</span><span class="chip wa">Suggested</span></div>
+<div style="color: #a0aabb; font-size: 13px">12 datasets. Split from schema Sales by meaning.</div>
+</a>
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">Customers and territories</span><span class="chip wa">Suggested</span></div>
+<div style="color: #a0aabb; font-size: 13px">7 datasets. Split from schema Sales by meaning.</div>
+</a>
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">Production</span><span class="chip ok">Accepted</span></div>
+<div style="color: #a0aabb; font-size: 13px">25 datasets. From schema Production.</div>
+</a>
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">People</span><span class="chip in">Edited by you</span></div>
+<div style="color: #a0aabb; font-size: 13px">13 datasets. From schema Person, renamed.</div>
+</a>
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">Human resources</span><span class="chip ok">Accepted</span></div>
+<div style="color: #a0aabb; font-size: 13px">6 datasets. From schema HumanResources.</div>
+</a>
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">Purchasing</span><span class="chip wa">Suggested</span></div>
+<div style="color: #a0aabb; font-size: 13px">5 datasets. From schema Purchasing.</div>
+</a>
+<a href="#top" class="card" style="padding: 14px 16px; text-decoration: none; color: #e8edf5; display: flex; flex-direction: column; gap: 6px; border-style: dashed">
+<div style="display: flex; justify-content: space-between; gap: 8px; align-items: center"><span style="font-weight: 600; font-size: 15px">Unassigned</span><span class="chip ne">3 datasets</span></div>
+<div style="color: #a0aabb; font-size: 13px">Technical tables with no business meaning found.</div>
+</a>
+</div>
+<div style="flex: 999 1 620px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<div class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
+<h2 style="font-size: 20px">Sales orders</h2>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button class="btn p">Accept</button><button class="btn">Merge into another domain</button><button class="btn d">Remove domain</button></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px">
+<div><label class="k" for="d1">Name</label>
+<input id="d1" value="Sales orders" style="min-height: 44px; box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #33415c; background: #0b1220; color: #e8edf5; padding: 0 12px; font: 14px Inter, sans-serif"></div>
+<div><label class="k" for="d2">Description</label>
+<input id="d2" value="Orders, order lines, offers and the reasons behind a sale." style="min-height: 44px; box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #33415c; background: #0b1220; color: #e8edf5; padding: 0 12px; font: 14px Inter, sans-serif"></div>
+</div>
+<div style="background: #0b1220; border: 1px solid #253047; border-radius: 8px; padding: 10px 12px; color: #c3cbd9"><span style="color: #fb923c; font-weight: 600">Why the AI suggests this.</span> Schema Sales holds 19 tables of two kinds. Twelve describe orders and offers and join through <span class="m">SalesOrderID</span>. Seven describe customers, sales people and territories.</div>
+</div>
+<div class="card" style="overflow-x: auto">
+<div style="padding: 14px 18px 4px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
+<h3 style="font-size: 16px">Datasets in this domain</h3>
+<button class="btn">Move selected to another domain</button>
+</div>
+<table class="t" style="min-width: 640px">
+<thead><tr>
+<th scope="col" style="width: 6%"><span style="position: absolute; left: -9999px">Select</span><br></th>
+<th scope="col" style="width: 34%">Dataset</th>
+<th scope="col" style="width: 34%">Why it is here</th>
+<th scope="col" style="width: 26%">Domain</th>
+</tr></thead>
+<tbody>
+<tr><td><input type="checkbox" aria-label="Select SalesOrderHeader" style="width: 20px; height: 20px"></td><th scope="row" style="color: #e8edf5; font-size: 14px; font-weight: 400"><span class="m">Sales.SalesOrderHeader</span></th><td>One row per order.</td><td><button class="btn" style="width: 100%; text-align: left">Sales orders ▾</button></td></tr>
+<tr><td><input type="checkbox" aria-label="Select SalesOrderDetail" style="width: 20px; height: 20px"></td><th scope="row" style="color: #e8edf5; font-size: 14px; font-weight: 400"><span class="m">Sales.SalesOrderDetail</span></th><td>Lines of an order. Joins to the order.</td><td><button class="btn" style="width: 100%; text-align: left">Sales orders ▾</button></td></tr>
+<tr><td><input type="checkbox" aria-label="Select SpecialOffer" style="width: 20px; height: 20px"></td><th scope="row" style="color: #e8edf5; font-size: 14px; font-weight: 400"><span class="m">Sales.SpecialOffer</span></th><td>Discounts applied to order lines.</td><td><button class="btn" style="width: 100%; text-align: left">Sales orders ▾</button></td></tr>
+<tr><td><input type="checkbox" aria-label="Select SalesReason" style="width: 20px; height: 20px"></td><th scope="row" style="color: #e8edf5; font-size: 14px; font-weight: 400"><span class="m">Sales.SalesReason</span></th><td>Why the customer bought.</td><td><button class="btn" style="width: 100%; text-align: left">Sales orders ▾</button></td></tr>
+<tr><td><input type="checkbox" aria-label="Select CurrencyRate" style="width: 20px; height: 20px"></td><th scope="row" style="color: #e8edf5; font-size: 14px; font-weight: 400"><span class="m">Sales.CurrencyRate</span></th><td style="color: #fbbf24">Not sure: used by orders only for conversion.</td><td><button class="btn" style="width: 100%; text-align: left">Sales orders ▾</button></td></tr>
+<tr><td><input type="checkbox" aria-label="Select ShoppingCartItem" style="width: 20px; height: 20px"></td><th scope="row" style="color: #e8edf5; font-size: 14px; font-weight: 400"><span class="m">Sales.ShoppingCartItem</span></th><td>Items not yet ordered.</td><td><button class="btn" style="width: 100%; text-align: left">Sales orders ▾</button></td></tr>
+</tbody>
+</table>
+<p style="margin: 0; padding: 10px 18px 14px; color: #a0aabb; font-size: 13px">Showing 6 of 12. Domains carry over to the business concepts of the ontology, where each concept can be moved again.</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>
