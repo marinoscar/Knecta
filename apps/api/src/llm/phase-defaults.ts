@@ -21,6 +21,8 @@ export const PHASE_EFFORT_DEFAULTS: Record<DataAgentModelPhase, PhaseEffortDefau
   verifier: 'low',
   explainer: 'lowest',
   chart: 'lowest',
+  // Deep research scope (DA4.9): the planner's default.
+  research_scope: 'provider',
 };
 
 /** Effort used for `provider` phases on OpenAI when nothing is configured. */
@@ -38,4 +40,5 @@ export const STRUCTURED_OUTPUT_PHASES: ReadonlySet<DataAgentModelPhase> = new Se
   'planner',
   'sql',
   'chart',
+  'research_scope',
 ]);

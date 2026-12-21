@@ -29,6 +29,9 @@ export function phaseForTrace(input: Pick<LlmTraceInput, 'phase' | 'purpose'>): 
       return 'verifier';
     case 'explainer':
       return 'explainer';
+    case 'research_scope':
+      // Deep research scope (DA4.9): the tool loop and the brief
+      return 'research_scope';
     case 'executor':
       if (input.purpose.startsWith('sql_repair')) return 'repair';
       if (input.purpose.includes('chart')) return 'chart';
@@ -59,5 +62,7 @@ export function resolveGraphModels(deps: {
     verifier: p.verifier ?? llm,
     explainer: p.explainer ?? llm,
     router: p.router ?? structuredLlm,
+    /** Deep research scope (DA4.9): tool loop and structured brief; not used by the Standard graph. */
+    researchScope: p.research_scope ?? structuredLlm,
   };
 }

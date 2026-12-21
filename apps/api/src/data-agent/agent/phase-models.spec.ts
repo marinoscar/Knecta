@@ -16,7 +16,7 @@ import {
   createExplainerNode,
 } from './nodes';
 import { buildDataAgentGraph, DataAgentGraphDeps } from './graph';
-import { phaseForTrace } from './phase-models';
+import { phaseForTrace, resolveGraphModels } from './phase-models';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 
 const models = {
@@ -92,7 +92,18 @@ describe('phaseForTrace', () => {
     ['executor', 'python_gen_step_3', 'sql'],
     ['verifier', 'verification_code', 'verifier'],
     ['explainer', 'narrative', 'explainer'],
+    ['research_scope', 'research_scope', 'research_scope'],
+    ['research_scope', 'research_brief', 'research_scope'],
   ])('%s / %s -> %s', (phase, purpose, expected) => {
     expect(phaseForTrace({ phase: phase as any, purpose })).toBe(expected);
+  });
+});
+
+describe('resolveGraphModels: research scope (DA4.9)', () => {
+  it('uses the research_scope phase model, else the structured model', () => {
+    const scope = { name: 'scope-model' };
+    expect(resolveGraphModels({ llm: { name: 'llm' }, phaseModels: { research_scope: scope } as any }).researchScope).toBe(scope);
+    const structured = { name: 'structured' };
+    expect(resolveGraphModels({ llm: { name: 'llm' }, structuredLlm: structured }).researchScope).toBe(structured);
   });
 });

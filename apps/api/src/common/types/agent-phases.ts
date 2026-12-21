@@ -10,6 +10,9 @@
  * - verifier:  writes the verification Python
  * - explainer: writes the answer text
  * - chart:     builds the chart specification (structured output)
+ * - research_scope: Deep research scope stage (DA4.9, #342): the concept tool
+ *                loop and the structured research brief. Only a Deep research
+ *                run calls it.
  */
 export const DATA_AGENT_PHASES = [
   'router',
@@ -19,6 +22,7 @@ export const DATA_AGENT_PHASES = [
   'verifier',
   'explainer',
   'chart',
+  'research_scope',
 ] as const;
 
 export type DataAgentModelPhase = (typeof DATA_AGENT_PHASES)[number];

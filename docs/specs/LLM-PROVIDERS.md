@@ -666,7 +666,7 @@ interface AgentProviderConfig {
   model?: string;            // overrides provider's defaultModel
   reasoningLevel?: string;   // provider-specific (see Provider Integration)
   phases?: Partial<Record<   // Data Agent only (DA2.9)
-    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart',
+    'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope',
     { model?: string; reasoningLevel?: string; temperature?: number }
   >>;
 }
@@ -728,7 +728,7 @@ Resolution per phase: the phase's own entry, then the provider-level `model` / `
 | Phase | Default effort when the phase has no `reasoningLevel` |
 |---|---|
 | `router`, `repair`, `explainer`, `chart` | the provider's lowest supported effort (OpenAI: the model's lowest accepted value; Anthropic and others: thinking off) |
-| `planner`, `sql` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
+| `planner`, `sql`, `research_scope` | the provider-level `reasoningLevel`, else `medium` on OpenAI |
 | `verifier` | `low` (mapped to the nearest accepted value) |
 
 On a model the capability table does not know, an effort that came from these defaults is not sent; an explicit admin value is.
