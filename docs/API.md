@@ -2614,6 +2614,50 @@ Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachmen
 
 Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
 
+##### GET /benchmarks/:id/compare?baseline=:otherId
+Compare a benchmark with a baseline (`benchmarks:read`; spec §10). Without `baseline`, the benchmark's stored `baselineId` is used.
+
+- Both benchmarks must have the same suite key and version, else **409** `BENCHMARK_SUITE_MISMATCH` (`details` gives both).
+- Arms are matched by `ref`, then by label (trimmed, case-insensitive). Arms left over on either side are listed in `unmatchedArms`.
+- Each matched arm has deltas overall (`deltas`) and per category (`categories[]`, with `inCurrent` and `inBaseline`). The metrics are `accuracy`, `allTrialsPass`, `reliabilityScore`, `costPerCorrectUsd`, `latencyMedianMs`, `medianLlmCalls` and `contextPackRecall`.
+- A delta is `{ kind, higherIsBetter, baseline, current, delta, relativeChange, direction, withinNoise }`:
+  - `direction` is `better`, `worse`, `same`, or `not_comparable` when a side has no value.
+  - For rates (`kind: "rate"`: accuracy, all trials pass), `withinNoise` means the two Wilson 95% intervals overlap. Both intervals are included.
+  - For the other metrics (`kind: "value"`), `withinNoise` means the relative change is under 5%. A change from 0 is never noise.
+  - The cost delta also carries `atLeast` for each side.
+  - `direction` is the raw sign: show a delta within noise as neutral.
+- `flipped.fixed` lists questions that were not all-pass in the baseline and are all-pass now; `flipped.broken` lists the reverse. Each entry is `{ questionId, category, currentTrialId, baselineTrialId }`. Only questions judged on both sides count (`comparedQuestions`).
+- `current` and `baseline` each give the id, name, status, suite, `commit`, `semanticsState`, `semanticsFingerprint`, times and `headlineWithheld`.
+- `sameCommit` and `sameSemantics` are `null` when a side lacks the value.
+- `settingsDifferences` lists the dotted keys of the settings snapshot whose values differ (keys only, never values).
+
+```json
+{
+  "data": {
+    "format": "benchmark-compare", "version": 1,
+    "current": { "id": "...", "commit": "def5678", "semanticsState": "modified", "...": "..." },
+    "baseline": { "id": "...", "commit": "abc1234", "semanticsState": "factory", "...": "..." },
+    "sameCommit": false, "sameSemantics": false,
+    "settingsDifferences": ["dataAgent.fastPath.enabled"],
+    "arms": [{
+      "current": { "ref": "a1", "label": "GPT", "mode": "ontology" },
+      "baseline": { "ref": "a1", "label": "GPT", "mode": "ontology" },
+      "matchedBy": "ref",
+      "deltas": { "accuracy": { "kind": "rate", "baseline": 0.75, "current": 0.9, "delta": 0.15, "direction": "better", "withinNoise": true, "...": "..." }, "...": "..." },
+      "categories": [{ "category": "join_2", "inCurrent": true, "inBaseline": true, "deltas": { "...": "..." } }],
+      "comparedQuestions": 76,
+      "flipped": { "fixed": [{ "questionId": "q12", "category": "join_2", "currentTrialId": "...", "baselineTrialId": "..." }], "broken": [] }
+    }],
+    "unmatchedArms": { "current": [], "baseline": [] }
+  }
+}
+```
+
+**Error Cases:** 400 not a UUID, `NO_BASELINE` (none given or stored), `INVALID_BASELINE` (the benchmark itself); 404 unknown benchmark or baseline; 409 `BENCHMARK_SUITE_MISMATCH`.
+
+##### PATCH /benchmarks/:id
+Remember a baseline: `{ "baselineId": "<uuid>" }`, or `null` to clear it (`benchmarks:run`; **200**, the benchmark as `GET /benchmarks/:id`). The baseline must exist, be another benchmark, and have the same suite key and version. No other field is accepted. Audited as `benchmark.baseline_set` with `baselineId` and `previousBaselineId` only. **Error Cases:** 400 invalid body or `INVALID_BASELINE` (unknown, or the benchmark itself); 404 unknown benchmark; 409 `BENCHMARK_SUITE_MISMATCH`.
+
 ##### POST /benchmarks/:id/cancel
 Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark). Pending and running trials become `skipped` (`cancelled`), the running trial is stopped and the scorecard cached. Idempotent on a cancelled benchmark. Audited as `benchmark.cancelled`. **Error Cases:** 404; 409 `BENCHMARK_NOT_LIVE` (it completed or failed).
 
