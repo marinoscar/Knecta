@@ -379,7 +379,7 @@ GET /api/semantic-models/:id
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run.
+**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run. Also `failedTables: [{ table, reasonCode, message, runId }]` (SMQ.16): the outstanding failed tables of every completed run, see [Regenerating part of a model](#regenerating-part-of-a-model-smq16).
 
 **Response (404):** Model not found
 
@@ -1958,6 +1958,93 @@ Generation persists the model, the spec columns, the element rows and the run re
 **Review and repair evidence (SMQ.9).** At generation, an element with a verifier finding gets `evidence.review` (`{ source, kind, message, status, pass }`, the short message only, never the suggested fix) and a repaired or refused repair gets `evidence.repair` (`{ applied, fields, reason }`: property names and reason codes, never the new text). An element with an open finding (not an informational one) is `needs_review`, and takes the reason code `review_<kind>` when it has none (a check reason such as `no_better_than_chance` is kept). Code: `elements/review-elements.ts`.
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
+
+## Regenerating part of a model (SMQ.16)
+
+A person can regenerate one or more datasets of a stored model, retry the tables that failed in an earlier run, or add new tables, without losing their review work. The run is bound to the existing model (`semantic_model_runs.semantic_model_id`) and merges into it; nothing else of the model is regenerated.
+
+### Starting a run
+
+`POST /api/semantic-models/:id/runs` (`semantic_models:generate`) creates a `pending` run; `POST /api/semantic-models/runs/:runId/stream` executes it, exactly like a new model (same SSE events, provider choice, per-phase models, traces and settings). Body:
+
+| Field | Type | Notes |
+|---|---|---|
+| `scope` | `datasets` \| `failed_tables` \| `new_tables` | Required |
+| `datasets` | string[] (1-200) | Required for `datasets`: dataset names of the model. Each must name a `schema.table` source |
+| `tables` | string[] (1-200, `schema.table`) | Required for `new_tables` (tables not in the model). Optional for `failed_tables` (default: every outstanding failed table) |
+| `instructions` | string (at most 2000) | Passed to the model calls like a new run's instructions |
+| `includeMetrics` | boolean (default `false`) | Propose and check metrics again; off, `propose_metrics` is skipped with `metrics.answerReason: not_in_scope` |
+
+The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selectedTables` holds the tables. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: a run of this model is `pending`, `planning` or `executing`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
+
+**Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
+
+### How the graph runs
+
+The same nodes run, limited to the tables in scope (`regeneration/regeneration-graph.ts`):
+
+- `profile_tables` and `describe_datasets` see only the tables in scope. A generated dataset over a table the model already holds takes the model's dataset name (a person may have renamed it); a new table whose name clashes with another dataset gets `<schema>_<name>` (`renamed` in the report).
+- `discover_relationships`, `generate_relationships` and `prove_relationships` see the other datasets of the model as read-only context, so a join between a dataset in scope and another one can be found and proved; only candidates and relationships touching a dataset in scope are kept. `propose_metrics` and `check_metrics` do the same when `includeMetrics` is on.
+- `assemble_model` merges the run's partial document into the stored model (below), so `verify_model` checks the whole model. Findings are kept only for elements this run produced (`review.outOfScopeFindings` counts the rest), so `repair_model` never changes an accepted, edited or out-of-scope element.
+- `persist_model` reads the model again inside a transaction, merges again against the current element rows, validates (structural and Ossie schema checks), and writes only if `modelVersion` is still the one it read (up to three attempts). An invalid merge fails the run and leaves the model unchanged. A cancelled run writes nothing.
+
+Warehouse access stays read-only (the same discovery calls and validated queries as a new run).
+
+### Merge rules
+
+One pure function, `mergeRegeneration` (`regeneration/merge-regeneration.ts`), decides every element. An element is **protected** when its row is in the model and `accepted` or `edited_by_user`; **rejected** when its row is `rejected` or out of the model.
+
+| Element | What happens |
+|---|---|
+| Protected, regenerated differently | Kept as it is; the regenerated version is stored on the row as a proposal (`proposal.source = "regeneration"`, `evidence.regeneration.status = "proposal"`), shown as `regeneratedProposal` |
+| Protected, regenerated identically | Kept; any older regenerated proposal is cleared |
+| Unedited `needs_review` element | Replaced by the regenerated version (`replaced`, or `unchanged` when identical); its row gets the run's checks, evidence and `needs_review` |
+| Rejected element regenerated | Stays rejected and out of the document (`keptRejected`) |
+| New element | Added as `needs_review` (`added`) |
+| Field of a dataset in scope not produced again | Kept and flagged `evidence.regeneration.status = "no_longer_generated"` (a user-made field is not flagged) |
+| Field whose column is gone from the live table | Kept and flagged `check_status: failed`, `reason_code: column_missing` (`needs_review` unless protected) |
+| Relationship touching a dataset in scope | Same rules; the same join under another name keeps the model's name. A relationship not produced again is flagged `no_longer_generated` |
+| Element of a dataset not in scope, and relationships between such datasets | Never changed, and their rows are not touched |
+| Metrics | Only with `includeMetrics`, and only metrics whose expression uses a dataset in scope |
+| Dataset in scope the run produced nothing for (the table failed again) | Left as it is (`notRegenerated`; outcome `completed_with_warnings`) |
+
+A dataset proposal holds the dataset's own properties only; its fields are merged one by one.
+
+### Applying or dismissing a regenerated version
+
+- `GET /api/semantic-models/:id/elements/:elementId` (`semantic_models:read`): the element row with `fragment` (the element as it is in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } | null` and `modelVersion`. List items carry `regeneratedProposal: { runId, summary } | null`.
+- `POST /api/semantic-models/:id/elements/:elementId/proposal` (`semantic_models:write`, `If-Match` required: 428 / 409 `MODEL_VERSION_STALE`), body `{ action: "apply" | "dismiss" }`, 200 `{ action, modelVersion, element }`. `apply` replaces the element with the regenerated version (a dataset keeps its fields and metrics), validates (422 `MODEL_INVALID` / `OSSIE_SCHEMA_INVALID`), and sets the row `accepted`, `edited_by_user = false`, origin `generated`; `dismiss` keeps the document. Both clear the proposal, record `evidence.regeneration.status` (`proposal_applied` / `proposal_dismissed`) and bump `modelVersion`. 409 `NO_PROPOSAL` when there is none, `ELEMENT_CONFLICT` when the element can no longer be replaced. Audited `semantic_model.element_reviewed` with action `apply_proposal` or `dismiss_proposal` (ids, keys, run id).
+
+### Run report
+
+A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
+
+**Ontologies.** An ontology built from the model (`source_model_hash` set) whose hash no longer matches the merged model is out of date; the report names it. Rebuild it with `POST /api/ontologies/:id/rebuild`.
+
+### Schema drift
+
+`GET /api/semantic-models/:id/drift` (`semantic_models:read`) compares the model with the live catalog: read-only, no model call, no warehouse values. It lists the tables of each schema the model uses (and the schemas its runs selected) and the columns of each table in the model, four reads at a time. Response:
+
+```json
+{
+  "semanticModelId": "…", "modelVersion": 3, "checkedAt": "2026-…",
+  "status": "checked | partial | inconclusive",
+  "schemas": [{ "schema": "knecta_bench", "status": "checked" }],
+  "newTables": [{ "table": "knecta_bench.returns", "type": "TABLE", "previouslyFailed": true }],
+  "removedTables": [{ "dataset": "old", "table": "knecta_bench.old" }],
+  "newColumns": [{ "dataset": "orders", "table": "knecta_bench.orders", "column": "channel", "dataType": "character varying" }],
+  "removedColumns": [{ "dataset": "orders", "table": "knecta_bench.orders", "field": "orders.employee_id", "column": "employee_id" }],
+  "changedTypes": [{ "dataset": "orders", "table": "knecta_bench.orders", "field": "orders.status", "column": "status", "modelType": "character varying", "liveType": "text" }],
+  "inconclusiveTables": [{ "dataset": "…", "table": "…", "reasonCode": "discovery_failed | permission_denied" }],
+  "uncheckedFields": 2,
+  "counts": { "newTables": 1, "removedTables": 0, "newColumns": 1, "removedColumns": 1, "changedTypes": 1 },
+  "failedTables": [{ "table": "knecta_bench.returns", "reasonCode": "llm_error", "message": "…", "runId": "…" }]
+}
+```
+
+A catalog read that fails makes that schema (`schemas[].status: inconclusive` with `reasonCode`) or table inconclusive (never "no drift"); `status` is `partial` when some reads failed and `inconclusive` when none succeeded. A field with a computed expression is counted in `uncheckedFields`. Type comparison uses the field's stored `data_type` (compared case-insensitively); a field with no stored type is not compared. 409 `MODEL_EMPTY` when the model has no document.
+
+Code: `apps/api/src/semantic-models/regeneration/`. Tests: `regeneration/__tests__/` (merge rules, drift, proposals), `apps/api/test/benchmark/__tests__/generation-regeneration-replay.spec.ts` (a stubbed regeneration of one dataset and a failed-table retry through the real graph on the fixture suite) and `apps/api/test/semantic-model-regeneration.pg.integration.spec.ts` (drift and run creation on PostgreSQL, opt-in with `SMQ_REGEN_IT_DATABASE`).
 
 ## Frontend Components
 

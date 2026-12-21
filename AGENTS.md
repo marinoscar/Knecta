@@ -447,6 +447,10 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
 - `PATCH /api/semantic-models/:id/elements/:elementId` - Accept, reject or reopen one element (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; reject removes it from the document into `proposal`, accept restores it; 409 `ELEMENT_REFERENCED` with `details.conflicts`; audited `semantic_model.element_reviewed`)
 - `POST /api/semantic-models/:id/elements/bulk` - `{ action: accept|reject|delete_rejected, kind?, ids?, filter? }`, all or nothing (`semantic_models:write`; `If-Match`; `accept` with a filter takes only passed checks; `delete_rejected` never touches the document)
+- `GET /api/semantic-models/:id/elements/:elementId` - One element with its fragment and any regenerated version waiting (`regeneratedProposal`) (`semantic_models:read`)
+- `POST /api/semantic-models/:id/elements/:elementId/proposal` - Apply or dismiss the regenerated version of an accepted or edited element (`{ action: apply|dismiss }`; `semantic_models:write`; `If-Match` required; 409 `NO_PROPOSAL`)
+- `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics? }` (`semantic_models:generate`; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
+- `GET /api/semantic-models/:id/drift` - Schema drift against the live catalog: new tables, new and removed columns, changed types, failed tables (`semantic_models:read`; read-only, no model call)
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
