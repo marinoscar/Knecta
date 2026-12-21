@@ -4,6 +4,7 @@ import { createProfileTablesNode } from './nodes/profile-tables';
 import { createDescribeDatasetsNode } from './nodes/describe-datasets';
 import { createDiscoverRelationshipsNode } from './nodes/discover-relationships';
 import { createGenerateRelationshipsNode } from './nodes/generate-relationships';
+import { createProveRelationshipsNode } from './nodes/prove-relationships';
 import { createAssembleModelNode } from './nodes/assemble-model';
 import { createProposeMetricsNode } from './nodes/propose-metrics';
 import { createCheckMetricsNode } from './nodes/check-metrics';
@@ -26,6 +27,8 @@ export interface GenerationSettings {
   columnsPerCall: number;
   /** `dataAgent.valueIndex.denyPatterns`: matching columns get no sample values */
   denyPatterns: string[];
+  /** SMQ.7: `semanticModel.proveRelationships.enabled` */
+  proveRelationships: boolean;
   /** SMQ.8: `semanticModel.metrics.maxPerModel` */
   metricsMaxPerModel: number;
   /** SMQ.8: `semanticModel.metrics.dryRun.enabled` */
@@ -37,6 +40,7 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   maxSampleValues: semanticModelSettingsSchema.parse({}).profiling.maxSampleValues,
   columnsPerCall: semanticModelSettingsSchema.parse({}).describe.columnsPerCall,
   denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+  proveRelationships: semanticModelSettingsSchema.parse({}).proveRelationships.enabled,
   metricsMaxPerModel: semanticModelSettingsSchema.parse({}).metrics.maxPerModel,
   metricsDryRunEnabled: semanticModelSettingsSchema.parse({}).metrics.dryRun.enabled,
 };
@@ -63,6 +67,12 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
     case 'discover_relationships':
     case 'generate_relationships':
       return state.datasets.length === 0 ? 'skipped' : 'done';
+    case 'prove_relationships':
+      // SMQ.7: off, or nothing to prove: skipped; a statement that could not run: partial
+      if (!state.relationshipProposals?.length || out.relationshipDetail?.proofEnabled === false) return 'skipped';
+      return (out.relationshipOutcomes ?? []).some((o: any) => ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed'].includes(o.reasonCode))
+        ? 'partial'
+        : 'done';
     case 'propose_metrics': {
       const answer = out.metricsProposal?.answer;
       if (answer === 'failed') return 'failed';
@@ -135,9 +145,14 @@ export function buildAgentGraph(
     ) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId, emitProgress,
+      { proveRelationships: settings.proveRelationships },
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
       models.relationships, semanticModelsService, runId, emitProgress,
+    ) as NodeFn))
+    .addNode('prove_relationships', phase('prove_relationships', createProveRelationshipsNode(
+      discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
+      { enabled: settings.proveRelationships },
     ) as NodeFn))
     // SMQ.8: one metrics call per model, then deterministic checks and a dry run
     .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
@@ -160,7 +175,9 @@ export function buildAgentGraph(
     .addEdge('profile_tables', 'describe_datasets')
     .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
-    .addEdge('generate_relationships', 'propose_metrics')
+    .addEdge('generate_relationships', 'prove_relationships')
+    // SMQ.8 runs after the proof: metrics see only the relationships that were kept
+    .addEdge('prove_relationships', 'propose_metrics')
     .addEdge('propose_metrics', 'check_metrics')
     .addEdge('check_metrics', 'assemble_model')
     .addEdge('assemble_model', 'validate_model')

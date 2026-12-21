@@ -6,7 +6,8 @@
  * keeps the generated variant unless asked and that uninstall removes it.
  *
  * The fake model answers from the gold model with known mistakes: one
- * relationship missed and one wrong one added, one primary key dropped, and
+ * relationship missed and one wrong one proposed (rejected by the SMQ.7
+ * relationship proof, so it never reaches the model), one primary key dropped, and
  * metrics that match gold by result but not by text, plus a wrong one. No
  * LLM or embedding key is used; no token is spent.
  *
@@ -125,16 +126,15 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
       return JSON.stringify({ dataset, metrics });
     }
     if (prompt.includes('QUALITY_OK')) return 'QUALITY_OK';
-    // Relationships: gold without the ship-date join, one written the other way round, and one wrong join
-    const relationships: any[] = def.relationships
-      .filter((r) => r.name !== 'orders_to_ship_date')
-      .map((r) =>
-        r.name === 'orders_to_customers'
-          ? { name: 'customers_orders', from: 'customers', to: 'orders', from_columns: ['customer_id'], to_columns: ['customer_id'] }
-          : { name: r.name, from: r.from, to: r.to, from_columns: r.from_columns, to_columns: r.to_columns },
-      );
-    relationships.push({ name: 'orders_wrong', from: 'orders', to: 'employees', from_columns: ['store_id'], to_columns: ['employee_id'] });
-    return JSON.stringify({ relationships, model_metrics: [], model_ai_context: null });
+    // Relationships (SMQ.7): declared foreign keys are always kept and proven;
+    // the fake picks no other candidate (so the undeclared manager join is
+    // missed) and proposes one wrong join, which the proof rejects.
+    return JSON.stringify({
+      selected_candidate_ids: [],
+      proposed_relationships: [{ from: 'orders', from_columns: ['store_id'], to: 'employees', to_columns: ['employee_id'] }],
+      model_metrics: [],
+      model_ai_context: null,
+    });
   }
 
   async function cleanSuite() {
@@ -233,9 +233,12 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
 
     // Score: the fake's known mistakes, and nothing else
     const score = status.score!;
-    expect(score.relationships.missed).toEqual(['dim_date.date_key = orders.ship_date']);
-    expect(score.relationships.extra).toEqual(['employees.employee_id = orders.store_id']);
-    expect(score.relationships).toMatchObject({ gold: 18, generated: 18, matched: 17 });
+    expect(score.relationships.missed).toEqual(['employees.employee_id = stores.manager_id']);
+    expect(score.relationships.extra).toEqual([]);
+    expect(score.relationships).toMatchObject({ gold: 18, generated: 17, matched: 17 });
+    // The wrong join is a rejected proposal row, not part of the document (SMQ.7)
+    const rejected = await prisma.semanticModelElement.findMany({ where: { semanticModelId: first.semanticModelId, kind: 'relationship', inModel: false } });
+    expect(rejected.map((r) => [r.checkStatus, r.reasonCode, r.reviewStatus])).toEqual([['failed', 'no_better_than_chance', 'rejected']]);
     expect(score.primaryKeys.missed).toEqual(['promotions(promotion_id)']);
     expect(score.primaryKeys.extra).toEqual([]);
     expect(score.metrics.status).toBe('scored');
@@ -283,7 +286,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     const install = await prisma.benchmarkSuiteInstall.findUniqueOrThrow({ where: { suiteKey: KEY } });
     const check = await app.get(ComponentChecksService).semanticModelCheck({ suite, install });
     expect(check).toMatchObject({ name: 'semantic_model_vs_gold', outcome: 'failed', total: 3, passed: 0 });
-    expect(check.metrics).toMatchObject({ relationshipsF1: 0.9444, primaryKeysF1: expect.any(Number), metricsRecall: 0.2857 });
+    expect(check.metrics).toMatchObject({ relationshipsF1: 0.9714, primaryKeysF1: expect.any(Number), metricsRecall: 0.2857 });
     expect(check.perQuestion.map((q) => [q.questionId, q.outcome])).toEqual([
       ['relationships', 'failed'],
       ['metrics', 'failed'],

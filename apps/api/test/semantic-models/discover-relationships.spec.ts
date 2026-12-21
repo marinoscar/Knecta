@@ -577,7 +577,7 @@ describe('discover_relationships node', () => {
   // ==========================================
 
   describe('Phase 3: Junction Table Detection', () => {
-    it('should detect junction table and create M:N relationships', async () => {
+    it('should flag a junction table and never create M:N relationships (SMQ.7)', async () => {
       state.datasets = [
         createDataset('students', 'public', 'students', [
           { name: 'id', dataType: 'integer', isPK: true },
@@ -613,28 +613,11 @@ describe('discover_relationships node', () => {
 
       const result = await node(state);
 
-      // Should have 2 direct relationships + 2 M:N relationships
-      expect(result.relationshipCandidates).toHaveLength(4);
-
-      const m2mRelationships = result.relationshipCandidates!.filter(
-        (c) => c.isJunctionRelationship === true,
-      );
-
-      expect(m2mRelationships).toHaveLength(2);
-      expect(m2mRelationships[0]).toMatchObject({
-        fromTable: 'students',
-        toTable: 'courses',
-        source: 'value_overlap',
-        isJunctionRelationship: true,
-        junctionTable: 'public.enrollments',
-      });
-      expect(m2mRelationships[1]).toMatchObject({
-        fromTable: 'courses',
-        toTable: 'students',
-        source: 'value_overlap',
-        isJunctionRelationship: true,
-        junctionTable: 'public.enrollments',
-      });
+      // Only the 2 direct many-to-one candidates; the junction is flagged
+      expect(result.relationshipCandidates).toHaveLength(2);
+      expect(result.relationshipCandidates!.some((c) => c.isJunctionRelationship)).toBe(false);
+      expect(result.relationshipCandidates!.every((c) => c.fromJunction === true)).toBe(true);
+      expect(result.junctionTables).toEqual(['public.enrollments']);
     });
 
     it('should not detect junction table if too many own columns', async () => {
@@ -684,7 +667,7 @@ describe('discover_relationships node', () => {
       expect(m2mRelationships).toHaveLength(0);
     });
 
-    it('should create M:N combinations for junction table with 3 FKs', async () => {
+    it('should flag a junction table with 3 FKs without M:N combinations (SMQ.7)', async () => {
       state.datasets = [
         createDataset('users', 'public', 'users', [
           { name: 'id', dataType: 'integer', isPK: true },
@@ -724,11 +707,9 @@ describe('discover_relationships node', () => {
 
       const result = await node(state);
 
-      // 3 direct relationships + 6 M:N (3 choose 2 = 3 pairs * 2 directions)
-      const m2mRelationships = result.relationshipCandidates!.filter(
-        (c) => c.isJunctionRelationship === true,
-      );
-      expect(m2mRelationships).toHaveLength(6);
+      expect(result.relationshipCandidates).toHaveLength(3);
+      expect(result.relationshipCandidates!.some((c) => c.isJunctionRelationship)).toBe(false);
+      expect(result.junctionTables).toEqual(['public.user_project_roles']);
     });
   });
 
@@ -938,6 +919,58 @@ describe('discover_relationships node', () => {
 
       expect(customerRel!.confidence).toBe('high');
       expect(productRel!.confidence).toBe('medium');
+    });
+  });
+  // ==========================================
+  // SMQ.7: proof on
+  // ==========================================
+
+  describe('with the relationship proof on (SMQ.7)', () => {
+    it('runs no overlap query and keeps every candidate, with confidence from its source', async () => {
+      state.datasets = [
+        createDataset('customers', 'public', 'customers', [{ name: 'id', dataType: 'integer', isPK: true }]),
+        createDataset('orders', 'public', 'orders', [
+          { name: 'id', dataType: 'integer', isPK: true },
+          { name: 'customer_id', dataType: 'integer' },
+        ]),
+      ];
+      state.foreignKeys = [createFK('public', 'orders', 'customer_id', 'public', 'customers', 'id')];
+      const node = createDiscoverRelationshipsNode(
+        mockDiscoveryService, 'conn-1', 'testdb', mockSemanticModelsService, 'run-1', emitProgress, { proveRelationships: true },
+      );
+      const result: any = await node(state);
+      expect(mockDiscoveryService.getColumnValueOverlap).not.toHaveBeenCalled();
+      expect(result.relationshipCandidates).toHaveLength(1);
+      expect(result.relationshipCandidates[0]).toMatchObject({ source: 'database_constraint', confidence: 'high' });
+      expect(result.rejectedRelationshipCandidates).toBe(0);
+      expect(result.relationshipDetail).toMatchObject({ proofEnabled: true, candidates: 1, typeOnlyDropped: 0 });
+    });
+
+    it('drops a type-only candidate whose target is not a declared unique key', async () => {
+      state.datasets = [
+        // No primary key flag: the target is not declared unique
+        createDataset('accounts', 'public', 'accounts', [{ name: 'acct_no', dataType: 'integer' }, { name: 'label', dataType: 'text' }]),
+        createDataset('ledger', 'public', 'ledger', [
+          { name: 'id', dataType: 'integer', isPK: true },
+          { name: 'zzz_id', dataType: 'integer' },
+        ]),
+        createDataset('teams', 'public', 'teams', [{ name: 'id', dataType: 'integer', isPK: true }]),
+      ];
+      const node = createDiscoverRelationshipsNode(
+        mockDiscoveryService, 'conn-1', 'testdb', mockSemanticModelsService, 'run-1', emitProgress, { proveRelationships: true },
+      );
+      const result: any = await node(state);
+      // zzz_id → teams.id is type-only but teams.id is a declared primary key: kept
+      expect(result.relationshipCandidates.map((c: any) => `${c.fromTable}.${c.fromColumns[0]}->${c.toTable}`)).toEqual(['ledger.zzz_id->teams']);
+      expect(result.relationshipCandidates[0]).toMatchObject({ typeOnly: true, confidence: 'low' });
+
+      // The profile (catalog) says teams.id is not a declared key: the type-only candidate is dropped
+      state.tableProfiles = [
+        { schema: 'public', name: 'teams', table: 'public.teams', columns: [{ name: 'id', isPrimaryKey: false }], declaredUniqueKeys: [] } as any,
+      ];
+      const again: any = await node(state);
+      expect(again.relationshipCandidates).toEqual([]);
+      expect(again.relationshipDetail).toMatchObject({ typeOnlyDropped: 1 });
     });
   });
 });

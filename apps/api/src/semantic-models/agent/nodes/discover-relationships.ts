@@ -6,6 +6,7 @@ import { RelationshipCandidate, OverlapEvidence } from '../types/relationship-ca
 import { generateFKCandidates } from '../utils/naming-heuristics';
 import { createConcurrencyLimiter } from '../utils/concurrency';
 import { Logger } from '@nestjs/common';
+import { knectaValue } from '../osi/knecta-extensions';
 
 const logger = new Logger('DiscoverRelationships');
 
@@ -133,12 +134,17 @@ function determineCardinality(
  * A junction table has:
  * - 2+ outgoing FK relationships
  * - Few "own" columns (non-FK, non-audit columns)
+ *
+ * SMQ.7: a junction is never written as a many-to-many relationship (Ossie
+ * has none). Its outgoing candidates are marked `fromJunction` and stay
+ * ordinary many-to-one candidates, each proven on its own; the junction
+ * table names are returned so the dataset is flagged in its Knecta extension.
  */
-function detectJunctionTables(
+export function detectJunctionTables(
   candidates: RelationshipCandidate[],
-  state: AgentStateType,
-): RelationshipCandidate[] {
-  const m2mCandidates: RelationshipCandidate[] = [];
+  state: Pick<AgentStateType, 'datasets'>,
+): string[] {
+  const junctions: string[] = [];
 
   // Group candidates by fromTable
   const candidatesByTable = new Map<string, RelationshipCandidate[]>();
@@ -150,13 +156,13 @@ function detectJunctionTables(
     candidatesByTable.get(key)!.push(c);
   }
 
-  // Check each table with 2+ FKs
   for (const [tableFQN, tableCandidates] of candidatesByTable.entries()) {
-    if (tableCandidates.length < 2) {
+    // Two or more distinct target tables
+    const targets = new Set(tableCandidates.map((c) => `${c.toSchema}.${c.toTable}`.toLowerCase()));
+    if (targets.size < 2) {
       continue;
     }
 
-    // Find the dataset for this table
     const dataset = state.datasets.find((ds) => {
       const source = ds.source.toLowerCase();
       return source.endsWith(tableFQN.toLowerCase()) || source === tableFQN.toLowerCase();
@@ -166,7 +172,6 @@ function detectJunctionTables(
       continue;
     }
 
-    // Count "own" columns
     const fkColumns = new Set<string>();
     for (const c of tableCandidates) {
       for (const col of c.fromColumns) {
@@ -179,48 +184,38 @@ function detectJunctionTables(
       return !fkColumns.has(name) && !AUDIT_COLUMNS.has(name);
     });
 
-    // If <= 3 own columns, flag as junction table
     if (ownColumns.length <= 3) {
       logger.log(`Detected potential junction table: ${tableFQN} (${ownColumns.length} own columns, ${tableCandidates.length} FKs)`);
-
-      // Create M:N relationships for each pair of FKs
-      for (let i = 0; i < tableCandidates.length; i++) {
-        for (let j = i + 1; j < tableCandidates.length; j++) {
-          const fk1 = tableCandidates[i];
-          const fk2 = tableCandidates[j];
-
-          // Create bidirectional M:N relationships
-          m2mCandidates.push({
-            fromSchema: fk1.toSchema,
-            fromTable: fk1.toTable,
-            fromColumns: fk1.toColumns,
-            toSchema: fk2.toSchema,
-            toTable: fk2.toTable,
-            toColumns: fk2.toColumns,
-            source: 'value_overlap',
-            confidence: fk1.confidence === 'high' && fk2.confidence === 'high' ? 'high' : 'medium',
-            isJunctionRelationship: true,
-            junctionTable: tableFQN,
-          });
-
-          m2mCandidates.push({
-            fromSchema: fk2.toSchema,
-            fromTable: fk2.toTable,
-            fromColumns: fk2.toColumns,
-            toSchema: fk1.toSchema,
-            toTable: fk1.toTable,
-            toColumns: fk1.toColumns,
-            source: 'value_overlap',
-            confidence: fk1.confidence === 'high' && fk2.confidence === 'high' ? 'high' : 'medium',
-            isJunctionRelationship: true,
-            junctionTable: tableFQN,
-          });
-        }
-      }
+      junctions.push(tableFQN);
+      for (const c of tableCandidates) c.fromJunction = true;
     }
   }
 
-  return m2mCandidates;
+  return junctions;
+}
+
+/** SMQ.7: the target columns are a declared primary key or unique constraint (profile, else the dataset primary key). */
+function targetDeclaredUnique(c: RelationshipCandidate, state: AgentStateType): boolean {
+  const want = c.toColumns.map((x) => x.toLowerCase());
+  const same = (list: string[]) => list.length === want.length && list.every((x) => want.includes(x.toLowerCase()));
+  const profile = (state.tableProfiles ?? []).find(
+    (p) => p.schema.toLowerCase() === c.toSchema.toLowerCase() && p.name.toLowerCase() === c.toTable.toLowerCase(),
+  );
+  if (profile) {
+    const pk = profile.columns.filter((col) => col.isPrimaryKey).map((col) => col.name);
+    return (pk.length > 0 && same(pk)) || profile.declaredUniqueKeys.some(same);
+  }
+  const ds = state.datasets.find((d) => d.source.toLowerCase().endsWith(`${c.toSchema}.${c.toTable}`.toLowerCase()));
+  const pk = Array.isArray(ds?.primary_key) && ds!.primary_key!.length > 0
+    ? ds!.primary_key!
+    : (ds?.fields ?? []).filter((f) => knectaValue(f, 'is_primary_key') === true).map((f) => f.name);
+  return pk.length > 0 && same(pk);
+}
+
+/** SMQ.7: confidence from the source alone (the proof replaces the overlap sample). */
+function confidenceFromSource(c: RelationshipCandidate): RelationshipCandidate {
+  c.confidence = c.source === 'database_constraint' ? 'high' : (c.namingScore ?? 0) >= 0.5 ? 'medium' : 'low';
+  return c;
 }
 
 export function createDiscoverRelationshipsNode(
@@ -230,7 +225,10 @@ export function createDiscoverRelationshipsNode(
   semanticModelsService: SemanticModelsService,
   runId: string,
   emitProgress: (event: object) => void,
+  /** SMQ.7: with the proof on, candidates are not filtered on a value-overlap sample (prove_relationships checks them) */
+  options: { proveRelationships?: boolean } = {},
 ) {
+  const proveRelationships = options.proveRelationships ?? false;
   return async (state: AgentStateType) => {
     emitProgress({
       type: 'step_start',
@@ -253,13 +251,37 @@ export function createDiscoverRelationshipsNode(
     logger.log(`Found ${namingCandidates.length} naming-based candidates`);
 
     // 1c. Deduplicate
-    const allCandidates = deduplicateCandidates(explicitCandidates, namingCandidates);
-    logger.log(`After deduplication: ${allCandidates.length} total candidates`);
+    const dedupedCandidates = deduplicateCandidates(explicitCandidates, namingCandidates);
+
+    // 1d. SMQ.7: drop type-only fallback candidates unless the target is a declared unique key
+    const allCandidates = proveRelationships
+      ? dedupedCandidates.filter((c) => !c.typeOnly || targetDeclaredUnique(c, state))
+      : dedupedCandidates;
+    const typeOnlyDropped = dedupedCandidates.length - allCandidates.length;
+    logger.log(`After deduplication: ${allCandidates.length} total candidates (${typeOnlyDropped} type-only dropped)`);
 
     emitProgress({
       type: 'text',
       content: `Found ${explicitCandidates.length} explicit FK constraints and ${namingCandidates.length} naming-based candidates`,
     });
+
+    if (proveRelationships) {
+      // SMQ.7: every candidate goes on; the model picks among them and
+      // prove_relationships checks what it keeps against the whole table.
+      const candidates = allCandidates.map(confidenceFromSource);
+      const junctionTables = detectJunctionTables(candidates, state);
+      emitProgress({
+        type: 'text',
+        content: `Relationship candidates: ${candidates.length}${junctionTables.length > 0 ? ` (${junctionTables.length} junction tables)` : ''}`,
+      });
+      emitProgress({ type: 'step_end', step: 'discover_relationships' });
+      return {
+        relationshipCandidates: candidates,
+        rejectedRelationshipCandidates: 0,
+        junctionTables,
+        relationshipDetail: { proofEnabled: true, candidates: candidates.length, typeOnlyDropped, junctions: junctionTables.length },
+      };
+    }
 
     // Phase 2: Value Overlap Validation (parallel)
     logger.log('Phase 2: Validating candidates with value overlap...');
@@ -346,33 +368,22 @@ export function createDiscoverRelationshipsNode(
 
     logger.log(`Validated ${validatedCandidates.length} candidates (${allCandidates.length - validatedCandidates.length} rejected)`);
 
-    // Phase 3: Junction Table Detection (M:N)
-    logger.log('Phase 3: Detecting many-to-many relationships...');
-
-    const m2mCandidates = detectJunctionTables(
+    // Phase 3: Junction Table Detection (SMQ.7: flagged, never a many-to-many relationship)
+    const junctionTables = detectJunctionTables(
       validatedCandidates.filter((c) => c.confidence === 'high' || c.confidence === 'medium'),
       state,
     );
 
-    for (const m2m of m2mCandidates) {
-      emitProgress({
-        type: 'text',
-        content: `Detected many-to-many: ${m2m.fromTable} ↔ ${m2m.toTable} (via ${m2m.junctionTable})`,
-      });
-    }
-
-    logger.log(`Detected ${m2mCandidates.length} many-to-many relationships`);
-
     // Phase 4: Persist & Emit Summary
-    const allRelationshipCandidates = [...validatedCandidates, ...m2mCandidates];
+    const allRelationshipCandidates = [...validatedCandidates];
 
     const highCount = allRelationshipCandidates.filter((c) => c.confidence === 'high').length;
     const mediumCount = allRelationshipCandidates.filter((c) => c.confidence === 'medium').length;
     const lowCount = allRelationshipCandidates.filter((c) => c.confidence === 'low').length;
-    const m2mCount = m2mCandidates.length;
+    const m2mCount = junctionTables.length;
 
     logger.log(
-      `Relationship analysis complete: ${allRelationshipCandidates.length} candidates (${highCount} high, ${mediumCount} medium, ${lowCount} low${m2mCount > 0 ? `, ${m2mCount} many-to-many` : ''})`,
+      `Relationship analysis complete: ${allRelationshipCandidates.length} candidates (${highCount} high, ${mediumCount} medium, ${lowCount} low${m2mCount > 0 ? `, ${m2mCount} junction tables` : ''})`,
     );
 
     // Update run progress
@@ -400,7 +411,7 @@ export function createDiscoverRelationshipsNode(
 
     emitProgress({
       type: 'text',
-      content: `Relationship analysis complete: ${allRelationshipCandidates.length} candidates found (${highCount} high, ${mediumCount} medium, ${lowCount} low confidence${m2mCount > 0 ? `, ${m2mCount} many-to-many` : ''})`,
+      content: `Relationship analysis complete: ${allRelationshipCandidates.length} candidates found (${highCount} high, ${mediumCount} medium, ${lowCount} low confidence${m2mCount > 0 ? `, ${m2mCount} junction tables` : ''})`,
     });
 
     emitProgress({
@@ -411,6 +422,8 @@ export function createDiscoverRelationshipsNode(
     return {
       relationshipCandidates: allRelationshipCandidates,
       rejectedRelationshipCandidates: allCandidates.length - validatedCandidates.length,
+      junctionTables,
+      relationshipDetail: { proofEnabled: false, candidates: validatedCandidates.length, junctions: junctionTables.length },
     };
   };
 }

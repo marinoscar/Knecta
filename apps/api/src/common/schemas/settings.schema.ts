@@ -167,6 +167,8 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
  * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
  *   the most sample values a low-cardinality text column passes to the model.
  * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
+ * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
+ *   it enters the model; off, every relationship is kept `not_checked`.
  * - `metrics` (SMQ.8, #316): the most metrics `propose_metrics` may propose
  *   per model, and whether `check_metrics` dry-runs each metric on the
  *   warehouse (off: every kept metric is `inconclusive`).
@@ -180,6 +182,11 @@ export const semanticModelDescribeSettingsSchema = z.object({
   columnsPerCall: z.number().int().min(5).max(200).default(40),
 });
 
+/** SMQ.7 (#315): prove every relationship against the data before it enters the model. */
+export const semanticModelProveRelationshipsSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+});
+
 export const semanticModelMetricsSettingsSchema = z.object({
   maxPerModel: z.number().int().min(0).max(50).default(15),
   dryRun: z.object({ enabled: z.boolean().default(true) }).default({}),
@@ -188,6 +195,7 @@ export const semanticModelMetricsSettingsSchema = z.object({
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
   metrics: semanticModelMetricsSettingsSchema.default({}),
 });
 
@@ -197,6 +205,7 @@ export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
 export const semanticModelSettingsPatchSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.partial().optional(),
   describe: semanticModelDescribeSettingsSchema.partial().optional(),
+  proveRelationships: semanticModelProveRelationshipsSettingsSchema.partial().optional(),
   metrics: z
     .object({
       maxPerModel: semanticModelMetricsSettingsSchema.shape.maxPerModel.removeDefault().optional(),

@@ -1,5 +1,5 @@
 // ==========================================
-// Unit Tests for generate_relationships Node
+// Unit Tests for generate_relationships Node (relationship selection, SMQ.7)
 // ==========================================
 
 import { createGenerateRelationshipsNode } from '../../src/semantic-models/agent/nodes/generate-relationships';
@@ -10,7 +10,7 @@ import { SemanticModelsService } from '../../src/semantic-models/semantic-models
 // Shared test data
 // ---------------------------------------------------------------------------
 
-const mockCandidate = {
+const declaredCandidate = {
   fromSchema: 'public',
   fromTable: 'orders',
   fromColumns: ['customer_id'],
@@ -21,22 +21,33 @@ const mockCandidate = {
   confidence: 'high' as const,
 } as any;
 
-const mockDataset = {
-  name: 'public.customers',
-  source: 'testdb.public.customers',
-  primary_key: ['id'],
-  fields: [{ name: 'id' }, { name: 'name' }],
+const namingCandidate = {
+  fromSchema: 'public',
+  fromTable: 'orders',
+  fromColumns: ['rep_id'],
+  toSchema: 'public',
+  toTable: 'reps',
+  toColumns: ['id'],
+  source: 'naming_pattern' as const,
+  confidence: 'medium' as const,
+  namingScore: 0.9,
 } as any;
 
-const validRelationships = [
-  {
-    name: 'order_customer',
-    from: 'public.orders',
-    to: 'public.customers',
-    from_columns: ['customer_id'],
-    to_columns: ['id'],
-  },
-];
+const field = (name: string) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } });
+
+const datasets = [
+  { name: 'orders', source: 'testdb.public.orders', primary_key: ['id'], fields: [field('id'), field('customer_id'), field('rep_id'), field('store_code')] },
+  { name: 'customers', source: 'testdb.public.customers', primary_key: ['id'], fields: [field('id'), field('name')] },
+  { name: 'reps', source: 'testdb.public.reps', primary_key: ['id'], fields: [field('id'), field('name')] },
+  { name: 'stores', source: 'testdb.public.stores', primary_key: ['code'], fields: [field('code'), field('name')] },
+] as any[];
+
+const selection = (over: Record<string, unknown> = {}) => ({
+  selected_candidate_ids: [],
+  proposed_relationships: [],
+  model_ai_context: null,
+  ...over,
+});
 
 const mockRawResponse = {
   content: 'some content',
@@ -81,24 +92,22 @@ function createMockLlm(options: {
 // Describe block
 // ---------------------------------------------------------------------------
 
-describe('generate_relationships node', () => {
+describe('generate_relationships node (SMQ.7 selection)', () => {
   let mockSemanticModelsService: jest.Mocked<SemanticModelsService>;
   let emitProgress: jest.Mock;
   let state: AgentStateType;
 
+  const node = (llm: any) => createGenerateRelationshipsNode(llm, mockSemanticModelsService, 'run-1', emitProgress);
+
   beforeEach(() => {
-    mockSemanticModelsService = {
-      updateRunProgress: jest.fn().mockResolvedValue(undefined),
-    } as any;
-
+    mockSemanticModelsService = { updateRunProgress: jest.fn().mockResolvedValue(undefined) } as any;
     emitProgress = jest.fn();
-
     state = {
       connectionId: 'conn-1',
       userId: 'user-1',
       databaseName: 'testdb',
       selectedSchemas: ['public'],
-      selectedTables: ['public.customers', 'public.orders'],
+      selectedTables: ['public.orders', 'public.customers', 'public.reps', 'public.stores'],
       runId: 'run-1',
       modelName: 'Test Model',
       instructions: null,
@@ -108,6 +117,9 @@ describe('generate_relationships node', () => {
       tableMetrics: [],
       failedTables: [],
       relationshipCandidates: [],
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: null,
@@ -115,332 +127,167 @@ describe('generate_relationships node', () => {
       tokensUsed: { prompt: 0, completion: 0, total: 0 },
       semanticModelId: null,
       error: null,
-    };
+    } as any;
   });
 
-  // ==========================================
-  // Test 1: No datasets
-  // ==========================================
-
-  it('returns empty arrays when no datasets', async () => {
-    state.datasets = [];
-
+  it('returns empty arrays when no datasets, without a model call', async () => {
     const mockLlm = createMockLlm({});
-    const node = createGenerateRelationshipsNode(
-      mockLlm,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
-
-    const result = await node(state);
-
-    expect(result).toEqual({
-      relationships: [],
-      modelAiContext: null,
-    });
-
-    // LLM should not be called at all
+    const result = await node(mockLlm)(state);
+    expect(result).toEqual({ relationships: [], relationshipProposals: [], modelAiContext: null });
     expect(mockLlm.withStructuredOutput).not.toHaveBeenCalled();
     expect(mockLlm.invoke).not.toHaveBeenCalled();
   });
 
-  // ==========================================
-  // Test 2: Happy path via withStructuredOutput
-  // ==========================================
-
-  it('generates relationships via withStructuredOutput', async () => {
-    state.datasets = [mockDataset];
-    state.relationshipCandidates = [mockCandidate];
+  it('keeps declared keys, picked ids and proposals with exact names; drops unknown ids and invented names', async () => {
+    state.datasets = datasets;
+    state.relationshipCandidates = [declaredCandidate, namingCandidate];
     state.tokensUsed = { prompt: 10, completion: 5, total: 15 };
-
-    const structuredResult = {
-      parsed: {
-        relationships: validRelationships,
-        model_metrics: [],
-        model_ai_context: null,
+    const mockLlm = createMockLlm({
+      structuredResult: {
+        parsed: selection({
+          selected_candidate_ids: ['c2', 'c9'],
+          proposed_relationships: [
+            { from: 'orders', from_columns: ['store_code'], to: 'stores', to_columns: ['code'] },
+            { from: 'orders', from_columns: ['warehouse_id'], to: 'warehouses', to_columns: ['id'] },
+            { from: 'orders', from_columns: ['customer_id'], to: 'customers', to_columns: ['id'] },
+          ],
+        }),
+        raw: mockRawResponse,
       },
-      raw: mockRawResponse,
-    };
-
-    const mockLlm = createMockLlm({ structuredResult });
-    const node = createGenerateRelationshipsNode(
-      mockLlm,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
-
-    const result = await node(state);
-
-    // Relationships returned correctly
-    expect(result.relationships).toHaveLength(1);
-    expect(result.relationships![0]).toMatchObject({
-      name: 'order_customer',
-      from: 'public.orders',
-      to: 'public.customers',
     });
 
+    const result: any = await node(mockLlm)(state);
     // Model-level artifacts; metrics come only from propose_metrics (SMQ.8)
     expect(result).not.toHaveProperty('modelMetrics');
     expect(result.modelAiContext).toBeNull();
 
-    // Token accounting: initial (10/5/15) + call (100/50/150) = 110/55/165
-    expect(result.tokensUsed).toEqual({
-      prompt: 110,
-      completion: 55,
-      total: 165,
+    expect(result.relationshipProposals.map((r: any) => [r.id, r.name, r.origin])).toEqual([
+      ['c1', 'orders_to_customers', 'declared'],
+      ['c2', 'orders_to_reps', 'inferred'],
+      ['m1', 'orders_to_stores', 'model_suggested'],
+    ]);
+    expect(result.relationshipProposals[2]).toMatchObject({
+      fromColumns: ['store_code'], toColumns: ['code'], fromSchema: 'public', fromTable: 'orders', toTable: 'stores',
     });
-
-    // Token update event was emitted
-    const tokenEvents = emitProgress.mock.calls.filter(
-      (call) => call[0].type === 'token_update',
-    );
-    expect(tokenEvents.length).toBeGreaterThan(0);
-
-    // withStructuredOutput was called on the LLM
+    expect(result.relationshipDetail).toMatchObject({
+      candidates: 2, declared: 1, picked: 2, modelProposed: 1, unknownIds: 1, droppedNames: 1, duplicateProposals: 1, notPicked: 0,
+      retried: false, selectionFailed: false,
+    });
+    // The node no longer writes relationships: prove_relationships does
+    expect(result.relationships).toBeUndefined();
+    expect(result.tokensUsed).toEqual({ prompt: 110, completion: 55, total: 165 });
     expect(mockLlm.withStructuredOutput).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ name: 'generate_relationships', includeRaw: true }),
     );
   });
 
-  // ==========================================
-  // Test 3: Fallback to plain invoke
-  // ==========================================
-
   it('falls back to plain invoke when withStructuredOutput fails', async () => {
-    state.datasets = [mockDataset];
-    state.relationshipCandidates = [mockCandidate];
-
-    const plainResult = {
-      content: JSON.stringify({
-        relationships: validRelationships,
-        model_metrics: [],
-        model_ai_context: null,
-      }),
-      usage_metadata: { input_tokens: 80, output_tokens: 40, total_tokens: 120 },
-    };
-
+    state.datasets = datasets;
+    state.relationshipCandidates = [namingCandidate];
     const mockLlm = createMockLlm({
       structuredError: new Error('withStructuredOutput not supported'),
-      plainResult,
+      plainResult: {
+        content: JSON.stringify(selection({ selected_candidate_ids: ['c1'] })),
+        usage_metadata: { input_tokens: 80, output_tokens: 40, total_tokens: 120 },
+      },
     });
-
-    const node = createGenerateRelationshipsNode(
-      mockLlm,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
-
-    const result = await node(state);
-
-    // Fallback should still return relationships
-    expect(result.relationships).toHaveLength(1);
-    expect(result.relationships![0].name).toBe('order_customer');
-
-    // Plain invoke was called as fallback
+    const result: any = await node(mockLlm)(state);
+    expect(result.relationshipProposals.map((r: any) => r.name)).toEqual(['orders_to_reps']);
     expect(mockLlm.invoke).toHaveBeenCalledTimes(1);
-
-    // Tokens extracted from plain response
-    expect(result.tokensUsed).toEqual({
-      prompt: 80,
-      completion: 40,
-      total: 120,
-    });
+    expect(result.tokensUsed).toEqual({ prompt: 80, completion: 40, total: 120 });
   });
 
-  // ==========================================
-  // Test 4: Retry when candidates exist but zero relationships produced
-  // ==========================================
-
-  it('retries when candidates exist but zero relationships produced', async () => {
-    state.datasets = [mockDataset];
-    state.relationshipCandidates = [mockCandidate];
-
-    // First call: returns empty relationships
+  it('retries once at temperature 0.2 when the answer is empty despite candidates, and records it', async () => {
+    state.datasets = datasets;
+    state.relationshipCandidates = [namingCandidate];
     const firstStructuredInvoke = jest.fn().mockResolvedValue({
-      parsed: { relationships: [], model_metrics: [], model_ai_context: null },
+      parsed: selection(),
       raw: { content: '', usage_metadata: { input_tokens: 50, output_tokens: 20, total_tokens: 70 } },
     });
-
-    // Retry LLM (bound with temperature): returns real relationships
-    const retryStructuredInvoke = jest.fn().mockResolvedValue({
-      parsed: { relationships: validRelationships, model_metrics: [], model_ai_context: null },
-      raw: { content: '', usage_metadata: { input_tokens: 60, output_tokens: 25, total_tokens: 85 } },
-    });
-
     const retryLlm = {
-      withStructuredOutput: jest.fn().mockReturnValue({ invoke: retryStructuredInvoke }),
+      withStructuredOutput: jest.fn().mockReturnValue({
+        invoke: jest.fn().mockResolvedValue({
+          parsed: selection({ selected_candidate_ids: ['c1'] }),
+          raw: { content: '', usage_metadata: { input_tokens: 60, output_tokens: 25, total_tokens: 85 } },
+        }),
+      }),
       invoke: jest.fn(),
       bind: jest.fn(),
     };
-
     const mockLlm = {
       withStructuredOutput: jest.fn().mockReturnValue({ invoke: firstStructuredInvoke }),
       invoke: jest.fn(),
       bind: jest.fn().mockReturnValue(retryLlm),
     };
 
-    const node = createGenerateRelationshipsNode(
-      mockLlm as any,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
+    const result: any = await node(mockLlm)(state);
 
-    const result = await node(state);
-
-    // Retry event was emitted
-    const retryTextEvents = emitProgress.mock.calls.filter(
-      (call) => call[0].type === 'text' && call[0].content?.includes('Retrying'),
-    );
-    expect(retryTextEvents).toHaveLength(1);
-
-    // Result contains relationships from retry
-    expect(result.relationships).toHaveLength(1);
-    expect(result.relationships![0].name).toBe('order_customer');
-
-    // Tokens from BOTH calls are accumulated: 70 + 85 = 155
-    expect(result.tokensUsed!.total).toBe(155);
-    expect(result.tokensUsed!.prompt).toBe(110);    // 50 + 60
-    expect(result.tokensUsed!.completion).toBe(45); // 20 + 25
-
-    // llm.bind was called to create retry LLM with temperature override
-    expect(mockLlm.bind).toHaveBeenCalledWith(
-      expect.objectContaining({ temperature: 0.2 }),
-    );
+    expect(emitProgress.mock.calls.filter((c) => c[0].type === 'text' && c[0].content?.includes('Retrying'))).toHaveLength(1);
+    expect(result.relationshipProposals).toHaveLength(1);
+    expect(result.relationshipDetail.retried).toBe(true);
+    expect(result.tokensUsed).toEqual({ prompt: 110, completion: 45, total: 155 });
+    expect(mockLlm.bind).toHaveBeenCalledWith(expect.objectContaining({ temperature: 0.2 }));
   });
 
-  // ==========================================
-  // Test 5: Both attempts fail — warning emitted
-  // ==========================================
-
-  it('emits warning when both initial and retry attempts produce empty relationships', async () => {
-    state.datasets = [mockDataset];
-    state.relationshipCandidates = [mockCandidate];
-
-    const emptyResult = {
-      parsed: { relationships: [], model_metrics: [], model_ai_context: null },
-      raw: { content: '', usage_metadata: { input_tokens: 30, output_tokens: 10, total_tokens: 40 } },
-    };
-
-    // Retry LLM also returns empty
-    const retryLlm = {
-      withStructuredOutput: jest.fn().mockReturnValue({
-        invoke: jest.fn().mockResolvedValue(emptyResult),
-      }),
-      invoke: jest.fn(),
-      bind: jest.fn(),
-    };
-
+  it('warns when nothing is selected after the retry', async () => {
+    state.datasets = datasets;
+    state.relationshipCandidates = [namingCandidate];
+    const emptyResult = { parsed: selection(), raw: { content: '', usage_metadata: { input_tokens: 30, output_tokens: 10, total_tokens: 40 } } };
+    const retryLlm = { withStructuredOutput: jest.fn().mockReturnValue({ invoke: jest.fn().mockResolvedValue(emptyResult) }), invoke: jest.fn(), bind: jest.fn() };
     const mockLlm = {
-      withStructuredOutput: jest.fn().mockReturnValue({
-        invoke: jest.fn().mockResolvedValue(emptyResult),
-      }),
+      withStructuredOutput: jest.fn().mockReturnValue({ invoke: jest.fn().mockResolvedValue(emptyResult) }),
       invoke: jest.fn(),
       bind: jest.fn().mockReturnValue(retryLlm),
     };
-
-    const node = createGenerateRelationshipsNode(
-      mockLlm as any,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
-
-    const result = await node(state);
-
-    // Warning event about saving without relationships
-    const warningEvents = emitProgress.mock.calls.filter(
-      (call) =>
-        call[0].type === 'text' &&
-        call[0].content?.includes('Warning') &&
-        call[0].content?.includes('without relationships'),
-    );
-    expect(warningEvents).toHaveLength(1);
-
-    // Result still has empty relationships
-    expect(result.relationships).toEqual([]);
+    const result: any = await node(mockLlm)(state);
+    expect(
+      emitProgress.mock.calls.filter((c) => c[0].type === 'text' && c[0].content?.includes('Warning') && c[0].content?.includes('without relationships')),
+    ).toHaveLength(1);
+    expect(result.relationshipProposals).toEqual([]);
+    expect(result.relationshipDetail).toMatchObject({ retried: true, selectionFailed: false, notPicked: 1 });
   });
 
-  // ==========================================
-  // Test 6: No retry when no candidates exist
-  // ==========================================
-
-  it('does not retry when no candidates exist and first call returns empty relationships', async () => {
-    state.datasets = [mockDataset];
-    state.relationshipCandidates = []; // No candidates
-
-    const emptyResult = {
-      parsed: { relationships: [], model_metrics: [], model_ai_context: null },
-      raw: mockRawResponse,
+  it('a failed call keeps the declared keys only and records the failure', async () => {
+    state.datasets = datasets;
+    state.relationshipCandidates = [declaredCandidate, namingCandidate];
+    const failing = { invoke: jest.fn().mockRejectedValue(new Error('provider down')) };
+    const retryLlm = { withStructuredOutput: jest.fn().mockReturnValue(failing), invoke: jest.fn().mockRejectedValue(new Error('down')), bind: jest.fn() };
+    const mockLlm = {
+      withStructuredOutput: jest.fn().mockReturnValue(failing),
+      invoke: jest.fn().mockRejectedValue(new Error('down')),
+      bind: jest.fn().mockReturnValue(retryLlm),
     };
-
-    const mockLlm = createMockLlm({
-      structuredResult: emptyResult,
-    });
-
-    const node = createGenerateRelationshipsNode(
-      mockLlm,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
-
-    const result = await node(state);
-
-    // No retry was triggered
-    expect(mockLlm.bind).not.toHaveBeenCalled();
-
-    // No "Retrying..." text event
-    const retryEvents = emitProgress.mock.calls.filter(
-      (call) => call[0].type === 'text' && call[0].content?.includes('Retrying'),
-    );
-    expect(retryEvents).toHaveLength(0);
-
-    // No warning event either (no candidates, so silence is correct)
-    const warningEvents = emitProgress.mock.calls.filter(
-      (call) =>
-        call[0].type === 'text' && call[0].content?.includes('Warning'),
-    );
-    expect(warningEvents).toHaveLength(0);
-
-    // Empty result returned
-    expect(result.relationships).toEqual([]);
+    const result: any = await node(mockLlm)(state);
+    expect(result.relationshipProposals.map((r: any) => r.origin)).toEqual(['declared']);
+    expect(result.relationshipDetail).toMatchObject({ selectionFailed: true, retried: true, notPicked: 1 });
   });
 
-  // ==========================================
-  // Additional: updateRunProgress is called
-  // ==========================================
+  it('does not retry when no candidates exist and the answer is empty', async () => {
+    state.datasets = datasets;
+    const mockLlm = createMockLlm({ structuredResult: { parsed: selection(), raw: mockRawResponse } });
+    const result: any = await node(mockLlm)(state);
+    expect(mockLlm.bind).not.toHaveBeenCalled();
+    expect(emitProgress.mock.calls.filter((c) => c[0].type === 'text')).toHaveLength(0);
+    expect(result.relationshipProposals).toEqual([]);
+  });
+
+  it('marks proposals from a junction table and never asks for many-to-many', async () => {
+    state.datasets = datasets;
+    state.relationshipCandidates = [declaredCandidate, namingCandidate];
+    state.junctionTables = ['public.orders'];
+    const mockLlm = createMockLlm({ structuredResult: { parsed: selection({ selected_candidate_ids: ['c2'] }), raw: mockRawResponse } });
+    const result: any = await node(mockLlm)(state);
+    expect(result.relationshipProposals.every((r: any) => r.junction === true)).toBe(true);
+  });
 
   it('calls updateRunProgress with correct step metadata', async () => {
-    state.datasets = [mockDataset];
-    state.selectedTables = ['public.customers'];
-
-    const structuredResult = {
-      parsed: { relationships: [], model_metrics: [], model_ai_context: null },
-      raw: mockRawResponse,
-    };
-
-    const mockLlm = createMockLlm({ structuredResult });
-    const node = createGenerateRelationshipsNode(
-      mockLlm,
-      mockSemanticModelsService,
-      'run-1',
-      emitProgress,
-    );
-
-    await node(state);
-
+    state.datasets = datasets;
+    const mockLlm = createMockLlm({ structuredResult: { parsed: selection(), raw: mockRawResponse } });
+    await node(mockLlm)(state);
     expect(mockSemanticModelsService.updateRunProgress).toHaveBeenCalledWith(
       'run-1',
-      expect.objectContaining({
-        currentStep: 'generate_relationships',
-        currentStepLabel: 'Generating Relationships',
-        percentComplete: 88,
-      }),
+      expect.objectContaining({ currentStep: 'generate_relationships', currentStepLabel: 'Generating Relationships', percentComplete: 85 }),
     );
   });
 });

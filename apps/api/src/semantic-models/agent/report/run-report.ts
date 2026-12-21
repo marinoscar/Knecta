@@ -10,6 +10,7 @@
  */
 import type { AgentStateType } from '../state';
 import { summarizeTableProfile, TableProfileSummary } from '../profile/table-profile';
+import type { RunRelationshipsDetail } from '../relationships/relationship-outcome';
 
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
 export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
@@ -110,7 +111,8 @@ export interface SemanticModelRunReport {
   version: 1;
   outcome: RunReportOutcome;
   datasets: { selected: number; generated: number; failed: FailedTable[] };
-  relationships: { kept: number; rejected: number };
+  /** SMQ.7 adds the selection and proof counts (`RunRelationshipsDetail`). */
+  relationships: { kept: number; rejected: number } & RunRelationshipsDetail;
   metrics: RunMetricsReport;
   validation: RunValidationReport;
   review: RunReviewReport;
@@ -214,6 +216,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     relationships: {
       kept: countRelationships(state.semanticModel),
       rejected: state.rejectedRelationshipCandidates ?? 0,
+      ...(state.relationshipDetail ?? {}),
     },
     metrics: metricsSection(state),
     validation: {
