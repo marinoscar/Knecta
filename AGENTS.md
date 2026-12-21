@@ -11,7 +11,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
 - **Backend**: Node.js + TypeScript, NestJS with Fastify adapter
 - **Frontend**: React + TypeScript, Material UI (MUI)
 - **Database**: PostgreSQL with Prisma ORM (external server, not containerized)
-- **Auth**: Passport strategies (Google OAuth required, Microsoft Azure AD optional)
+- **Auth**: Passport strategies (Google OAuth and Microsoft Azure AD, both optional) and optional email and password sign-in
 - **Testing**: Jest + Supertest (backend), React Testing Library + Jest (frontend)
 - **Observability**: OpenTelemetry, Uptrace, Pino structured logging
 - **Containerization**: Docker + Docker Compose
@@ -369,11 +369,12 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ## API Endpoints (MVP)
 
 ### Authentication
-- `GET /api/auth/providers` - List enabled OAuth providers
+- `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }`; the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
 - `GET /api/auth/google/callback` - OAuth callback
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 unless `AUTH_PASSWORD_ENABLED=true`; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
@@ -626,13 +627,14 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 - `users` - User accounts with profile info
 - `user_identities` - OAuth provider identities (provider + subject)
+- `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
 - `audit_events` - Action audit log
 - `refresh_tokens` - JWT refresh tokens (hashed)
-- `allowed_emails` - Allowlist for access control
+- `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
@@ -814,11 +816,16 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `JWT_SECRET` - JWT signing secret (min 32 chars)
 - `JWT_ACCESS_TTL_MINUTES` - Access token TTL (default: 15)
 - `JWT_REFRESH_TTL_DAYS` - Refresh token TTL (default: 14)
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials
-- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials
+- `AUTH_PASSWORD_ENABLED` - Email and password sign-in (default: false; `true` or `1` = on)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials (optional; Google is on only when both are set)
+- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials (optional; on only when both are set)
 - `MICROSOFT_TENANT_ID` - Azure AD tenant (default: common)
 - `MICROSOFT_CALLBACK_URL` - Microsoft OAuth callback URL
 - `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
+- `INITIAL_ADMIN_AUTH` - How the initial administrator signs in: `sso` (default) or `password`
+- `INITIAL_ADMIN_PASSWORD` - Temporary password for the initial administrator (changed at first sign-in; remove it from `.env` afterwards; never logged)
+
+Every sign-in method is optional, but at least one must be on: with none, the API refuses to start and names the three ways to switch one on.
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
 - `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
@@ -867,6 +874,9 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `benchmarks.defaultTrials` (3, 1-10), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180, 10-3600), `maxArms` (6, 1-20) - Start defaults and limits
 - `benchmarks.healthMaxErrorRate` (0.05) - Error share above which the headline is withheld
 - `benchmarks.prices` - Price overrides for models the built-in table (`apps/api/src/llm/pricing.ts`) lacks or prices differently
+
+**Auth system settings** (block `auth`; defaults in `settings.schema.ts`; the sign-in method switches are environment variables, not settings):
+- `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".

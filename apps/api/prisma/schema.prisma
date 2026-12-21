@@ -63,8 +63,30 @@ model User {
   conceptRelationshipsUpdated OntologyConceptRelationship[] @relation("UserConceptRelationshipsUpdated")
   conceptMappingsCreated      OntologyConceptMapping[]      @relation("UserConceptMappingsCreated")
   conceptMappingsUpdated      OntologyConceptMapping[]      @relation("UserConceptMappingsUpdated")
+  credential                  UserCredential?               @relation("UserCredentialOwner")
+  credentialsSet              UserCredential[]              @relation("UserCredentialSetBy")
 
   @@map("users")
+}
+
+model UserCredential {
+  userId            String    @id @map("user_id") @db.Uuid
+  passwordHash      String    @map("password_hash")
+  passwordChangedAt DateTime  @map("password_changed_at") @db.Timestamptz
+  mustChange        Boolean   @default(false) @map("must_change")
+  setById           String?   @map("set_by_id") @db.Uuid
+  failedAttempts    Int       @default(0) @map("failed_attempts")
+  lockedUntil       DateTime? @map("locked_until") @db.Timestamptz
+  lastFailedAt      DateTime? @map("last_failed_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  user  User  @relation("UserCredentialOwner", fields: [userId], references: [id], onDelete: Cascade)
+  setBy User? @relation("UserCredentialSetBy", fields: [setById], references: [id], onDelete: SetNull)
+
+  @@index([setById])
+  @@map("user_credentials")
 }
 
 model UserIdentity {
@@ -218,6 +240,7 @@ model AllowedEmail {
   claimedById String?   @unique @map("claimed_by_id") @db.Uuid
   claimedAt   DateTime? @map("claimed_at") @db.Timestamptz
   notes       String?
+  invitedRole String?   @map("invited_role")
 
   // Relations
   addedBy   User? @relation("AllowlistAddedBy", fields: [addedById], references: [id], onDelete: SetNull)

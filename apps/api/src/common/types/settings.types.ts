@@ -1,4 +1,4 @@
-import type { BenchmarksSettings, DataAgentSettings, McpSettings } from '../schemas/settings.schema';
+import type { AuthSettings, BenchmarksSettings, DataAgentSettings, McpSettings } from '../schemas/settings.schema';
 import { AgentPhasesConfig } from './agent-phases';
 
 // =============================================================================
@@ -61,6 +61,7 @@ export interface SystemSettingsValue {
   mcp?: McpSettings;
   dataAgent?: DataAgentSettings;
   benchmarks?: BenchmarksSettings;
+  auth?: AuthSettings;
 }
 
 /**

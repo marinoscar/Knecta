@@ -427,6 +427,23 @@ The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` i
 
 Permissions `benchmarks:read` and `benchmarks:run` are Admin only; the environment variable `BENCHMARK_DB_NAME` (default `knecta_benchmark`) names the database of the built-in suite and is not a system setting.
 
+### Password settings (`auth.password`, AUTH.8, epic #381)
+
+The optional `auth` block of system settings (`authSettingsSchema` and `passwordSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes email and password sign-in (epic #381 section 3.5). Every key has a default, so rows saved before the block existed still parse; an invalid stored `password` block falls back to the defaults (`resolveAuthSettings`, and `resolvePasswordSettings` for a whole stored settings value). `GET /api/system-settings` always returns the block filled with defaults. PATCH merges the `password` keys: a patch of one key keeps the others, and the merged value is validated against the bounds (400 when out of range).
+
+| Key | Default | Bounds | Effect |
+|-----|---------|--------|--------|
+| `password.minLength` | `12` | integer 8-128 | Shortest password accepted (the hard maximum is 128) |
+| `password.blockCommon` | `true` | boolean | Refuse passwords on the bundled common-password list |
+| `password.lockoutThreshold` | `5` | integer 3-20 | Failed sign-ins in a row that lock the account |
+| `password.lockoutMinutes` | `15` | integer 1-1440 | How long a locked account stays locked |
+
+```json
+{ "auth": { "password": { "minLength": 14 } } }
+```
+
+The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Which sign-in methods are on (password, Google, Microsoft) is decided by environment variables, never by system settings.
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table:

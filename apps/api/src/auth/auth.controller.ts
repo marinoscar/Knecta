@@ -28,14 +28,12 @@ import { CurrentUser } from './decorators/current-user.decorator';
 import { RequestUser } from './interfaces/authenticated-user.interface';
 import { GoogleProfile } from './strategies/google.strategy';
 import { MicrosoftProfile } from './strategies/microsoft.strategy';
-import {
-  AuthProvidersResponseDto,
-  AuthProviderDto,
-} from './dto/auth-provider.dto';
+import { AuthProvidersResponseDto } from './dto/auth-provider.dto';
 import { CurrentUserDto } from './dto/auth-user.dto';
 
-const REFRESH_TOKEN_COOKIE = 'refresh_token';
-const COOKIE_OPTIONS = {
+export const REFRESH_TOKEN_COOKIE = 'refresh_token';
+/** Refresh cookie options, shared by single sign-on and password sign-in. */
+export const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'lax' as const,
@@ -60,19 +58,21 @@ export class AuthController {
   @Public()
   @Get('providers')
   @ApiOperation({
-    summary: 'List enabled OAuth providers',
-    description: 'Returns a list of OAuth providers that are configured and enabled',
+    summary: 'List enabled sign-in methods',
+    description:
+      'Returns the OAuth providers that are configured (client id and secret set) and whether email and password sign-in is switched on. Every method is optional; the API refuses to start with none.',
   })
   @ApiResponse({
     status: 200,
-    description: 'List of enabled providers',
+    description: 'Enabled sign-in methods',
     type: AuthProvidersResponseDto,
   })
-  async getProviders(): Promise<{ data: { providers: AuthProviderDto[] } }> {
+  async getProviders(): Promise<{ data: AuthProvidersResponseDto }> {
     const providers = await this.authService.getEnabledProviders();
     return {
       data: {
         providers,
+        password: { enabled: this.authService.isPasswordEnabled() },
       },
     };
   }

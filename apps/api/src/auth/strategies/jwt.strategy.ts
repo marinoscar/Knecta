@@ -12,6 +12,11 @@ export interface JwtPayload {
   sub: string; // User ID
   email: string;
   roles: string[];
+  /**
+   * Password change required: set on a web session whose user must choose a
+   * new password before anything else (AUTH.4; enforced by AUTH.6).
+   */
+  pcr?: boolean;
   /** Set only on MCP access tokens; web tokens never carry it. */
   token_use?: string;
   /** Set only on MCP access tokens (audience = the MCP resource). */
@@ -62,6 +67,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       throw new UnauthorizedException('Invalid token');
     }
 
+    if (payload.pcr === true) {
+      return { ...user, passwordChangeRequired: true };
+    }
     return user;
   }
 }

@@ -18,6 +18,7 @@ interface WrapperOptions {
   user?: MockUser | null;
   isLoading?: boolean;
   providers?: AuthProviderType[];
+  passwordEnabled?: boolean;
 }
 
 export interface MockUser {
@@ -73,6 +74,7 @@ interface MockAuthProviderProps {
   user?: MockUser | null;
   isLoading?: boolean;
   providers?: AuthProviderType[];
+  passwordEnabled?: boolean;
 }
 
 function MockAuthProvider({
@@ -81,12 +83,14 @@ function MockAuthProvider({
   user = mockUser,
   isLoading = false,
   providers = defaultMockProviders,
+  passwordEnabled = false,
 }: MockAuthProviderProps) {
   const contextValue = {
     user: authenticated ? user : null,
     isLoading,
     isAuthenticated: authenticated,
     providers,
+    passwordEnabled,
     login: vi.fn(),
     logout: vi.fn().mockResolvedValue(undefined),
     refreshUser: vi.fn().mockResolvedValue(undefined),
@@ -113,6 +117,7 @@ function createWrapper(options: WrapperOptions = {}) {
     user = mockUser,
     isLoading = false,
     providers = defaultMockProviders,
+    passwordEnabled = false,
   } = options;
 
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -125,6 +130,7 @@ function createWrapper(options: WrapperOptions = {}) {
             user={user}
             isLoading={isLoading}
             providers={providers}
+            passwordEnabled={passwordEnabled}
           >
             <ConfirmProvider>{children}</ConfirmProvider>
           </MockAuthProvider>

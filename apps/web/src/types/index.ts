@@ -1,5 +1,5 @@
 import type { McpSystemSettings } from './oauth';
-import type { PasswordPolicySettings, UserSignInMethod } from './account-security';
+import type { UserSignInMethod } from './account-security';
 
 export interface Role {
   name: string;
@@ -79,8 +79,8 @@ export interface SystemSettings {
   dataAgent?: DataAgentSystemSettings;
   /** Benchmarks (epic #237); the API fills defaults. */
   benchmarks?: BenchmarksSystemSettings;
-  /** Email and password sign-in (epic #381): the password rules; the API fills defaults. */
-  auth?: { password?: PasswordPolicySettings };
+  /** Password sign-in settings (AUTH.8, epic #381); the API fills defaults. */
+  auth?: AuthSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -105,6 +105,22 @@ export interface BenchmarkPriceOverride {
   effectiveDate?: string;
 }
 
+/** Password policy and lockout (`auth.password`, AUTH.8). */
+export interface PasswordSystemSettings {
+  /** Integer 8-128, default 12. */
+  minLength: number;
+  /** Default true. */
+  blockCommon: boolean;
+  /** Integer 3-20, default 5. */
+  lockoutThreshold: number;
+  /** Integer 1-1440, default 15. */
+  lockoutMinutes: number;
+}
+
+export interface AuthSystemSettings {
+  password: PasswordSystemSettings;
+}
+
 export interface BenchmarksSystemSettings {
   enabled: boolean;
   defaultTrials: number;
@@ -123,7 +139,15 @@ export interface DataAgentSystemSettings {
 
 export interface AuthProvider {
   name: string;
-  authUrl: string;
+  authUrl?: string;
+  enabled?: boolean;
+}
+
+/** GET /api/auth/providers: enabled OAuth providers and the password switch. */
+export interface AuthProvidersResponse {
+  providers: AuthProvider[];
+  /** Absent on an API older than epic #381: treat as switched off. */
+  password?: { enabled: boolean };
 }
 
 export interface AllowedEmailEntry {
