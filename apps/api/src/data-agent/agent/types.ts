@@ -64,6 +64,8 @@ export interface PlanArtifact {
   followUpOf?: 'previous' | null;
   /** Concepts the question needs, labelled against the context pack (DA3.1); only when the concept coverage guard is on. */
   requiredConcepts?: RequiredConcept[];
+  /** Explicit requirements the question states (DA3.3); only when the requirements check guard is on. */
+  requirements?: QuestionRequirement[];
 }
 
 // ─── Grounding Artifacts (formerly Navigator) ───
@@ -449,6 +451,8 @@ export interface RouterOutput {
   query?: RouterQuery | null;
   /** Concepts the question needs, labelled against the context pack (DA3.1); only when the concept coverage guard is on. */
   requiredConcepts?: RequiredConcept[];
+  /** Explicit requirements the question states (DA3.3); only when the requirements check guard is on. */
+  requirements?: QuestionRequirement[];
 }
 
 /**
@@ -536,6 +540,8 @@ export interface DataAgentMessageMetadata {
   verifiedExamples?: Array<{ id: string; score: number }>;
   /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
   routing?: RoutingInfo;
+  /** Requirements check (DA3.3); absent when the guard is off. */
+  requirements?: RequirementsReport;
   /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
   answerCheck?: AnswerCheckMetadata;
 }
@@ -627,4 +633,52 @@ export interface RequiredConcept {
 export interface ConceptCoverageInfo {
   checked: boolean;
   missing: string[];
+}
+
+// ─── Requirements check (DA3.3, epic #166) ───
+
+/** What an explicit requirement of the question is about. */
+export type RequirementKind =
+  | 'filter_value'
+  | 'year'
+  | 'date_range'
+  | 'relative_window'
+  | 'top_n'
+  | 'order'
+  | 'distinct'
+  | 'ratio'
+  | 'scale'
+  | 'quantifier'
+  | 'output';
+
+/** A requirement the question states, as the Router or Planner extracted it. */
+export interface QuestionRequirement {
+  kind: RequirementKind;
+  /** Exact words of the question. */
+  phrase: string;
+  /** The stated value ("2024", "5", "desc", "percent", "every", a literal); null when none. */
+  value?: string | null;
+}
+
+/** Outcome of one requirement against the SQL. `inconclusive` is never a pass. */
+export type RequirementOutcome = 'met' | 'unmet' | 'inconclusive' | 'not_checked';
+
+export interface RequirementCheck {
+  kind: RequirementKind;
+  phrase: string;
+  value?: string | null;
+  outcome: RequirementOutcome;
+}
+
+/**
+ * `metadata.requirements` (DA3.3): requirements the model extracted, how many
+ * were dropped as not grounded in the question, and the outcome of each kept
+ * one against the final SQL. `sentBack` is true when an unmet requirement sent
+ * the query back (simple tier repair or SQL Builder regeneration).
+ */
+export interface RequirementsReport {
+  extracted: number;
+  dropped: number;
+  checked: RequirementCheck[];
+  sentBack: boolean;
 }

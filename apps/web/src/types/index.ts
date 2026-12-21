@@ -578,6 +578,31 @@ export interface DataChat {
   messages?: DataChatMessage[];
 }
 
+/** A kind of explicit requirement the question states (DA3.3). */
+export type RequirementKind =
+  | 'filter_value'
+  | 'year'
+  | 'date_range'
+  | 'relative_window'
+  | 'top_n'
+  | 'order'
+  | 'distinct'
+  | 'ratio'
+  | 'scale'
+  | 'quantifier'
+  | 'output';
+
+export type RequirementOutcome = 'met' | 'unmet' | 'inconclusive' | 'not_checked';
+
+/** The requirements check of one answer (DA3.3). Unmet ones are also in the message caveats. */
+export interface RequirementsCheck {
+  extracted: number;
+  dropped: number;
+  checked: Array<{ kind: RequirementKind; phrase: string; value?: string | null; outcome: RequirementOutcome }>;
+  /** An unmet requirement sent the SQL back for one repair or regeneration. */
+  sentBack: boolean;
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -626,6 +651,8 @@ export interface DataChatMessage {
       violations?: string[];
       fanOut?: string;
     };
+    /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
+    requirements?: RequirementsCheck;
     cannotAnswer?: {
       reason: string;
       missingDatasets?: string[];

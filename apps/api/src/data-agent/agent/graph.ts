@@ -156,9 +156,9 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   void guards;
 
   const base = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled))
+    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled))
     .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
-    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
+    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled))
     .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, {
       // Empty-result probe (DA3.2, #169)
       ...guards.emptyResultProbe,
@@ -173,8 +173,8 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate))
-      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled))
+      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled))
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {
         validate: 'validate',

@@ -247,7 +247,7 @@ export function createExplainerNode(
 
       // What was changed or not checked (repair, verification status, truncation)
       const resultCaveats = [
-        ...buildResultCaveats(stepResults, verificationReport, state.routing),
+        ...buildResultCaveats(stepResults, verificationReport, state.routing, state.requirementsReport),
         ...conceptCoverageCaveats(state.conceptCoverage),
       ];
 

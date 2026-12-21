@@ -21,6 +21,7 @@ import {
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
 } from './conversation/conversation-context';
 import { buildTurnSummary } from './conversation/turn-summary';
+import { requirementsMetadata } from './utils/question-requirements';
 
 /**
  * Routing metadata of a message (DA2.13). With the fast path off the Planner
@@ -401,6 +402,9 @@ export class DataAgentAgentService {
         llmCallCount: traces.length,
         discovery: discoveryResult,
         routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
+        ...(requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements)
+          ? { requirements: requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements) }
+          : {}),
         ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length

@@ -11,6 +11,12 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { applyUsedJoins, checkAllQueryJoins } from '../utils/join-check';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
+import {
+  acceptedUnmetKeys,
+  buildRequirementsReport,
+  checkRequirements,
+  unmetRequirementViolations,
+} from '../utils/question-requirements';
 
 const QuerySpecSchema = z.object({
   queries: z.array(z.object({
@@ -68,6 +74,11 @@ export function createSqlBuilderNode(
   emit: EmitFn,
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
+  /**
+   * `dataAgent.guards.requirementsCheck.enabled` (DA3.3): unmet requirements of
+   * the question are an input to the one regeneration; off keeps the node as before.
+   */
+  requirementsCheck = false,
 ) {
   const sqlGenerationFailed = (
     detail: string,
@@ -89,6 +100,10 @@ export function createSqlBuilderNode(
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'sql_builder', description: 'Generating SQL queries for each step' });
 
+    // Requirements check (DA3.3): the question's grounded requirements, when the guard is on
+    const grounded = requirementsCheck ? state.questionRequirements : null;
+    const previouslySentBack = state.requirementsReport?.sentBack === true;
+
     try {
       const plan = state.plan!;
       const joinPlan = state.joinPlan ?? { relevantDatasets: [], joinPaths: [], notes: '' };
@@ -100,6 +115,10 @@ export function createSqlBuilderNode(
         emit({ type: 'phase_complete', phase: 'sql_builder' });
         return {
           querySpecs: [],
+          // No SQL to check: every checkable requirement is inconclusive
+          ...(grounded
+            ? { requirementsReport: buildRequirementsReport(grounded, checkRequirements(grounded.requirements, []), previouslySentBack) }
+            : {}),
           currentPhase: 'sql_builder',
           error: null,
           tokensUsed: { prompt: 0, completion: 0, total: 0 },
@@ -182,25 +201,45 @@ export function createSqlBuilderNode(
         return sqlGenerationFailed(lastFailure, nodeTokens);
       }
 
+      // ── Requirements check (DA3.3): what the question states, against the SQL of every step ──
+      // Requirements already accepted as unmet (a previous send-back) are not sent back again.
+      const checkSpecs = (specs: QuerySpec[]) => (grounded ? checkRequirements(grounded.requirements, specs.map((q) => q.fullSql), state.contextPack) : []);
+      let requirementChecks = checkSpecs(querySpecs);
+      const requirementViolations = unmetRequirementViolations(requirementChecks, acceptedUnmetKeys(state.requirementsReport));
+      const requirementsSentBack = requirementViolations.length > 0;
+
       // ── Join check: relationships must come from the step's join tree or alternatives ──
       let violations = checkAllQueryJoins(querySpecs, joinPlan);
-      if (violations.length > 0) {
-        emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 1, violations });
+      if (violations.length > 0 || requirementsSentBack) {
+        // The one regeneration: join violations, unmet requirements, or both
+        const joinFailed = violations.length > 0;
+        const originalSpecs = querySpecs;
+        if (joinFailed) emit({ type: 'join_check_failed', phase: 'sql_builder', attempt: 1, violations });
+        const feedback = [
+          ...(joinFailed ? ['Your previous queries were rejected by the join check:\n' + violations.map((v) => `- ${v}`).join('\n')] : []),
+          ...(requirementsSentBack
+            ? ['Your previous queries do not do what the question explicitly states:\n' + requirementViolations.map((v) => `- ${v}`).join('\n')]
+            : []),
+        ].join('\n\n');
         const retryMessages = [
           ...messages,
           new HumanMessage(
-            'Your previous queries were rejected by the join check:\n' +
-              violations.map((v) => `- ${v}`).join('\n') +
+            feedback +
               '\n\nPrevious queries:\n' +
               querySpecs.map((q) => `Step ${q.stepId}:\n${q.fullSql}\nrelationshipsUsed: ${JSON.stringify(q.relationshipsUsed ?? [])}\ndatasetsUsed: ${JSON.stringify(q.datasetsUsed ?? [])}`).join('\n\n') +
               '\n\nRegenerate ALL queries. Join only through the relationships listed for each step (its join tree, or one alternative), ' +
-              'and report relationshipsUsed and datasetsUsed exactly.',
+              'and report relationshipsUsed and datasetsUsed exactly.' +
+              (requirementsSentBack ? ' Make the queries satisfy every requirement listed above.' : ''),
           ),
         ];
         let regenerated: QuerySpec[] = [];
         try {
           const { response } = await tracer.trace<any>(
-            { phase: 'sql_builder', purpose: 'query_generation_join_check_retry', structuredOutput: true },
+            {
+              phase: 'sql_builder',
+              purpose: joinFailed ? 'query_generation_join_check_retry' : 'query_generation_requirements_retry',
+              structuredOutput: true,
+            },
             retryMessages,
             () => structuredLlm.invoke(retryMessages),
           );
@@ -218,6 +257,15 @@ export function createSqlBuilderNode(
         } else if (!violations.some((v) => v.startsWith('Regeneration failed'))) {
           violations = [...violations, 'Regeneration produced no queries.'];
         }
+
+        // Sent back for requirements only (DA3.3): a regeneration that failed or broke
+        // the join check does not cost the answer; the original queries stand, and
+        // their unmet requirements are stated as caveats.
+        if (!joinFailed && (violations.length > 0 || regenerated.length === 0)) {
+          querySpecs = originalSpecs;
+          violations = [];
+        }
+        requirementChecks = checkSpecs(querySpecs);
 
         if (violations.length > 0) {
           // Second violation: the step fails. Nothing is executed; no free-form join runs.
@@ -268,6 +316,9 @@ export function createSqlBuilderNode(
 
       return {
         querySpecs,
+        ...(grounded
+          ? { requirementsReport: buildRequirementsReport(grounded, requirementChecks, requirementsSentBack || previouslySentBack) }
+          : {}),
         // Record the relationships used; join paths become the edges actually joined
         ...(joinPlan?.steps?.length ? { joinPlan: applyUsedJoins(joinPlan, querySpecs) } : {}),
         currentPhase: 'sql_builder',

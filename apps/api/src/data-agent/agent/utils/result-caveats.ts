@@ -1,4 +1,5 @@
-import { AnswerCheckMetadata, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
 
@@ -32,6 +33,8 @@ export function buildResultCaveats(
   stepResults: StepResult[] | null | undefined,
   verificationReport: VerificationReport | null | undefined,
   routing?: RoutingInfo | null,
+  /** Requirements check of the final query (DA3.3): one caveat per unmet requirement. */
+  requirements?: RequirementsReport | null,
 ): string[] {
   const caveats: string[] = [];
 
@@ -91,6 +94,11 @@ export function buildResultCaveats(
     caveats.push(
       `The results were not verified: verification could not be completed${verificationReport!.diagnosis ? ` (${verificationReport!.diagnosis})` : ''}.`,
     );
+  }
+
+  // Requirements check (DA3.3): what the question states and the final query does not do
+  for (const c of requirementCaveats(requirements)) {
+    if (!caveats.includes(c)) caveats.push(c);
   }
 
   return caveats;

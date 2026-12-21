@@ -9,6 +9,8 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
 import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
 import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
+import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
+import { buildRequirementsSection } from '../prompts/requirements.prompt';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -92,6 +94,15 @@ export const RequiredConceptsSchema = z
 
 /** The router's output with `requiredConcepts`, used when the concept coverage guard is on (DA3.1). */
 export const RouterOutputWithConceptsSchema = RouterOutputSchema.extend({ requiredConcepts: RequiredConceptsSchema });
+
+/**
+ * The router's structured output for the guards that are on: `requiredConcepts`
+ * (DA3.1) and `requirements` (DA3.3). Both off is `RouterOutputSchema` itself.
+ */
+export function routerOutputSchemaFor(conceptCoverage: boolean, requirementsCheck: boolean): z.AnyZodObject {
+  const base: z.AnyZodObject = conceptCoverage ? RouterOutputWithConceptsSchema : RouterOutputSchema;
+  return requirementsCheck ? base.extend({ requirements: QuestionRequirementsSchema }) : base;
+}
 
 /** Question label of a query assumption in the synthesized plan's ambiguities. */
 export const QUERY_ASSUMPTION = 'Assumption made while writing the query';
@@ -196,6 +207,8 @@ export function createRouterNode(
   /** `dataAgent.guards.conceptCoverage.enabled` (DA3.1); off keeps the router as before. */
   conceptCoverage = false,
   ambiguousDateGuard: { enabled: boolean } = { enabled: true },
+  /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the router as before. */
+  requirementsCheck = false,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
@@ -231,12 +244,12 @@ export function createRouterNode(
       previousTurn: state.previousTurn,
       conversationContext: state.conversationContext,
       webSearchEnabled: !!webSearchTool,
-    }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '');
+    }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '') + (requirementsCheck ? buildRequirementsSection() : '');
 
     // No server-side tools here: they break withStructuredOutput (see the Planner).
     let structuredLlm: any;
     try {
-      structuredLlm = llm.withStructuredOutput(conceptCoverage ? RouterOutputWithConceptsSchema : RouterOutputSchema, { name: 'route_question', includeRaw: true });
+      structuredLlm = llm.withStructuredOutput(routerOutputSchemaFor(conceptCoverage, requirementsCheck), { name: 'route_question', includeRaw: true });
     } catch (error) {
       return escalate(`router unavailable: ${error instanceof Error ? error.message : String(error)}`, {
         prompt: 0,
@@ -269,6 +282,9 @@ export function createRouterNode(
     output.followUpOf = output.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
     const query = output.query ? normalizeRouterQuery(output.query) : null;
     let conceptCoverageResult: RoutingInfo['conceptCoverage'] | undefined;
+    // Requirements check (DA3.3): keep only requirements grounded in the question
+    const questionRequirements: GroundedRequirements | null =
+      requirementsCheck && output.route !== 'conversational' ? groundRequirements(output.requirements, state.userQuestion) : null;
 
     // Concept coverage (DA3.1): a measure or an entity the pack does not hold
     // makes the question unanswerable. Decided in code, before any SQL runs
@@ -387,6 +403,7 @@ export function createRouterNode(
       plan,
       routerQuery: route === 'simple' ? query : null,
       ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+      ...(questionRequirements ? { questionRequirements } : {}),
       currentPhase: 'router',
       tokensUsed: tokens,
     };
