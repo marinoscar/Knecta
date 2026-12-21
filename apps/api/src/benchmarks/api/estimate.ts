@@ -20,6 +20,7 @@
  *   trials × p90 (high) duration.
  */
 import { costOfCall, normaliseProvider, type PriceOverride } from '../../llm/pricing';
+import type { GenerationEstimate } from '../generated/generated-semantics.service';
 
 export interface TrialProfile {
   promptTokens: number;
@@ -95,6 +96,20 @@ export interface EstimateArm {
   /** The model the arm answers with; null when it could not be resolved (unpriced). */
   model: string | null;
   mode: 'ontology' | 'schema_only';
+  /** Semantics of an ontology arm (BM.19); null for a schema-only arm. */
+  semantics?: 'gold' | 'generated' | null;
+}
+
+/**
+ * The generation line (BM.19, docs/specs/BENCHMARKS.md §4.3): shown when an
+ * arm uses the generated semantics. It is not part of `spendUsd` nor of the
+ * budget: the generated variant is made by `POST
+ * /api/benchmarks/suites/:key/generated` before the benchmark starts (a start
+ * without a current variant is 409), and a cached variant costs nothing.
+ */
+export interface EstimateGenerationLine extends GenerationEstimate {
+  /** Refs of the arms that use the generated semantics. */
+  arms: string[];
 }
 
 export interface EstimateBasis {
@@ -117,6 +132,8 @@ export interface EstimateInput {
   basis: EstimateBasis;
   overrides?: readonly PriceOverride[];
   budgetUsd: number;
+  /** The generated-semantics estimate, when an arm uses it (BM.19). */
+  generation?: GenerationEstimate | null;
 }
 
 export interface BenchmarkEstimateResult {
@@ -136,11 +153,20 @@ export interface BenchmarkEstimateResult {
     provider: string;
     model: string | null;
     mode: 'ontology' | 'schema_only';
+    semantics: 'gold' | 'generated' | null;
     trials: number;
     spendUsd: { low: number; high: number };
     priced: boolean;
   }>;
   basis: EstimateBasis;
+  /** Null when no arm uses the generated semantics. */
+  generation: EstimateGenerationLine | null;
+}
+
+/** Semantics of an arm: null for schema-only, gold unless it says generated. */
+export function armSemantics(arm: Pick<EstimateArm, 'mode' | 'semantics'>): 'gold' | 'generated' | null {
+  if (arm.mode === 'schema_only') return null;
+  return arm.semantics === 'generated' ? 'generated' : 'gold';
 }
 
 const round = (n: number, digits: number) => Math.round(n * 10 ** digits) / 10 ** digits;
@@ -191,6 +217,7 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
       provider: arm.provider,
       model: arm.model,
       mode: arm.mode,
+      semantics: armSemantics(arm),
       trials: perArmTrials,
       spendUsd: { low: round(armLow, 4), high: round(armHigh, 4) },
       priced,
@@ -208,5 +235,20 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
     mayExceedBudget: spendHigh > input.budgetUsd,
     perArm,
     basis: input.basis,
+    generation: generationLine(input),
   };
+}
+
+function generationLine(input: EstimateInput): EstimateGenerationLine | null {
+  const arms = input.arms.filter((a) => armSemantics(a) === 'generated').map((a) => a.ref);
+  if (arms.length === 0) return null;
+  const est: GenerationEstimate = input.generation ?? {
+    cached: false,
+    needsGeneration: true,
+    usd: null,
+    known: false,
+    basis: 'none',
+    lastCost: null,
+  };
+  return { ...est, usd: est.usd === null ? null : round(est.usd, 4), arms };
 }
