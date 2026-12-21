@@ -10,8 +10,8 @@ import type { DataChat } from '../../../types';
 vi.mock('../../../components/data-agent/ChatMessage', () => ({
   ChatMessage: () => null,
 }));
-vi.mock('../../../components/data-agent/PhaseIndicator', () => ({
-  PhaseIndicator: () => null,
+vi.mock('../../../components/data-agent/AgentProgressFeed', () => ({
+  AgentProgressFeed: () => null,
 }));
 
 const ONTOLOGY_NAME = 'Sales knowledge graph';
