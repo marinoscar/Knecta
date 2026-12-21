@@ -37,4 +37,18 @@ describe('SemanticModelsService.updateRunStatus report', () => {
     await service.updateRunStatus('r', 'executing');
     expect(prisma.semanticModelRun.update.mock.calls[0][0].data.report).toBeUndefined();
   });
+
+  it('leaves a cancelled run cancelled when the aborted graph reports a failure (SMQ.14)', async () => {
+    const { service, prisma } = setup({ id: 'r', status: 'cancelled', selectedTables: [], report: null });
+    const run = await service.updateRunStatus('r', 'failed', 'Aborted');
+    expect(prisma.semanticModelRun.update).not.toHaveBeenCalled();
+    expect(run.status).toBe('cancelled');
+  });
+
+  it('getRunStatus reads the status, null for an unknown run (SMQ.14)', async () => {
+    const { service, prisma } = setup({ id: 'r', status: 'executing' });
+    expect(await service.getRunStatus('r')).toBe('executing');
+    prisma.semanticModelRun.findUnique.mockResolvedValueOnce(null);
+    expect(await service.getRunStatus('x')).toBeNull();
+  });
 });
