@@ -7,6 +7,8 @@ interface ModelSelectorProps {
   onChange: (provider: string) => void;
   disabled?: boolean;
   size?: 'small' | 'medium';
+  /** Accessible name of the select when no visible label names it. */
+  ariaLabel?: string;
 }
 
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
@@ -23,6 +25,7 @@ export function ModelSelector({
   onChange,
   disabled = false,
   size = 'small',
+  ariaLabel,
 }: ModelSelectorProps) {
   // Ensure selected provider is valid, otherwise use first provider
   // selectedProvider and values are provider type strings (e.g. 'openai', 'anthropic')
@@ -36,6 +39,7 @@ export function ModelSelector({
         value={validSelected}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
+        SelectDisplayProps={ariaLabel ? { 'aria-label': ariaLabel } : undefined}
         sx={{
           '& .MuiOutlinedInput-notchedOutline': {
             borderRadius: 3,

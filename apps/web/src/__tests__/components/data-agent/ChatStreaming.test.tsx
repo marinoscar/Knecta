@@ -62,8 +62,6 @@ function renderView(messages: DataChatMessage[], streamEvents: DataAgentStreamEv
       onDelete={vi.fn()}
       insightsPanelOpen={false}
       onToggleInsightsPanel={vi.fn()}
-      sidebarOpen={false}
-      onToggleSidebar={vi.fn()}
     />,
   );
 }

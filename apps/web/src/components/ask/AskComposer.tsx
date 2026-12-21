@@ -1,0 +1,574 @@
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  Box,
+  Button,
+  IconButton,
+  InputBase,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
+  MenuList,
+  Popover,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import { visuallyHidden } from '@mui/utils';
+import {
+  ArrowForward as ArrowForwardIcon,
+  Check as CheckIcon,
+  ExpandMore as ExpandMoreIcon,
+  StopRounded as StopIcon,
+  Tune as TuneIcon,
+} from '@mui/icons-material';
+import { ErrorBanner, useBreakpoint } from '../../ui';
+
+export type AskMode = 'standard' | 'deep_research';
+
+export interface AskSubmission {
+  text: string;
+  ontologyId: string;
+  mode: AskMode;
+}
+
+export interface AskComposerProps {
+  /** hero: home (two text rows, controls on a second row). docked: chat (one row, grows to six). */
+  variant: 'hero' | 'docked';
+  /** Controlled when given, else internal state. */
+  value?: string;
+  onChange?: (v: string) => void;
+  onSubmit: (q: AskSubmission) => void | Promise<void>;
+  /** Offered scopes. */
+  ontologies: { id: string; name: string }[];
+  ontologyId: string | null;
+  onOntologyChange?: (id: string) => void;
+  /** The scope is shown, not changeable (the chat). */
+  scopeLocked?: boolean;
+  /** Absent or one entry: no mode control is rendered. */
+  modes?: AskMode[];
+  /** While streaming, "Ask" becomes "Stop". */
+  busy?: boolean;
+  onStop?: () => void;
+  disabled?: boolean;
+  /** Shown under the box. */
+  disabledReason?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+  /** The options menu content (model selector, web search). */
+  options?: ReactNode;
+}
+
+export const MODE_LABEL: Record<AskMode, string> = {
+  standard: 'Standard',
+  deep_research: 'Deep research',
+};
+
+export const MODE_HINT: Record<AskMode, string> = {
+  standard: 'Standard gives a direct answer with the query behind it, usually in seconds.',
+  deep_research:
+    'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.',
+};
+
+/** Past this many ontologies the scope menu gets a search field. */
+export const SCOPE_SEARCH_THRESHOLD = 8;
+
+const SCOPE_ACCESSIBLE_NAME = 'Change the data this question is asked of';
+
+function isPromiseLike(v: unknown): v is PromiseLike<unknown> {
+  return !!v && typeof (v as PromiseLike<unknown>).then === 'function';
+}
+
+/**
+ * The one question box of the product (epic #397, HOME.3): text, data scope,
+ * answer mode and "Ask". Home uses the hero variant; the chat docks it.
+ */
+export function AskComposer({
+  variant,
+  value,
+  onChange,
+  onSubmit,
+  ontologies,
+  ontologyId,
+  onOntologyChange,
+  scopeLocked = false,
+  modes,
+  busy = false,
+  onStop,
+  disabled = false,
+  disabledReason,
+  placeholder,
+  autoFocus = false,
+  options,
+}: AskComposerProps) {
+  const { isPhone } = useBreakpoint();
+  const baseId = useId();
+  const inputId = `${baseId}-question`;
+  const hintId = `${baseId}-hint`;
+  const reasonId = `${baseId}-reason`;
+  const optionsId = `${baseId}-options`;
+  const scopeMenuId = `${baseId}-scope`;
+  const modeMenuId = `${baseId}-mode`;
+
+  const isControlled = value !== undefined;
+  const [internalValue, setInternalValue] = useState('');
+  const text = isControlled ? value : internalValue;
+  const setText = (v: string) => {
+    if (!isControlled) setInternalValue(v);
+    onChange?.(v);
+  };
+
+  const showModes = !!modes && modes.includes('standard') && modes.includes('deep_research');
+  const [mode, setMode] = useState<AskMode>('standard');
+  const effectiveMode: AskMode = showModes ? mode : 'standard';
+
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (autoFocus && !busy && !disabled) inputRef.current?.focus();
+  }, [autoFocus, busy, disabled]);
+
+  const selected = ontologies.find((o) => o.id === ontologyId) ?? null;
+  const scopeChangeable = !scopeLocked && ontologies.length > 1 && !!onOntologyChange;
+
+  const canSubmit = text.trim().length > 0 && ontologyId !== null && !disabled && !busy && !pending;
+
+  const submit = async () => {
+    if (!canSubmit || ontologyId === null) return;
+    const q: AskSubmission = { text: text.trim(), ontologyId, mode: effectiveMode };
+    setError(null);
+    try {
+      const result = onSubmit(q);
+      if (isPromiseLike(result)) {
+        setPending(true);
+        await result;
+      }
+      if (!isControlled) setInternalValue('');
+      setMode('standard');
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Your question could not be sent.');
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  // --- Scope picker -------------------------------------------------------
+  const [scopeAnchor, setScopeAnchor] = useState<HTMLElement | null>(null);
+  const [scopeQuery, setScopeQuery] = useState('');
+  const searchable = ontologies.length > SCOPE_SEARCH_THRESHOLD;
+  const filteredOntologies = useMemo(() => {
+    const q = scopeQuery.trim().toLowerCase();
+    return q ? ontologies.filter((o) => o.name.toLowerCase().includes(q)) : ontologies;
+  }, [ontologies, scopeQuery]);
+
+  const closeScope = () => {
+    setScopeAnchor(null);
+    setScopeQuery('');
+  };
+
+  const scopeDot = (
+    <Box
+      component="span"
+      aria-hidden
+      sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main', flex: 'none' }}
+    />
+  );
+
+  const scopeText = selected ? (
+    isPhone ? (
+      <Box component="span" sx={{ fontWeight: 600, color: 'text.primary' }}>
+        {selected.name}
+      </Box>
+    ) : (
+      <>
+        <Box component="span" sx={{ color: 'text.secondary' }}>
+          Asking
+        </Box>{' '}
+        <Box component="strong" sx={{ fontWeight: 600, color: 'text.primary' }}>
+          {selected.name}
+        </Box>
+      </>
+    )
+  ) : (
+    <Box component="span" sx={{ color: 'text.secondary' }}>
+      Choose the data
+    </Box>
+  );
+
+  let scopeControl: ReactNode = null;
+  if (scopeChangeable) {
+    scopeControl = (
+      <>
+        <Button
+          variant="outlined"
+          color="inherit"
+          aria-label={SCOPE_ACCESSIBLE_NAME}
+          aria-haspopup="menu"
+          aria-expanded={scopeAnchor ? 'true' : undefined}
+          aria-controls={scopeAnchor ? scopeMenuId : undefined}
+          onClick={(e) => setScopeAnchor(e.currentTarget)}
+          disabled={disabled}
+          endIcon={<ExpandMoreIcon fontSize="small" />}
+          data-testid="ask-scope"
+          sx={{
+            textTransform: 'none',
+            borderColor: 'divider',
+            gap: 1,
+            minHeight: { xs: 44, sm: 36 },
+            maxWidth: { xs: 180, sm: 280 },
+            '& .ask-scope-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+          }}
+        >
+          {scopeDot}
+          <Box component="span" className="ask-scope-label">
+            {scopeText}
+          </Box>
+        </Button>
+        <Popover
+          open={!!scopeAnchor}
+          anchorEl={scopeAnchor}
+          onClose={closeScope}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+          slotProps={{ paper: { sx: { minWidth: 240, maxWidth: 360, maxHeight: 420 } } }}
+        >
+          {searchable && (
+            <Box sx={{ p: 1.5, pb: 0.5 }}>
+              <TextField
+                size="small"
+                fullWidth
+                autoFocus
+                placeholder="Search data"
+                value={scopeQuery}
+                onChange={(e) => setScopeQuery(e.target.value)}
+                inputProps={{ 'aria-label': 'Search data' }}
+              />
+            </Box>
+          )}
+          <MenuList
+            id={scopeMenuId}
+            aria-label="Data to ask"
+            autoFocusItem={!searchable}
+            dense={!isPhone}
+          >
+            {filteredOntologies.length === 0 && (
+              <MenuItem disabled>
+                <ListItemText primary="No data matches" />
+              </MenuItem>
+            )}
+            {filteredOntologies.map((o) => {
+              const isSelected = o.id === ontologyId;
+              return (
+                <MenuItem
+                  key={o.id}
+                  role="menuitemradio"
+                  aria-checked={isSelected}
+                  selected={isSelected}
+                  onClick={() => {
+                    onOntologyChange?.(o.id);
+                    closeScope();
+                  }}
+                  sx={{ minHeight: { xs: 44, sm: 36 } }}
+                >
+                  <ListItemIcon>{isSelected ? <CheckIcon fontSize="small" /> : null}</ListItemIcon>
+                  <ListItemText primary={o.name} />
+                </MenuItem>
+              );
+            })}
+          </MenuList>
+        </Popover>
+      </>
+    );
+  } else if (selected) {
+    scopeControl = (
+      <Box
+        data-testid="ask-scope-label"
+        sx={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 1,
+          minHeight: { xs: 44, sm: 36 },
+          px: 1,
+          typography: 'body2',
+          minWidth: 0,
+          maxWidth: { xs: 180, sm: 280 },
+        }}
+      >
+        {scopeDot}
+        <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {scopeText}
+        </Box>
+      </Box>
+    );
+  }
+
+  // --- Mode control -------------------------------------------------------
+  const [modeAnchor, setModeAnchor] = useState<HTMLElement | null>(null);
+  let modeControl: ReactNode = null;
+  if (showModes) {
+    modeControl = isPhone ? (
+      <>
+        <Button
+          variant="outlined"
+          color="inherit"
+          aria-label={`Answer mode: ${MODE_LABEL[effectiveMode]}`}
+          aria-haspopup="menu"
+          aria-expanded={modeAnchor ? 'true' : undefined}
+          aria-controls={modeAnchor ? modeMenuId : undefined}
+          onClick={(e) => setModeAnchor(e.currentTarget)}
+          disabled={disabled}
+          endIcon={<ExpandMoreIcon fontSize="small" />}
+          sx={{ textTransform: 'none', borderColor: 'divider', minHeight: 44 }}
+        >
+          {MODE_LABEL[effectiveMode]}
+        </Button>
+        <Menu id={modeMenuId} anchorEl={modeAnchor} open={!!modeAnchor} onClose={() => setModeAnchor(null)}>
+          {(['standard', 'deep_research'] as AskMode[]).map((m) => (
+            <MenuItem
+              key={m}
+              role="menuitemradio"
+              aria-checked={m === effectiveMode}
+              selected={m === effectiveMode}
+              onClick={() => {
+                setMode(m);
+                setModeAnchor(null);
+              }}
+              sx={{ minHeight: 44 }}
+            >
+              {MODE_LABEL[m]}
+            </MenuItem>
+          ))}
+        </Menu>
+      </>
+    ) : (
+      <ToggleButtonGroup
+        exclusive
+        size="small"
+        value={effectiveMode}
+        onChange={(_, m: AskMode | null) => {
+          if (m) setMode(m);
+        }}
+        aria-label="Answer mode"
+        disabled={disabled}
+        sx={{ '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5, minHeight: 36 } }}
+      >
+        <ToggleButton value="standard">{MODE_LABEL.standard}</ToggleButton>
+        <ToggleButton value="deep_research">{MODE_LABEL.deep_research}</ToggleButton>
+      </ToggleButtonGroup>
+    );
+  }
+
+  // --- Options ------------------------------------------------------------
+  const [optionsAnchor, setOptionsAnchor] = useState<HTMLElement | null>(null);
+  const hasOptions = options !== undefined && options !== null && options !== false && options !== '';
+  const optionsControl = hasOptions ? (
+    <>
+      <Tooltip title="More options">
+        <span>
+          <IconButton
+            aria-label="More options"
+            aria-haspopup="dialog"
+            aria-expanded={optionsAnchor ? 'true' : undefined}
+            aria-controls={optionsAnchor ? optionsId : undefined}
+            onClick={(e) => setOptionsAnchor(e.currentTarget)}
+            disabled={disabled}
+            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 } }}
+          >
+            <TuneIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Popover
+        id={optionsId}
+        open={!!optionsAnchor}
+        anchorEl={optionsAnchor}
+        onClose={() => setOptionsAnchor(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        slotProps={{ paper: { role: 'dialog', 'aria-label': 'More options', sx: { p: 2, minWidth: 240 } } as object }}
+      >
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{options}</Box>
+      </Popover>
+    </>
+  ) : null;
+
+  // --- Ask / Stop ---------------------------------------------------------
+  const showStop = busy && !!onStop;
+  let actionControl: ReactNode;
+  if (showStop) {
+    actionControl = isPhone ? (
+      <IconButton
+        aria-label="Stop generating"
+        onClick={onStop}
+        sx={{
+          width: 44,
+          height: 44,
+          bgcolor: 'primary.main',
+          color: 'primary.contrastText',
+          '&:hover': { bgcolor: 'primary.dark' },
+        }}
+      >
+        <StopIcon fontSize="small" />
+      </IconButton>
+    ) : (
+      <Button
+        variant="contained"
+        aria-label="Stop generating"
+        onClick={onStop}
+        startIcon={<StopIcon fontSize="small" />}
+        sx={{ minHeight: 36, flex: 'none' }}
+      >
+        Stop
+      </Button>
+    );
+  } else {
+    actionControl = isPhone ? (
+      <IconButton
+        aria-label="Ask"
+        onClick={() => void submit()}
+        disabled={!canSubmit}
+        sx={{
+          width: 44,
+          height: 44,
+          bgcolor: 'primary.main',
+          color: 'primary.contrastText',
+          '&:hover': { bgcolor: 'primary.dark' },
+          '&.Mui-disabled': { bgcolor: 'action.disabledBackground', color: 'action.disabled' },
+        }}
+      >
+        <ArrowForwardIcon fontSize="small" />
+      </IconButton>
+    ) : (
+      <Button
+        variant="contained"
+        onClick={() => void submit()}
+        disabled={!canSubmit}
+        endIcon={<ArrowForwardIcon fontSize="small" />}
+        sx={{ minHeight: 36, flex: 'none' }}
+      >
+        Ask
+      </Button>
+    );
+  }
+
+  // --- Layout -------------------------------------------------------------
+  const describedBy = [showModes ? hintId : null, disabled && disabledReason ? reasonId : null]
+    .filter(Boolean)
+    .join(' ') || undefined;
+
+  const textArea = (
+    <>
+      <Box component="label" htmlFor={inputId} sx={visuallyHidden}>
+        Your question
+      </Box>
+      <InputBase
+        id={inputId}
+        inputRef={inputRef}
+        multiline
+        fullWidth
+        minRows={variant === 'hero' ? 2 : 1}
+        maxRows={6}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          if (error) setError(null);
+        }}
+        onKeyDown={handleKeyDown}
+        placeholder={placeholder}
+        disabled={disabled || busy}
+        inputProps={{ 'aria-describedby': describedBy }}
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          typography: 'body1',
+          px: 1,
+          py: 0.75,
+        }}
+      />
+    </>
+  );
+
+  const controls = (
+    <>
+      {scopeControl}
+      {modeControl}
+      <Box sx={{ flex: 1 }} />
+      {optionsControl}
+      {actionControl}
+    </>
+  );
+
+  // Docked on a wide window: one row. Hero, or a phone: text, then a row of controls.
+  const oneRow = variant === 'docked' && !isPhone;
+
+  return (
+    <Box data-testid="ask-composer" data-variant={variant}>
+      <Box
+        sx={{
+          border: 1,
+          borderColor: 'divider',
+          borderRadius: 3,
+          bgcolor: 'background.paper',
+          p: variant === 'hero' ? 1.5 : 1,
+          transition: (theme) => theme.transitions.create('border-color'),
+          '&:focus-within': { borderColor: 'primary.main' },
+          ...(oneRow
+            ? { display: 'flex', alignItems: 'flex-end', gap: 1 }
+            : { display: 'flex', flexDirection: 'column', gap: 1 }),
+        }}
+      >
+        {oneRow ? (
+          <>
+            {textArea}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 'none' }}>
+              {scopeControl}
+              {modeControl}
+              {optionsControl}
+              {actionControl}
+            </Box>
+          </>
+        ) : (
+          <>
+            {textArea}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
+              {controls}
+            </Box>
+          </>
+        )}
+      </Box>
+
+      {showModes && (
+        <Typography id={hintId} variant="body2" color="text.secondary" sx={{ mt: 1, px: 0.5 }}>
+          {MODE_HINT[effectiveMode]}
+        </Typography>
+      )}
+      {disabled && disabledReason && (
+        <Typography id={reasonId} variant="body2" color="text.secondary" sx={{ mt: 1, px: 0.5 }}>
+          {disabledReason}
+        </Typography>
+      )}
+      {error && (
+        <Box sx={{ mt: 1 }}>
+          <ErrorBanner
+            error={error}
+            retryLabel="Try again"
+            onRetry={() => void submit()}
+            onClose={() => setError(null)}
+          />
+        </Box>
+      )}
+    </Box>
+  );
+}

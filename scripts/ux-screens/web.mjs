@@ -116,6 +116,45 @@ const chats = [
   { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(60 * 3), updatedAt: ago(60 * 3) },
   { id: 'ch-3', name: 'Returns trend this quarter', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' }, ownerId: 'u-1', createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
 ];
+// HOME.4 (epic #397): GET /api/home/summary for a workspace that is ready to ask.
+const HOME_SUMMARY = {
+  state: 'ready',
+  defaultOntologyId: 'o-1',
+  ontologies: [
+    { id: 'o-1', name: 'Sales', description: 'Customers, orders, products and territories', conceptCount: 214, datasetCount: 42, verifiedAnswerCount: 18, valuesRefreshedAt: ago(120), outOfDate: false },
+    { id: 'o-2', name: 'Field operations', description: 'Wells, equipment, work orders and crews', conceptCount: 96, datasetCount: 12, verifiedAnswerCount: 6, valuesRefreshedAt: ago(60 * 9), outOfDate: false },
+    { id: 'o-4', name: 'Ledger', description: 'Accounts and journal entries', conceptCount: null, datasetCount: 9, verifiedAnswerCount: 0, valuesRefreshedAt: null, outOfDate: true },
+  ],
+  recentChats: [
+    { id: 'ch-4', name: 'Why did returns rise in the third quarter?', ontologyId: 'o-1', ontologyName: 'Sales', updatedAt: ago(4), lastAnswer: { status: 'running', mode: 'deep_research', verified: false, caveatCount: 0 } },
+    { id: 'ch-1', name: 'Top customers by revenue', ontologyId: 'o-1', ontologyName: 'Sales', updatedAt: ago(25), lastAnswer: { status: 'answered', mode: 'standard', verified: true, caveatCount: 0 } },
+    { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontologyName: 'Field operations', updatedAt: ago(60 * 3), lastAnswer: { status: 'answered', mode: 'standard', verified: false, caveatCount: 1 } },
+    { id: 'ch-3', name: 'Crew hours by supervisor, Lucía Hernández', ontologyId: 'o-2', ontologyName: 'Field operations', updatedAt: ago(60 * 26), lastAnswer: { status: 'clarification', mode: 'standard', verified: false, caveatCount: 0 } },
+  ],
+  attention: [
+    { kind: 'semantic_model_run_failed', severity: 'error', entityId: 'm-4', entityName: 'Inventory snapshot', at: ago(40), count: null },
+    { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'o-4', entityName: 'Ledger', at: ago(60 * 20), count: null },
+    { kind: 'draft_concepts', severity: 'info', entityId: 'o-1', entityName: 'Sales', at: ago(90), count: 14 },
+  ],
+  counts: { connections: 3, semanticModels: 4, ontologies: 3 },
+  setup: null,
+  sectionErrors: [],
+};
+// HOME.5 (epic #397, mock 3): GET /api/home/summary on first run, a semantic model run under way.
+const HOME_SUMMARY_FIRST_RUN = {
+  state: 'setup',
+  defaultOntologyId: null,
+  ontologies: [],
+  recentChats: [],
+  attention: [],
+  counts: { connections: 1, semanticModels: 0, ontologies: 0 },
+  setup: {
+    step: 'model',
+    connection: { id: 'c-1', name: 'Sales warehouse' },
+    run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: { done: 14, total: 23 } },
+  },
+  sectionErrors: [],
+};
 const chatDetail = {
   ...chats[0],
   messages: [
@@ -232,7 +271,8 @@ const STREAMING_EVENTS = [
 
 // Sends the question from the composer and waits for the early table.
 const askStreamingQuestion = async (p) => {
-  const input = p.getByPlaceholder('Ask a question about your data...');
+  // The docked composer's placeholder names the chat's ontology ("Ask a follow-up about …").
+  const input = p.getByPlaceholder(/^Ask a /);
   await input.fill(STREAMING_QUESTION);
   await input.press('Enter');
   await p.getByTestId('step-result-preview').waitFor();
@@ -431,6 +471,7 @@ function respond(method, path) {
   }
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
+    [/^\/home\/summary$/, () => HOME_SUMMARY],
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
@@ -497,6 +538,7 @@ const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const SHOTS = [
   { name: 'home', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'home-first-run', path: '/', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: (method, path) => (method === 'GET' && /\/api\/home\/summary$/.test(path.split('?')[0]) ? HOME_SUMMARY_FIRST_RUN : undefined) },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
@@ -521,7 +563,11 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
-  { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // HOME.7 (#404): every chat starts from home; /agent with no chat open is the list
+  // (a rail and "Pick a chat, or ask a new question" on a desktop, the list itself on a phone).
+  { name: 'agent-chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'w360', 'phone'], modes: ['light', 'dark'] },
+  { name: 'agent-more-menu', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'More actions', exact: true }).click(); await p.waitForTimeout(400); } },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
@@ -600,7 +646,9 @@ try {
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: STREAMING_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }
-          let body = respond(req.method(), path);
+          // A shot can answer some requests itself (e.g. a different home summary).
+          let body = shot.respond?.(req.method(), path);
+          if (body === undefined) body = respond(req.method(), path);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).
           if (/\/user-settings/.test(path) && body && typeof body === 'object') body = { ...body, theme: mode };

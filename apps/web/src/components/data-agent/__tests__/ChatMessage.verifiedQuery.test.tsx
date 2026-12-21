@@ -106,11 +106,9 @@ describe('ChatView "Mark as verified"', () => {
         streamEvents={[]}
         isStreaming={false}
         insightsPanelOpen={false}
-        sidebarOpen={false}
         onRename={vi.fn()}
         onDelete={vi.fn()}
         onToggleInsightsPanel={vi.fn()}
-        onToggleSidebar={vi.fn()}
       />,
       { wrapperOptions: { user: { ...mockUser, permissions } } },
     );

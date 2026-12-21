@@ -1,17 +1,20 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
+import { Add as AddIcon, ForumOutlined as ChatsIcon } from '@mui/icons-material';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ChatSidebar } from '../components/data-agent/ChatSidebar';
+import { ChatSidebar, NEW_QUESTION_PATH } from '../components/data-agent/ChatSidebar';
 import { ChatView } from '../components/data-agent/ChatView';
 import { ChatInput } from '../components/data-agent/ChatInput';
-import { WelcomeScreen } from '../components/data-agent/WelcomeScreen';
-import { NewChatDialog } from '../components/data-agent/NewChatDialog';
 import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel';
 import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
+import { FirstRun } from '../components/home/FirstRun';
+import { useNotifications } from '../contexts/NotificationContext';
+import { getHomeSummary } from '../services/api';
+import type { HomeSetup } from '../types';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -19,7 +22,7 @@ import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useSystemSettings } from '../hooks/useSystemSettings';
 import { useShellMainVariant } from '../components/shell';
-import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, ErrorBanner } from '../ui';
+import { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, EmptyState, ErrorBanner } from '../ui';
 
 /**
  * The shell's top bar on a phone: the theme's toolbar height plus the bar's
@@ -38,17 +41,16 @@ export default function DataAgentPage() {
   const { chatId } = useParams<{ chatId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const [newChatDialogOpen, setNewChatDialogOpen] = useState(false);
   const [insightsPanelOpen, setInsightsPanelOpen] = useState(false);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [preferencesDialogOpen, setPreferencesDialogOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [autoSavedSnackbarOpen, setAutoSavedSnackbarOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const theme = useTheme();
   const isLargeScreen = useMediaQuery(theme.breakpoints.up('lg'));
   const isMediumScreen = useMediaQuery(theme.breakpoints.between('md', 'lg'));
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  // From `md` up the chat list is a rail beside the thread; below it, `/agent` is the list.
+  const hasRail = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
 
   const { settings: userSettings } = useUserSettings();
   const {
@@ -65,7 +67,6 @@ export default function DataAgentPage() {
     isLoading: chatsLoading,
     error: chatsError,
     fetchChats,
-    createChat,
     deleteChat,
     renameChat,
   } = useDataAgent();
@@ -82,6 +83,7 @@ export default function DataAgentPage() {
     ontologyUnavailable,
     loadChat,
     sendMessage,
+    changeProvider,
     toggleWebSearch,
     cancelStream,
     clearError,
@@ -111,9 +113,11 @@ export default function DataAgentPage() {
     }
   }, [chatId, loadChat]);
 
-  // Auto-send initial question from home page hero
+  // Auto-send the question asked on home (every chat starts there, epic #397).
+  // Home also passes `initialMode` (Standard or Deep research); it is ignored until
+  // the API accepts a mode with the message (#348), then it goes with this first send.
   useEffect(() => {
-    const initialQuestion = (location.state as { initialQuestion?: string })?.initialQuestion;
+    const initialQuestion = (location.state as { initialQuestion?: string; initialMode?: string })?.initialQuestion;
     if (!initialQuestion || !chatId || !chat || messages.length > 0) return;
 
     const timer = setTimeout(() => {
@@ -143,73 +147,65 @@ export default function DataAgentPage() {
     }
   }, [autoSavedPreferences, chat?.ontologyId, fetchPreferences]);
 
-  const handleNewChat = useCallback(() => {
-    setNewChatDialogOpen(true);
+  // With no chat open: does the user have an ontology ready to ask? Read from the home
+  // summary only (one request); while it loads nothing is shown in its place, and if it
+  // fails the page falls back to the plain "pick a chat" state rather than blocking.
+  // Not ready: home's first-run guidance is shown here too (#404), polled while a run is active.
+  const [setupState, setSetupState] = useState<'loading' | 'ready' | 'not_ready' | 'unknown'>('loading');
+  const [setup, setSetup] = useState<HomeSetup | null>(null);
+  const summaryRequest = useRef(0);
+  const refreshSummary = useCallback(async () => {
+    const request = ++summaryRequest.current;
+    try {
+      const summary = await getHomeSummary();
+      if (request !== summaryRequest.current) return;
+      setSetup(summary.setup);
+      setSetupState(summary.state === 'ready' ? 'ready' : 'not_ready');
+    } catch {
+      // A failed poll keeps what is shown; a failed first read falls back to the plain state.
+      if (request === summaryRequest.current) setSetupState((prev) => (prev === 'loading' ? 'unknown' : prev));
+    }
   }, []);
+  useEffect(() => {
+    if (chatId) return undefined;
+    setSetupState('loading');
+    void refreshSummary();
+    return () => {
+      // A response for an earlier visit to `/agent` is ignored.
+      summaryRequest.current += 1;
+    };
+  }, [chatId, refreshSummary]);
 
-  const handleOntologySelect = useCallback(
-    async (ontologyId: string, ontologyName: string) => {
-      try {
-        const timestamp = new Date().toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        });
-        const chatName = `${ontologyName} Chat ${timestamp}`;
-
-        const newChat = await createChat({
-          name: chatName,
-          ontologyId,
-          llmProvider: defaultProvider,
-        });
-
-        navigate(`/agent/${newChat.id}`);
-
-        if (isMobile) {
-          setSidebarOpen(false);
-        }
-      } catch (err) {
-        console.error('Failed to create chat:', err);
-      }
-    },
-    [createChat, navigate, defaultProvider, isMobile],
-  );
-
-  const handleChatCreated = useCallback(
-    async (_tempId: string, ontologyId: string, name: string, llmProvider?: string | null) => {
-      try {
-        const newChat = await createChat({ name, ontologyId, llmProvider: llmProvider || defaultProvider });
-        navigate(`/agent/${newChat.id}`);
-
-        // Close sidebar on mobile after creating chat
-        if (isMobile) {
-          setSidebarOpen(false);
-        }
-      } catch (err) {
-        // Error is already handled by useDataAgent
-        console.error('Failed to create chat:', err);
-      }
-    },
-    [createChat, navigate, defaultProvider, isMobile],
-  );
+  // The "Notify me" opt-in of the first-run guidance: when setup ends while the page is
+  // open, a user who asked is told (as on home).
+  const [notifyWhenReady, setNotifyWhenReady] = useState(false);
+  const { notify, browserPermission } = useNotifications();
+  const previousSetupState = useRef(setupState);
+  useEffect(() => {
+    const before = previousSetupState.current;
+    previousSetupState.current = setupState;
+    if (setupState === 'ready' && before === 'not_ready' && notifyWhenReady && browserPermission === 'granted') {
+      void notify({
+        title: 'Knecta is ready',
+        body: 'Your first ontology is ready. You can ask your first question.',
+        module: 'ontologies',
+        severity: 'success',
+        clickUrl: '/',
+      });
+    }
+  }, [setupState, notifyWhenReady, browserPermission, notify]);
 
   const handleSelectChat = useCallback(
     (selectedChatId: string) => {
       navigate(`/agent/${selectedChatId}`);
-      // Close sidebar on mobile when selecting a chat
-      if (isMobile) {
-        setSidebarOpen(false);
-      }
     },
-    [navigate, isMobile],
+    [navigate],
   );
 
   const handleDeleteChat = useCallback(
     async (chatIdToDelete: string) => {
       await deleteChat(chatIdToDelete);
-      // If we're currently viewing this chat, navigate to welcome
+      // If we're currently viewing this chat, go back to the list
       if (chatId === chatIdToDelete) {
         navigate('/agent');
       }
@@ -278,14 +274,8 @@ export default function DataAgentPage() {
     }
   }, [isStreaming, isLargeScreen]);
 
-  // Auto-close sidebar on mobile
-  useEffect(() => {
-    if (isMobile) {
-      setSidebarOpen(false);
-    }
-  }, [isMobile]);
-
-  const showWelcome = !chatId;
+  const noChatOpen = !chatId;
+  const needsSetup = noChatOpen && setupState === 'not_ready';
 
   return (
     <Box
@@ -307,18 +297,17 @@ export default function DataAgentPage() {
         mb: -3,
       }}
     >
-      {/* Sidebar */}
-      <ChatSidebar
-        chats={chats}
-        activeChatId={chatId}
-        onNewChat={handleNewChat}
-        onSelectChat={handleSelectChat}
-        onDeleteChat={handleDeleteChat}
-        onRenameChat={renameChat}
-        isLoading={chatsLoading}
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-      />
+      {/* The chat list: a rail from `md` up */}
+      {hasRail && (
+        <ChatSidebar
+          chats={chats}
+          activeChatId={chatId}
+          onSelectChat={handleSelectChat}
+          onDeleteChat={handleDeleteChat}
+          onRenameChat={renameChat}
+          isLoading={chatsLoading}
+        />
+      )}
 
       {/* Main content area */}
       <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
@@ -334,8 +323,36 @@ export default function DataAgentPage() {
         </Box>
 
         {/* Content */}
-        {showWelcome ? (
-          <WelcomeScreen onOntologySelect={handleOntologySelect} />
+        {noChatOpen ? (
+          needsSetup ? (
+            <Box data-testid="agent-setup" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
+              <FirstRun
+                setup={setup}
+                welcomeLine="Chats ask an ontology that is ready."
+                onRefresh={refreshSummary}
+                notifyWhenReady={notifyWhenReady}
+                onNotifyWhenReadyChange={setNotifyWhenReady}
+              />
+            </Box>
+          ) : setupState === 'loading' ? null : hasRail ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <EmptyState
+                Icon={ChatsIcon}
+                title="Pick a chat, or ask a new question"
+                action={{ key: 'new-question', label: 'New question', Icon: AddIcon, to: NEW_QUESTION_PATH }}
+              />
+            </Box>
+          ) : (
+            // Below `md` there is no rail: the list is this screen.
+            <ChatSidebar
+              variant="page"
+              chats={chats}
+              onSelectChat={handleSelectChat}
+              onDeleteChat={handleDeleteChat}
+              onRenameChat={renameChat}
+              isLoading={chatsLoading}
+            />
+          )
         ) : (
           <>
             <ChatView
@@ -353,8 +370,6 @@ export default function DataAgentPage() {
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
-              sidebarOpen={sidebarOpen}
-              onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
             />
             {/* Input area - pinned to the bottom, under the thread (which alone scrolls) */}
             <Box sx={{ flex: 'none' }}>
@@ -374,6 +389,11 @@ export default function DataAgentPage() {
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
                 onStop={cancelStream}
+                ontologyId={chat?.ontologyId}
+                ontologyName={chat?.ontology?.name}
+                providers={providers}
+                selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
+                onProviderChange={changeProvider}
               />
             </Box>
           </>
@@ -381,7 +401,7 @@ export default function DataAgentPage() {
       </Box>
 
       {/* Right Pane - Agent Insights */}
-      {!showWelcome && isLargeScreen && insightsPanelOpen && (
+      {!noChatOpen && isLargeScreen && insightsPanelOpen && (
         <Box
           sx={{
             width: 360,
@@ -402,7 +422,7 @@ export default function DataAgentPage() {
           />
         </Box>
       )}
-      {!showWelcome && !isLargeScreen && (
+      {!noChatOpen && !isLargeScreen && (
         <Drawer
           anchor="right"
           open={insightsPanelOpen}
@@ -421,15 +441,6 @@ export default function DataAgentPage() {
           />
         </Drawer>
       )}
-
-      {/* New Chat Dialog */}
-      <NewChatDialog
-        open={newChatDialogOpen}
-        onClose={() => setNewChatDialogOpen(false)}
-        onCreated={handleChatCreated}
-        providers={providers}
-        defaultProvider={defaultProvider}
-      />
 
       {/* Preferences Dialog */}
       <PreferencesDialog
