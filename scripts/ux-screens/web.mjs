@@ -71,6 +71,62 @@ const models = [
   model('m-3', 'General ledger', 'generating', connections[2], 0, 0, 0, 0, 4),
   model('m-4', 'Inventory snapshot', 'failed', connections[1], 0, 0, 0, 0, 60 * 30),
 ];
+// SMQ.11: the metrics review of a model (mock 1, docs/semantic-models/screens/01-metrics-review.png).
+const SM_CHECKS = ['parses', 'columns_exist', 'not_key', 'not_plain_aggregate', 'not_duplicate'];
+const smMetric = (id, name, question, { dataset = null, value = null, fail = null, reason = null, extra = {} } = {}) => ({
+  id, kind: 'metric', key: dataset ? `${dataset}::${name}` : name, name, dataset,
+  summary: { expression: extra.expression ?? `SUM(${dataset ?? 'orders'}.${name})`, ...(question ? { question } : {}), synonyms: extra.synonyms ?? [] },
+  origin: 'generated', reviewStatus: fail ? 'rejected' : 'needs_review', checkStatus: fail ? 'failed' : 'passed', reasonCode: reason,
+  evidence: {
+    checks: SM_CHECKS.map((check) => (check === fail ? { check, status: 'failed', reasonCode: reason } : { check, status: 'passed' })),
+    ...(value !== null ? { dryRun: { status: 'passed', value } } : {}),
+    ...(extra.evidence ?? {}),
+  },
+  inModel: !fail, editedByUser: false, decidedByUserId: null, decidedAt: null, runId: 'r-1', updatedAt: ago(90),
+});
+const SM_METRICS = [
+  smMetric('sm-1', 'total_revenue', 'What was revenue last quarter?', { value: 4821330.5, extra: { expression: 'SUM(order_lines.quantity * order_lines.unit_price)', synonyms: ['sales', 'turnover'] } }),
+  smMetric('sm-2', 'average_order_value', 'How much does a customer spend per order?', { value: 86.42, extra: { expression: 'SUM(order_lines.quantity * order_lines.unit_price) / COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-3', 'active_customers', 'How many customers bought in the period?', { value: 18204, extra: { expression: 'COUNT(DISTINCT orders.customer_id)' } }),
+  smMetric('sm-4', 'return_rate', 'What share of orders is returned?', { value: 0.047, extra: { expression: 'COUNT(DISTINCT returns.order_id) * 1.0 / COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-5', 'order_count', 'How many orders were placed?', { value: 55790, extra: { expression: 'COUNT(DISTINCT orders.order_id)' } }),
+  smMetric('sm-6', 'gross_margin', 'How much margin did we make?', { fail: 'parses', reason: 'column_missing', extra: { expression: 'SUM(order_lines.margin)' } }),
+  smMetric('sm-7', 'sum_store_id', null, { dataset: 'orders', value: 1402118, fail: 'not_key', reason: 'aggregates_key', extra: { expression: 'SUM(orders.store_id)' } }),
+  smMetric('sm-8', 'avg_postal_code', null, { dataset: 'customers', fail: 'not_key', reason: 'aggregates_code', extra: { expression: 'AVG(customers.postal_code)' } }),
+  smMetric('sm-9', 'count_distinct_order_id', 'How many orders were placed?', { fail: 'not_duplicate', reason: 'duplicate', extra: { expression: 'COUNT(DISTINCT orders.order_id)', evidence: { duplicateOf: 'order_count' } } }),
+  smMetric('sm-10', 'total_tax', 'How much tax was charged?', { fail: 'not_plain_aggregate', reason: 'plain_aggregate', extra: { expression: 'SUM(orders.tax_amount)', evidence: { defaultAggregationField: 'orders.tax_amount' } } }),
+];
+const smCounts = (total, needs, accepted, rejected, failed) => ({ total, needs_review: needs, accepted, rejected, checks: { passed: total - failed, failed, inconclusive: 0, not_checked: 0 } });
+const SM_SUMMARY = {
+  modelVersion: 7, ...smCounts(63, 14, 33, 16, 8),
+  byKind: { dataset: smCounts(12, 0, 11, 1, 0), field: smCounts(27, 4, 22, 1, 0), relationship: smCounts(14, 5, 0, 9, 3), metric: smCounts(10, 5, 0, 5, 5) },
+};
+const SM_DOCUMENT = {
+  version: '0.1.1',
+  semantic_model: [{
+    name: 'Sales and customers',
+    datasets: [{ name: 'orders', source: 'ANALYTICS.SALES.ORDERS', fields: [], metrics: [] }],
+    relationships: [],
+    metrics: SM_METRICS.filter((m) => m.inModel && !m.dataset).map((m) => ({
+      name: m.name,
+      expression: { dialects: [{ dialect: 'ANSI_SQL', expression: m.summary.expression }] },
+      ai_context: { synonyms: m.summary.synonyms, examples: m.summary.question ? [m.summary.question] : [] },
+    })),
+  }],
+};
+function smElements(q) {
+  let rows = q.get('kind') ? SM_METRICS.filter((m) => m.kind === q.get('kind')) : SM_METRICS;
+  if (q.get('status')) rows = rows.filter((m) => m.reviewStatus === q.get('status'));
+  if (q.get('check')) rows = rows.filter((m) => m.checkStatus === q.get('check'));
+  const term = (q.get('q') ?? '').toLowerCase();
+  if (term) rows = rows.filter((m) => m.key.toLowerCase().includes(term) || (m.summary.question ?? '').toLowerCase().includes(term));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+}
+const smModel = (m) => (m.id === 'm-1'
+  ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }] } }
+  : m);
+
 const ontologies = [
   { id: 'o-1', name: 'Sales knowledge graph', description: 'Customers, orders, products and territories', semanticModelId: 'm-1', semanticModel: { name: 'Sales and customers', status: 'ready' }, status: 'ready', nodeCount: 232, relationshipCount: 268, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(80), updatedAt: ago(80) },
   { id: 'o-2', name: 'Asset maintenance graph', description: 'Wells, equipment, work orders and crews', semanticModelId: 'm-2', semanticModel: { name: 'Asset maintenance', status: 'ready' }, status: 'ready', nodeCount: 152, relationshipCount: 171, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(60 * 6), updatedAt: ago(60 * 6) },
@@ -443,7 +499,9 @@ function respond(method, path) {
     [/^\/semantic-models\/runs$/, () => page([])],
     [/^\/semantic-models\/([^/]+)\/runs$/, () => []],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
-    [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
+    [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
+    [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
+    [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
     [/^\/ontologies$/, () => page(ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
@@ -500,6 +558,9 @@ const SHOTS = [
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
+  // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
+  { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
