@@ -49,6 +49,10 @@ export interface YamlDocumentEditorProps {
   onSaved: (message: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   'aria-label'?: string;
+  /** What the text is checked against (default: the ontology spec). */
+  checkNote?: string;
+  /** Title of the stale-version alert (default: "Someone else changed this concept"). */
+  staleTitle?: string;
 }
 
 function withSuggestion(p: BusinessProblem): string {
@@ -97,6 +101,8 @@ export function YamlDocumentEditor({
   onSaved,
   onDirtyChange,
   'aria-label': ariaLabel,
+  checkNote = 'checked against the ontology spec as you type',
+  staleTitle = 'Someone else changed this concept',
 }: YamlDocumentEditorProps) {
   const [text, setText] = useState(initialText);
   const [baseline, setBaseline] = useState(initialText);
@@ -220,7 +226,7 @@ export function YamlDocumentEditor({
           {title}
         </Typography>
         <Typography component="span" variant="body2" color="text.secondary">
-          {dirty ? 'Unsaved changes · ' : ''}checked against the ontology spec as you type
+          {dirty ? 'Unsaved changes · ' : ''}{checkNote}
         </Typography>
       </Alert>
 
@@ -267,7 +273,7 @@ export function YamlDocumentEditor({
               </Box>
             }
           >
-            <AlertTitle>Someone else changed this concept</AlertTitle>
+            <AlertTitle>{staleTitle}</AlertTitle>
             Reload to see their version, or keep your text and save it over theirs.
           </Alert>
         )}

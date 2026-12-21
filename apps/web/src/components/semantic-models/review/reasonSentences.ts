@@ -101,6 +101,9 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   permission_denied: 'Knecta may not read this table.',
   timeout: 'The warehouse did not answer in time.',
   unknown_error: 'Something went wrong; the run log has the details.',
+  // Fields (SMQ.6, SMQ.12)
+  all_empty: 'The column is empty in every profiled row.',
+  not_described: 'The model gave no description for this column.',
   // Review
   referenced: 'Other elements of the model use it.',
 };
