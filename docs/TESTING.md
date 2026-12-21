@@ -712,7 +712,7 @@ How the runner's grades map to the scorecard (`runVerdict` in `test/benchmark/li
 
 ### The pack
 
-The built-in suite is the pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, so the API image carries it. A second built-in pack, `knecta-scale`, is generated in memory (spec §4.3).
+The built-in suite is the pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, so the API image carries it. A second built-in pack, `knecta-scale`, is generated in memory (spec §4.4).
 
 Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
 

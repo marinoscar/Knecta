@@ -28,6 +28,10 @@ export const CATEGORIES = [
   'empty_result',
   /** DA3.6: questions about the data itself, answered from the ontology's definitions without SQL. */
   'information',
+  /** BM.21 (#258): public packs group their questions by the publisher's difficulty. */
+  'difficulty_simple',
+  'difficulty_moderate',
+  'difficulty_challenging',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
@@ -42,6 +46,11 @@ export interface BenchmarkQuestion {
   followUpOf?: string;
   expect?: Expectation;
   tolerance?: number;
+  /**
+   * BM.21 (#258): the pack's per-question hint (BIRD evidence, LiveSQLBench
+   * knowledge). Given to every arm or to none, by the benchmark's `hints` setting.
+   */
+  hint?: string;
 }
 
 export const questionSchema = z
@@ -54,6 +63,7 @@ export const questionSchema = z
     followUpOf: z.string().optional(),
     expect: z.enum(['cannot_answer', 'clarification', 'information']).optional(),
     tolerance: z.number().positive().optional(),
+    hint: z.string().min(1).optional(),
   })
   .strict();
 

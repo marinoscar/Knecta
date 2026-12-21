@@ -1,6 +1,6 @@
 /**
  * Seeded generator of the Knecta scale pack (BM.22, #259;
- * docs/specs/BENCHMARKS.md §4.3).
+ * docs/specs/BENCHMARKS.md §4.4).
  *
  * From the table specification (`spec.ts`) and a seed it produces, in one
  * pass and with no clock, environment or file input:

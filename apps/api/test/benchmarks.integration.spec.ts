@@ -617,6 +617,68 @@ describe('Benchmarks API (Integration)', () => {
       expect(noTrace.traceAvailable).toBe(true);
       expect(noTrace.finalSql).toBe('SELECT 1');
     });
+
+    it('one trial: grounding from the stored message metadata (BM.27), null when not recorded', async () => {
+      const admin = await createMockAdminUser(context);
+      const h = authHeader(admin.accessToken);
+      const b = seed();
+      const suite = context.app.get(SuiteRegistry).load(KEY);
+      const t = trials[0];
+      const refSql = suite.questions.find((q) => q.id === t.questionId)!.referenceSql!;
+      const neededTable = /\bfrom\s+(?:\w+\.)?(\w+)/i.exec(refSql)![1];
+
+      // Not recorded: no message metadata
+      context.prismaMock.dataChatMessage.findUnique.mockResolvedValue(null);
+      const missing = await request(server()).get(`${base}/${b.id}/trials/${t.id}`).set(h).expect(200);
+      expect(missing.body.data.grounding).toBeNull();
+
+      context.prismaMock.dataChatMessage.findUnique.mockResolvedValue({
+        metadata: {
+          datasetsUsed: [neededTable, 'unrelated_dataset'],
+          stepResults: [{ rows: [['secret']] }],
+          joinPlan: {
+            version: 2,
+            relevantDatasets: [],
+            joinPaths: [],
+            notes: '',
+            steps: [
+              {
+                stepId: 1,
+                status: 'ok',
+                tree: {
+                  datasets: [neededTable, 'unrelated_dataset'],
+                  bridgeDatasets: [],
+                  edges: [{ relationshipName: 'rel_1', fromDataset: neededTable, toDataset: 'unrelated_dataset', fromColumns: ['a'], toColumns: ['b'] }],
+                },
+                alternatives: [],
+              },
+            ],
+          },
+        },
+      });
+      const res = await request(server()).get(`${base}/${b.id}/trials/${t.id}`).set(h).expect(200);
+      expect(res.body.data.grounding).toEqual({
+        datasets: [
+          { name: neededTable, needed: true },
+          { name: 'unrelated_dataset', needed: false },
+        ],
+        neededKnown: true,
+        joinPath: [{ from: neededTable, to: 'unrelated_dataset', relationship: 'rel_1' }],
+      });
+      expect(context.prismaMock.dataChatMessage.findUnique).toHaveBeenCalledWith({
+        where: { id: t.messageId },
+        select: { metadata: true },
+      });
+      expect(JSON.stringify(res.body.data)).not.toContain('secret');
+
+      // A trial without a message: null, and the message is not read
+      context.prismaMock.dataChatMessage.findUnique.mockClear();
+      const noMsg = trials[1];
+      noMsg.messageId = null;
+      const none = await request(server()).get(`${base}/${b.id}/trials/${noMsg.id}`).set(h).expect(200);
+      expect(none.body.data.grounding).toBeNull();
+      expect(context.prismaMock.dataChatMessage.findUnique).not.toHaveBeenCalled();
+    });
   });
 
   // ─── Scorecard and export ─────────────────────────────────────────────────

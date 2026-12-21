@@ -10,7 +10,7 @@
  * Pure: no Nest, no Prisma, no I/O. Check details never carry a result value:
  * a mismatch is described by its kind and by row and column counts only.
  */
-import { compareResultSets } from './compare';
+import { compareWithRule, type GradingRuleName } from './pack-rules';
 import type { BenchmarkQuestion, OutcomeType, ResultSet } from './types';
 
 /** `reference` (BM.20): an ontology suite's reference SQL ran on the owner's warehouse. */
@@ -97,6 +97,8 @@ export interface TrialGradeInput {
   joinViolations: string[] | null;
   /** Set by the executor for a timeout, provider failure or warehouse outage. */
   infraError?: TrialInfraError | null;
+  /** BM.21: the rule of the `rows` check (a public pack's own); absent is Knecta's. */
+  rule?: GradingRuleName;
 }
 
 const MAX_DETAIL = 500;
@@ -229,7 +231,7 @@ export function gradeTrial(input: TrialGradeInput): TrialGrade {
     } else if (!input.actual) {
       return error('grader_error', 'agent result not available', checks);
     } else {
-      const cmp = compareResultSets(input.reference, input.actual, {
+      const cmp = compareWithRule(input.rule, input.reference, input.actual, {
         orderMatters: question.orderMatters,
         tolerance: question.tolerance,
       });

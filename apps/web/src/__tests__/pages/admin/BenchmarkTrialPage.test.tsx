@@ -27,6 +27,16 @@ const WAIT = { timeout: 3000 };
 const REFERENCE = 'SELECT COUNT(*)\nFROM knecta_bench.orders o\nJOIN knecta_bench.dim_date d ON d.date_key = o.ship_date_key\nWHERE d.year = 2024 AND d.month = 3';
 const GENERATED = 'SELECT COUNT(*) AS orders_shipped\nFROM knecta_bench.orders o\nJOIN knecta_bench.dim_date d ON d.date_key = o.order_date_key\nWHERE d.year = 2024 AND d.month = 3';
 
+const GROUNDING: NonNullable<BenchmarkTrialDetail['grounding']> = {
+  datasets: [
+    { name: 'orders', needed: true },
+    { name: 'dim_date', needed: true },
+    { name: 'customers', needed: false },
+  ],
+  neededKnown: true,
+  joinPath: [{ from: 'orders', to: 'dim_date', relationship: 'orders_ship_date' }],
+};
+
 function detail(over: Partial<BenchmarkTrialDetail> = {}): BenchmarkTrialDetail {
   return {
     ...trialOf({ id: 't2', questionId: 'q14', category: 'ambiguous_join', trialIndex: 1, verdict: 'fail', failureReason: 'wrong_result', durationMs: 7400, costUsd: 0.051 }),
@@ -61,6 +71,7 @@ function detail(over: Partial<BenchmarkTrialDetail> = {}): BenchmarkTrialDetail 
       { id: 't4', armRef: 'a3', armLabel: 'Schema only · gpt-5.5', trialIndex: 0, status: 'completed', verdict: 'fail', failureReason: 'wrong_result' },
     ],
     traceAvailable: true,
+    grounding: GROUNDING,
     trace: { chatId: 'c1', messageId: 'm1' },
     ...over,
   };
@@ -232,5 +243,90 @@ describe('BenchmarkTrialPage', () => {
     expect(await screen.findByText('Trial t2 of benchmark b1 not found', undefined, WAIT)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Retry/ }));
     await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'How many orders shipped in March 2024?' })).toBeInTheDocument(), WAIT);
+  });
+
+  describe('grounding: context pack and join path (#293)', () => {
+    async function groundingRegion() {
+      return screen.findByRole('region', { name: 'Grounding' }, WAIT);
+    }
+
+    it('lists the context-pack datasets in order and marks the needed ones with a chip', async () => {
+      visit();
+      const grounding = await groundingRegion();
+      const list = within(grounding).getByRole('list', { name: 'Context-pack datasets' });
+      const items = within(list).getAllByRole('listitem');
+      expect(items.map((li) => li.textContent?.replace('Needed', '').trim())).toEqual(['orders', 'dim_date', 'customers']);
+      expect(within(items[0]).getByText('Needed')).toBeInTheDocument();
+      expect(within(items[1]).getByText('Needed')).toBeInTheDocument();
+      expect(within(items[2]).queryByText('Needed')).not.toBeInTheDocument();
+      expect(within(grounding).getByText('3 datasets in pack order · 2 needed by the reference SQL')).toBeInTheDocument();
+    });
+
+    it('says needed datasets are unknown when there is no reference SQL, and marks none', async () => {
+      vi.mocked(getBenchmarkTrial).mockResolvedValue(
+        detail({ grounding: { ...GROUNDING, datasets: GROUNDING.datasets.map((d) => ({ ...d, needed: false })), neededKnown: false } }),
+      );
+      visit();
+      const grounding = await groundingRegion();
+      expect(within(grounding).getByText(/needed datasets are unknown: the question has no reference SQL/)).toBeInTheDocument();
+      expect(within(grounding).queryByText('Needed')).not.toBeInTheDocument();
+      expect(within(within(grounding).getByRole('list', { name: 'Context-pack datasets' })).getAllByRole('listitem')).toHaveLength(3);
+    });
+
+    it('shows the join path as readable steps', async () => {
+      vi.mocked(getBenchmarkTrial).mockResolvedValue(
+        detail({
+          grounding: {
+            ...GROUNDING,
+            joinPath: [
+              { from: 'orders', to: 'dim_date', relationship: 'orders_ship_date' },
+              { from: 'orders', to: 'customers', relationship: 'orders_customer' },
+            ],
+          },
+        }),
+      );
+      visit();
+      const grounding = await groundingRegion();
+      const steps = within(within(grounding).getByRole('list', { name: 'Join path' })).getAllByRole('listitem');
+      expect(steps).toHaveLength(2);
+      expect(steps[0]).toHaveTextContent('orders → dim_date via orders_ship_date');
+      expect(steps[1]).toHaveTextContent('orders → customers via orders_customer');
+    });
+
+    it('an empty join path reads "Single dataset, no joins"', async () => {
+      vi.mocked(getBenchmarkTrial).mockResolvedValue(detail({ grounding: { ...GROUNDING, joinPath: [] } }));
+      visit();
+      const grounding = await groundingRegion();
+      expect(within(grounding).getByText('Single dataset, no joins')).toBeInTheDocument();
+      expect(within(grounding).queryByRole('list', { name: 'Join path' })).not.toBeInTheDocument();
+    });
+
+    it('a null join path reads "Not recorded" while the datasets still show', async () => {
+      vi.mocked(getBenchmarkTrial).mockResolvedValue(detail({ grounding: { ...GROUNDING, joinPath: null } }));
+      visit();
+      const grounding = await groundingRegion();
+      expect(within(grounding).getByText('Not recorded')).toBeInTheDocument();
+      expect(within(grounding).getByRole('list', { name: 'Context-pack datasets' })).toBeInTheDocument();
+    });
+
+    it('null grounding reads "Not recorded" and lists nothing', async () => {
+      vi.mocked(getBenchmarkTrial).mockResolvedValue(detail({ grounding: null }));
+      visit();
+      const grounding = await groundingRegion();
+      expect(within(grounding).getByText('Not recorded')).toBeInTheDocument();
+      expect(within(grounding).queryByRole('list', { name: 'Context-pack datasets' })).not.toBeInTheDocument();
+      expect(within(grounding).queryByRole('list', { name: 'Join path' })).not.toBeInTheDocument();
+      expect(within(grounding).getByText('Ambiguous date · did not act')).toBeInTheDocument();
+    });
+
+    it('the schema-only arm says it has no ontology grounding', async () => {
+      vi.mocked(getBenchmarkTrial).mockResolvedValue(detail({ armRef: 'a3', armMode: 'schema_only', grounding: null }));
+      visit();
+      const grounding = await groundingRegion();
+      expect(within(grounding).getByText(/Schema-only control arm: it has no ontology grounding/)).toBeInTheDocument();
+      expect(within(grounding).queryByText('Not recorded')).not.toBeInTheDocument();
+      expect(within(grounding).queryByText(/Context-pack recall/)).not.toBeInTheDocument();
+      expect(within(grounding).queryByRole('list', { name: 'Context-pack datasets' })).not.toBeInTheDocument();
+    });
   });
 });
