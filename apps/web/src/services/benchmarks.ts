@@ -3,6 +3,7 @@
 // Response shapes: `types/benchmarks.ts` and `types/benchmark-scorecard.ts`.
 import { api, ApiError } from './api';
 import type { BenchmarkScorecard } from '../types/benchmark-scorecard';
+import type { BenchmarkComparison } from '../types/benchmarks';
 import type {
   BenchmarkCheckRun,
   BenchmarkDetail,
@@ -118,4 +119,17 @@ export function cancelBenchmark(id: string): Promise<BenchmarkDetail> {
 /** Delete a benchmark (409 while live); `deleteChats` also removes its trial chats. */
 export function deleteBenchmark(id: string, options?: { deleteChats?: boolean }): Promise<void> {
   return api.delete<void>(`/benchmarks/${enc(id)}${options?.deleteChats ? '?deleteChats=true' : ''}`);
+}
+
+// ─── Compare with a baseline (BM.12, #249) ──────────────────────────────────
+
+/** Compare with a baseline; without `baselineId`, the benchmark's stored baseline (`benchmarks:read`). */
+export function getBenchmarkComparison(id: string, baselineId?: string): Promise<BenchmarkComparison> {
+  const query = baselineId ? `?baseline=${enc(baselineId)}` : '';
+  return api.get<BenchmarkComparison>(`/benchmarks/${enc(id)}/compare${query}`);
+}
+
+/** Remember (or, with null, forget) a benchmark's baseline (`benchmarks:run`; same suite and version). */
+export function setBenchmarkBaseline(id: string, baselineId: string | null): Promise<BenchmarkDetail> {
+  return api.patch<BenchmarkDetail>(`/benchmarks/${enc(id)}`, { baselineId });
 }
