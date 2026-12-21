@@ -135,3 +135,95 @@ describe('runValidatedQuery (validate then full)', () => {
     expect(failed).toMatchObject({ ok: false, stage: 'execute', error: 'canceling statement due to statement timeout' });
   });
 });
+
+describe('runValidatedQuery — metric conformance repair (DA4.4)', () => {
+  const issue = 'apply net_revenue = SUM(x)';
+
+  it('sends the query back once and runs the repaired SQL after its dry run', async () => {
+    const discovery = makeDiscovery();
+    const repair = jest.fn().mockResolvedValue('SELECT SUM(x) AS net_revenue FROM t');
+    const conformance = jest.fn((sql: string) => (sql.includes('SUM(y)') ? issue : null));
+    const out = await runValidatedQuery({
+      discoveryService: discovery as any,
+      connectionId: 'c',
+      sql: 'SELECT SUM(y) AS net_revenue FROM t',
+      repair,
+      conformance,
+    });
+    expect(out.ok).toBe(true);
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(repair).toHaveBeenCalledWith('SELECT SUM(y) AS net_revenue FROM t', issue);
+    // Checked once, on the SQL that passed its dry run; the repaired SQL is not checked again
+    expect(conformance).toHaveBeenCalledTimes(1);
+    expect(discovery.validateQuery).toHaveBeenCalledTimes(2);
+    expect(discovery.executeQuery).toHaveBeenCalledWith('c', 'SELECT SUM(x) AS net_revenue FROM t', EXECUTOR_ROW_CAP, undefined);
+    expect(out.ok && out.conformanceRepair).toBe('repaired');
+    expect(out.repaired).toBe(true);
+  });
+
+  it('runs the original SQL when the repair returns nothing or fails its dry run', async () => {
+    for (const fixed of [null, 'SELECT broken']) {
+      const discovery = makeDiscovery();
+      discovery.validateQuery
+        .mockResolvedValueOnce({ data: { ok: true }, timings: timings() })
+        .mockResolvedValueOnce({ data: { ok: false, error: 'syntax error' }, timings: timings() });
+      const repair = jest.fn().mockResolvedValue(fixed);
+      const out = await runValidatedQuery({
+        discoveryService: discovery as any,
+        connectionId: 'c',
+        sql: 'SELECT SUM(y) AS net_revenue FROM t',
+        repair,
+        conformance: () => issue,
+      });
+      expect(out.ok).toBe(true);
+      expect(repair).toHaveBeenCalledTimes(1);
+      expect(discovery.executeQuery).toHaveBeenCalledWith('c', 'SELECT SUM(y) AS net_revenue FROM t', EXECUTOR_ROW_CAP, undefined);
+      expect(out.ok && out.conformanceRepair).toBe('kept_original');
+      expect(out.repaired).toBe(false);
+    }
+  });
+
+  it('never repairs twice: after a dry-run repair the conformance check does not run', async () => {
+    const discovery = makeDiscovery();
+    discovery.validateQuery
+      .mockResolvedValueOnce({ data: { ok: false, error: 'column "y" does not exist' }, timings: timings() })
+      .mockResolvedValueOnce({ data: { ok: true }, timings: timings() });
+    const repair = jest.fn().mockResolvedValue('SELECT SUM(z) AS net_revenue FROM t');
+    const conformance = jest.fn(() => issue);
+    const out = await runValidatedQuery({
+      discoveryService: discovery as any,
+      connectionId: 'c',
+      sql: 'SELECT SUM(y) AS net_revenue FROM t',
+      repair,
+      conformance,
+    });
+    expect(out.ok).toBe(true);
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(conformance).not.toHaveBeenCalled();
+    expect(out.ok && out.conformanceRepair).toBeUndefined();
+  });
+
+  it('with a skipped dry run (simple tier) the conformance repair is still the only repair', async () => {
+    const discovery = makeDiscovery();
+    const repair = jest.fn().mockResolvedValue('SELECT SUM(x) AS net_revenue FROM t');
+    const out = await runValidatedQuery({
+      discoveryService: discovery as any,
+      connectionId: 'c',
+      sql: 'SELECT SUM(y) AS net_revenue FROM t',
+      repair,
+      skipDryRun: true,
+      conformance: () => issue,
+    });
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(discovery.validateQuery).toHaveBeenCalledTimes(1); // the repaired SQL only
+    expect(out.ok && out.conformanceRepair).toBe('repaired');
+  });
+
+  it('without a conformance problem nothing changes', async () => {
+    const discovery = makeDiscovery();
+    const repair = jest.fn();
+    const out = await runValidatedQuery({ discoveryService: discovery as any, connectionId: 'c', sql: 'SELECT 1', repair, conformance: () => null });
+    expect(repair).not.toHaveBeenCalled();
+    expect(out.ok && out.conformanceRepair).toBeUndefined();
+  });
+});

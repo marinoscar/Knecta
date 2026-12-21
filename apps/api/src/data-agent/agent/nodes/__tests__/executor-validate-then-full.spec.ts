@@ -122,3 +122,49 @@ describe('executor: validate then full', () => {
     expect(prompt).toContain('showing the first 500 rows');
   });
 });
+
+describe('executor: metric conformance repair (DA4.4)', () => {
+  const NET = "SUM(CASE WHEN orders.status <> 'cancelled' THEN orders.total ELSE 0 END)";
+  const ADAPTED = 'SELECT SUM(o.total) AS net_revenue FROM public.orders o';
+  const FIXED = "SELECT SUM(CASE WHEN o.status <> 'cancelled' THEN o.total ELSE 0 END) AS net_revenue FROM public.orders o";
+  const withPack = (sql: string) => ({
+    ...makeState(sql),
+    contextPack: { datasets: [], metrics: [{ name: 'net_revenue', expression: NET }] },
+  });
+  const discovery = () => ({
+    validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings }),
+    executeQuery: jest.fn().mockResolvedValue({ data: { columns: ['net_revenue'], rows: [[10]], rowCount: 1, truncated: false }, timings }),
+  });
+  const build = (d: any, repair: boolean) => {
+    const invoke = jest.fn().mockResolvedValue({ content: FIXED, usage_metadata: {} });
+    const llm = { invoke, bindTools: jest.fn() };
+    const tracer = { trace: jest.fn(async (_i: unknown, _m: unknown, fn: () => Promise<unknown>) => ({ response: await fn() })) };
+    const node = createExecutorNode(llm, {}, d, { executeCode: jest.fn() } as any, 'conn', 'db', jest.fn(), tracer as any, null, llm, null, repair);
+    return { node, invoke };
+  };
+
+  it('with repair on: sends the query back once with the definition and runs the repaired SQL', async () => {
+    const d = discovery();
+    const { node, invoke } = build(d, true);
+    const result = await node(withPack(ADAPTED));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(invoke.mock.calls[0][0])).toContain('net_revenue = SUM(CASE WHEN');
+    expect(d.executeQuery).toHaveBeenCalledTimes(1);
+    expect(d.executeQuery.mock.calls[0][1]).toBe(FIXED);
+    const step = result.stepResults![0];
+    expect(step.metricRepair).toEqual({ metrics: ['net_revenue'], outcome: 'repaired' });
+    // Not a failed query: no "failed and was repaired" caveat
+    expect(step.repaired).toBeUndefined();
+    expect(step.repairedSql).toBe(FIXED);
+    expect(step.executedAt).toEqual(expect.any(String));
+  });
+
+  it('with repair off: nothing is sent back and the SQL runs as written', async () => {
+    const d = discovery();
+    const { node, invoke } = build(d, false);
+    const result = await node(withPack(ADAPTED));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(d.executeQuery.mock.calls[0][1]).toBe(ADAPTED);
+    expect(result.stepResults![0].metricRepair).toBeUndefined();
+  });
+});

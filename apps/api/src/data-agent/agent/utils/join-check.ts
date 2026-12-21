@@ -187,7 +187,7 @@ const pairKey = (l: string, r: string) => `${lower(l)}=${lower(r)}`;
 const sameSet = (a: string[], b: string[]) => a.length === b.length && new Set(a).size === new Set(b).size && a.every((x) => b.includes(x));
 
 /** Relationships of `edges` that are this join: same two datasets and exactly the same ON column pairs. */
-function matchingEdges(left: string, right: string, on: Array<{ leftColumn: string; rightColumn: string }>, edges: JoinTreeEdge[]): JoinTreeEdge[][] {
+export function matchingEdges(left: string, right: string, on: Array<{ leftColumn: string; rightColumn: string }>, edges: JoinTreeEdge[]): JoinTreeEdge[][] {
   const pairs = on.map((p) => pairKey(p.leftColumn, p.rightColumn));
   if (pairs.length === 0) return [];
   const matches: JoinTreeEdge[][] = [];

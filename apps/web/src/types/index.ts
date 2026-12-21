@@ -635,6 +635,54 @@ export interface RequirementsCheck {
   sentBack: boolean;
 }
 
+// ─── Evidence receipt (DA4.4, #337): mirrors apps/api/src/data-agent/agent/evidence/types.ts ───
+
+export type EvidenceMetricUsage = 'verbatim' | 'adapted';
+export type EvidenceCheckOutcome = 'ok' | 'finding' | 'failed' | 'inconclusive' | 'not_applicable';
+
+export interface EvidenceQuery {
+  queryId: string;
+  sql: string;
+  engine: 'warehouse' | 'duckdb';
+  rowCount: number;
+  truncated: boolean;
+  executedAt: string;
+}
+
+/** Built in code from the SQL that ran, never by a model. Data answers only. */
+export interface Evidence {
+  concepts: Array<{ name: string; definition: string | null; rulesApplied: string[] }>;
+  path: string[];
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
+  metrics: Array<{ name: string; expression: string; fingerprint: string; usage: EvidenceMetricUsage }>;
+  datasets: string[];
+  columns: string[];
+  joins: Array<{ relationship: string; from: string; to: string; on: string }>;
+  filters: Array<{ column: string; operator: string; value: string; resolvedFrom?: 'value_index' | 'empty_result_repair' }>;
+  timeWindow: string | null;
+  grain: string | null;
+  queries: EvidenceQuery[];
+  verifiedQuery?: { id: string; question: string; verifiedBy: string | null; verifiedAt: string | null };
+  checks: Array<{ name: string; outcome: EvidenceCheckOutcome; detail?: string }>;
+  caveats: string[];
+  source: 'parsed_sql' | 'declared';
+}
+
+/** The evidence of a shared message: no ids, timings or names of who verified a query. */
+export type SharedEvidence = Omit<Evidence, 'queries' | 'verifiedQuery'> & {
+  queries?: Array<Omit<EvidenceQuery, 'queryId' | 'executedAt'>>;
+  verifiedQuery?: { question: string | null; verifiedAt: string | null };
+};
+
+/** `metadata.guards.metricConformance` (DA4.4): `checked: false` is never a pass. */
+export interface MetricConformanceOutcome {
+  checked: boolean;
+  verbatim: number;
+  adapted: string[];
+  reason?: string;
+  repairRequested?: string[];
+}
+
 export interface DataChatMessage {
   id: string;
   chatId: string;
@@ -687,6 +735,10 @@ export interface DataChatMessage {
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;
+    /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */
+    evidence?: Evidence;
+    /** Guard outcomes (DA4.4); absent when no such guard ran. */
+    guards?: { metricConformance?: MetricConformanceOutcome };
     cannotAnswer?: {
       reason: string;
       /** Concepts of the question the ontology has no match for (reason 'no_matching_data'). */
@@ -817,6 +869,8 @@ export interface SharedChatMessage {
       missingDatasets?: string[];
       availableDatasets?: string[];
     };
+    /** Evidence receipt (DA4.4), without ids, timings or names. */
+    evidence?: SharedEvidence;
     durationMs?: number;
     revisionsUsed?: number;
   };

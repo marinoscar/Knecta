@@ -4,7 +4,7 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataAgentService } from './data-agent.service';
+import { DataAgentService, shareEvidence } from './data-agent.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   createMockPrismaService,
@@ -916,5 +916,27 @@ describe('DataAgentService', () => {
 
       expect(mockPrisma.llmTrace.findMany).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('shareEvidence (DA4.4): the evidence of a shared message', () => {
+  it('keeps the evidence without ids, timings or who verified a query', () => {
+    const shared = shareEvidence({
+      concepts: [{ name: 'Customer', definition: 'A buyer', rulesApplied: [] }],
+      datasets: ['orders'],
+      metrics: [{ name: 'net_revenue', expression: 'SUM(x)', fingerprint: 'f', usage: 'verbatim' }],
+      queries: [{ queryId: 'step-1', sql: 'SELECT 1', engine: 'warehouse', rowCount: 1, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+      verifiedQuery: { id: 'vq-1', question: 'Q?', verifiedBy: 'Ana', verifiedAt: '2026-11-02T00:00:00.000Z' },
+      checks: [],
+      caveats: ['c'],
+      source: 'parsed_sql',
+    });
+    expect(shared!.queries).toEqual([{ sql: 'SELECT 1', engine: 'warehouse', rowCount: 1, truncated: false }]);
+    expect(shared!.verifiedQuery).toEqual({ question: 'Q?', verifiedAt: '2026-11-02T00:00:00.000Z' });
+    expect(JSON.stringify(shared)).not.toMatch(/vq-1|step-1|Ana|executedAt|queryId/);
+    expect(shared!.datasets).toEqual(['orders']);
+    expect(shared!.concepts).toHaveLength(1);
+    expect(shareEvidence(undefined)).toBeNull();
+    expect(shareEvidence([])).toBeNull();
   });
 });

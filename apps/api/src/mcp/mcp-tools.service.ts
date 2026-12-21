@@ -170,6 +170,8 @@ const askQuestionOutput = {
   reason: z.string().optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
+  /** Evidence receipt of a data answer (DA4.4): built in code from the SQL that ran; `lineage` stays for compatibility. */
+  evidence: z.record(z.unknown()).optional(),
   caveats: z.array(z.string()).optional(),
   verifiedQueryUsed: z.object({ id: z.string(), question: z.string() }).optional(),
   clarificationQuestions: z
@@ -917,6 +919,10 @@ export class McpToolsService {
     if (metadata.dataLineage) {
       structured.lineage = metadata.dataLineage as unknown as Record<string, unknown>;
     }
+    // DA4.4: the evidence receipt (data answers only; absent on clarification and cannot-answer)
+    if (metadata.evidence && typeof metadata.evidence === 'object' && !cannotAnswer) {
+      structured.evidence = metadata.evidence as unknown as Record<string, unknown>;
+    }
     if (caveats.length) structured.caveats = caveats;
     // DA2.15: the answer's SQL matched a verified query of the ontology
     const verified = metadata.verifiedQueryUsed;
@@ -932,6 +938,7 @@ export class McpToolsService {
       structured.verifiedQueryUsed ? 'Based on a verified query.' : '',
       structured.charts ? JSON.stringify({ charts: structured.charts }) : '',
       structured.lineage ? JSON.stringify({ lineage: structured.lineage }) : '',
+      structured.evidence ? JSON.stringify({ evidence: structured.evidence }) : '',
       `Chat id: ${chatId}`,
     ]
       .filter(Boolean)
@@ -949,6 +956,8 @@ export class McpToolsService {
     if (size() <= MCP_TEXT_LIMIT) return;
     structured.truncated = true;
     delete structured.charts;
+    if (size() <= MCP_TEXT_LIMIT) return;
+    delete structured.evidence;
     if (size() <= MCP_TEXT_LIMIT) return;
     delete structured.lineage;
     if (size() <= MCP_TEXT_LIMIT) return;

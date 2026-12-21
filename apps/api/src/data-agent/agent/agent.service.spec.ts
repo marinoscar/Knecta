@@ -739,6 +739,7 @@ describe('DataAgentAgentService', () => {
         fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
         guards: DEFAULT_GUARD_SETTINGS, // dataAgent.guards defaults (epic #166)
         valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
+        evidenceInPrompt: false, // dataAgent.evidence.inPrompt defaults to off (DA4.4)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
@@ -1048,6 +1049,62 @@ describe('DataAgentAgentService', () => {
       await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
       metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
       expect(metadata).not.toHaveProperty('answerCheck');
+    });
+
+    it('stores metadata.evidence and the metric conformance outcome of a data answer, and sends them in message_complete (DA4.4)', async () => {
+      const evidence = {
+        concepts: [], path: [], mappings: [], metrics: [], datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [],
+        timeWindow: null, grain: null, checks: [], caveats: [], source: 'parsed_sql',
+        queries: [{ queryId: 'step-1', sql: 'SELECT 1', engine: 'warehouse', rowCount: 1, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+      };
+      const metricConformance = { checked: true, verbatim: 0, adapted: [] };
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: {
+          narrative: 'One.',
+          dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 },
+          caveats: [],
+          charts: [],
+          evidence,
+          metricConformance,
+        },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      const onEvent = jest.fn();
+      await service.executeAgent(mockChatId, mockMessageId, 'How many?', mockUserId, onEvent);
+      const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.evidence).toEqual(evidence);
+      expect(metadata.guards).toEqual({ metricConformance });
+      const complete = onEvent.mock.calls.map((c) => c[0]).find((e) => e.type === 'message_complete');
+      expect(complete.metadata.evidence).toEqual(evidence);
+    });
+
+    it('stores no evidence on a conversational or cannot-answer message, nor on a clarification (DA4.4)', async () => {
+      for (const extra of [{ plan: { complexity: 'conversational', steps: [] } }, { plan: { complexity: 'simple', steps: [] }, cannotAnswer: { reason: 'no data' } }]) {
+        mockDataAgentService.updateAssistantMessage.mockClear();
+        mockGraph.invoke.mockResolvedValue({
+          ...extra,
+          explainerOutput: { narrative: 'Hi.', dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null }, caveats: [], charts: [] },
+          toolCalls: [],
+          tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        });
+        await service.executeAgent(mockChatId, mockMessageId, 'Hello', mockUserId, jest.fn());
+        const metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+        expect(metadata).not.toHaveProperty('evidence');
+        expect(metadata).not.toHaveProperty('guards');
+      }
+
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [], shouldClarify: true, clarificationQuestions: [{ question: 'Which year?', assumption: '2024' }] },
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'Revenue?', mockUserId, jest.fn());
+      const [, , metadata, status] = mockDataAgentService.updateAssistantMessage.mock.calls[0] as any[];
+      expect(status).toBe('clarification_needed');
+      expect(metadata).not.toHaveProperty('evidence');
     });
 
     it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {

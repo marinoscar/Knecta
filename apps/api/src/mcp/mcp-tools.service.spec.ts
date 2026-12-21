@@ -472,6 +472,69 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).toContain('The business model defines Supplier');
     });
 
+    it('returns the evidence receipt of a data answer next to the lineage (DA4.4)', async () => {
+      const evidence = {
+        concepts: [], path: [], mappings: [],
+        metrics: [{ name: 'net_revenue', expression: 'SUM(x)', fingerprint: 'abc', usage: 'verbatim' }],
+        datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [], timeWindow: null, grain: null,
+        queries: [{ queryId: 'step-1', sql: 'SELECT SUM(amount) FROM orders', engine: 'warehouse', rowCount: 1, truncated: false, executedAt: '2026-12-21T00:00:00.000Z' }],
+        checks: [], caveats: [], source: 'parsed_sql',
+      };
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Net revenue is 10.',
+          metadata: {
+            dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 },
+            evidence,
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Net revenue?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ status: 'complete', evidence, lineage: expect.objectContaining({ datasets: ['orders'] }) }),
+      );
+      expect(result.content[0].text).toContain('"evidence"');
+    });
+
+    it('declares evidence in the ask_question output schema and drops it before the lineage when over the cap (DA4.4)', async () => {
+      const handlers = register();
+      expect(handlers.ask_question.config.outputSchema).toHaveProperty('evidence');
+      const huge = { queries: [{ queryId: 'step-1', sql: 'x'.repeat(120_000) }] };
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Ten.',
+          metadata: { dataLineage: { datasets: ['orders'], joins: [], timeWindow: null, filters: [], grain: '', rowCount: 1 }, evidence: huge },
+        });
+      });
+      const result = await handlers.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+      expect(result.structuredContent).not.toHaveProperty('evidence');
+      expect(result.structuredContent).toEqual(expect.objectContaining({ truncated: true, lineage: expect.any(Object) }));
+    });
+
+    it('returns no evidence on a cannot-answer or a clarification (DA4.4)', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({ type: 'message_complete', status: 'complete', content: 'Cannot answer.', metadata: { cannotAnswer: { reason: 'no_matching_data' } } });
+      });
+      let result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Suppliers?' }, {});
+      expect(result.structuredContent).not.toHaveProperty('evidence');
+
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'clarification_needed',
+          content: 'Which year?',
+          metadata: { clarificationQuestions: [{ question: 'Which year?', assumption: '2024' }] },
+        });
+      });
+      result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?' }, {});
+      expect(result.structuredContent).not.toHaveProperty('evidence');
+    });
+
     it('returns an information answer (DA3.6) as a normal complete answer with no rows', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({
