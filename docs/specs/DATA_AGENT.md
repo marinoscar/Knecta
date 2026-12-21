@@ -221,6 +221,18 @@ On, `GroundingService` reads the business projection of BO.6 through `BusinessTe
 
 The Router, Planner and SQL Builder prompts get a **Business terms** block after the model context and metrics, starting with the sentence "These describe meaning. Use only the datasets, fields and joins listed above to write SQL." Each concept is one line (definition, "Also called", "Data: <datasets>" or "Data: none mapped yet"), each relationship one sentence. No tool lists concepts and no LLM call navigates the business layer.
 
+### Research sub-question packs (DA4.10, #343)
+
+A Deep research run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#locate-as-built-343)) grounds each sub-question of its brief with `GroundingService.buildContextPackForSubQuestion({ ontologyId, text, concepts, contextConcepts?, carryDatasets, settings?, businessCatalog?, mappingFields? })`. Standard `buildContextPack` is not changed (both share one private builder; with no research input the code path is the Standard one, and `business-terms-off.spec.ts` passes unchanged).
+
+- **Retrieval** is the Standard retrieval for the sub-question text: one embedding call, vector and lexical matching, bridges, value matches, verified examples, metrics, trimming and the budget.
+- **Business layer always on.** The business concepts are read whatever `dataAgent.businessOntology.enabled` says. The sub-question's `concepts`, then the brief's context concepts, lead the matched concepts (so the Business terms block holds them first), then the concepts the text matches.
+- **Required datasets.** Every dataset a sub-question concept `MAPS_TO` joins the candidates with the reason `concept:<name>`, beyond `maxDatasets` and the 4-dataset concept cap. `carryDatasets` (the datasets of the findings it depends on) join with the reason `dependency`, also beyond every cap. Context concepts and concepts matched by the text add datasets as in BO.13 (at most 4).
+- **Trimming** never removes a dataset; for a research pack the fields the concepts' mappings read (`mappingFields`, parsed from the stored mappings by `BusinessTermsReader.loadMappingFields`) are kept with the matched, key, time and join columns.
+- **Joins** are unchanged: only the resolver's declared paths. A business relationship never becomes a join.
+
+`GroundingService.loadBusinessCatalog` and `loadConceptMappingFields` let the Locate stage read the catalog and the mapping fields once per run. No Cypher query was added: the catalog read is the BO.13 one (filtered by `ontologyId`), the mapping fields come from PostgreSQL.
+
 ### Value matches
 
 The value index ([ONTOLOGY.md](ONTOLOGY.md#value-index-da214)) holds the distinct values of low-cardinality text fields. For the question's phrases (one to three words, at most 120 characters) the pack lists matches against fields of the pack's datasets, in three kinds:
@@ -926,6 +938,9 @@ Components in `apps/web/src/components/data-agent/`:
 | `ClarificationCard`, `PreferencesDialog`, `PreferenceSuggestionBanner` | Clarification and preferences |
 | `ShareDialog` | Sharing |
 | `verificationStatus.ts`, `verifiedQuery.ts` | Status mapping for old and new messages; SQL of an answer for "Mark as verified" |
+| `AnswerLimitations`, `EvidenceReceipt` | Limitations and "How this was answered" on a completed answer (DA4.5, below) |
+
+**Limitations and the evidence receipt (DA4.5, #338).** Under the text of a completed assistant message, `AnswerLimitations` lists `metadata.caveats` (else `metadata.evidence.caveats`), one line each, as an amber note headed "Limitations"; it is rendered from metadata, never parsed from the answer text, and is left out when the list is empty. Below the chip row, `EvidenceReceipt` renders `metadata.evidence` (section 8) as a collapsible "How this was answered", closed by default, with these parts, each left out when empty: a "From the model's declaration" note when `source` is `declared`; Definitions (cited concepts with their definition and rules, and each metric with its expression and "used as defined" or "adapted" from `usage`); Data (datasets and the `dataset.field` columns read); Joins (the business sentences of `path`, then one `from → to on columns` line per declared join); Filters and time window ("matched from stored values" for `resolvedFrom: value_index`, "corrected after an empty result" for `empty_result_repair`); Verified query (question, who verified it and when); Checks (name, detail and outcome, coloured with the verification status colours of `verificationStatus.ts`: `ok` passed, `failed` failed, `inconclusive` and `finding` inconclusive, `not_applicable` skipped); and the SQL of each statement with its row count and a Copy action. The chip row (status, dataset count, rows, grain) reads the evidence when present (`answerFacts`: datasets, rows of the last statement, grain), else `dataLineage`. Messages without `evidence` or `caveats` render as before. The public share page renders the same two sections from the share's metadata (`caveats`, and `evidence` without ids, timings or the verifier's name). Screenshots: `web-agent-evidence-*` (`scripts/ux-screens/web.mjs`).
 
 Hooks: `useDataAgent` (streaming), `useDataChat`, `useAgentPreferences`, `useChatShare`.
 

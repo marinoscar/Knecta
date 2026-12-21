@@ -120,6 +120,7 @@ export function createExecutorNode(
   repairLlm: any = llm, // DA2.9: the `repair` phase's model
   emptyResultProbe: ExecutorEmptyResultProbeConfig | null = null, // DA3.2
   metricConformanceRepair: boolean = false, // DA4.4: dataAgent.guards.metricConformance.enabled && .repair
+  rowCap: number = FULL_QUERY_ROW_CAP, // DA4.11: a research sub-run raises it to research.intermediateRowCap for a result others depend on
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -224,7 +225,7 @@ export function createExecutorNode(
               connectionId,
               databaseName,
               sql: querySpec.fullSql,
-              maxRows: FULL_QUERY_ROW_CAP,
+              maxRows: rowCap,
               // Simple tier (DA2.13): the validate phase already dry-ran this SQL
               skipDryRun: querySpec.dryRunPassed === true,
               ...(conformance ? { conformance } : {}),
@@ -312,7 +313,7 @@ export function createExecutorNode(
                   fieldValues: state.contextPack?.fieldValues,
                   valueMatches: state.contextPack?.valueMatches,
                   groupByColumns: querySpec.groupByColumns ?? [],
-                  maxRows: FULL_QUERY_ROW_CAP,
+                  maxRows: rowCap,
                   // DA4.20: probe and evidence queries are code-built; the literal repair is the model's, repaired
                   onExecuted: (role, record) => {
                     const q = recorder.record(
@@ -385,7 +386,7 @@ export function createExecutorNode(
                 rowCount: data.rowCount,
                 columns: data.columns,
                 data: `${header}\n${separator}\n${rows}`,
-                rowCap: FULL_QUERY_ROW_CAP,
+                rowCap,
                 // Reported by the driver: it reads maxRows + 1 rows at the warehouse
                 truncated: data.truncated,
               };

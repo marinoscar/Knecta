@@ -6,6 +6,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
+import { semanticContextFromPack } from './utils/semantic-context-from-pack';
 import { createWebSearchTool } from './tools';
 import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
@@ -599,19 +600,7 @@ export class DataAgentAgentService {
    * were for older ontologies.
    */
   private semanticContextFromPack(pack: ContextPack): SemanticContext | null {
-    // Stored column values (value index, DA2.14) apply to any graph version
-    const values =
-      pack.valueMatches.length > 0 || (pack.fieldValues?.length ?? 0) > 0
-        ? { matches: pack.valueMatches, fieldValues: pack.fieldValues ?? [] }
-        : undefined;
-    // Business terms (BO.13): only in the pack while dataAgent.businessOntology.enabled is on
-    const businessTerms =
-      (pack.concepts?.length ?? 0) > 0 || (pack.conceptRelationships?.length ?? 0) > 0
-        ? { concepts: pack.concepts ?? [], relationships: pack.conceptRelationships ?? [] }
-        : undefined;
-    const extra = { ...(values ? { values } : {}), ...(businessTerms ? { businessTerms } : {}) };
-    if (!pack.model) return values || businessTerms ? { metrics: [], modelContext: null, ...extra } : null;
-    return { metrics: pack.metrics, modelContext: pack.model, ...extra };
+    return semanticContextFromPack(pack);
   }
 
   /**

@@ -143,6 +143,147 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 
 **Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The admin page's per-phase list does not show it yet (web, #357 or later).
 
+### Locate as built (#343)
+
+Code: `apps/api/src/data-agent/agent/research/locate.ts`; types `LocatedSubQuestion` and `LocatedMapping` in `research/types.ts`; the pack method in `GroundingService` ([DATA_AGENT.md](DATA_AGENT.md#research-sub-question-packs-da410-343)). No chat model is called; a grounded sub-question costs one embedding call, a refused one none. Not wired into a graph yet: #344 and #348 call it.
+
+**Signature.**
+
+```ts
+interface LocateDeps {
+  grounding: GroundingService;     // buildContextPackForSubQuestion, loadBusinessCatalog, loadConceptMappingFields
+  ontologyId: string;
+  settings?: GroundingOptions;     // dialect (databaseType), caps; stored settings otherwise
+}
+
+locateSubQuestion(deps, {
+  brief, subQuestion,
+  carryDatasets?,                  // datasets of the findings it depends on
+  catalog?, mappingFields?,        // read once per run (locateBrief passes them)
+}) => Promise<LocateResult>
+
+locateBrief(deps, brief, { carryDatasets?: (subQuestion, locatedSoFar) => string[] })
+  => Promise<{ results: LocateResult[]; located: LocatedSubQuestion[] }>   // brief order
+
+interface LocateResult {
+  located: LocatedSubQuestion;     // store at metadata.research.located[]
+  pack: ContextPack | null;        // the sub-run's context pack; null when refused before grounding
+}
+
+briefConsumption(brief, located) => { unreadConcepts: string[]; unlocatedSubQuestions: string[] }
+```
+
+`locateBrief` reads the business catalog and the mapping fields once and locates the sub-questions in brief order. By default a sub-question carries the datasets of its dependencies' located mappings; #344 passes the datasets its findings actually used. A failed business read throws: no dataset is guessed.
+
+**Steps for one sub-question.**
+
+1. **Context concepts.** Brief concepts that no sub-question names, are not in `noData` and have data (a filter, a population rule) are context for every sub-question: their definitions go in the Business terms block and they are listed in `contextConcepts`.
+2. **No data.** A concept with status `none`, unknown to the projection, or with a status but no `MAPS_TO` dataset (its mapping reads datasets the semantic model lacks) makes the sub-question `not_answerable` with `no_data_yet` ("No data is mapped yet to: …"), `joinStatus: 'not_checked'`, no pack and no embedding call. A value type or calculated concept (no status of its own) with no dataset is only the warning `concept_without_own_mapping:<name>`.
+3. **Pack.** `buildContextPackForSubQuestion` with the sub-question text, its concepts, the context concepts and the carried datasets: every dataset each concept maps to is a candidate (`concept:<name>`, so a concept mapped to two datasets brings both), the carried ones too (`dependency`), whatever the caps and the budget.
+4. **Join paths.** `single` is `none_needed`; `ok` or `ambiguous` is `resolved`. On `not_connected`, the sub-question is still `resolved` (warning `unconnected_candidates`) when one connected group holds a dataset of every concept that has one; otherwise it is `not_answerable` with `no_join_path`, the detail naming the concepts and their datasets.
+5. **Record.** `mappings` lists each concept and context concept with each `MAPS_TO` dataset in the pack and the fields its stored mapping reads there (parsed from the expressions, never evaluated); `datasets` and `metrics` are the pack's; `warnings` the pack's and Locate's.
+
+**Consumption.** `briefConsumption` lists brief concepts that neither a located record (as a concept or context concept) nor `noData` covers, and sub-questions with no record, with a concept the record omits, or with neither pack datasets nor a `notAnswerable` reason. `locate.spec.ts` asserts both lists are empty after `locateBrief`, and that the check fails when a record or a concept is missing.
+
+**Logs.** Ontology id, sub-question id, counts, join status, refusal reason and timing. Never the question or a sub-question's text.
+
+### Investigate as built (#344)
+
+Code: `apps/api/src/data-agent/agent/research/investigate.node.ts` (the loop), `sub-run.ts` (one sub-question), `reflect.node.ts` and `prompts/reflect.prompt.ts` (the reflection), `budget.ts` (caps, counting, event tagging); types `ResearchFindingRaw`, `ResearchReflection`, `ResearchStop`, `ResearchLimits` in `research/types.ts`. Not wired into a graph yet: the research graph (#348) builds the node after scope and Locate's catalog read, and hands its result to corroborate (#346) and report (#347).
+
+**Signature.**
+
+```ts
+const budget = new ResearchBudget(limits, { startedAt, signal, priceOverrides? });  // one per run, before scope
+// limits: { maxSubQuestions, maxQueries, maxLlmCalls, maxConceptToolCalls, maxDurationSeconds, maxParallel, budgetUsd, intermediateRowCap }
+
+createResearchInvestigateNode({
+  graph,          // DataAgentGraphDeps of the run: phase models, services, ontology, connection, guards, emit, tracer
+                  //   build the run's tracer with tagSubQuestionEvents(emit) so llm_call_* of a sub-run carry subQuestionId
+  budget,         // the run's ResearchBudget; the node wraps the tracer and discovery service with it
+  locate,         // (input: LocateSubQuestionInput) => Promise<LocateResult>: locateSubQuestion with the catalog read once
+  fetchConcept?,  // (name) => Promise<ResearchBriefConcept | null>: one get_concept call through the concept tools (counts
+                  //   against maxConceptToolCalls) for a concept a reflection adds that the brief lacks; absent: refused
+}) => (input: {
+  brief, chatId, messageId, userId, userPreferences, ontologyDatasetNames,
+  conversationContext?,   // prompt context of every sub-run (#345 adds the dependencies' findings)
+}) => Promise<ResearchInvestigateResult>
+
+interface ResearchInvestigateResult {
+  research: {
+    findingsRaw: ResearchFindingRaw[];      // one per sub-question of the final plan, in the order they ended
+    located: LocatedSubQuestion[];          // metadata.research.located[]
+    reflections: ResearchReflection[];      // metadata.research.reflections[] (with added, dropped, refused, fallback)
+    brief: ResearchBrief;                   // with added sub-questions (and fetched concepts), without dropped ones
+    droppedSubQuestions: Array<{ subQuestionId: string; reason: string }>;
+    stoppedBy: ResearchStop | null;         // { cap, limit, used, message }; null when the loop ended on its own
+  };
+  caveats: string[];                        // reflection fallback, refused additions
+  durationMs: number;
+}
+
+runSubQuestion(subQuestion, located: LocateResult, { graph, budget, rowCap, run, conversationContext? })
+  => Promise<{ querySpecs, stepResults, verificationReport, routing, caveats, cannotAnswer, assumptions, plan,
+               resultData, error, stoppedBy, clarificationAsAssumption, queries, llmCalls, tokensUsed, durationMs }>
+```
+
+**The raw finding.** `ResearchFindingRaw` is the shape #346 and #347 read (`research.findingsRaw[]` in graph state):
+
+```ts
+interface ResearchFindingRaw {
+  subQuestionId: string;
+  findingId: string;                 // 'f<n>' for 'sq<n>'
+  subQuestion: ResearchSubQuestion;
+  outcome: 'answered' | 'failed' | 'not_answerable' | 'abandoned' | 'not_run';
+  reason?: string;                   // the failure text, no_data_yet / no_join_path / input_truncated, a cannotAnswer reason,
+                                     // the cap's name (abandoned, not_run), enough_evidence (not run after a stop decision)
+  located: LocatedSubQuestion | null;
+  querySpecs: QuerySpec[]; stepResults: StepResult[];
+  verificationReport: VerificationReport | null; routing: RoutingInfo | null;
+  caveats: string[];                 // buildResultCaveats + step errors + no-data refusals of the sub-run
+  cannotAnswer: CannotAnswerArtifact | null;
+  assumptions: string[];             // the plan's ambiguities; a clarification turned into an assumption
+  resultData: Record<number, StepResultData>;   // rows up to rowCap: graph state only, never message metadata
+  rowCap: number;                    // intermediateRowCap when another sub-question depends on it, else 500
+  truncated: boolean;
+  dependencyIssues: string[];        // dependencies whose outcome was not answered when it ran
+  queries: number; llmCalls: number; // this sub-run's statements (probes, reconcile included) and model calls
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+}
+```
+
+`answered` means a query returned a result (possibly empty). A sub-run with no result is `abandoned` when the budget refused one of its statements or calls, `failed` with the step error or node error otherwise, and `not_answerable` when it ended in its own `cannotAnswer`. The provisional status of `sub_question_complete` is `confirmed` for `answered` with a passed verification, `inconclusive` for any other `answered`, else `not_answerable` (`provisionalStatus`); #346 decides the final one.
+
+**The sub-run.** `buildSubRunGraph` compiles a second `StateGraph` from `createDataPathNodes(deps, { fastPath: true, executorRowCap })` in `graph.ts`, the same factories the Standard graph uses, with the Standard routing functions; every edge to the Explainer ends the sub-run (Router → Validate → Executor → Verifier, the Planner, Grounding and SQL Builder on escalation and revision). The sub-run state is built from the located pack as the Standard service builds it (`semanticContextFromPack`, now in `utils/semantic-context-from-pack.ts`), with the sub-question text as the question and `clarificationRound` 3: the Router and the Planner turn a clarifying question into an assumption, as at the Standard round limit. A clarify route that still ends the graph adds its assumptions and a caveat. `requirementsCheck` is on in a sub-run whatever its Standard switch says. The Standard graph without the research graph is unchanged: `buildDataAgentGraph` wires the same nodes as before (its tests are untouched), and the executor's row cap is a new last parameter that defaults to `FULL_QUERY_ROW_CAP`; `runValidatedQuery` already takes `maxRows`, and its validator and dry run are unchanged.
+
+**The loop.**
+
+1. The ready sub-questions (every `dependsOn` ended, in any outcome) run together, up to `maxParallel`, in brief order. The budget is asked before each (`check('sub_question')`) and counts it.
+2. Each is located just before it runs, carrying the datasets its dependencies' queries used (`datasetsUsed`, else their located mappings). Locate's `notAnswerable`, or a dependency whose result was cut at its row cap (`input_truncated`), makes it `not_answerable` with no run: no `sub_question_start`, one `sub_question_complete`.
+3. `sub_question_start`, then the sub-run, then `sub_question_complete` as each sub-question ends (not at the end of the batch).
+4. After the batch, one reflection (unless a cap was reached). `continue` keeps the plan; `stop` ends the loop (the rest are `not_run` with reason `enough_evidence`); `drop` removes the planned ids it names and those that depend on them (an unknown id is refused); `add` appends sub-questions `sq<n+1>`…, at most `maxSubQuestions` minus those run and planned, whose concepts are in the brief or fetched by `fetchConcept` (others are refused; an addition left with no concept is refused) and whose `dependsOn` keeps only ids still in the plan. Refusals are recorded in `reflection.refused` (ids and names only) and as one caveat. A reflection that fails twice is `continue` with `fallback: true` and a caveat.
+5. A cap or the abort signal ends the loop: `research_stopped` once, the remaining sub-questions `not_run` with the cap's name.
+
+**Reflection.** Phase key and purpose `research_reflect` (retry `research_reflect_retry`), default effort `low`, a structured-output phase; model `resolveGraphModels(deps).researchReflect`. Output `{ decision, reason, add: [{ text, purpose, dependsOn, concepts }], drop: [ids] }`. The prompt holds the brief (interpretation, population, time scope, concepts with role and status, `noData`), each finding as one line (id, text, outcome, row count, reason), the planned sub-questions, and at most 20 rows of the batch's results (cells cut to 80 characters) wrapped as data like the concept tools' output. No dataset, table, mapping, join or SQL reaches it. Events: `phase_start`, `llm_call_*`, `phase_artifact` (`{ afterSubQuestionIds, decision, added, dropped, fallback }`), `token_update`, `phase_complete`, all with phase `research_reflect` and no `subQuestionId`.
+
+**Budget.** `ResearchBudget.check(kind)` latches the first stop: `user` when the signal aborted, then `maxDurationSeconds` (elapsed from `startedAt`), `budgetUsd` (spend of priced calls), then by kind: a sub-question is refused at `maxSubQuestions`, and also at `maxQueries` or `maxLlmCalls` (it needs at least one of each); a statement at `maxQueries`; a model call at `maxLlmCalls`. `wrapDiscovery` checks and counts each `executeQuery` (the full query, every empty-result probe query, the reconcile query; a dry run is part of its statement and not counted, but is refused after a stop). `wrapTracer` checks each `trace` / `traceStream` call and counts it with its spend (`costOfCall`); a model with no price makes `costKnown` false and adds nothing, so it cannot trip `budgetUsd`. A refused statement or call throws `ResearchBudgetStopError` inside the node, which fails as on any error, so the sub-run ends with what it has. Corroboration (#346) asks the same object (`require('query')`, or its own `wrapDiscovery`). For scope (#342), #348 passes `budget.wrapTracer(tracer)` as the scope tracer, or counts its traces with `budget.recordTraces`. `snapshot()` is the `budget` payload of `sub_question_complete` (`costUsd` null while every call was unpriced).
+
+**Events.** Inside a sub-run every event the nodes send carries `subQuestionId` (the sub-run wraps `emit`); `llm_call_start` / `llm_call_end` carry it when the run's tracer was built with `tagSubQuestionEvents(emit)` (an `AsyncLocalStorage` holds the current sub-question). The `finding` event is sent by #346 once a `Finding` exists; this stage does not send it.
+
+**Logs.** Sub-question ids, outcomes, counts, caps and timings; never the question, a sub-question's text, SQL or a value.
+
+**Event sequence of a stubbed three-sub-question run** (`investigate.node.spec.ts`, fixture warehouse; SQ1 and SQ2 independent, SQ3 depends on both; `llm_call_*` and `token_update` left out):
+
+```text
+sub_question_start sq1 · sub_question_start sq2
+router, validate, executor (step_start, tool_start query_database, tool_end, step_result, step_complete), verifier for sq1 and sq2, interleaved, each tagged
+sub_question_complete sq1 (f1, confirmed) · sub_question_complete sq2 (f2, confirmed)
+phase_start / phase_artifact / phase_complete research_reflect   → continue
+sub_question_start sq3 · router, validate, executor, verifier (sq3) · sub_question_complete sq3 (f3, confirmed)
+phase_start / phase_artifact / phase_complete research_reflect   → stop
+```
+
 ### Rules that hold in every stage
 
 - **No model call navigates the physical ontology.** Only stage 1 navigates, and only the business layer (section 4). Datasets, fields, joins and SQL reach a model only through grounding, the concept mappings and the join path resolver.
@@ -247,13 +388,14 @@ interface ResearchBrief {
   toolCalls: number;                            // concept tool calls the scope stage used (#342)
 }
 
-interface LocatedSubQuestion {
+interface LocatedSubQuestion {                 // built in code by Locate (#343), never by a model
   subQuestionId: string;
-  concepts: string[];
-  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
-  datasets: string[];
-  metrics: string[];                            // pack metric names
-  joinStatus: 'resolved' | 'none_needed' | 'no_path';
+  concepts: string[];                           // the sub-question's concepts, all read
+  contextConcepts?: string[];                   // brief concepts no sub-question names (#343); absent when none
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;  // fields parsed from the stored mapping
+  datasets: string[];                           // pack datasets; empty when not run
+  metrics: string[];                            // pack metric names; empty when not run
+  joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';     // not_checked: refused before grounding (#343)
   warnings: string[];
   notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
 }
@@ -420,7 +562,7 @@ Inside a sub-run the existing events are sent unchanged and gain one optional fi
 - `clarification_requested` is sent when the brief has `alternatives` and the run pauses (section 10). The question list holds one question whose options are the alternatives.
 - `message_complete` carries `metadata` with `mode: 'deep_research'` and `research`. A run that ends in `cannotAnswer` sends the existing `cannotAnswer` metadata.
 - `message_error` is unchanged. A failure of one sub-run is a `not_answerable` finding, not a `message_error`.
-- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357).
+- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357). As built, `research_scope` (#342) and `research_reflect` (#344) are also model phase keys (`agentConfigs.dataAgent.<provider>.phases`).
 
 ### Answer now
 
