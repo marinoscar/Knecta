@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Inject,
   Param,
   ParseUUIDPipe,
   Post,
@@ -21,6 +22,8 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, fileStem, serializeDocument } from './business-ontology-read.service';
 import { BusinessSeedService } from './business-seed.service';
+import { BusinessSearchService } from './business-search.service';
+import { BusinessSearchQueryDto } from './dto/business-search.dto';
 import {
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
@@ -321,5 +324,33 @@ export class BusinessOntologyController {
     @CurrentUser('id') userId: string,
   ) {
     return this.seeder.seedOntology(id, dto.mode ?? 'initial', userId);
+  }
+
+  // BO.8: injected as a property so the constructor stays as BO.4 left it.
+  @Inject(BusinessSearchService) private readonly searchService!: BusinessSearchService;
+
+  @Get('search')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'Search the business layer by meaning (ontologies:read)',
+    description:
+      'Hybrid search over concepts, relationship sentences, KPIs (metrics) and rules: one embedding call for q, cosine similarity against the ontology\'s concept, relationship and metric embeddings, and lexical matching on names, display names, synonyms, verbalizations and rule text, fused by reciprocal rank fusion. No chat-model call. Without an embedding provider, or when the embedding or graph read fails, mode is lexical. q is 2-200 characters, limit 1-50 (default 20), types a comma-separated subset of concept,relationship,kpi,rule (default all). 60 searches per user per minute. The query text is never logged or audited.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({
+    status: 200,
+    description:
+      "{ results: [{ type, key, title, subtitle, snippet, score, matchedBy: 'meaning' | 'name' | 'synonym' | 'sentence', concept }], tookMs, mode: 'hybrid' | 'lexical' }; concept is the concept to centre the graph on",
+  })
+  @ApiResponse({ status: 400, description: 'q, types or limit invalid' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 429, description: 'Too many searches (details.retryAfterSeconds)' })
+  async search(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: BusinessSearchQueryDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    this.searchService.checkRateLimit(userId);
+    return this.searchService.search(id, query);
   }
 }
