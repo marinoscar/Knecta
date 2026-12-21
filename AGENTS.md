@@ -862,7 +862,7 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
 - `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner
 - `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
-- `semanticModel.profiling.sampleRows` (1000, 10-100000), `profiling.maxSampleValues` (5, 0-20) and `semanticModel.describe.columnsPerCall` (40, 5-200) - Semantic model generation: rows profiled per table, sample values sent to the model, columns per describe call (SMQ.6)
+- `semanticModel.profiling.sampleRows` (1000, 10-100000), `profiling.maxSampleValues` (5, 0-20) and `semanticModel.describe.columnsPerCall` (40, 5-200) - Semantic model generation: rows profiled per table, sample values sent to the model, columns per describe call (SMQ.6); `semanticModel.proveRelationships.enabled` (true) proves each relationship in SQL before it enters the model (SMQ.7)
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked

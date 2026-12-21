@@ -419,6 +419,7 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.profiling.sampleRows` | Integer 10-100000 | `1000` | Rows read per table by `profile_tables` for column statistics |
 | `semanticModel.profiling.maxSampleValues` | Integer 0-20 | `5` | Most sample values (at most 25 characters each) passed to the model for a low-cardinality text column; 0 sends none. Columns matching `dataAgent.valueIndex.denyPatterns` never get any |
 | `semanticModel.describe.columnsPerCall` | Integer 5-200 | `40` | Columns per `describe_datasets` model call; wider tables are split into batches |
+| `semanticModel.proveRelationships.enabled` | Boolean | `true` | SMQ.7 (#315): prove each relationship in SQL before it enters the model (uniqueness, containment, join probe, better than chance). Off: the old overlap path runs, every relationship is `not_checked` and the `prove_relationships` phase is skipped |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }
