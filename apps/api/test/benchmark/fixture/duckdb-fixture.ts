@@ -4,13 +4,11 @@
  * dependency (S3 and Azure Blob connections).
  */
 import * as fs from 'fs';
-import * as path from 'path';
-import { buildFixtureData, allInsertStatements } from './data';
+import { buildFixtureData, allInsertStatements } from '../../../src/benchmarks/packs/knecta-fixture/data';
+import { SCHEMA_SQL_PATH } from '../lib/pack';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const duckdb = require('duckdb');
-
-export const SCHEMA_SQL_PATH = path.join(__dirname, 'schema.sql');
 
 export interface DuckResult {
   columns: string[];

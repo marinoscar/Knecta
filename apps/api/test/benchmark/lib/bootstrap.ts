@@ -8,7 +8,7 @@ import { PrismaService } from '../../../src/prisma/prisma.service';
 import { ConnectionsService } from '../../../src/connections/connections.service';
 import { OntologiesService } from '../../../src/ontologies/ontologies.service';
 import { ValueIndexService } from '../../../src/ontologies/value-index/value-index.service';
-import { buildOsiModel, osiModelFingerprint } from '../fixture/osi-model';
+import { buildOsiModel, osiModelFingerprint } from '../../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { WarehouseConfig } from './warehouse';
 
 export const BENCH_EMAIL = 'benchmark@knecta.local';

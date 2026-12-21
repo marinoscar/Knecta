@@ -13,7 +13,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { CliOptions, parseArgs, USAGE } from './lib/cli';
 import { checkEnvironment, benchmarkProvider } from './lib/env';
-import { loadQuestions, selectQuestions } from './lib/questions';
+import { loadQuestions, selectQuestions } from '../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH, VERIFIED_QUERIES_PATH } from './lib/pack';
 import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } from './lib/report';
 import { computeRunMetrics, countQueryCalls } from './lib/metrics';
 import { gradeRun } from './lib/grade';
@@ -56,7 +57,7 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const questionsAll = loadQuestions();
+  const questionsAll = loadQuestions(QUESTIONS_PATH);
   const selected = selectQuestions(questionsAll, {
     category: opts.category ?? undefined,
     ids: opts.ids,
@@ -110,7 +111,7 @@ async function main(): Promise<number> {
     // DA2.15: with --verified-queries the benchmark ontology holds the file's
     // verified queries; without it, none (the with/without comparison).
     const { VerifiedQueriesController } = await import('../../src/ontologies/verified-queries/verified-queries.controller');
-    const { loadVerifiedQueries, syncVerifiedQueries, VERIFIED_QUERIES_PATH } = await import('./lib/verified-queries');
+    const { loadVerifiedQueries, syncVerifiedQueries } = await import('../../src/benchmarks/suites/verified-queries');
     const verifiedEntries =
       opts.verifiedQueries === null
         ? []

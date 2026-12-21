@@ -1,15 +1,16 @@
 import { DuckFixture } from '../fixture/duckdb-fixture';
-import { FIXTURE_SCHEMA } from '../fixture/data';
-import { loadQuestions } from '../lib/questions';
-import { loadVerifiedQueries, normalizeQuestion, syncVerifiedQueries } from '../lib/verified-queries';
+import { FIXTURE_SCHEMA } from '../../../src/benchmarks/packs/knecta-fixture/data';
+import { loadQuestions } from '../../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH, VERIFIED_QUERIES_PATH } from '../lib/pack';
+import { loadVerifiedQueries, normalizeQuestion, syncVerifiedQueries } from '../../../src/benchmarks/suites/verified-queries';
 import { parseArgs } from '../lib/cli';
 import { validateReadOnly } from '../../../src/connections/drivers/read-only-sql';
 import { normalizeSql } from '../../../src/ontologies/verified-queries/verified-query-match';
 
 /** The benchmark's verified queries (DA2.15). */
 describe('benchmark verified-queries.yaml', () => {
-  const verified = loadVerifiedQueries();
-  const questions = loadQuestions();
+  const verified = loadVerifiedQueries(VERIFIED_QUERIES_PATH);
+  const questions = loadQuestions(QUESTIONS_PATH);
 
   it('has several pairs, all read-only and on the fixture schema', () => {
     expect(verified.length).toBeGreaterThanOrEqual(6);

@@ -1,6 +1,7 @@
 import { extractReferenceTables, retrievalRecall, retrievedTablesFromEvents, tableKey } from '../lib/retrieval';
-import { loadQuestions, referencedTables } from '../lib/questions';
-import { FIXTURE_SCHEMA } from '../fixture/data';
+import { loadQuestions, referencedTables } from '../../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH } from '../lib/pack';
+import { FIXTURE_SCHEMA } from '../../../src/benchmarks/packs/knecta-fixture/data';
 import { computeRunMetrics } from '../lib/metrics';
 import { TimedEvent } from '../lib/types';
 
@@ -30,7 +31,7 @@ describe('extractReferenceTables', () => {
   });
 
   it('agrees with the schema-qualified scan on every benchmark question', () => {
-    for (const q of loadQuestions().filter((x) => x.referenceSql)) {
+    for (const q of loadQuestions(QUESTIONS_PATH).filter((x) => x.referenceSql)) {
       expect({ id: q.id, tables: extractReferenceTables(q.referenceSql) }).toEqual({
         id: q.id,
         tables: referencedTables(q.referenceSql!, FIXTURE_SCHEMA),

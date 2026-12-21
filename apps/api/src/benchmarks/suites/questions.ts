@@ -1,12 +1,46 @@
+/**
+ * Benchmark questions: the question shape, its Zod schema and helpers.
+ *
+ * Shared by the built-in suite packs (`../packs/`), the `SuiteRegistry` and
+ * the command-line runner (`test/benchmark/run.ts`). Moved from
+ * `test/benchmark/lib/questions.ts` (BM.3, #240) so the product carries it.
+ */
 import * as fs from 'fs';
-import * as path from 'path';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-import { BenchmarkQuestion, CATEGORIES } from './types';
 
-export const QUESTIONS_PATH = path.join(__dirname, '..', 'questions.yaml');
+export const CATEGORIES = [
+  'single_table',
+  'join_2',
+  'join_3_4',
+  'metric',
+  'filter_literal',
+  'time',
+  'fan_out',
+  'ambiguous_join',
+  'follow_up',
+  'cannot_answer',
+  /** DA3.2 (#169): the first query returns no rows; a wrong literal or a genuinely empty slice. */
+  'empty_result',
+  /** DA3.6: questions about the data itself, answered from the ontology's definitions without SQL. */
+  'information',
+] as const;
+export type Category = (typeof CATEGORIES)[number];
 
-const questionSchema = z
+export type Expectation = 'cannot_answer' | 'clarification' | 'information';
+
+export interface BenchmarkQuestion {
+  id: string;
+  question: string;
+  category: Category;
+  referenceSql?: string;
+  orderMatters?: boolean;
+  followUpOf?: string;
+  expect?: Expectation;
+  tolerance?: number;
+}
+
+export const questionSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9_]+$/, 'id must use lowercase letters, digits and underscores'),
     question: z.string().min(3),
@@ -19,14 +53,14 @@ const questionSchema = z
   })
   .strict();
 
-const fileSchema = z.object({ questions: z.array(questionSchema).min(1) }).strict();
+export const questionsFileSchema = z.object({ questions: z.array(questionSchema).min(1) }).strict();
 
 /**
  * Validate a parsed question file. Returns the questions or throws an Error
  * listing every problem found.
  */
 export function validateQuestions(raw: unknown): BenchmarkQuestion[] {
-  const parsed = fileSchema.safeParse(raw);
+  const parsed = questionsFileSchema.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
     throw new Error(`Invalid questions file:\n  ${issues.join('\n  ')}`);
@@ -75,7 +109,7 @@ export function parseQuestionsYaml(text: string): BenchmarkQuestion[] {
   return validateQuestions(yaml.load(text));
 }
 
-export function loadQuestions(file: string = QUESTIONS_PATH): BenchmarkQuestion[] {
+export function loadQuestions(file: string): BenchmarkQuestion[] {
   return parseQuestionsYaml(fs.readFileSync(file, 'utf8'));
 }
 
@@ -113,4 +147,11 @@ export function referencedTables(sql: string, schema: string): string[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(sql)) !== null) names.add(m[1].toLowerCase());
   return [...names].sort();
+}
+
+/** Number of questions per category, every category listed (zero when none). */
+export function countByCategory(questions: BenchmarkQuestion[]): Record<Category, number> {
+  const counts = Object.fromEntries(CATEGORIES.map((c) => [c, 0])) as Record<Category, number>;
+  for (const q of questions) counts[q.category] += 1;
+  return counts;
 }

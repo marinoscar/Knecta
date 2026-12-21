@@ -1,9 +1,10 @@
 import { CATEGORIES } from '../lib/types';
-import { loadQuestions, parseQuestionsYaml, referencedTables, selectQuestions, validateQuestions } from '../lib/questions';
-import { FIXTURE_SCHEMA, TABLE_ORDER } from '../fixture/data';
+import { loadQuestions, parseQuestionsYaml, referencedTables, selectQuestions, validateQuestions } from '../../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH } from '../lib/pack';
+import { FIXTURE_SCHEMA, TABLE_ORDER } from '../../../src/benchmarks/packs/knecta-fixture/data';
 
 describe('questions.yaml', () => {
-  const questions = loadQuestions();
+  const questions = loadQuestions(QUESTIONS_PATH);
 
   it('has at least 60 questions', () => {
     expect(questions.length).toBeGreaterThanOrEqual(60);
@@ -113,7 +114,7 @@ describe('validateQuestions', () => {
 });
 
 describe('selectQuestions', () => {
-  const all = loadQuestions();
+  const all = loadQuestions(QUESTIONS_PATH);
 
   it('returns everything without a filter', () => {
     expect(selectQuestions(all, {})).toHaveLength(all.length);
