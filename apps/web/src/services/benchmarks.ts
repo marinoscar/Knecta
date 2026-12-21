@@ -8,6 +8,7 @@ import type {
   BenchmarkDetail,
   BenchmarkEstimate,
   BenchmarkListResponse,
+  BenchmarkOntologySuite,
   BenchmarkSuite,
   BenchmarkSuiteChanges,
   BenchmarkSuiteDetail,
@@ -22,7 +23,15 @@ const enc = encodeURIComponent;
 
 /** Built-in suites with their install state (`benchmarks:read`). */
 export function getBenchmarkSuites(): Promise<BenchmarkSuite[]> {
-  return api.get<BenchmarkSuite[]>('/benchmarks/suites');
+  return api.get<BenchmarkSuite[]>('/benchmarks/suites?kind=built_in');
+}
+
+/**
+ * Ontologies as suites (BM.20): each ready ontology with its active verified
+ * query count; available from `minVerifiedQueries` up. Empty without `ontologies:read`.
+ */
+export function getOntologyBenchmarkSuites(): Promise<BenchmarkOntologySuite[]> {
+  return api.get<BenchmarkOntologySuite[]>('/benchmarks/suites?kind=ontology');
 }
 
 /** Install a suite in the background (202; `benchmarks:run` and `ontologies:write`). Poll the suites. */
