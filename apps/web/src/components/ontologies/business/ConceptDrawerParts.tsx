@@ -130,3 +130,21 @@ export function RelationshipSentence({
     </>
   );
 }
+
+/**
+ * On a phone the YAML and mapping editors are read-only (BO.15): this note
+ * takes the place of the Edit button, so a writer knows why it is missing.
+ */
+export function EditOnLargerScreen() {
+  return (
+    <Typography
+      component="span"
+      variant="body2"
+      color="text.secondary"
+      data-testid="edit-on-larger-screen"
+      sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}
+    >
+      Edit on a larger screen
+    </Typography>
+  );
+}

@@ -8,7 +8,8 @@
  * Data: `GET /business/concepts` (100 a page, read until all are loaded).
  * The list row carries the first 160 characters of a description; "Read
  * more" loads the concept (`GET /business/concepts/:name`) for the rest and
- * its other names.
+ * its other names. A concept's name opens its details (the concept drawer
+ * of the Graph tab) when the page passes `onOpenConcept`.
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -106,7 +107,7 @@ function documentDescription(detail: ConceptDetail | undefined): string | null {
 }
 
 /** One glossary entry; memoised, since rows arrive a page at a time. */
-const Entry = memo(function Entry({ ontologyId, row }: { ontologyId: string; row: ConceptListRow }) {
+const Entry = memo(function Entry({ ontologyId, row, onOpenConcept }: { ontologyId: string; row: ConceptListRow; onOpenConcept?: (name: string) => void }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ConceptDetail | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -135,7 +136,20 @@ const Entry = memo(function Entry({ ontologyId, row }: { ontologyId: string; row
     <Box component="article" aria-label={title} sx={{ py: 1.5, borderBottom: 1, borderColor: 'divider', breakInside: 'avoid' }}>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 1 }}>
         <Typography variant="h6" component="h4" sx={{ fontSize: '1.05rem' }}>
-          {title}
+          {onOpenConcept ? (
+            <Link
+              component="button"
+              type="button"
+              onClick={() => onOpenConcept(row.name)}
+              aria-label={`Open the details of ${title}`}
+              underline="hover"
+              sx={{ font: 'inherit', textAlign: 'left', verticalAlign: 'baseline', minHeight: { xs: 44, sm: 'auto' } }}
+            >
+              {title}
+            </Link>
+          ) : (
+            title
+          )}
         </Typography>
         {row.displayName && row.displayName !== row.name && (
           <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
@@ -193,9 +207,11 @@ export interface GlossaryPanelProps {
   /** The search in the URL. */
   q: string;
   onSearch: (q: string) => void;
+  /** Open a concept's details (the drawer of the Graph tab). */
+  onOpenConcept?: (name: string) => void;
 }
 
-export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch }: GlossaryPanelProps) {
+export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch, onOpenConcept }: GlossaryPanelProps) {
   const [text, setText] = useState(q);
   const onSearchRef = useRef(onSearch);
   onSearchRef.current = onSearch;
@@ -313,7 +329,7 @@ export function GlossaryPanel({ ontologyId, ontologyName, q, onSearch }: Glossar
               {group.letter}
             </Typography>
             {group.rows.map((row) => (
-              <Entry key={row.name} ontologyId={ontologyId} row={row} />
+              <Entry key={row.name} ontologyId={ontologyId} row={row} onOpenConcept={onOpenConcept} />
             ))}
           </Box>
         ))}

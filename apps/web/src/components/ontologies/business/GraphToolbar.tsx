@@ -5,7 +5,8 @@
  * three views: each view owns its canvas and passes the actions that drive it.
  *
  * On a phone it collapses to the view switch, search, Fit and an overflow
- * menu. Every button has an accessible name and a tooltip, and is reachable
+ * menu; each switch takes a full row with equal buttons (44 px high), so the
+ * toolbar wraps the same way at every phone width. Every button has an accessible name and a tooltip, and is reachable
  * by keyboard with the theme's focus ring.
  */
 import { useState } from 'react';
@@ -138,12 +139,13 @@ export function GraphToolbar({
     <ToggleButtonGroup
       size="small"
       exclusive
+      fullWidth={isPhone}
       value={entry}
       aria-label="Start from"
       onChange={(_e, value: GraphEntry | null) => value && onEntryChange?.(value)}
     >
       {SWITCH_ENTRIES.map((e) => (
-        <ToggleButton key={e} value={e} disabled={!availableEntries.includes(e)} sx={{ px: 1.5, textTransform: 'none', minHeight: { xs: 40, sm: 'auto' } }}>
+        <ToggleButton key={e} value={e} disabled={!availableEntries.includes(e)} sx={{ px: { xs: 0.5, sm: 1.5 }, textTransform: 'none', minHeight: { xs: 44, sm: 'auto' } }}>
           {ENTRY_LABELS[e]}
         </ToggleButton>
       ))}
@@ -154,12 +156,13 @@ export function GraphToolbar({
     <ToggleButtonGroup
       size="small"
       exclusive
+      fullWidth={isPhone}
       value={view}
       aria-label="View"
       onChange={(_e, value: GraphViewMode | null) => value && onViewChange?.(value)}
     >
       {views.map((v) => (
-        <ToggleButton key={v} value={v} sx={{ px: 1.5, textTransform: 'none', minHeight: { xs: 40, sm: 'auto' } }}>
+        <ToggleButton key={v} value={v} sx={{ px: { xs: 0.5, sm: 1.5 }, textTransform: 'none', minHeight: { xs: 44, sm: 'auto' } }}>
           {VIEW_LABELS[v]}
         </ToggleButton>
       ))}
