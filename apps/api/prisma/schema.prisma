@@ -600,6 +600,11 @@ model SemanticModel {
   fieldCount        Int                 @default(0) @map("field_count")
   relationshipCount Int                 @default(0) @map("relationship_count")
   metricCount       Int                 @default(0) @map("metric_count")
+  // Ossie schema result of the stored document (SMQ.4); null until first validated
+  specVersion       String?             @map("spec_version")
+  specValid         Boolean?            @map("spec_valid")
+  specProblems      Json?               @map("spec_problems") // [{ pointer, message }], capped; never values
+  specValidatedAt   DateTime?           @map("spec_validated_at") @db.Timestamptz
   createdByUserId   String?             @map("created_by_user_id") @db.Uuid
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
@@ -692,6 +697,7 @@ model SemanticModelRun {
   connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Cascade)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
   elements      SemanticModelElement[]
+  llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -988,7 +994,10 @@ model DataChatMessage {
 
 model LlmTrace {
   id               String   @id @default(uuid()) @db.Uuid
-  messageId        String   @map("message_id") @db.Uuid
+  // SMQ.3: a trace belongs to a Data Agent message OR a semantic model run
+  // (a CHECK constraint enforces exactly one of the two).
+  messageId        String?  @map("message_id") @db.Uuid
+  semanticModelRunId String? @map("semantic_model_run_id") @db.Uuid
   phase            String   @db.VarChar(30)
   callIndex        Int      @map("call_index")
   stepId           Int?     @map("step_id")
@@ -1012,10 +1021,13 @@ model LlmTrace {
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   // Relations
-  message DataChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  message          DataChatMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  semanticModelRun SemanticModelRun?  @relation("SemanticModelRunTraces", fields: [semanticModelRunId], references: [id], onDelete: Cascade)
 
   @@index([messageId])
   @@index([messageId, phase])
+  @@index([semanticModelRunId])
+  @@index([semanticModelRunId, phase])
   @@map("llm_traces")
 }
 

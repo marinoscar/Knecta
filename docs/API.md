@@ -2044,12 +2044,23 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Semantic Models
 
-Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and the failure behaviour (SMQ.2).
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2) and the Ossie schema check (SMQ.4).
 
-- `GET /semantic-models/:id` (`semantic_models:read`) returns the model and `lastRun: { id, outcome, failedTables } | null`. `outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
-- `PATCH /semantic-models/:id` with a `model` the structural checks reject answers **422** `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }` and saves nothing. Fatal: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
+Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` |
+| PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. A success response adds `validation.normalization` |
+| POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
+| GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; exports the normalized document and is not refused when it does not conform |
+
+- `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
+- Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
 - `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
-- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
+- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
+
+`pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
 
 ---
 
@@ -2515,6 +2526,11 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 - 410 Gone - Share link has been revoked or has expired
 
 ---
+
+### Semantic Model Run Traces
+
+#### GET /semantic-models/runs/:runId/traces
+The stored LLM calls of one semantic model generation run (SMQ.3, #311), `semantic_models:read`. Returns `{ "data": [...] }` in call order. Each trace has `phase` (`describe`, `relationships`, `metrics`, `verifier`, `repair` or `default`), `callIndex`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, `promptMessages`, `responseContent`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs` and `error`. Prompts can hold warehouse sample values: treat the response as sensitive; it is never logged. **Error Cases:** 400 not a UUID; 403 missing permission; 404 unknown run. Models per phase are set in `agentConfigs.semanticModel.<provider>.phases` (`docs/specs/SETTINGS.md`).
 
 ### Benchmarks
 
@@ -3105,6 +3121,7 @@ Deployed version information. The git commit is the version; there is no product
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `OSSIE_SCHEMA_INVALID` | 422 | A semantic model does not conform to the Ossie 0.1.1 JSON Schema; `details.problems` lists `{ pointer, message }` |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 

@@ -16,6 +16,7 @@ import { HttpException } from '@nestjs/common';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
+import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { shopModel, expr } from '../src/semantic-models/elements/__tests__/fixtures';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
@@ -46,8 +47,13 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     modelId = randomUUID();
     await prisma.user.create({ data: { id: userId, email: `smq5-${userId}@example.test` } as any });
     await prisma.dataConnection.create({ data: { id: connectionId, name: 'smq5-it', dbType: 'postgresql', host: 'localhost', port: 5432 } as any });
-    const model = shopModel();
-    validateAndFixModel(model);
+    // Stored as every model is since SMQ.4: structurally fixed, then normalized
+    // (Knecta values in custom_extensions) and valid against the Ossie schema
+    const raw = shopModel();
+    validateAndFixModel(raw);
+    const checked = checkOssieDocument(raw);
+    expect(checked.schema.valid).toBe(true);
+    const model = checked.document as any;
     await prisma.semanticModel.create({ data: { id: modelId, name: 'smq5', connectionId, databaseName: 'db', model } });
   });
 
@@ -84,6 +90,9 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     await service.review(modelId, metric.id, 'accepted', 4, userId);
     expect(JSON.stringify((await doc()).model)).toBe(before);
     expect((await doc()).modelVersion).toBe(5);
+    // The review edits re-ran the Ossie schema check and stored its result
+    expect((await doc()).specValid).toBe(true);
+    expect((await doc()).specVersion).toBe('0.1.1');
   });
 
   it('refuses a stale version and a dangling reference', async () => {

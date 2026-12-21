@@ -5,12 +5,15 @@ import { buildGenerationRows, writeGenerationRows } from '../generation-elements
 import { createFakePrisma } from './fake-prisma';
 import { expr, shopModel } from './fixtures';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
+import { checkOssieDocument } from '../../agent/osi/ossie-document';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 
-async function setup(doc: any = shopModel()) {
-  // Store the document the way a write stores it: normalised by the validator
-  validateAndFixModel(doc);
+async function setup(raw: any = shopModel()) {
+  // Store the document the way a write stores it: fixed by the structural
+  // validator, then normalized for Ossie (SMQ.4: Knecta values in custom_extensions)
+  validateAndFixModel(raw);
+  const doc = checkOssieDocument(raw).document;
   const prisma = createFakePrisma();
   const model = await prisma.semanticModel.create({ data: { name: 'shop', model: doc, modelVersion: 1 } });
   const service = new SemanticModelElementsService(prisma);
@@ -52,6 +55,30 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
     expect(version()).toBe(3);
     expect(JSON.stringify(document())).toBe(before);
     expect(row('metric', 'order_count')).toMatchObject({ reviewStatus: 'accepted', inModel: true, proposal: null });
+  });
+
+  it('refuses a restore that would break the Ossie schema with 422 and leaves the document as it was', async () => {
+    const { service, id, row, version, document, prisma } = await setup();
+    await service.review(id, row('metric', 'order_count').id, 'rejected', 1, USER);
+    const before = JSON.stringify(document());
+    // A stored fragment the Ossie 0.1.1 schema does not allow (unknown key)
+    row('metric', 'order_count').proposal.fragment.not_an_ossie_key = true;
+
+    const res = await status(service.review(id, row('metric', 'order_count').id, 'accepted', version(), USER));
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('OSSIE_SCHEMA_INVALID');
+    expect(res.body.details.problems.length).toBeGreaterThan(0);
+    expect(JSON.stringify(document())).toBe(before);
+    expect(version()).toBe(2);
+    expect(row('metric', 'order_count')).toMatchObject({ reviewStatus: 'rejected', inModel: false });
+    expect(prisma.models[0].specValid).toBe(true);
+  });
+
+  it('stores the Ossie schema result with a document change', async () => {
+    const { service, id, row, document, prisma } = await setup();
+    await service.review(id, row('metric', 'order_count').id, 'rejected', 1, USER);
+    expect(document().version).toBe('0.1.1');
+    expect(prisma.models[0]).toMatchObject({ specVersion: '0.1.1', specValid: true, specProblems: [] });
   });
 
   it('accepting an element in the model changes only its status', async () => {

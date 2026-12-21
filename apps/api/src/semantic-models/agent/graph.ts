@@ -13,6 +13,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
 
@@ -46,7 +47,8 @@ export function routeAfterValidation(state: AgentStateType): 'persist_model' | '
 }
 
 export function buildAgentGraph(
-  llm: BaseChatModel,
+  /** One model for every node, or one per phase (SMQ.3). */
+  llm: BaseChatModel | SemanticModelPhaseModelMap,
   discoveryService: DiscoveryService,
   prisma: PrismaService,
   semanticModelsService: SemanticModelsService,
@@ -60,7 +62,8 @@ export function buildAgentGraph(
 ) {
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
   const tracker = new PhaseTracker();
-  tracker.attachTo(llm);
+  const models = resolveGenerationModels(llm);
+  for (const model of new Set([models.describe, models.relationships, models.verifier])) tracker.attachTo(model);
   const discovery = tracker.countingProxy(discoveryService);
 
   const phase = (name: string, node: NodeFn) => async (state: AgentStateType) => {
@@ -78,19 +81,19 @@ export function buildAgentGraph(
 
   const workflow = new StateGraph(AgentState)
     .addNode('discover_and_generate', phase('discover_and_generate', createDiscoverAndGenerateNode(
-      llm, discovery, semanticModelsService, connectionId, userId, databaseName, runId, emitProgress,
+      models.describe, discovery, semanticModelsService, connectionId, userId, databaseName, runId, emitProgress,
     ) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId, emitProgress,
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
-      llm, semanticModelsService, runId, emitProgress,
+      models.relationships, semanticModelsService, runId, emitProgress,
     ) as NodeFn))
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,
     ) as NodeFn))
     .addNode('validate_model', phase('validate_model', createValidateModelNode(
-      llm, semanticModelsService, runId, emitProgress,
+      models.verifier, semanticModelsService, runId, emitProgress,
     ) as NodeFn))
     .addNode('persist_model', createPersistNode(prisma))
     .addNode('fail_run', createFailRunNode(prisma))

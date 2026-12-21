@@ -12,6 +12,8 @@
  *                 on a dataset (`datasets[].metrics`)
  */
 
+import { datasetLabel, knectaValue, withKnectaInline } from '../agent/osi/knecta-extensions';
+
 export const ELEMENT_KINDS = ['dataset', 'field', 'relationship', 'metric'] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
 
@@ -109,7 +111,10 @@ export function extractElements(doc: unknown): DocElement[] {
     if (typeof ds.name !== 'string' || ds.name === '') continue;
     const source = norm(ds.source) || `name:${ds.name}`;
     if (!sourceOf.has(ds.name)) sourceOf.set(ds.name, source);
-    const { fields: _f, metrics: _m, ...own } = ds;
+    // Content compares Knecta values in one shape (inline), so a document
+    // normalized by SMQ.4 (values in custom_extensions) does not read as an
+    // edit of the same document stored before it.
+    const { fields: _f, metrics: _m, ...own } = withKnectaInline(ds, 'dataset');
     out.push({ kind: 'dataset', key: ds.name, name: ds.name, dataset: ds.name, fragment: ds, signature: source, content: stableJson(own) });
     for (const f of Array.isArray(ds.fields) ? ds.fields.filter(isObj) : []) {
       if (typeof f.name !== 'string' || f.name === '') continue;
@@ -120,7 +125,7 @@ export function extractElements(doc: unknown): DocElement[] {
         dataset: ds.name,
         fragment: f,
         signature: `${source}|${norm(firstExpression(f.expression)) || `name:${f.name}`}`,
-        content: stableJson(f),
+        content: stableJson(withKnectaInline(f, 'field')),
       });
     }
     for (const m of Array.isArray(ds.metrics) ? ds.metrics.filter(isObj) : []) {
@@ -146,7 +151,7 @@ export function extractElements(doc: unknown): DocElement[] {
       name: r.name,
       fragment: r,
       signature: `${from}|${cols(r.from_columns)}|${to}|${cols(r.to_columns)}`,
-      content: stableJson(r),
+      content: stableJson(withKnectaInline(r, 'relationship')),
     });
   }
   for (const m of Array.isArray(def.metrics) ? def.metrics.filter(isObj) : []) {
@@ -362,7 +367,8 @@ export function childKeys(doc: unknown, dataset: string): { kind: ElementKind; k
 export function summarizeFragment(kind: ElementKind, fragment: Obj | null | undefined): Record<string, unknown> {
   if (!fragment) return {};
   const description = typeof fragment.description === 'string' ? fragment.description.split(/\r?\n/)[0] : undefined;
-  const label = typeof fragment.label === 'string' ? fragment.label : undefined;
+  // Knecta values are read wherever they are stored (custom_extensions since SMQ.4)
+  const label = kind === 'dataset' ? datasetLabel(fragment) : typeof fragment.label === 'string' ? fragment.label : undefined;
   if (kind === 'relationship') {
     return {
       from: fragment.from,
@@ -385,6 +391,9 @@ export function summarizeFragment(kind: ElementKind, fragment: Obj | null | unde
     expression: firstExpression(fragment.expression),
     ...(label ? { label } : {}),
     ...(description ? { description } : {}),
+    ...(kind === 'field' && typeof knectaValue(fragment, 'data_type') === 'string'
+      ? { dataType: knectaValue(fragment, 'data_type') }
+      : {}),
     ...(kind === 'field' && isObj(fragment.dimension) ? { isTime: fragment.dimension.is_time === true } : {}),
   };
 }

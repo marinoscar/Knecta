@@ -12,6 +12,7 @@ import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockAdminUser, createMockContributorUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
 import { createFakePrisma } from '../src/semantic-models/elements/__tests__/fake-prisma';
 import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
+import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740aa';
@@ -41,8 +42,10 @@ describe('Semantic model elements (Integration, SMQ.5)', () => {
     resetPrismaMock();
     setupBaseMocks();
     store = createFakePrisma();
-    const doc = shopModel();
-    validateAndFixModel(doc);
+    const raw = shopModel();
+    validateAndFixModel(raw);
+    // Stored normalized, as every write stores it since SMQ.4
+    const doc = checkOssieDocument(raw).document;
     await store.semanticModel.create({ data: { id: MODEL_ID, name: 'shop', model: doc, modelVersion: 1 } });
     for (const t of ['semanticModel', 'semanticModelElement', 'semanticModelRun'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {

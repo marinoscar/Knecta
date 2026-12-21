@@ -1,4 +1,5 @@
-import { extractElements, referencesTo, removeElement, insertElement } from '../element-document';
+import { extractElements, referencesTo, removeElement, insertElement, summarizeFragment } from '../element-document';
+import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { planReconcile, ReconcileRow } from '../reconcile-elements';
 import { field, expr, shopModel } from './fixtures';
 
@@ -32,6 +33,24 @@ describe('element keys (SMQ.5)', () => {
 });
 
 describe('planReconcile (SMQ.5)', () => {
+  it('does not read the SMQ.4 normalization (Knecta values moved to custom_extensions) as an edit', () => {
+    const legacy = shopModel();
+    const normalized = checkOssieDocument(legacy).document;
+    expect(JSON.stringify(normalized)).not.toBe(JSON.stringify(legacy));
+    const plan = planReconcile({ previous: legacy, next: normalized, rows: rowsFor(legacy), markEdits: true });
+    expect(plan).toMatchObject({ create: [], remove: [], rename: [], edited: [] });
+  });
+
+  it('reads Knecta values from either place in a row summary', () => {
+    const legacy = shopModel();
+    const normalized: any = checkOssieDocument(legacy).document;
+    const ds = (d: any) => d.semantic_model[0].datasets[1];
+    expect(summarizeFragment('dataset', ds(normalized)).label).toBe('Orders');
+    expect(summarizeFragment('dataset', ds(legacy)).label).toBe('Orders');
+    expect(summarizeFragment('field', ds(normalized).fields[0]).dataType).toBe('text');
+    expect(summarizeFragment('field', ds(legacy).fields[0]).dataType).toBe('text');
+  });
+
   it('does nothing when rows and document agree', () => {
     const doc = shopModel();
     expect(planReconcile({ previous: doc, next: doc, rows: rowsFor(doc), markEdits: true })).toEqual({

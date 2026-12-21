@@ -29,9 +29,13 @@ export function createPersistNode(prisma: PrismaService) {
     const description = modelDef?.description || '';
     const stats = computeModelStats(state.semanticModel as Record<string, unknown>);
 
-    // Create the semantic model and one element row per dataset, field,
-    // relationship and metric (SMQ.5), together
+    // The model, its spec columns (SMQ.4), one element row per dataset, field,
+    // relationship and metric (SMQ.5) and the run with its report (SMQ.2) are
+    // written in one transaction: either all of them are stored or none.
     const elementRows = buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? []);
+    const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
+    const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
+
     const { semanticModel, elements } = await prisma.$transaction(async (tx) => {
       const created = await tx.semanticModel.create({
         data: {
@@ -46,26 +50,33 @@ export function createPersistNode(prisma: PrismaService) {
           relationshipCount: stats.relationshipCount,
           metricCount: stats.metricCount,
           createdByUserId: state.userId,
+          ...(state.specValidation
+            ? {
+                specVersion: state.specValidation.specVersion,
+                specValid: state.specValidation.valid,
+                specProblems: state.specValidation.problems as unknown as object,
+                specValidatedAt: new Date(state.specValidation.validatedAt),
+              }
+            : {}),
         },
       });
       const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+
+      if (state.runId && report) {
+        await tx.semanticModelRun.update({
+          where: { id: state.runId },
+          data: {
+            status: 'completed',
+            semanticModelId: created.id,
+            completedAt: new Date(),
+            report: mergeRunReport(stored, report) as any,
+          },
+        });
+      }
       return { semanticModel: created, elements: written };
     });
     logger.log(`Model ${semanticModel.id}: ${elements.created} element rows written`);
-
-    // Update the run, with its report (SMQ.2)
-    if (state.runId) {
-      const report: SemanticModelRunReport = buildRunReport(state);
-      const stored = await readStoredReport(prisma, state.runId);
-      await prisma.semanticModelRun.update({
-        where: { id: state.runId },
-        data: {
-          status: 'completed',
-          semanticModelId: semanticModel.id,
-          completedAt: new Date(),
-          report: mergeRunReport(stored, report) as any,
-        },
-      });
+    if (state.runId && report) {
       logger.log(
         `Run ${state.runId} completed (${report.outcome}): ${report.datasets.generated}/${report.datasets.selected} datasets, ${report.datasets.failed.length} failed tables`,
       );

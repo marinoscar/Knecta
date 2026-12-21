@@ -11,6 +11,7 @@ import { Prisma, SemanticModelElement } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { computeModelStats } from '../utils/compute-model-stats';
+import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
 import { BulkElementsBody, ElementQuery } from '../dto/elements.dto';
 import {
   ElementDocumentError,
@@ -342,6 +343,7 @@ export class SemanticModelElementsService {
 
     const docChanged = doc !== before;
     let stored: unknown = doc;
+    let checked: CheckedOssieDocument | undefined;
     if (docChanged) {
       const copy = JSON.parse(JSON.stringify(doc));
       const validation = validateAndFixModel(copy);
@@ -352,7 +354,24 @@ export class SemanticModelElementsService {
           details: { fatalIssues: validation.fatalIssues },
         });
       }
-      stored = copy;
+      // The document must also stay valid against the Ossie schema (SMQ.4):
+      // normalize, validate, and store the normalized copy with its spec columns
+      checked = checkOssieDocument(copy);
+      if (!checked.schema.valid) {
+        this.logger.warn(
+          `Model ${semanticModelId}: review change refused, ${checked.schema.problems.length} Ossie schema problem(s)`,
+        );
+        throw new UnprocessableEntityException({
+          code: 'OSSIE_SCHEMA_INVALID',
+          message: `The semantic model would not match the Ossie ${checked.schema.specVersion} schema after this change`,
+          details: {
+            specVersion: checked.schema.specVersion,
+            problems: checked.schema.problems,
+            truncated: checked.schema.truncated,
+          },
+        });
+      }
+      stored = checked.document;
     }
 
     const newVersion = await this.prisma.$transaction(async (tx) => {
@@ -360,7 +379,13 @@ export class SemanticModelElementsService {
         where: { id: semanticModelId, modelVersion: version },
         data: {
           modelVersion: { increment: 1 },
-          ...(docChanged ? { model: stored as Prisma.InputJsonValue, ...computeModelStats(stored as Record<string, unknown>) } : {}),
+          ...(docChanged
+            ? {
+                model: stored as Prisma.InputJsonValue,
+                ...computeModelStats(stored as Record<string, unknown>),
+                ...(checked ? ossieSpecColumns(checked) : {}),
+              }
+            : {}),
         },
       });
       if (bumped.count === 0) this.stale();

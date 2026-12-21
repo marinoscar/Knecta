@@ -3,6 +3,8 @@ import { priceOverrideSchema } from '../../llm/pricing';
 import {
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
+  SEMANTIC_MODEL_PHASES,
+  SemanticModelPhase,
 } from '../types/agent-phases';
 
 // =============================================================================
@@ -53,6 +55,18 @@ export const agentPhasesSchema = z.object(
   ) as Record<DataAgentModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
 );
 
+/**
+ * Semantic model generation phases (SMQ.3, #311). Strict: a phase name of
+ * another agent (for example the Data Agent's `router`) is refused, not dropped.
+ */
+export const semanticModelPhasesSchema = z
+  .object(
+    Object.fromEntries(
+      SEMANTIC_MODEL_PHASES.map((phase) => [phase, agentPhaseConfigSchema.optional()]),
+    ) as Record<SemanticModelPhase, z.ZodOptional<typeof agentPhaseConfigSchema>>,
+  )
+  .strict();
+
 export const agentProviderConfigSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   model: z.string().max(100).optional(),
@@ -60,7 +74,18 @@ export const agentProviderConfigSchema = z.object({
   phases: agentPhasesSchema.optional(),
 });
 
+/** Provider-level values plus the semantic model phases (SMQ.3). */
+export const semanticModelProviderConfigSchema = agentProviderConfigSchema.extend({
+  phases: semanticModelPhasesSchema.optional(),
+});
+
 const agentConfigSchema = z.record(z.string(), agentProviderConfigSchema.optional());
+
+/** `agentConfigs.semanticModel`: provider type → config with semantic model phases. */
+export const semanticModelAgentConfigSchema = z.record(
+  z.string(),
+  semanticModelProviderConfigSchema.optional(),
+);
 
 /**
  * MCP hosted-clients settings (epic #92). Optional block with defaults so that
@@ -317,7 +342,7 @@ export const systemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
