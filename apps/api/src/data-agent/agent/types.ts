@@ -605,6 +605,8 @@ export interface EmptyResultProbeInfo {
   repairedSql?: string;
   /** Warehouse time of the probe and evidence queries and of the query not kept. */
   probeMs: number;
+}
+
 // ─── Concept coverage (DA3.1, epic #166) ───
 
 /** What a concept of the question is: a measure or an entity that is missing makes the question unanswerable. */
