@@ -90,8 +90,8 @@ const METRICS = [
 ];
 const graph = {
   nodes: [
-    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { label: DATASET_LABELS[name], source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table` } })),
-    ...['customer_id', 'order_id', 'product_id', 'amount', 'region', 'order_date', 'rep_id', 'sku', 'segment', 'status'].map((name, i) => ({ id: `f${i}`, label: 'Field', name, properties: { datasetName: DATASETS[i % DATASETS.length], expression: name, dataType: 'varchar' } })),
+    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { label: DATASET_LABELS[name], source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table`, primaryKey: JSON.stringify([`${name.replace(/s$/, '')}_id`]) } })),
+    ...['customer_id', 'order_id', 'product_id', 'amount', 'region', 'order_date', 'rep_id', 'sku', 'segment', 'status'].map((name, i) => ({ id: `f${i}`, label: 'Field', name, properties: { name, datasetName: DATASETS[i % DATASETS.length], expression: name, dataType: 'varchar', isTime: name === 'order_date' } })),
     ...METRICS.map(([id, name, label]) => ({ id, label: 'Metric', name, properties: { label, expressions: JSON.stringify({ ANSI_SQL: 'SUM(order_items.amount)' }) } })),
   ],
   edges: [
@@ -233,9 +233,53 @@ const askStreamingQuestion = async (p) => {
   await p.waitForTimeout(600);
 };
 
+// BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
+const concept = (name, displayName, summary, status, sources, extra = {}) => ({
+  name, displayName, domain: 'Sales', kindOf: [], summary, linkCount: 1, attributeCount: 4, status, calculated: false, sources, ...extra,
+});
+const BUSINESS_CONCEPTS = [
+  concept('Territory', 'Territory', 'A sales region with its own targets', 'mapped', ['territories']),
+  concept('Customer', 'Customer', 'A person or company that buys our products, identified by its account number, which may hold several billing addresses.', 'conflicting', ['customers', 'crm_accounts'], {
+    flags: [{ key: 'Customer.is_active', name: 'is_active', verbalizes: ['{Customer} is active'] }, { key: 'Customer.is_key', name: 'is_key', verbalizes: ['{Customer} is a key account'] }],
+  }),
+  concept('SalesRep', 'Sales Rep', 'Owns the customer deal', 'mapped', ['sales_reps']),
+  concept('Order', 'Order', 'A confirmed purchase', 'mapped', ['orders', 'order_items'], { linkCount: 4 }),
+  concept('Product', 'Product', 'Something we sell', 'partial', ['products']),
+  concept('Return', 'Return', 'Goods sent back by a customer', 'mapped', ['returns']),
+  concept('Supplier', 'Supplier', 'Provides our products', 'none', []),
+];
+const link = (key, sentence, from, to, status, multiplicity = 'ManyToOne') => ({
+  key, kind: 'link', verbalizes: [sentence], multiplicity, calculated: false, status,
+  roles: [{ concept: from, roleName: null, position: 0 }, { concept: to, roleName: null, position: 1 }],
+});
+const BUSINESS_HOOD = {
+  center: 'Order',
+  truncated: false,
+  concepts: BUSINESS_CONCEPTS,
+  relationships: [
+    link('Customer.belongs_to', '{Customer} belongs to {Territory}', 'Customer', 'Territory', 'mapped'),
+    link('SalesRep.covers', '{SalesRep} covers {Territory}', 'SalesRep', 'Territory', 'mapped'),
+    link('Customer.places', '{Customer} places {Order}', 'Customer', 'Order', 'mapped', null),
+    link('SalesRep.closes', '{SalesRep} closes {Order}', 'SalesRep', 'Order', 'mapped', null),
+    link('Order.contains', '{Order} contains {Product}', 'Order', 'Product', 'partial', null),
+    link('Order.can_end_in', '{Order} can end in {Return}', 'Order', 'Return', 'mapped', null),
+    link('Supplier.supplies', '{Supplier} supplies {Product}', 'Supplier', 'Product', 'none', null),
+  ],
+  groups: [],
+};
+const BUSINESS_MODEL = {
+  ontologyId: 'o-1', exists: true, name: 'Sales', description: null, specVersion: '0.3.0.dev0', version: 4,
+  counts: { concepts: 12, entityTypes: 7, valueTypes: 5, relationships: 18, mappings: 6 }, updatedAt: ago(80),
+};
+const UNCONNECTED = [
+  concept('WeatherReading', 'Weather Reading', 'A measurement of wind and temperature at a store', 'none', [], { linkCount: 0 }),
+  concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
+];
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const p = path.replace(/^\/api/, '').split('?')[0];
+  const q = new URLSearchParams(path.split('?')[1] ?? '');
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
@@ -258,6 +302,12 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
     [/^\/ontologies$/, () => page(ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
+    [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
+      const rows = q.get('connected') === 'false' ? UNCONNECTED : [BUSINESS_CONCEPTS[3]];
+      return { items: rows, total: rows.length, page: 1, pageSize: Number(q.get('pageSize') ?? 50) };
+    }],
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/neighbourhood$/, () => BUSINESS_HOOD],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -296,6 +346,9 @@ const SHOTS = [
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-mapping', path: '/ontologies/o-1?view=mapping', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
@@ -341,7 +394,8 @@ try {
 } catch (err) {
   if (err instanceof Error && err.message.startsWith('port ')) throw err;
 }
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore' });
+// Its own process group, so stopping it also stops the vite process npx starts.
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore', detached: true });
 try {
   await waitForServer(BASE);
   const browser = await chromium.launch({ headless: false });
@@ -379,5 +433,9 @@ try {
   }
   await browser.close();
 } finally {
-  server.kill();
+  try {
+    process.kill(-server.pid);
+  } catch {
+    server.kill();
+  }
 }

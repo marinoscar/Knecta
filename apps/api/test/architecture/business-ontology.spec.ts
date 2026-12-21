@@ -1,5 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'fs';
 import { join, relative } from 'path';
+import { MCP_TOOL_DEFINITIONS } from '../../src/mcp/mcp-tools.service';
+import { MCP_TOOL_SCOPES } from '../../src/oauth/oauth.constants';
 
 /**
  * Epic #202 invariant 5 (BO.4): only a signed-in user with ontologies:write
@@ -113,6 +115,19 @@ describe('business layer: only a user action writes it (architecture)', () => {
       { path: 'data-agent/agent/nodes/ok.node.ts', text: "import { BusinessOntologyReadService } from '../../../ontologies/business/business-ontology-read.service';" },
     ];
     expect(findOffenders(planted)).toEqual(['data-agent/agent/nodes/sneaky.node.ts', 'mcp/mcp-tools.service.ts']);
+  });
+
+  it('no MCP tool writes concepts: no tool name starts with create_, update_ or delete_ (BO.14)', () => {
+    const WRITE_PREFIX = /^(create|update|delete)_/;
+    const registered = files
+      .filter((f) => f.path.startsWith('mcp/'))
+      .flatMap((f) => [...f.text.matchAll(/(?:\breg|registerTool)\(\s*['"]([a-z_]+)['"]/g)].map((m) => m[1]));
+    const names = [...new Set([...Object.keys(MCP_TOOL_DEFINITIONS), ...Object.keys(MCP_TOOL_SCOPES), ...registered])];
+    expect(registered).toEqual(expect.arrayContaining(['list_concepts', 'get_concept']));
+    expect(names.filter((n) => WRITE_PREFIX.test(n))).toEqual([]);
+    // The concept tools are declared read-only
+    expect(MCP_TOOL_DEFINITIONS.list_concepts.readOnly).toBe(true);
+    expect(MCP_TOOL_DEFINITIONS.get_concept.readOnly).toBe(true);
   });
 
   it('OntologiesModule exports the read service but not the write service', () => {

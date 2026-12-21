@@ -151,7 +151,7 @@ describe('MCP OAuth flow (end to end)', () => {
     const list = await mcpPost(context.app.getHttpServer(), tokens.access_token, toolsListRpc(), sessionId);
     expect(list.status).toBe(200);
     expect(list.message.result.tools.map((t: any) => t.name)).toEqual(
-      expect.arrayContaining(['list_ontologies', 'get_ontology', 'get_dataset_schema', 'ask_question']),
+      expect.arrayContaining(['list_ontologies', 'get_ontology', 'get_dataset_schema', 'list_concepts', 'get_concept', 'ask_question']),
     );
 
     const call = await mcpPost(
