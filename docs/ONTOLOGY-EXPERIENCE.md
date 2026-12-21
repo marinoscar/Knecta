@@ -272,6 +272,18 @@ The document is checked as it is typed. A mistake is marked on its line with a p
 | Calculated | "Producing Well: a Well that has produced something" | A dashed accent border and a "Calculated" tag |
 | Inherited | Producing Well "belongs to Field", from Well | Listed with "from Well" |
 
+### 4.15 Full screen
+
+**Built (#467).** The last button of the graph toolbar, "Full screen (F)", shows only the canvas and its tools: no top bar, navigation, page header or tabs. F toggles it on the Graph tab when focus is not in a text field. Design intent: [ontology-fullscreen mocks](ux/mocks/ontology-fullscreen/README.md); screenshots `web-ontology-fullscreen-*` in `docs/ux/screenshots/`.
+
+- **Layout.** One floating toolbar on top: ontology name, Domains / Explore / Browse, search, Business / Mapping / Physical, the view's own tools ("Show every concept", "Centre here"; Physical keeps dataset search, focus and join labels), a "More" menu and "Exit full screen (Esc)". Zoom, fit and re-arrange sit at the bottom right; the legend at the bottom left folds to one line. The depth switch, the domain chip and "Show more" stay just under the toolbar.
+- **Drawer and search.** The concept drawer covers the right edge from top to bottom and the floating tools move clear of it. Search results open as a popover under the toolbar instead of a side panel.
+- **State.** Full screen is not in the URL and the panel never remounts: switching view, entry or concept keeps it, and leaving returns to the same view, concept and query.
+- **Esc.** Where the browser supports Keyboard Lock, Escape is locked: a tap closes a popup and holding it (600 ms) leaves. Elsewhere the browser's Esc leaves and the page follows `fullscreenchange`. Where there is no Fullscreen API (iPhone Safari), the mode hides the app shell only and Esc leaves.
+- **Auto-hide.** Off by default. "Fold the tools when idle" in the toolbar's menu folds the toolbar to a pill after 3 seconds without pointer, touch or key, and fades the zoom group and legend; never while search, a menu or the drawer is open. The choice is kept in the browser (`localStorage`, `knecta.ontology.fullscreenAutoHide`): user settings are validated by a strict schema on the API.
+- **Phone.** One row: a view menu (start from, view, the view's tools, auto-hide), a search button that opens the field in the row, and exit. Zoom at the bottom right, the legend folded, the concept drawer as a bottom sheet, every target 44 px. The "Not connected" shelf is left out below `md`; those concepts stay in Browse and search.
+- **Built from.** `apps/web/src/components/ontologies/business/graphFullscreen.tsx` (the hook, Esc and F, auto-hide), `GraphFullscreenFrame.tsx` (the wrapper), `FullscreenToolbar.tsx`, and `useShellImmersive` (`apps/web/src/components/shell/immersive.ts`). The browser's full screen is requested on the document, not on the wrapper, so menus, tooltips and dialogs (portalled to the body) still show. No new endpoint: the same slice calls as outside full screen.
+
 ## 5. Vocabulary
 
 | Term | Meaning | In Apache Ossie |
