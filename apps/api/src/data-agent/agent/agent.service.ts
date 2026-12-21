@@ -257,6 +257,8 @@ export class DataAgentAgentService {
       fastPath: agentSettings.fastPathEnabled,
       // Answer-time guards (epic #166): one switch per guard (concept coverage: DA3.1)
       guards: agentSettings.guards,
+      // Empty-result probe (DA3.2): no stored values of a denied field
+      valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
     });
 
     try {
@@ -518,12 +520,14 @@ export class DataAgentAgentService {
     contextBudgetTokens: number;
     fastPathEnabled: boolean;
     guards: GuardSettings;
+    valueIndexDenyPatterns: string[];
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
       contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS,
       fastPathEnabled: defaults.fastPath.enabled,
       guards: defaults.guards,
+      valueIndexDenyPatterns: defaults.valueIndex.denyPatterns,
     };
     if (!this.systemSettingsService) {
       return fallback;
@@ -535,6 +539,7 @@ export class DataAgentAgentService {
         contextBudgetTokens: dataAgent.conversation.contextBudgetTokens,
         fastPathEnabled: dataAgent.fastPath.enabled,
         guards: dataAgent.guards,
+        valueIndexDenyPatterns: dataAgent.valueIndex.denyPatterns,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);

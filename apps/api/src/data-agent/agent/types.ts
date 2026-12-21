@@ -227,6 +227,8 @@ export interface StepResult {
    * classification is not safe and the SQL Builder supplied `reconcileSql`.
    */
   reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+  /** Empty-result probe (DA3.2): set when the query returned no rows and its filters were probed. */
+  emptyResultProbe?: EmptyResultProbeInfo;
   /**
    * Closest ontology names given to the repair call (DA3.5) when the dry run
    * failed on an unknown table or column; empty when none was similar enough.
@@ -570,6 +572,41 @@ export interface CollectedTrace {
   /** Streaming calls only: ms from the request to the first text delta. */
   timeToFirstTokenMs?: number;
   error?: string;
+}
+
+// ─── Empty-result probe (DA3.2, #169) ───
+
+/**
+ * - `genuine_empty`: every filter matches rows on its own; the combination matches none
+ * - `repaired`: a filter matched nothing; one repair changed its literal and the query returned rows
+ * - `unmatched`: a filter matched nothing and no repair was kept (no evidence, discarded or still empty)
+ * - `inconclusive`: the filters could not all be checked (unparsed, unresolved, probe errors, over the cap)
+ */
+export type EmptyResultProbeOutcome = 'genuine_empty' | 'repaired' | 'unmatched' | 'inconclusive';
+
+export interface EmptyResultProbeInfo {
+  /** Filters probed (at most `dataAgent.guards.emptyResultProbe.maxFilters`). */
+  filters: number;
+  /** Columns (names only) whose filter matched no rows on its own. */
+  unmatched: string[];
+  repaired: boolean;
+  outcome: EmptyResultProbeOutcome;
+  /** Conditions that are not literal filters, plus filters whose column did not resolve to one table. */
+  unparsed: number;
+  /** Literal filters past the cap (not probed). */
+  overCap: number;
+  /** Columns whose probe query failed. */
+  probeErrors: string[];
+  /** Why no repair was kept, or why the outcome is inconclusive. */
+  reason?: string;
+  /** The literal changes of a kept repair (message metadata only; never logged). */
+  changes?: Array<{ column: string; operator: string; from: string; to: string }>;
+  /** The query before the empty-result repair (when repaired). */
+  originalSql?: string;
+  /** The repaired query that produced the result (when repaired). */
+  repairedSql?: string;
+  /** Warehouse time of the probe and evidence queries and of the query not kept. */
+  probeMs: number;
 }
 
 // ─── Concept coverage (DA3.1, epic #166) ───

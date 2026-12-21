@@ -4,7 +4,8 @@
 #   id           unique, lowercase letters, digits and underscores
 #   question     what the user types
 #   category     single_table | join_2 | join_3_4 | metric | filter_literal |
-#                time | fan_out | ambiguous_join | follow_up | cannot_answer
+#                time | fan_out | ambiguous_join | follow_up | cannot_answer |
+#                empty_result
 #   referenceSql PostgreSQL (and DuckDB) query over the fixture warehouse
 #                (schema knecta_bench). Required unless `expect` is set.
 #   orderMatters optional, true when row order is part of the answer
@@ -722,3 +723,33 @@ questions:
     question: Which payment method do customers use most often?
     category: cannot_answer
     expect: cannot_answer
+
+  # ───────────────────────── empty_result (DA3.2, #169) ─────────────────────────
+  # The first query an agent writes for these returns no rows (or a count of 0).
+  # The first two have a literal that does not match the stored form, in a
+  # column the value index does not hold: the empty-result probe must find the
+  # stored value and repair the query once. The third is a genuinely empty
+  # slice (each filter matches rows on its own): the answer is 0, unrepaired.
+  - id: er_promo_code_uppercase
+    question: How many products are part of the promotion with code HOLIDAY24?
+    category: empty_result
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.product_promotions pp
+      JOIN knecta_bench.promotions pr ON pr.promotion_id = pp.promotion_id
+      WHERE pr.promo_code = 'holiday24'
+
+  - id: er_postal_code_number
+    question: How many customers have the postal code 2108?
+    category: empty_result
+    referenceSql: |
+      SELECT COUNT(*) FROM knecta_bench.customers WHERE postal_code = '02108'
+
+  - id: er_genuinely_empty
+    question: How many cancelled orders were placed by Corporate customers in Florida?
+    category: empty_result
+    referenceSql: |
+      SELECT COUNT(*)
+      FROM knecta_bench.orders o
+      JOIN knecta_bench.customers c ON c.customer_id = o.customer_id
+      WHERE o.status = 'Cancelled' AND c.segment = 'Corporate' AND c.state_code = 'FL'

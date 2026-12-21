@@ -11,6 +11,8 @@ export const CATEGORIES = [
   'ambiguous_join',
   'follow_up',
   'cannot_answer',
+  /** DA3.2 (#169): the first query returns no rows; a wrong literal or a genuinely empty slice. */
+  'empty_result',
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 

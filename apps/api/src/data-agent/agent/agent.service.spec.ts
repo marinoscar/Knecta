@@ -22,7 +22,7 @@ jest.mock('./graph', () => ({
 }));
 
 import { buildDataAgentGraph } from './graph';
-import { DEFAULT_GUARD_SETTINGS } from '../../common/schemas/settings.schema';
+import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
 
 describe('DataAgentAgentService', () => {
   let service: DataAgentAgentService;
@@ -720,6 +720,7 @@ describe('DataAgentAgentService', () => {
         webSearchTool: null,
         fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
         guards: DEFAULT_GUARD_SETTINGS, // dataAgent.guards defaults (epic #166)
+        valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
