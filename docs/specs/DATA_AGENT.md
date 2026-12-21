@@ -657,6 +657,8 @@ Prompts in traces contain what the model saw, including schema text and value-in
 
 ## 14. Benchmark
 
+The command-line benchmark described here stays as it is. The product feature (benchmarks in Administration, with an installable suite, scorecards and a comparison page) is specified in [BENCHMARKS.md](BENCHMARKS.md) and tracked in epic [#237](https://github.com/marinoscar/Knecta/issues/237).
+
 The benchmark measures the agent on a fixed, invented retail warehouse, so a change to prompts, routing or grounding can be judged on numbers instead of impressions. It lives in `apps/api/test/benchmark/`; the complete usage guide is in [TESTING.md](../TESTING.md#data-agent-benchmark).
 
 **What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up`, `cannot_answer`, and since epic #166 `empty_result` (3 questions) and `information` (4). The question set is `questions.yaml` (76 questions before epic #166, plus the 7 new ones).

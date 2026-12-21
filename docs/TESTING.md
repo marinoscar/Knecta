@@ -620,6 +620,8 @@ To add a job:
 
 ## Data Agent Benchmark
 
+The command-line benchmark below stays as it is. The product feature is specified in [specs/BENCHMARKS.md](specs/BENCHMARKS.md) and tracked in epic [#237](https://github.com/marinoscar/Knecta/issues/237).
+
 The Data Agent benchmark (epic #108) measures accuracy, LLM call count and latency per question category against a fixed, invented retail warehouse. Every change to the agent's prompts, routing or grounding should be compared against an earlier report. It lives in `apps/api/test/benchmark/`.
 
 ### What is in it

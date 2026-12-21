@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knecta benchmarks mock: Ontologies availability</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+.light{--bg:#f5f7fa;--t:#101828;--m:#556070;--d:#e0e5ec;--p:#155e95;--pd:#0e4570;--ac:#c2410c;--g:#6b7280;--ok:#1e7a3c;--okt:#17602f;--wn:#a15c07;--er:#c62828;--ert:#a31f1f;--act:#9a3412;--okb:#e3f1e7;--acb:#fdebd9;--erb:#fbe4e4;--nb:#eef2f6;--nt:#344054;--bd:#aeb6c2;--bd2:#c5ccd6;--s:#fff;--on:#fff}
+.dark{--bg:#0b1220;--t:#e8edf5;--m:#a0aabb;--d:#253047;--p:#6cb4e8;--pd:#9acff2;--ac:#fb923c;--g:#94a3b8;--ok:#4ade80;--okt:#4ade80;--wn:#fbbf24;--er:#f87171;--ert:#f87171;--act:#fdba74;--okb:#12351f;--acb:#3d2410;--erb:#3f1a1a;--nb:#1f2a3d;--nt:#c5cfdd;--bd:#3b4a63;--bd2:#3b4a63;--s:#141d2e;--on:#0b1220;color-scheme:dark}
+.light,.dark{background:var(--bg);color:var(--t)}
+body{margin:0;background:var(--bg);font-family:Inter,Arial,sans-serif;color:var(--t);font-size:14px}
+a{color:var(--p)}a:hover{color:var(--pd)}
+.card{background:var(--s);border:1px solid var(--d);border-radius:12px;padding:20px}
+.lbl{font-size:12px;color:var(--m);margin:0}
+.h2{font-family:"Space Grotesk",Inter,sans-serif;font-size:18px;font-weight:600;margin:0}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600}
+.btn{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;padding:0 16px;border-radius:8px;border:1px solid var(--p);font-weight:600;text-decoration:none;background:var(--s);color:var(--p);font-size:14px;font-family:inherit}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip}
+.t th,.t td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--d);vertical-align:top}
+.t thead th{font-size:12px;color:var(--m);font-weight:600}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.sw{appearance:none;width:40px;height:22px;border-radius:11px;background:var(--bd);position:relative;margin:0;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--s)}
+.sw:checked{background:var(--p)}
+.sw:checked::after{left:21px}
+</style>
+</head>
+<body>
+<div class="dark" style="min-height: 100vh">
+<div style="background: var(--s); border-bottom: 1px solid var(--d); padding: 0 32px; min-height: 56px; display: flex; align-items: center; gap: 20px; flex-wrap: wrap">
+<span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 20px; color: var(--p)">Knecta</span>
+<span style="color: var(--m)">Ontologies</span>
+</div>
+<div style="max-width: 1360px; margin: 0 auto; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 20px">
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: flex-start">
+<div style="display: flex; flex-direction: column; gap: 8px"><div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap"><h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700">Ontologies</h1><span class="chip" style="background: var(--acb); color: var(--act)">Sample data</span></div>
+<p class="lbl" style="font-size: 13px">Switch an ontology off to keep it out of the Data Agent without deleting it.</p></div>
+<button class="btn" type="button" style="background: var(--p); color: var(--on)">New ontology</button></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 8px">
+<div style="overflow-x: auto"><table class="t" style="min-width: 860px"><thead><tr><th scope="col" style="width: 24%">Name</th><th scope="col" style="width: 12%">Status</th><th scope="col" style="width: 20%">Semantic model</th><th scope="col" style="width: 8%">Nodes</th><th scope="col" style="width: 20%">Available in the Data Agent</th><th scope="col" style="width: 16%">Updated</th></tr></thead><tbody><tr><th scope="row" style="font-weight: 500"><a href="#o">Sales ontology</a></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Ready</span></td><td>Sales warehouse</td><td>1,284</td><td><label for="sw1" style="display: inline-flex; align-items: center; gap: 10px; min-height: 44px"><input id="sw1" class="sw" type="checkbox" role="switch" checked aria-label="Available in the Data Agent: Sales ontology"><span>On</span></label></td><td>21 Dec, 08:02</td></tr><tr><th scope="row" style="font-weight: 500"><a href="#o">Finance close</a></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Ready</span></td><td>Finance ledger</td><td>642</td><td><label for="sw2" style="display: inline-flex; align-items: center; gap: 10px; min-height: 44px"><input id="sw2" class="sw" type="checkbox" role="switch" checked aria-label="Available in the Data Agent: Finance close"><span>On</span></label></td><td>18 Dec, 17:40</td></tr><tr><th scope="row" style="font-weight: 500"><a href="06-suite-factory-settings.html">Knecta fixture</a> <span class="chip" style="background: var(--nb); color: var(--nt)">Benchmark suite</span></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Ready</span></td><td>Knecta fixture (benchmark)</td><td>213</td><td><label for="sw3" style="display: inline-flex; align-items: center; gap: 10px; min-height: 44px"><input id="sw3" class="sw" type="checkbox" role="switch"  aria-label="Available in the Data Agent: Knecta fixture"><span>Off</span></label></td><td>20 Dec, 16:21</td></tr><tr><th scope="row" style="font-weight: 500"><a href="#o">Legacy CRM (draft)</a></th><td><span class="chip" style="background: var(--okb); color: var(--okt)">Ready</span></td><td>CRM export</td><td>377</td><td><label for="sw4" style="display: inline-flex; align-items: center; gap: 10px; min-height: 44px"><input id="sw4" class="sw" type="checkbox" role="switch"  aria-label="Available in the Data Agent: Legacy CRM"><span>Off</span></label></td><td>02 Dec, 11:15</td></tr></tbody></table></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px">
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><h2 class="h2">When an ontology is off</h2><p style="margin: 0">It is not offered for new chats, and hosted AI apps connected over MCP cannot list it or ask it questions.</p><p class="lbl">Chats already started on it stay readable but take no new questions until it is switched on again.</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><h2 class="h2">Benchmarks still work</h2><p style="margin: 0">A benchmark can run on an ontology that is off. That is how a draft is measured before people use it.</p><p class="lbl">Benchmark suites install switched off. Switch one on to try it in the Data Agent.</p></div>
+<div class="card" style="display: flex; flex-direction: column; gap: 6px"><h2 class="h2">Who can change it</h2><p style="margin: 0">Anyone with the ontologies write permission. Each change is written to the audit log.</p><p class="lbl">Nothing is deleted: the graph, value index and verified queries stay as they are.</p></div>
+</div>
+</div>
+</div>
+</body>
+</html>
