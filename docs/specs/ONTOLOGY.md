@@ -45,7 +45,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 ### Current Limitations
 
-- **Graph payload**: `GET /api/ontologies/:id/graph` returns every node's stored properties, including embedding vectors, so it is large for big ontologies
+- **Graph payload**: `GET /api/ontologies/:id/graph` returns the whole graph in one response (no paging); embeddings are left out (BO.2), but every node still carries its `yaml`
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
 - **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
@@ -257,6 +257,12 @@ Datasets no longer embed their full YAML. Field embeddings are written by `NeoVe
 
 An ontology created before DA2.6 has dataset embeddings only (from the YAML): the Data Agent falls back to dataset-level search for it and logs a hint to rebuild.
 
+**Embeddings never leave the API.** They are read only by Cypher inside the API (vector search, `getGroundingCatalog`'s `embedding IS NOT NULL` check). No HTTP or MCP response carries a vector:
+
+- `getGraph` (behind `GET /api/ontologies/:id/graph` and the RDF export) copies node and edge properties through `toGraphResponseProperties`, which drops every key in `GRAPH_RESPONSE_HIDDEN_PROPERTIES` (`['embedding']`, `apps/api/src/ontologies/neo-ontology.service.ts`). Add a property there to keep it out of the response; the deny-list is applied in that one place.
+- Every other read (`listDatasets`, `getDatasetsByNames`, `getAllRelationships`, `getMetricsByNames`, `getGroundingCatalog`, `findJoinPaths`) returns named properties only, never a whole node, so the MCP tools `get_ontology` and `get_dataset_schema` and the Data Agent's join plan in message metadata carry no vector.
+- `apps/api/src/ontologies/neo-ontology.graph-payload.spec.ts` builds the benchmark fixture ontology with a 1536-number embedding on each node and asserts the graph response holds no array of more than 64 numbers. On that fixture (86 nodes, 95 edges) the response falls from about 2.8 MB to about 78 KB.
+
 ### Retrieval scoped to the ontology
 
 The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, section 3 "Grounding". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
@@ -269,7 +275,7 @@ The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retri
 | `getMetricsByNames(ontologyId, names)` | The named metrics, same shape |
 | `getModelContext(ontologyId)` | `{ name, description, aiContext, graphVersion }`, or `null` for a v1 graph |
 | `getAllRelationships(ontologyId)` | RELATES_TO edges, now with `aiContext` (`''` for v1) |
-| `getGraph(ontologyId)` | Dataset, Field and Metric nodes (OntologyMeta excluded) and all edges, including USES |
+| `getGraph(ontologyId)` | Dataset, Field and Metric nodes (OntologyMeta excluded) and all edges, including USES; properties without `embedding` (`GRAPH_RESPONSE_HIDDEN_PROPERTIES`) |
 | `getGroundingCatalog(ontologyId)` | Datasets with label, source, synonyms, primary key and fields (name, label, synonyms, isTime), plus field and embedded-field counts; no YAML (DA2.6) |
 
 ### Example Cypher Queries
@@ -479,7 +485,7 @@ GET /api/ontologies
 
 **Permission:** `ontologies:read`
 
-**Payload note:** `properties` is the node's property map as stored, so each node also carries its `embedding` vector and its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
+**Payload note:** `properties` is the node's property map as stored, without the `embedding` vector (embeddings never leave the API), so each node still carries its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
 
 **Response (200):**
 ```json
@@ -664,7 +670,7 @@ GET /api/ontologies/:id/graph
 
 **Response (404):** Ontology not found
 
-**Note:** Returns graph data formatted for react-force-graph-2d visualization.
+**Note:** Returns graph data formatted for react-force-graph-2d visualization. Node and edge `properties` are the stored properties except `embedding`: embeddings never leave the API.
 
 ---
 
