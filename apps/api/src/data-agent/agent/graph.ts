@@ -58,6 +58,14 @@ export interface DataAgentGraphDeps {
    * gains the "Definitions used" block. Absent or false: the prompt is unchanged.
    */
   evidenceInPrompt?: boolean;
+  /**
+   * Research sub-runs only (DA4.12, #345). `sqlOnly`: the Planner offers only
+   * the "sql" strategy and turns a python step into a sql step (Python is not
+   * offered for combining in a research run). `dependencyContext`: the SQL of
+   * the findings the sub-question depends on, to reuse as CTEs, appended to
+   * the SQL Builder's prompt. Absent in Standard mode: both nodes unchanged.
+   */
+  research?: { sqlOnly: boolean; dependencyContext?: string };
 }
 
 /** The guards a graph runs with: the deps' guards, or the defaults when absent. */
@@ -193,9 +201,13 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
       : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap);
   };
   const core = {
-    planner: createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
+    planner: deps.research
+      ? createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled, deps.research.sqlOnly)
+      : createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled),
     grounding: createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit),
-    sql_builder: createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled),
+    sql_builder: deps.research?.dependencyContext
+      ? createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled, deps.research.dependencyContext)
+      : createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled),
     executor: executorNode(),
     verifier: createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool),
     explainer: createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, {
