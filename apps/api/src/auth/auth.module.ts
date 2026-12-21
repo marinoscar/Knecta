@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { CommonModule } from '../common/common.module';
 import { AllowlistModule } from '../allowlist/allowlist.module';
+import { SettingsModule } from '../settings/settings.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { GoogleStrategy } from './strategies/google.strategy';
@@ -11,6 +12,7 @@ import { MicrosoftStrategy } from './strategies/microsoft.strategy';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { TokenCleanupTask } from './tasks/token-cleanup.task';
 import { isOAuthProviderEnabled } from './sign-in-methods';
+import { PasswordSettingsService } from './password/password-settings.service';
 
 @Module({
   imports: [
@@ -33,6 +35,9 @@ import { isOAuthProviderEnabled } from './sign-in-methods';
 
     // Allowlist module for email allowlist checks
     AllowlistModule,
+
+    // System settings: the auth.password block (AUTH.8)
+    SettingsModule,
   ],
   controllers: [AuthController],
   providers: [
@@ -54,7 +59,8 @@ import { isOAuthProviderEnabled } from './sign-in-methods';
     },
     JwtStrategy,
     TokenCleanupTask,
+    PasswordSettingsService,
   ],
-  exports: [AuthService, JwtModule],
+  exports: [AuthService, JwtModule, PasswordSettingsService],
 })
 export class AuthModule {}
