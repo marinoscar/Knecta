@@ -58,7 +58,13 @@ export function StepResultPreview({ events }: StepResultPreviewProps) {
             {result.truncated ? ` (showing first ${result.rows.length})` : ''}
           </Typography>
           <Box sx={{ mt: 0.5, mb: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-            <TableContainer sx={{ maxHeight: 400, overflow: 'auto' }}>
+            {/* Focusable, so a keyboard can scroll a wide table (#357) */}
+            <TableContainer
+              tabIndex={0}
+              role="group"
+              aria-label={`Step ${result.stepId} result`}
+              sx={{ maxHeight: 400, overflow: 'auto', '&:focus-visible': { outline: 2, outlineStyle: 'solid', outlineColor: 'primary.main', outlineOffset: -2 } }}
+            >
               <Table stickyHeader size="small">
                 <THead>
                   <Tr>
