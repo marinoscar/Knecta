@@ -7,7 +7,7 @@ import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
@@ -29,15 +29,24 @@ import { buildTurnSummary } from './conversation/turn-summary';
 export function routingMetadata(
   routing: RoutingInfo | null | undefined,
   plan: { complexity?: string; shouldClarify?: boolean } | null | undefined,
+  /** Concept coverage check of the run (DA3.1); absent when the guard is off. */
+  conceptCoverage?: ConceptCoverageInfo | null,
 ): RoutingInfo {
-  if (routing) return routing;
+  if (routing) return conceptCoverage ? { ...routing, conceptCoverage } : routing;
   const tier: RoutingInfo['tier'] = plan?.shouldClarify
     ? 'clarify'
     : plan?.complexity === 'conversational'
       ? 'conversational'
       : 'analytical';
   // The router always records routing, so none means the fast path was off
-  return { fastPath: false, route: null, tier, escalated: false, repairs: 0 };
+  return {
+    fastPath: false,
+    route: null,
+    tier,
+    escalated: false,
+    repairs: 0,
+    ...(conceptCoverage ? { conceptCoverage } : {}),
+  };
 }
 
 export interface AgentStreamEvent {
@@ -246,7 +255,7 @@ export class DataAgentAgentService {
       webSearchTool,
       // Fast path (DA2.13): router first, simple questions in two LLM calls
       fastPath: agentSettings.fastPathEnabled,
-      // Answer-time guards (epic #166)
+      // Answer-time guards (epic #166): one switch per guard (concept coverage: DA3.1)
       guards: agentSettings.guards,
       // Empty-result probe (DA3.2): no stored values of a denied field
       valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
@@ -300,7 +309,7 @@ export class DataAgentAgentService {
           startedAt,
           llmCallCount: traces.length,
           discovery: discoveryResult,
-          routing: routingMetadata(finalState.routing, finalState.plan),
+          routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
         };
 
         await this.dataAgentService.updateAssistantMessage(
@@ -391,7 +400,7 @@ export class DataAgentAgentService {
         startedAt,
         llmCallCount: traces.length,
         discovery: discoveryResult,
-        routing: routingMetadata(finalState.routing, finalState.plan),
+        routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
         ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length
