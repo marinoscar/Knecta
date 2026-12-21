@@ -223,4 +223,59 @@ describe('BusinessGraph', () => {
     expect(cy.node('c:Order')!.classes).not.toMatch(/html-text/);
     expect(cy.node('c:Order')!.data.label).toBe('Order');
   });
+
+  describe('highlight and recentring (BO.17)', () => {
+    const fadedNodes = () =>
+      lastCy()
+        .store.filter((el) => el.group === 'nodes' && String(el.classes ?? '').split(/\s+/).includes('faded'))
+        .map((el) => String(el.data.id));
+    const lit = () => lastCy().nodeIds().filter((id) => !fadedNodes().includes(id)).sort();
+
+    it('lights the selected concept and its neighbours and fades the rest, text included', async () => {
+      render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" selectedConcept="Customer" />);
+      // Customer: placed_by to Order, a role in SalesRep.closed (the relationship node)
+      expect(lit()).toEqual(['c:Customer', 'c:Order', 'r:SalesRep.closed']);
+      expect(fadedNodes()).toContain('c:Product');
+      await cardLayerText();
+      lastCy().emit('render');
+      const layer = screen.getByTestId('card-label-layer');
+      await waitFor(() => expect(layer.querySelector('[data-card="c:Product"]')).toHaveAttribute('data-faded', 'true'));
+      expect(layer.querySelector('[data-card="c:Customer"]')).not.toHaveAttribute('data-faded');
+    });
+
+    it('highlights every role player of a tapped relationship node, and clears it on a background tap', () => {
+      const onSelectConcept = vi.fn();
+      render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" selectedConcept={null} onSelectConcept={onSelectConcept} />);
+      const cy = lastCy();
+      act(() => cy.tapNode('r:SalesRep.closed'));
+      expect(lit()).toEqual(['c:Customer', 'c:Order', 'c:SalesRep', 'r:SalesRep.closed']);
+      expect(onSelectConcept).not.toHaveBeenCalled();
+      act(() => cy.tapBackground());
+      expect(fadedNodes()).toEqual([]);
+      expect(onSelectConcept).toHaveBeenLastCalledWith(null);
+    });
+
+    it('reads "Centred on" the centre and recentres on the selected concept from "Centre here"', () => {
+      const onRecentre = vi.fn();
+      const { rerender } = render(
+        <BusinessGraph neighbourhood={salesNeighbourhood} view="business" selectedConcept={null} onRecentre={onRecentre} />,
+      );
+      expect(screen.getByText('Centred on Order')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /centre here/i })).toBeDisabled();
+      rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" selectedConcept="SalesRep" onRecentre={onRecentre} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Centre here: Sales Rep' }));
+      expect(onRecentre).toHaveBeenCalledWith('SalesRep');
+      // the centre itself cannot be centred again
+      rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" selectedConcept="Order" onRecentre={onRecentre} />);
+      expect(screen.getByRole('button', { name: /centre here/i })).toBeDisabled();
+    });
+
+    it('offers 1 to 3 hops when the page lets the depth change', () => {
+      const onDepthChange = vi.fn();
+      render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" depth={1} onDepthChange={onDepthChange} />);
+      expect(screen.getByRole('button', { name: '1 hop' })).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(screen.getByRole('button', { name: '3 hops' }));
+      expect(onDepthChange).toHaveBeenCalledWith(3);
+    });
+  });
 });

@@ -209,4 +209,91 @@ describe('GraphCanvas', () => {
       expect(cy.calls.fit).toHaveLength(1);
     });
   });
+
+  describe('neighbour highlight (BO.17)', () => {
+    // a - b - c, and d on its own
+    const chain: ElementDefinition[] = [
+      { group: 'nodes', data: { id: 'a' } },
+      { group: 'nodes', data: { id: 'b' } },
+      { group: 'nodes', data: { id: 'c' } },
+      { group: 'nodes', data: { id: 'd' } },
+      { group: 'edges', data: { id: 'ab', source: 'a', target: 'b' } },
+      { group: 'edges', data: { id: 'bc', source: 'b', target: 'c' } },
+    ];
+    const faded = () =>
+      lastCy()
+        .store.filter((el) => String(el.classes ?? '').split(/\s+/).includes('faded'))
+        .map((el) => String(el.data.id))
+        .sort();
+
+    it('fades the complement of the tapped node\'s neighbourhood; a background tap restores it', () => {
+      const onBackgroundTap = vi.fn();
+      renderCanvas({ elements: chain, onBackgroundTap });
+      const cy = lastCy();
+      act(() => cy.tapNode('a'));
+      expect(faded()).toEqual(['bc', 'c', 'd']);
+      expect(cy.store.find((el) => el.data.id === 'ab')!.classes).toMatch(/\bhighlighted\b/);
+      act(() => cy.tapNode('b'));
+      expect(faded()).toEqual(['d']);
+      act(() => cy.tapBackground());
+      expect(faded()).toEqual([]);
+      expect(onBackgroundTap).toHaveBeenCalledTimes(1);
+    });
+
+    it('clears the highlight on Esc and asks the view to clear its selection', () => {
+      const onBackgroundTap = vi.fn();
+      renderCanvas({ elements: chain, onBackgroundTap });
+      const cy = lastCy();
+      act(() => cy.tapNode('c'));
+      expect(faded()).toEqual(['a', 'ab', 'd']);
+      act(() => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(faded()).toEqual([]);
+      expect(onBackgroundTap).toHaveBeenCalledTimes(1);
+      // Nothing selected: Esc does nothing.
+      act(() => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(onBackgroundTap).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves Esc to a control outside the graph that has the focus', () => {
+      const onBackgroundTap = vi.fn();
+      renderCanvas({ elements: chain, onBackgroundTap });
+      act(() => lastCy().tapNode('c'));
+      const outside = document.createElement('input');
+      document.body.appendChild(outside);
+      act(() => {
+        outside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(faded()).toEqual(['a', 'ab', 'd']);
+      expect(onBackgroundTap).not.toHaveBeenCalled();
+      outside.remove();
+    });
+
+    it('previews the highlight on hover only while nothing is selected', () => {
+      renderCanvas({ elements: chain });
+      const cy = lastCy();
+      act(() => cy.pointer('mouseover', 'd'));
+      expect(faded()).toEqual(['a', 'ab', 'b', 'bc', 'c']);
+      act(() => cy.pointer('mouseout', 'd'));
+      expect(faded()).toEqual([]);
+      act(() => cy.tapNode('a'));
+      act(() => cy.pointer('mouseover', 'd'));
+      expect(faded()).toEqual(['bc', 'c', 'd']);
+    });
+
+    it('follows a controlled selection, and keeps it when the elements are replaced', () => {
+      const { rerenderWith } = renderCanvas({ elements: chain, selectedId: 'b' });
+      expect(faded()).toEqual(['d']);
+      rerenderWith({ elements: [...chain], selectedId: 'b' });
+      expect(faded()).toEqual(['d']);
+      rerenderWith({ elements: chain, selectedId: null });
+      expect(faded()).toEqual([]);
+      // A tap the view ignores (it keeps the selection null) does not stick.
+      act(() => lastCy().tapNode('a'));
+      expect(faded()).toEqual([]);
+    });
+  });
 });
