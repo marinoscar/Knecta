@@ -10,11 +10,13 @@ import { AgentService } from './agent/agent.service';
 import { OsiSpecService } from './agent/osi';
 import { SemanticModelElementsController } from './elements/semantic-model-elements.controller';
 import { SemanticModelElementsService } from './elements/semantic-model-elements.service';
+import { RelationshipRecheckController } from './elements/relationship-recheck.controller';
+import { RelationshipRecheckService } from './elements/relationship-recheck.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule],
-  controllers: [SemanticModelsController, AgentStreamController, SemanticModelElementsController],
-  providers: [SemanticModelsService, AgentService, OsiSpecService, SemanticModelElementsService],
+  controllers: [SemanticModelsController, AgentStreamController, SemanticModelElementsController, RelationshipRecheckController],
+  providers: [SemanticModelsService, AgentService, OsiSpecService, SemanticModelElementsService, RelationshipRecheckService],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
 })
 export class SemanticModelsModule {}

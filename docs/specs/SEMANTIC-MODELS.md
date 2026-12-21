@@ -1944,7 +1944,7 @@ Unique on (`semantic_model_id`, `kind`, `key`); cascades with the model.
 
 ### Reconcile
 
-One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name); a changed element is marked `edited_by_user`. A row with `in_model = false` is never dropped by a reconcile. Rows for models that predate SMQ.5 are created lazily on the first read or write.
+One pure function, `planReconcile(previous, next, rows)`, decides what to do after every write of the document; `syncElements` applies the plan inside the write's transaction. A new element gets a `needs_review` / `not_checked` row (origin `user`, or `imported` for the first rows of an older model); an element that left the document loses its row; a rename keeps its row (identity is matched on the physical source and expression or columns, never the name); a changed element is marked `edited_by_user`; a relationship whose join changed (datasets, columns or the cardinality in its Knecta extension) also goes back to `not_checked` with evidence `{ joinEdited: true }` (`joinEdited` in the plan, SMQ.13), so an edited join is never shown as proven. A row with `in_model = false` is never dropped by a reconcile. Rows for models that predate SMQ.5 are created lazily on the first read or write.
 
 Generation persists the model, the spec columns, the element rows and the run report in one transaction. Relationship origin is `declared` or `inferred` from the candidate data, `model_suggested` when no candidate matches, and `generated` for other kinds.
 
@@ -1956,6 +1956,17 @@ Generation persists the model, the spec columns, the element rows and the run re
 - `PATCH /semantic-models/:id` accepts an optional `If-Match` too and reconciles the rows.
 - **Bulk** is all or nothing. `accept` with a filter and no ids accepts only elements whose checks `passed`; with ids it accepts exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document.
 - Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
+- **Filters** (SMQ.13): `check` and `origin` take one value or a comma list; `q` also finds a relationship by the datasets and columns it joins.
+
+### Run the proof of a relationship again (SMQ.13, #321)
+
+`POST /semantic-models/:id/elements/:elementId/recheck` (`semantic_models:write`, `If-Match`). Code: `elements/relationship-recheck.ts` (pure: the stored fragment as a `ProposedRelationship`, the row and fragment after the proof) and `relationship-recheck.service.ts` / `.controller.ts`.
+
+- The relationship is read as stored now: from the document, or from `proposal.fragment` of a rejected proposal. Schema and table come from the datasets' `source`; the proof origin is the row's origin, or for `generated`, `imported` and `user` rows the Knecta `source` of the fragment (`database_constraint` reads as declared).
+- The SMQ.7 proof runs unchanged (`proveRelationship`, `DiscoveryService.runRelationshipProof`: SQL built in code, `validateReadOnly`, the driver's read-only path, 60 s per statement). No profile is stored after generation, so target uniqueness is declared only through the dataset's `primary_key`, otherwise counted.
+- It updates the row's `check_status`, `reason_code` and `evidence` (plus `recheckedAt`) and writes the proof's `cardinality` and `check_status` into the relationship's Knecta extension (in the document, or in the proposal). It bumps `modelVersion`. It never moves the relationship in or out of the model and never changes `review_status`: a rejected proposal that now passes is still rejected until a person accepts it, and an accepted join that now fails stays accepted with its failed proof shown.
+- A statement that cannot run gives `inconclusive` with its reason, never `passed`. `semanticModel.proveRelationships.enabled` governs generation only; a person's recheck runs regardless.
+- Audit `semantic_model.relationship_rechecked`: ids, key, outcome, reason code, statement count and ms. Logs hold the same; never a value or SQL.
 
 **Review and repair evidence (SMQ.9).** At generation, an element with a verifier finding gets `evidence.review` (`{ source, kind, message, status, pass }`, the short message only, never the suggested fix) and a repaired or refused repair gets `evidence.repair` (`{ applied, fields, reason }`: property names and reason codes, never the new text). An element with an open finding (not an informational one) is `needs_review`, and takes the reason code `review_<kind>` when it has none (a check reason such as `no_better_than_chance` is kept). Code: `elements/review-elements.ts`.
 
@@ -2085,7 +2096,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 **Tabs.**
 - **Overview**: connection, database, counts, timestamps.
 - **Datasets**: the dataset and field editor below (SMQ.12).
-- **Relationships**: a table until SMQ.13.
+- **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
@@ -2139,9 +2150,21 @@ Every Ossie property of a dataset and its fields, visible and editable through f
 
 **Screenshots:** `docs/ux/screenshots/web-semantic-model-datasets-desktop-{light,dark}.png` (three columns), `web-semantic-model-datasets-phone-*.png` (a dataset and its fields on a phone) and `web-semantic-model-datasets-field-phone-*.png` (the field panel full screen).
 
-**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+#### Relationships review screen (`RelationshipsReviewTab`, SMQ.13, #321)
 
-**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
+- **Filters with counts**: All and Not proven (check not `passed`: `inconclusive`, `failed` or `not_checked`) from `elements/summary`; Declared in the database (`origin=declared`) and Inferred (`origin=inferred,model_suggested`) from two one-row list requests. Search by dataset or column (`q`). Paged (50).
+- **Table** (cards on a phone): From and to (`dataset.column → dataset.column`, every column of a composite key), Cardinality, How it was found (`Declared key`, `Inferred from names`, `Suggested by the model`, and words of their own for `generated`, `imported` and `user`), Proof (one sentence from the evidence: "Join returned rows. 98.9% match", "Not proven: target is not unique", "Match no better than chance"), Status (`RelationshipStatusChip`: Accepted, Rejected by checks, Rejected, Needs review, Not proven, Proof failed, Not checked; each with an icon and words, never colour alone). Words live in `relationshipEvidence.ts`; reason sentences in `reasonSentences.ts`.
+- **Rejected proposals** (failed proofs) are listed as "Rejected by checks" and can be accepted, which restores them.
+- **Panel** (`RelationshipPanel`; beside the list from `md`, full screen on a phone): the join (`from_columns`, `to_columns`), cardinality, how it was found, the proof list (values found in the target, join probe, better than a decoy column, target unique, the dense-integer guard when it applied, rows with no match; a step that did not run says "Not run" or "Not checked"), a plain sentence that explains the verdict, the note for AI (`ai_context`), and **Accept**, **Reject**, **Run the proof again** and **Edit**.
+- **Run the proof again** calls the recheck endpoint and puts the returned element in the panel and the row at once; the list and counts follow the new model version.
+- **Edit** (`RelationshipEditDialog`): column pairs picked from the fields of the relationship's two datasets, and the cardinality (many to one, one to one); saved with `PATCH /semantic-models/:id` and `If-Match`. A changed join reads "Not checked" until the proof runs again.
+- **Accept all proven**: `bulk` `accept` with `kind: relationship`, `filter: { status: needs_review }` (only `passed` checks are accepted), behind a confirmation with the count.
+
+**Screenshots**: `docs/ux/screenshots/web-semantic-model-relationships-desktop-*.png`, `web-semantic-model-relationships-phone-*.png` (the panel full screen) and `web-semantic-model-relationships-list-phone-*.png`.
+
+**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, Run the proof again, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+
+**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `POST /semantic-models/:id/elements/:elementId/recheck`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
 
