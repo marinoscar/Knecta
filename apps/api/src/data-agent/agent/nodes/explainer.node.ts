@@ -1,14 +1,15 @@
 import { SystemMessage, HumanMessage, BaseMessage } from '@langchain/core/messages';
 import { Logger } from '@nestjs/common';
 import { DataAgentStateType } from '../state';
-import { ExplainerOutput, DataLineage, AnswerCheckMetadata } from '../types';
+import { ExplainerOutput, AnswerCheckMetadata } from '../types';
 import { EmitFn } from '../graph';
 import { buildExplainerPrompt, buildConversationalPrompt } from '../prompts/explainer.prompt';
 import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats } from '../utils/result-caveats';
+import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats, joinCheckCaveats, sqlAnalysisReasonText } from '../utils/result-caveats';
+import { buildDataLineage } from '../sql/sql-lineage';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
 import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import {
@@ -298,6 +299,8 @@ export function createExplainerNode(
       // What was changed or not checked (repair, verification status, truncation)
       const resultCaveats = [
         ...buildResultCaveats(stepResults, verificationReport, state.routing, state.requirementsReport),
+        // Join check on the declaration alone (DA4.3): the statement could not be analysed
+        ...joinCheckCaveats(joinPlan),
         ...conceptCoverageCaveats(state.conceptCoverage),
         // Business layer failures (BO.13; only while dataAgent.businessOntology.enabled is on)
         ...businessTermsCaveats(state.contextPack?.warnings),
@@ -344,42 +347,28 @@ export function createExplainerNode(
         }
       }
 
-      // Build data lineage
-      const datasetsUsed = new Set<string>();
-      for (const step of plan.steps) {
-        for (const ds of step.datasets) {
-          datasetsUsed.add(ds);
-        }
-      }
-
-      const joins: DataLineage['joins'] = [];
-      if (joinPlan) {
-        for (const jp of joinPlan.joinPaths) {
-          for (const edge of jp.edges) {
-            joins.push({
-              from: edge.fromDataset,
-              to: edge.toDataset,
-              on: `${edge.fromColumns.join(', ')} = ${edge.toColumns.join(', ')}`,
-            });
-          }
-        }
-      }
-
-      const totalRows = stepResults.reduce((sum, r) => sum + (r.sqlResult?.rowCount || 0), 0);
-
-      const dataLineage: DataLineage = {
-        datasets: [...datasetsUsed],
-        joins,
-        timeWindow: plan.timeWindow,
-        filters: plan.filters,
-        grain: plan.grain,
-        rowCount: totalRows || null,
-      };
+      // Data lineage (DA4.3): from the SQL that ran (after any repair); the plan when a statement cannot be analysed
+      const { lineage: dataLineage, unanalysed } = buildDataLineage({
+        plan,
+        stepResults,
+        querySpecs: state.querySpecs,
+        joinPlan,
+        packDatasets: state.contextPack?.datasets?.map((d) => ({ name: d.name, source: d.source })),
+        databaseType: state.databaseType,
+      });
 
       // Build caveats
       const caveats: string[] = [...resultCaveats, ...buildAnswerCheckCaveats(answerCheck)];
       for (const ambiguity of plan.ambiguities) {
         caveats.push(`Assumption: ${ambiguity.assumption}`);
+      }
+      // Nothing fails silently: lineage that fell back to the plan is stated
+      if (unanalysed.length > 0) {
+        caveats.push(
+          `The data lineage comes from the plan, not from the SQL that ran: ${unanalysed
+            .map((u) => `step ${u.stepId} could not be analysed (${sqlAnalysisReasonText(u.reason)})`)
+            .join('; ')}.`,
+        );
       }
       for (const result of stepResults) {
         if (result.error) {
