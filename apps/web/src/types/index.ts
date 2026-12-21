@@ -1,4 +1,5 @@
 import type { McpSystemSettings } from './oauth';
+import type { PasswordPolicySettings, UserSignInMethod } from './account-security';
 
 export interface Role {
   name: string;
@@ -78,6 +79,8 @@ export interface SystemSettings {
   dataAgent?: DataAgentSystemSettings;
   /** Benchmarks (epic #237); the API fills defaults. */
   benchmarks?: BenchmarksSystemSettings;
+  /** Email and password sign-in (epic #381): the password rules; the API fills defaults. */
+  auth?: { password?: PasswordPolicySettings };
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -152,6 +155,14 @@ export interface UserListItem {
   roles: string[];
   createdAt: string;
   updatedAt: string;
+  /** Epic #381: the ways into the account; empty for an invited person. Absent on an older API. */
+  signInMethods?: UserSignInMethod[];
+  /** Epic #381: the password credential's state. */
+  passwordStatus?: 'none' | 'set' | 'must_change' | 'locked';
+  /** Epic #381: `invited` rows (id `invite:<allowlistId>`) are allowlist entries not yet claimed. */
+  status?: 'active' | 'disabled' | 'invited';
+  /** Epic #381: when a locked password sign-in unlocks. */
+  lockedUntil?: string | null;
 }
 
 export interface UsersResponse {

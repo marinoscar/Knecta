@@ -27,6 +27,7 @@ const AppearanceSettingsPage = lazy(() => import('./pages/settings/AppearanceSet
 const AiProviderSettingsPage = lazy(() => import('./pages/settings/AiProviderSettingsPage'));
 const ConnectedAppsPage = lazy(() => import('./pages/settings/ConnectedAppsPage'));
 const AccessTokensPage = lazy(() => import('./pages/settings/AccessTokensPage'));
+const SignInSecurityPage = lazy(() => import('./pages/settings/SignInSecurityPage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const SemanticModelsPage = lazy(() => import('./pages/SemanticModelsPage'));
 const NewSemanticModelPage = lazy(() => import('./pages/NewSemanticModelPage'));
@@ -37,6 +38,7 @@ const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
 const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
 const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
 const AllowlistPage = lazy(() => import('./pages/admin/AllowlistPage'));
+const AuthenticationPage = lazy(() => import('./pages/admin/AuthenticationPage'));
 const LlmProvidersPage = lazy(() => import('./pages/admin/LlmProvidersPage'));
 const AgentConfigPage = lazy(() => import('./pages/admin/AgentConfigPage'));
 const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
@@ -100,6 +102,7 @@ function AppRoutes() {
                 <Route path="/settings" element={<UserSettingsHubPage />} />
                 <Route path="/settings/profile" element={<ProfileSettingsPage />} />
                 <Route path="/settings/appearance" element={<AppearanceSettingsPage />} />
+                <Route path="/settings/security" element={<SignInSecurityPage />} />
                 <Route path="/settings/ai-provider" element={<AiProviderSettingsPage />} />
                 <Route path="/settings/connected-apps" element={<ConnectedAppsPage />} />
                 <Route path="/settings/tokens" element={<AccessTokensPage />} />
@@ -120,6 +123,7 @@ function AppRoutes() {
                   <Route path="/admin/settings" element={<AdminSettingsHubPage />} />
                   <Route path="/admin/settings/users" element={<UsersPage />} />
                   <Route path="/admin/settings/allowlist" element={<AllowlistPage />} />
+                  <Route path="/admin/settings/authentication" element={<AuthenticationPage />} />
                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
                   <Route path="/admin/settings/agents" element={<AgentConfigPage />} />
                   <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />
