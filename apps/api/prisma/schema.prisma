@@ -615,6 +615,9 @@ model SemanticModelRun {
   llmCalls         Int?      @map("llm_calls")
   llmProvider      String?   @map("llm_provider") @db.VarChar(50)
   llmModel         String?   @map("llm_model") @db.VarChar(200)
+  // SMQ.2: run report (version 1): outcome, kept and rejected counts, failed tables,
+  // validation, review and per-phase cost. Null on runs recorded before the column existed.
+  report          Json?
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid

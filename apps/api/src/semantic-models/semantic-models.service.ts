@@ -10,6 +10,7 @@ import { ModelQueryDto } from './dto/model-query.dto';
 import { UpdateModelDto } from './dto/update-model.dto';
 import { CreateRunDto } from './dto/create-run.dto';
 import { validateAndFixModel } from './agent/validation/structural-validator';
+import { buildErrorRunReport, mergeRunReport, summarizeStoredReport } from './agent/report/run-report';
 import { computeModelStats } from './utils/compute-model-stats';
 import { toYaml } from './agent/osi/yaml-serializer';
 import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from './agent/osi/ossie-document';
@@ -93,7 +94,17 @@ export class SemanticModelsService {
       throw new NotFoundException(`Semantic model with ID ${id} not found`);
     }
 
-    return this.mapModel(model);
+    // SMQ.2: outcome and failed tables of the newest run of this model
+    const latestRun = await this.prisma.semanticModelRun.findFirst({
+      where: { semanticModelId: id },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, report: true },
+    });
+    const lastRun = latestRun
+      ? { id: latestRun.id, ...summarizeStoredReport(latestRun.report) }
+      : null;
+
+    return { ...this.mapModel(model), lastRun };
   }
 
   /**
@@ -418,6 +429,17 @@ export class SemanticModelsService {
       if (errorMessage) {
         data.errorMessage = errorMessage;
       }
+      // SMQ.2: every ended run has a report. A run that failed before the
+      // graph wrote one (an error in a node) gets a minimal failed report.
+      if (run.report === null || run.report === undefined) {
+        data.report = mergeRunReport(
+          null,
+          buildErrorRunReport({
+            selectedTables: Array.isArray(run.selectedTables) ? run.selectedTables.length : 0,
+            errorMessage,
+          }),
+        );
+      }
     }
 
     const updatedRun = await this.prisma.semanticModelRun.update({
@@ -640,6 +662,7 @@ export class SemanticModelsService {
       llmCalls: run.llmCalls ?? null,
       llmProvider: run.llmProvider ?? null,
       llmModel: run.llmModel ?? null,
+      report: run.report ?? null,
       startedAt: run.startedAt,
       completedAt: run.completedAt,
       createdByUserId: run.createdByUserId,

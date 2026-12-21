@@ -157,7 +157,7 @@ describe('validateAndFixModel', () => {
     expect(result.fatalIssues.some(i => i.includes('equal length'))).toBe(true);
   });
 
-  it('should warn for relationship referencing non-existent dataset', () => {
+  it('should fail for relationship referencing non-existent dataset (SMQ.2)', () => {
     const model = createValidModel();
     // @ts-expect-error - testing runtime behavior
     model.semantic_model[0].relationships = [{
@@ -168,7 +168,8 @@ describe('validateAndFixModel', () => {
       to_columns: ['id'],
     }];
     const result = validateAndFixModel(model);
-    expect(result.warnings.some(i => i.includes('non-existent'))).toBe(true);
+    expect(result.isValid).toBe(false);
+    expect(result.fatalIssues.some(i => i.includes('"from" references non-existent dataset "nonexistent"'))).toBe(true);
   });
 
   it('should fail for metric without expression', () => {
@@ -343,6 +344,11 @@ describe('buildGenerateRelationshipsPrompt', () => {
       { name: 'customers', source: 'mydb.public.customers', primaryKey: ['id'], columns: ['id', 'name'] },
     ],
     relationshipCandidates: [],
+    failedTableDetails: [],
+    rejectedRelationshipCandidates: 0,
+    validation: null,
+    review: null,
+    phases: [],
   };
 
   it('should include model name and database name', () => {
@@ -461,6 +467,11 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [[createValidMetric()]],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      rejectedRelationshipCandidates: 0,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: ['test'], instructions: 'test model' },
@@ -498,6 +509,11 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      rejectedRelationshipCandidates: 0,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: [], instructions: '' },
@@ -535,6 +551,11 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [[tableMetric1], [tableMetric2]],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      rejectedRelationshipCandidates: 0,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [modelMetric],
       modelAiContext: { synonyms: [], instructions: '' },
@@ -573,6 +594,11 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [],
       failedTables: ['public.failed_table'],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      rejectedRelationshipCandidates: 0,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: [], instructions: '' },
@@ -616,6 +642,11 @@ describe('createAssembleModelNode', () => {
       tableMetrics: [],
       failedTables: [],
       relationshipCandidates: [],
+      failedTableDetails: [],
+      rejectedRelationshipCandidates: 0,
+      validation: null,
+      review: null,
+      phases: [],
       relationships: [],
       modelMetrics: [],
       modelAiContext: { synonyms: [], instructions: '' },
@@ -715,6 +746,11 @@ describe('createDiscoverAndGenerateNode (parallel processing)', () => {
     tableMetrics: [],
     failedTables: [],
     relationshipCandidates: [],
+    failedTableDetails: [],
+    rejectedRelationshipCandidates: 0,
+    validation: null,
+    review: null,
+    phases: [],
     relationships: [],
     modelMetrics: [],
     modelAiContext: { synonyms: [], instructions: '' },

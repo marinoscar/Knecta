@@ -2,6 +2,7 @@ import { Annotation } from '@langchain/langgraph';
 import { OSIDataset, OSIRelationship, OSIMetric, OSIAIContext } from './osi/types';
 import { ForeignKeyInfo } from '../../connections/drivers/driver.interface';
 import { RelationshipCandidate } from './types/relationship-candidate';
+import type { FailedTable, RunPhaseReport, RunReviewReport, RunValidationReport } from './report/run-report';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -44,10 +45,22 @@ export const AgentState = Annotation.Root({
     default: () => [],
   }),
 
+  // SMQ.2: why each failed table failed (reason code and short message)
+  failedTableDetails: Annotation<FailedTable[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
   // Relationship discovery results (from discover_relationships node)
   relationshipCandidates: Annotation<RelationshipCandidate[]>({
     reducer: (_, next) => next,
     default: () => [],
+  }),
+
+  // SMQ.2: candidates rejected by the value-overlap check
+  rejectedRelationshipCandidates: Annotation<number>({
+    reducer: (_, next) => next,
+    default: () => 0,
   }),
 
   // Model assembly results
@@ -68,6 +81,22 @@ export const AgentState = Annotation.Root({
   semanticModel: Annotation<Record<string, unknown> | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+
+  // SMQ.2: structural validation and quality review outcome (validate_model)
+  validation: Annotation<RunValidationReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  review: Annotation<RunReviewReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // SMQ.2: one entry per finished phase (appended by the phase wrapper in graph.ts)
+  phases: Annotation<RunPhaseReport[]>({
+    reducer: (prev, next) => [...(prev ?? []), ...(next ?? [])],
+    default: () => [],
   }),
 
   // Token tracking

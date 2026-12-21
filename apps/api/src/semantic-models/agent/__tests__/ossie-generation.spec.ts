@@ -4,7 +4,7 @@
  * discovery service (no warehouse, no paid call); the document handed to
  * Prisma is validated.
  */
-import { buildAgentGraph } from '../graph';
+import { buildAgentGraph, routeAfterValidation } from '../graph';
 import { createValidateModelNode } from '../nodes/validate-model';
 import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import { readKnectaExtension } from '../osi/knecta-extensions';
@@ -129,7 +129,10 @@ function stubDiscovery() {
 function stubPrisma() {
   return {
     semanticModel: { create: jest.fn(async (args: any) => ({ id: 'model-1', ...args.data })) },
-    semanticModelRun: { update: jest.fn(async () => ({})) },
+    semanticModelRun: {
+      update: jest.fn(async (_args: any) => ({})),
+      findUnique: jest.fn(async () => ({ report: null })),
+    },
   };
 }
 
@@ -176,6 +179,11 @@ describe('generation writes Ossie 0.1.1 documents (SMQ.4)', () => {
     expect(data.specValidatedAt).toBeInstanceOf(Date);
     expect(final.specValidation).toMatchObject({ valid: true, specVersion: '0.1.1' });
 
+    // The run report is stored with the same write that completes the run (SMQ.2)
+    const runUpdate = prisma.semanticModelRun.update.mock.calls[0][0];
+    expect(runUpdate.data).toMatchObject({ status: 'completed', semanticModelId: 'model-1' });
+    expect(runUpdate.data.report).toMatchObject({ version: 1, validation: { fatal: [] } });
+
     const def = data.model.semantic_model[0];
     const orders = def.datasets.find((d: any) => d.name === 'orders');
     expect(orders.label).toBeUndefined();
@@ -212,8 +220,15 @@ describe('generation writes Ossie 0.1.1 documents (SMQ.4)', () => {
         },
       ],
     };
-    await expect(node({ semanticModel: model, tokensUsed: { prompt: 0, completion: 0, total: 0 } } as any)).rejects.toThrow(
-      /does not match the Ossie 0\.1\.1 schema: \/semantic_model\/0\/datasets\/0\/fields\/0\/colour: unknown property "colour"/,
-    );
+    const state = await node({ semanticModel: model, tokensUsed: { prompt: 0, completion: 0, total: 0 } } as any);
+
+    // No throw: the problems become fatal entries and the graph routes to fail_run (SMQ.2)
+    expect(state.validation?.fatal).toEqual([
+      'Ossie schema: /semantic_model/0/datasets/0/fields/0/colour unknown property "colour" (not in the Ossie 0.1.1 schema)',
+    ]);
+    expect(state.specValidation).toMatchObject({ valid: false, specVersion: '0.1.1' });
+    expect(state.review).toMatchObject({ ran: false, skippedReason: 'fatal_validation_issues' });
+    expect(state.error).toMatch(/does not match the Ossie 0\.1\.1 schema/);
+    expect(routeAfterValidation({ ...(state as any), validation: state.validation } as any)).toBe('fail_run');
   });
 });
