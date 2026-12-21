@@ -143,6 +143,50 @@ An ontology whose business layer has no concept ends in `cannot_answer` (`no_mat
 
 **Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The admin page's per-phase list does not show it yet (web, #357 or later).
 
+### Locate as built (#343)
+
+Code: `apps/api/src/data-agent/agent/research/locate.ts`; types `LocatedSubQuestion` and `LocatedMapping` in `research/types.ts`; the pack method in `GroundingService` ([DATA_AGENT.md](DATA_AGENT.md#research-sub-question-packs-da410-343)). No chat model is called; a grounded sub-question costs one embedding call, a refused one none. Not wired into a graph yet: #344 and #348 call it.
+
+**Signature.**
+
+```ts
+interface LocateDeps {
+  grounding: GroundingService;     // buildContextPackForSubQuestion, loadBusinessCatalog, loadConceptMappingFields
+  ontologyId: string;
+  settings?: GroundingOptions;     // dialect (databaseType), caps; stored settings otherwise
+}
+
+locateSubQuestion(deps, {
+  brief, subQuestion,
+  carryDatasets?,                  // datasets of the findings it depends on
+  catalog?, mappingFields?,        // read once per run (locateBrief passes them)
+}) => Promise<LocateResult>
+
+locateBrief(deps, brief, { carryDatasets?: (subQuestion, locatedSoFar) => string[] })
+  => Promise<{ results: LocateResult[]; located: LocatedSubQuestion[] }>   // brief order
+
+interface LocateResult {
+  located: LocatedSubQuestion;     // store at metadata.research.located[]
+  pack: ContextPack | null;        // the sub-run's context pack; null when refused before grounding
+}
+
+briefConsumption(brief, located) => { unreadConcepts: string[]; unlocatedSubQuestions: string[] }
+```
+
+`locateBrief` reads the business catalog and the mapping fields once and locates the sub-questions in brief order. By default a sub-question carries the datasets of its dependencies' located mappings; #344 passes the datasets its findings actually used. A failed business read throws: no dataset is guessed.
+
+**Steps for one sub-question.**
+
+1. **Context concepts.** Brief concepts that no sub-question names, are not in `noData` and have data (a filter, a population rule) are context for every sub-question: their definitions go in the Business terms block and they are listed in `contextConcepts`.
+2. **No data.** A concept with status `none`, unknown to the projection, or with a status but no `MAPS_TO` dataset (its mapping reads datasets the semantic model lacks) makes the sub-question `not_answerable` with `no_data_yet` ("No data is mapped yet to: …"), `joinStatus: 'not_checked'`, no pack and no embedding call. A value type or calculated concept (no status of its own) with no dataset is only the warning `concept_without_own_mapping:<name>`.
+3. **Pack.** `buildContextPackForSubQuestion` with the sub-question text, its concepts, the context concepts and the carried datasets: every dataset each concept maps to is a candidate (`concept:<name>`, so a concept mapped to two datasets brings both), the carried ones too (`dependency`), whatever the caps and the budget.
+4. **Join paths.** `single` is `none_needed`; `ok` or `ambiguous` is `resolved`. On `not_connected`, the sub-question is still `resolved` (warning `unconnected_candidates`) when one connected group holds a dataset of every concept that has one; otherwise it is `not_answerable` with `no_join_path`, the detail naming the concepts and their datasets.
+5. **Record.** `mappings` lists each concept and context concept with each `MAPS_TO` dataset in the pack and the fields its stored mapping reads there (parsed from the expressions, never evaluated); `datasets` and `metrics` are the pack's; `warnings` the pack's and Locate's.
+
+**Consumption.** `briefConsumption` lists brief concepts that neither a located record (as a concept or context concept) nor `noData` covers, and sub-questions with no record, with a concept the record omits, or with neither pack datasets nor a `notAnswerable` reason. `locate.spec.ts` asserts both lists are empty after `locateBrief`, and that the check fails when a record or a concept is missing.
+
+**Logs.** Ontology id, sub-question id, counts, join status, refusal reason and timing. Never the question or a sub-question's text.
+
 ### Rules that hold in every stage
 
 - **No model call navigates the physical ontology.** Only stage 1 navigates, and only the business layer (section 4). Datasets, fields, joins and SQL reach a model only through grounding, the concept mappings and the join path resolver.
@@ -247,13 +291,14 @@ interface ResearchBrief {
   toolCalls: number;                            // concept tool calls the scope stage used (#342)
 }
 
-interface LocatedSubQuestion {
+interface LocatedSubQuestion {                 // built in code by Locate (#343), never by a model
   subQuestionId: string;
-  concepts: string[];
-  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;
-  datasets: string[];
-  metrics: string[];                            // pack metric names
-  joinStatus: 'resolved' | 'none_needed' | 'no_path';
+  concepts: string[];                           // the sub-question's concepts, all read
+  contextConcepts?: string[];                   // brief concepts no sub-question names (#343); absent when none
+  mappings: Array<{ concept: string; dataset: string; fields: string[] }>;  // fields parsed from the stored mapping
+  datasets: string[];                           // pack datasets; empty when not run
+  metrics: string[];                            // pack metric names; empty when not run
+  joinStatus: 'resolved' | 'none_needed' | 'no_path' | 'not_checked';     // not_checked: refused before grounding (#343)
   warnings: string[];
   notAnswerable?: { reason: 'no_data_yet' | 'no_join_path' | 'input_truncated'; detail: string };
 }
