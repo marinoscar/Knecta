@@ -448,6 +448,17 @@ export class DataAgentService {
     });
     if (!message) throw new NotFoundException('Message not found');
 
+    return this.listTracesForMessage(messageId);
+  }
+
+  /**
+   * The LLM traces of one message in call order, with no access check.
+   * Callers check access first: `getMessageTraces` (chat owner) and the
+   * benchmark trial traces route (`benchmarks:read` + `data_agent:read`, chat
+   * of that benchmark). Traces hold prompts, which can hold value-index
+   * values: never log them.
+   */
+  async listTracesForMessage(messageId: string) {
     return this.prisma.llmTrace.findMany({
       where: { messageId },
       orderBy: { callIndex: 'asc' },
