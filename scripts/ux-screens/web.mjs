@@ -218,6 +218,81 @@ const researchChatDetail = {
     },
   ],
 };
+// DA4.16 (#349): Deep research in the chat. ch-8 is an empty chat where a research
+// question is asked and streams (the `research` stream below); ch-9 a finished
+// research report with its findings, evidence and queries (content invented).
+const RESEARCH_QUESTION = 'Why did maintenance cost rise in Q3, and where should we act first?';
+const researchBrief = {
+  interpretation: 'Explain the Q3 rise in maintenance cost and rank where to act first',
+  concepts: [
+    { name: 'maintenance_cost', displayName: 'Maintenance cost', role: 'measure', status: 'full', definition: 'Approved labour and parts cost of a work order', source: 'business_model' },
+    { name: 'work_order', displayName: 'Work order', role: 'entity', status: 'full', definition: null, source: 'business_model' },
+    { name: 'asset', displayName: 'Asset', role: 'entity', status: 'full', definition: null, source: 'business_model' },
+    { name: 'contract_rate', displayName: 'Contract rate', role: 'attribute', status: 'none', definition: null, source: 'business_model' },
+  ],
+  population: null,
+  timeScope: 'Q3 2026 against Q2 2026',
+  subQuestions: [
+    { id: 'sq1', text: 'How much did maintenance cost rise from Q2 to Q3?', purpose: 'Size of the rise', dependsOn: [], concepts: ['maintenance_cost'] },
+    { id: 'sq2', text: 'Which regions account for the rise?', purpose: 'Where', dependsOn: ['sq1'], concepts: ['maintenance_cost', 'asset'] },
+    { id: 'sq3', text: 'Is the rise in more orders or a higher cost per order?', purpose: 'Volume or price', dependsOn: ['sq2'], concepts: ['work_order'] },
+    { id: 'sq4', text: 'Which contractors charged more per order?', purpose: 'Who', dependsOn: [], concepts: ['contract_rate'] },
+  ],
+  noData: ['Contract rate'],
+  assumptions: ['Cost means approved work order cost: labour and parts'],
+  dropped: { concepts: 0, subQuestions: 0 },
+  toolCalls: 6,
+};
+const researchEvidence = (over) => ({
+  concepts: [{ name: 'Maintenance cost', definition: 'Approved labour and parts cost of a work order.', rulesApplied: ['Approved work orders only'] }],
+  path: ['Work order is performed on Asset', 'Asset is located in Region'],
+  mappings: [{ concept: 'Maintenance cost', dataset: 'work_orders', fields: ['labour_cost', 'parts_cost'] }],
+  metrics: [], datasets: ['work_orders', 'assets'], columns: ['work_orders.labour_cost', 'work_orders.parts_cost', 'assets.region'],
+  joins: [{ relationship: 'work order is performed on asset', from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }],
+  filters: [{ column: 'work_orders.status', operator: '=', value: 'approved' }],
+  timeWindow: 'Q2 and Q3 2026', grain: 'region', queries: [], checks: [{ name: 'total_check', outcome: 'ok', detail: 'The regions add up to the total rise' }, { name: 'declared_joins', outcome: 'ok' }],
+  caveats: [], source: 'parsed_sql', ...over,
+});
+const researchFindings = [
+  { id: 'f1', subQuestionId: 'sq1', statement: 'Maintenance cost rose 18% from Q2 to Q3, from $5.1M to $6.0M.', status: 'confirmed', primary: true, columns: ['quarter', 'maintenance_cost'], rowCount: 2, truncated: false,
+    evidence: researchEvidence({ grain: 'quarter', joins: [], path: [] }) },
+  { id: 'f2', subQuestionId: 'sq2', statement: 'Permian accounts for 61% of the rise ($0.56M of $0.92M).', status: 'confirmed', primary: false, columns: ['region', 'rise'], rowCount: 4, truncated: false,
+    chart: { type: 'bar', title: 'Rise in maintenance cost by region, Q2 to Q3', xAxisLabel: 'Region', yAxisLabel: 'Rise ($M)', categories: ['Permian', 'Eagle Ford', 'Bakken', 'Other'], series: [{ label: 'Rise ($M)', data: [0.56, 0.18, 0.12, 0.06] }], layout: 'horizontal', alternatives: ['bar', 'pie'] },
+    evidence: researchEvidence() },
+  { id: 'f3', subQuestionId: 'sq3', statement: 'In Permian, emergency work orders on compressors rose by 42; the cost per order barely moved.', status: 'inconclusive', reason: 'The order counts come from one route only; the second route could not run on the same period', primary: false, columns: ['region', 'orders', 'cost_per_order'], rowCount: 4, truncated: false,
+    evidence: researchEvidence({ checks: [{ name: 'second_route', outcome: 'inconclusive', detail: 'The second route could not run on the same period' }] }) },
+];
+const researchReportText = [
+  'Maintenance cost rose 18% in Q3. Permian drove 61% of the rise, from more emergency work orders on compressors rather than a higher cost per order. Act first on Permian compressor maintenance.',
+  '', '## What we found', '', '[f1] Rose 18%.', '', '## What we could not answer', '', '- Which contractors charged more per order?', '', '## Assumptions', '', '- Cost means approved work order cost: labour and parts',
+].join('\n');
+const researchMetadata = {
+  mode: 'deep_research', datasetsUsed: ['work_orders', 'assets'], durationMs: 158000, tokensUsed: { prompt: 52400, completion: 8100, total: 60500 },
+  caveats: ['Contract rates have no data mapped yet, so price changes by contractor were not analysed.'],
+  research: {
+    brief: researchBrief, located: [], reflections: [], scopeOutcome: 'brief',
+    limits: { maxSubQuestions: 8, maxQueries: 20, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 300, budgetUsd: 2, intermediateRowCap: 10000 },
+    report: {
+      answer: researchReportText, findings: researchFindings,
+      unanswered: [{ what: 'Which contractors charged more per order?', reason: 'The concept "Contract rate" has no data mapped yet' }],
+      assumptions: ['Cost means approved work order cost: labour and parts'],
+      stoppedBy: null, writer: 'model', slots: { placed: 9, unknown: 0 }, outsideContext: null,
+      totals: { subQuestions: 3, plannedSubQuestions: 4, queries: 7, llmCalls: 22, durationMs: 158000, costUsd: 0.72, costKnown: true },
+    },
+  },
+  evidence: researchFindings[0].evidence,
+  executedQueries: researchChatDetail.messages[1].metadata.executedQueries.map((q) => ({ ...q, id: q.id.replace('sq', 'q-sq') })),
+};
+const researchRunChatDetail = {
+  id: 'ch-8', name: 'Maintenance cost in Q3', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(2), updatedAt: ago(2), messages: [],
+};
+const researchReportChatDetail = {
+  id: 'ch-9', name: 'Why did maintenance cost rise in Q3?', ontologyId: 'o-2', ontology: chats[1].ontology, ownerId: 'u-1', createdAt: ago(20), updatedAt: ago(17),
+  messages: [
+    { id: 'msg-61', chatId: 'ch-9', role: 'user', content: RESEARCH_QUESTION, status: 'complete', createdAt: ago(20) },
+    { id: 'msg-62', chatId: 'ch-9', role: 'assistant', status: 'complete', createdAt: ago(17), content: researchReportText, metadata: researchMetadata, feedback: null },
+  ],
+};
 // DA4.18: answer feedback. ch-2 is an answer the owner can rate; the Review tab lists
 // what people said about answers over the asset maintenance ontology (content invented).
 const overdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM work_orders w\nJOIN assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed' AND w.due_date < CURRENT_DATE\nGROUP BY a.region\nORDER BY overdue_orders DESC";
@@ -447,8 +522,30 @@ const ANSWERED_TEXT = [
   '| Haynesville | 33 | 6.0 |',
   '| Gulf Coast | 18 | 3.7 |',
 ].join('\n');
+// DA4.16: a Deep research run caught while it investigates: the brief is up, two
+// sub-questions are done, the third runs and the fourth waits. Stays open.
+const rb = (sq, used) => ({ subQuestions: sq, maxSubQuestions: 8, queries: used, maxQueries: 20, llmCalls: sq * 5 + 3, maxLlmCalls: 40, elapsedSeconds: 0, costUsd: null, costKnown: false });
+const RESEARCH_STREAM = [
+  { wait: 0, e: { type: 'message_start' } },
+  { wait: 0, e: { type: 'discovery_start' } },
+  { wait: 300, e: { type: 'discovery_complete' } },
+  { wait: 0, e: { type: 'phase_start', phase: 'research_scope' } },
+  { wait: 1500, e: { type: 'phase_complete', phase: 'research_scope' } },
+  { wait: 0, e: { type: 'research_brief', brief: researchBrief } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq1', text: researchBrief.subQuestions[0].text, purpose: 'Size of the rise', dependsOn: [], index: 1, total: 4 } },
+  { wait: 900, e: { type: 'tool_end', subQuestionId: 'sq1', stepId: 1, name: 'query_database', queryId: 'q1', result: '2 rows returned' } },
+  { wait: 300, e: { type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed', durationMs: 21000, queries: 1, budget: rb(1, 1) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq2', text: researchBrief.subQuestions[1].text, purpose: 'Where', dependsOn: ['sq1'], index: 2, total: 4 } },
+  { wait: 700, e: { type: 'tool_end', subQuestionId: 'sq2', stepId: 1, name: 'query_database', queryId: 'q2', result: '4 rows returned' } },
+  { wait: 300, e: { type: 'tool_end', subQuestionId: 'sq2', stepId: 2, name: 'query_database', queryId: 'q3', result: '1 row returned' } },
+  { wait: 300, e: { type: 'sub_question_complete', subQuestionId: 'sq2', findingId: 'f2', status: 'confirmed', durationMs: 34000, queries: 2, budget: rb(2, 3) } },
+  { wait: 0, e: { type: 'sub_question_start', subQuestionId: 'sq3', text: researchBrief.subQuestions[2].text, purpose: 'Volume or price', dependsOn: ['sq2'], index: 3, total: 4 } },
+  { wait: 0, e: { type: 'phase_start', subQuestionId: 'sq3', phase: 'sql_builder' } },
+];
+
 const STREAMS = {
   live: STREAM_HEAD,
+  research: RESEARCH_STREAM,
   done: [
     ...STREAM_HEAD,
     { wait: 1200, e: { type: 'text', content: ANSWERED_TEXT } },
@@ -492,6 +589,37 @@ const askAndWaitForAnswer = async (p) => {
   await input.press('Enter');
   await p.getByRole('button', { name: /^Answered in/ }).waitFor({ timeout: 20_000 });
   await p.waitForTimeout(600);
+};
+
+// DA4.16: the mode control set to Deep research, with its hint, under a Standard answer.
+const chooseDeepResearch = async (p) => {
+  await p.getByRole('button', { name: 'Deep research' }).click();
+  await p.getByTestId('deep-research-hint').waitFor();
+  await p.getByPlaceholder('Ask a question to investigate...').fill(RESEARCH_QUESTION);
+  await p.getByTestId('investigate-further').scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
+};
+// DA4.16: a Deep research question sent and caught while it investigates.
+const askResearchQuestion = async (p) => {
+  await p.getByRole('button', { name: 'Deep research' }).click();
+  const input = p.getByPlaceholder('Ask a question to investigate...');
+  await input.fill(RESEARCH_QUESTION);
+  await input.press('Enter');
+  await p.locator('[data-testid="research-finding-row"][data-state="running"]').waitFor({ timeout: 20_000 });
+  await p.waitForTimeout(1500);
+  // The findings and "Answer now" are the subject: bring the foot of the run into view
+  await p.getByTestId('research-findings-card').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await p.waitForTimeout(400);
+};
+// DA4.16: a finding's "View queries" opens the Insights panel at its group.
+const viewFindingQueries = async (p) => {
+  const finding = p.getByTestId('report-finding').nth(1);
+  await finding.getByText(/^Permian accounts for/).click();
+  await finding.getByTestId('report-finding-queries').click();
+  await p.locator('[data-insights-finding="f2"] [data-testid="sql-query-entry"]').first().waitFor({ timeout: 10_000 });
+  await p.waitForTimeout(800);
+  await finding.scrollIntoViewIfNeeded();
+  await p.waitForTimeout(400);
 };
 
 // Opens the Insights panel (a drawer on a phone) from the chat header.
@@ -752,7 +880,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail })[m[1]] ?? chatDetail],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -829,6 +957,12 @@ const SHOTS = [
   { name: 'agent-insights', path: '/agent/ch-6', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openInsights },
   { name: 'agent-insights-research', path: '/agent/ch-7', settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await openInsights(p); await p.getByText('Finding 3', { exact: true }).click(); await p.waitForTimeout(500); await p.getByText(/^This step ran on combined results/).scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
   // DA4.18: the feedback row on an answer, the "Not right" form and the ontology's Review tab.
+  // DA4.16 (#349): Deep research switched on (`research` answers the features route with it on).
+  { name: 'agent-research-toggle', path: '/agent/ch-6', research: true, settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: chooseDeepResearch },
+  { name: 'agent-research-running', path: '/agent/ch-8', research: true, stream: 'research', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: askResearchQuestion },
+  { name: 'agent-research-report', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'research-report-card') },
+  { name: 'agent-research-findings', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'report-findings') },
+  { name: 'agent-research-queries', path: '/agent/ch-9', research: true, settle: 1500, viewports: ['desktop'], modes: ['light', 'dark'], action: viewFindingQueries },
   { name: 'agent-feedback', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: scrollToFeedback },
   { name: 'agent-feedback-form', path: '/agent/ch-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: fillFeedbackForm },
   { name: 'ontology-review', path: '/ontologies/o-2?section=review', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500 },
@@ -909,6 +1043,10 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          // Deep research (DA4.16) is off unless the shot turns it on, as in the product
+          if (/\/data-agent\/features$/.test(path)) {
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, research: { enabled: Boolean(shot.research) }, suggestions: { enabled: true } } } });
+          }
           if (/\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/stream$/.test(path)) {
             // Streamed with real pauses by streamServer (#357)
             return route.continue({ url: `http://localhost:${STREAM_PORT}/stream/${shot.stream ?? 'live'}` });
