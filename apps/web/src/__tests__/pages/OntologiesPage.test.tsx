@@ -476,4 +476,53 @@ describe('OntologiesPage', () => {
       expect(await screen.findByText('"Test Ontology" is off for the Data Agent')).toBeInTheDocument();
     });
   });
+
+  describe('Benchmark suite chip (BM.29, #300)', () => {
+    const ontology = (id: string, name: string, benchmarkSuiteKey: string | null) => ({
+      id,
+      name,
+      description: null,
+      semanticModelId: 'sm-1',
+      semanticModel: { name: 'Model', status: 'ready' },
+      status: 'ready',
+      nodeCount: 3,
+      relationshipCount: 2,
+      errorMessage: null,
+      dataAgentEnabled: benchmarkSuiteKey === null,
+      benchmarkSuiteKey,
+      createdByUserId: null,
+      createdAt: '2026-12-20T10:00:00Z',
+      updatedAt: '2026-12-20T10:00:00Z',
+    });
+
+    it('marks an ontology a benchmark suite owns, and no other', async () => {
+      server.use(
+        http.get('*/api/ontologies', () =>
+          HttpResponse.json({
+            data: {
+              items: [
+                ontology('o-1', 'Knecta fixture', 'knecta-fixture'),
+                ontology('o-2', 'Sales', null),
+                ontology('o-3', 'Legacy', undefined as unknown as null),
+              ],
+              total: 3,
+              page: 1,
+              pageSize: 20,
+              totalPages: 1,
+            },
+          }),
+        ),
+      );
+      render(<OntologiesPage />);
+
+      const suiteRow = (await screen.findByText('Knecta fixture')).closest('tr') as HTMLElement;
+      expect(within(suiteRow).getByText('Benchmark suite')).toBeInTheDocument();
+      const salesRow = screen.getByText('Sales').closest('tr') as HTMLElement;
+      expect(within(salesRow).queryByText('Benchmark suite')).not.toBeInTheDocument();
+      // An older API without the field: no chip
+      const legacyRow = screen.getByText('Legacy').closest('tr') as HTMLElement;
+      expect(within(legacyRow).queryByText('Benchmark suite')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Benchmark suite')).toHaveLength(1);
+    });
+  });
 });

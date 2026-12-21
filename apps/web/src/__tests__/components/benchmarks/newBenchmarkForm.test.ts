@@ -9,7 +9,9 @@ import {
   generatedUnavailableReason,
   isValid,
   newArm,
+  suiteHasHints,
   toCreateBody,
+  toEstimateBody,
   validateForm,
   type BenchmarkFormState,
 } from '../../../components/benchmarks/new/form';
@@ -19,7 +21,7 @@ import type { BenchmarkDetail, BenchmarkGeneratedSemantics } from '../../../type
 const providers: LLMProviderInfo[] = [{ id: 'p1', type: 'openai', name: 'OpenAI', enabled: true, isDefault: true, model: 'gpt-5.5' }];
 
 function state(over: Partial<BenchmarkFormState> = {}): BenchmarkFormState {
-  return { name: 'Run', suite: 'knecta-fixture', categories: ['a', 'b'], arms: [newArm('p1')], trials: '3', budget: '20', timeout: '180', ...over };
+  return { name: 'Run', suite: 'knecta-fixture', categories: ['a', 'b'], arms: [newArm('p1')], trials: '3', budget: '20', timeout: '180', hints: false, ...over };
 }
 
 describe('new benchmark form helpers', () => {
@@ -139,5 +141,45 @@ describe('semantics and ontology suites', () => {
     } as unknown as BenchmarkDetail;
     const result = formFromBenchmark(source, providers, FALLBACK_DEFAULTS, 'knecta-fixture');
     expect(result.state.arms.map((a) => a.semantics)).toEqual(['generated', 'gold', 'gold']);
+  });
+});
+
+describe('public pack hints (BM.29, #300)', () => {
+  it('suiteHasHints: only a public pack that ships hints', () => {
+    const pack = (hintsAvailable: boolean) => ({
+      publicPack: { gradingRule: 'bird_ex', hintsAvailable, publisher: 'BIRD', homepage: '', licence: 'CC-BY-SA-4.0', sourceQuestions: 500, sampleSize: 150 },
+    });
+    expect(suiteHasHints(pack(true))).toBe(true);
+    expect(suiteHasHints(pack(false))).toBe(false);
+    expect(suiteHasHints({ publicPack: null })).toBe(false);
+    expect(suiteHasHints({})).toBe(false);
+    expect(suiteHasHints(null)).toBe(false);
+  });
+
+  it('sends hints in both bodies only for a suite with hints, off by default', () => {
+    expect(toEstimateBody(state(), ['a', 'b'], true).hints).toBe(false);
+    expect(toEstimateBody(state({ hints: true }), ['a', 'b'], true).hints).toBe(true);
+    expect(toCreateBody(state({ hints: true }), ['a', 'b'], true).hints).toBe(true);
+    // A suite without hints: never sent, whatever the state holds
+    expect(toEstimateBody(state({ hints: true }), ['a', 'b'])).not.toHaveProperty('hints');
+    expect(toCreateBody(state({ hints: true }), ['a', 'b'], false)).not.toHaveProperty('hints');
+  });
+
+  it('formFromBenchmark keeps hints only when the source recorded true', () => {
+    const base = {
+      name: 'BIRD run',
+      suiteKey: 'bird-minidev',
+      arms: [{ ref: 'a1', label: 'Gen', provider: 'openai', model: 'gpt-5.5', mode: 'ontology', semantics: 'generated' }],
+      trialsPerQuestion: 1,
+      budgetUsd: 20,
+      trialTimeoutSeconds: 180,
+      questionFilter: null,
+    };
+    const run = (hints: unknown) =>
+      formFromBenchmark({ ...base, hints } as unknown as BenchmarkDetail, providers, FALLBACK_DEFAULTS, 'bird-minidev').state.hints;
+    expect(run(true)).toBe(true);
+    expect(run(false)).toBe(false);
+    expect(run(null)).toBe(false);
+    expect(run(undefined)).toBe(false);
   });
 });
