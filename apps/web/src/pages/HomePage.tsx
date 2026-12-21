@@ -1,21 +1,28 @@
-import { useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Alert, Button, Grid, Stack } from '@mui/material';
+import { useState } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { Box, Button, Grid, Skeleton, Stack, Typography } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
-import { useNotifications } from '../contexts/NotificationContext';
 import { createDataChat } from '../services/api';
-import { useHomeDashboard } from '../hooks/useHomeDashboard';
-import type { HomeDashboardData } from '../hooks/useHomeDashboard';
+import { useHomeSummary } from '../hooks/useHomeSummary';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
-import { HeroBanner } from '../components/home/HeroBanner';
-import { PipelineStatusStrip } from '../components/home/PipelineStatusStrip';
+import { usePermissions } from '../hooks/usePermissions';
+import type { HomeSectionName, HomeSummary } from '../types';
+import { AskComposer, type AskSubmission } from '../components/ask';
 import { SetupStepper } from '../components/home/SetupStepper';
-import { RecentConversations } from '../components/home/RecentConversations';
-import { RecentActivity } from '../components/home/RecentActivity';
-import { PlatformSummary } from '../components/home/PlatformSummary';
-import { HomeQuickActions } from '../components/home/HomeQuickActions';
-import { ErrorBanner, PageContainer, PageHeader } from '../ui';
+import { RecentChats } from '../components/home/RecentChats';
+import { AttentionList } from '../components/home/AttentionList';
+import { OntologyStatusLine } from '../components/home/OntologyStatusLine';
+import { YourDataFooter } from '../components/home/YourDataFooter';
+import { SectionLoadError } from '../components/home/HomeSection';
+import { LLM_PROVIDERS_ADMIN_PATH } from '../components/data-agent/NoLlmProviderBanner';
+import { ErrorBanner, ListSkeleton, PageContainer, PageHeader, useBreakpoint } from '../ui';
+
+/** Where home remembers the data the user last chose to ask. */
+export const HOME_ONTOLOGY_STORAGE_KEY = 'knecta.home.ontologyId';
+
+/** Home's column: one left edge, at most 860 px. */
+const COLUMN_MAX_WIDTH = 860;
 
 /** "Good morning" / "Good afternoon" / "Good evening", from the local hour. */
 function greeting(hour: number = new Date().getHours()): string {
@@ -32,126 +39,208 @@ function firstName(displayName: string | null | undefined, email: string | undef
   return local || null;
 }
 
-function getNextSetupStep(
-  data: HomeDashboardData,
-): { label: string; path: string } | undefined {
-  if (data.connectionsTotal === 0)
-    return { label: 'Connect a database to get started', path: '/connections' };
-  if (data.readyModelsCount === 0)
-    return { label: 'Generate a semantic model to continue', path: '/semantic-models/new' };
-  if (data.readyOntologiesCount === 0)
-    return { label: 'Create an ontology from your model', path: '/ontologies' };
-  return undefined;
+function readStoredOntologyId(): string | null {
+  try {
+    return window.localStorage.getItem(HOME_ONTOLOGY_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeOntologyId(id: string): void {
+  try {
+    window.localStorage.setItem(HOME_ONTOLOGY_STORAGE_KEY, id);
+  } catch {
+    // Storage unavailable (private mode): the choice lasts for this visit only.
+  }
+}
+
+/** The counts the setup stepper reads, from the summary's setup step (until #402 replaces it). */
+function setupCounts(summary: HomeSummary) {
+  const step = summary.setup?.step ?? (summary.state === 'new' ? 'connect' : 'model');
+  return {
+    connectionsTotal: summary.counts?.connections ?? (step === 'connect' ? 0 : 1),
+    readyModelsCount: step === 'ontology' ? 1 : 0,
+    readyOntologiesCount: 0,
+    chatsTotal: 0,
+  };
 }
 
 export default function HomePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { browserPermission, requestBrowserPermission, isSupported } = useNotifications();
-  const dashboard = useHomeDashboard();
+  const { hasPermission } = usePermissions();
+  const { isPhone } = useBreakpoint();
+  const { summary, isLoading, error, refresh } = useHomeSummary();
   const { settings } = useUserSettings();
-  const { defaultProvider } = useLlmProviders(settings?.defaultProvider ?? undefined);
+  const {
+    providers,
+    defaultProvider,
+    isLoading: providersLoading,
+    error: providersError,
+  } = useLlmProviders(settings?.defaultProvider ?? undefined);
 
-  // Request permission on first visit
-  useEffect(() => {
-    if (isSupported && browserPermission === 'default') {
-      requestBrowserPermission();
-    }
-  }, [isSupported, browserPermission, requestBrowserPermission]);
-
-  const handleAskQuestion = async (ontologyId: string, question: string) => {
-    try {
-      const chat = await createDataChat({
-        name: question.slice(0, 60),
-        ontologyId,
-        llmProvider: defaultProvider,
-      });
-      navigate(`/agent/${chat.id}`, { state: { initialQuestion: question } });
-    } catch (err) {
-      // Silently fail — user can navigate to agent page manually
-      console.error('Failed to create chat:', err);
-    }
-  };
+  const [question, setQuestion] = useState('');
+  const [chosenOntologyId, setChosenOntologyId] = useState<string | null>(readStoredOntologyId);
 
   const name = firstName(user?.displayName, user?.email);
+  const greetingLine = name ? `${greeting()}, ${name}` : greeting();
+  const retry = () => void refresh();
+
+  // --- First run or setup: today's stepper until #402 -----------------------
+  if (summary && summary.state !== 'ready') {
+    return (
+      <PageContainer>
+        <PageHeader title={greetingLine} subtitle="Set up your data to start asking questions." />
+        <Stack spacing={{ xs: 2, sm: 3 }}>
+          <ErrorBanner error={error} onRetry={retry} />
+          <SetupStepper {...setupCounts(summary)} />
+        </Stack>
+      </PageContainer>
+    );
+  }
+
+  // --- Ready to ask ---------------------------------------------------------
+  const failed = (section: HomeSectionName) => summary?.sectionErrors.includes(section) ?? false;
+
+  // Only ontologies the summary offers can be chosen: one switched off for the
+  // Data Agent is never in the list, so a stored id for it falls back.
+  const ontologies = summary?.ontologies ?? [];
+  const offered = (id: string | null) => id !== null && ontologies.some((o) => o.id === id);
+  const selectedId = offered(chosenOntologyId)
+    ? chosenOntologyId
+    : offered(summary?.defaultOntologyId ?? null)
+      ? summary!.defaultOntologyId
+      : (ontologies[0]?.id ?? null);
+  const selected = ontologies.find((o) => o.id === selectedId) ?? null;
+
+  const handleOntologyChange = (id: string) => {
+    setChosenOntologyId(id);
+    storeOntologyId(id);
+  };
+
+  const noProvider = !providersLoading && !providersError && providers.length === 0;
+  const canManageProviders = hasPermission('llm_providers:write');
+  let disabledReason: string | undefined;
+  if (noProvider) {
+    disabledReason = canManageProviders
+      ? 'No AI provider is configured. The Data Agent needs one to answer questions.'
+      : 'No AI provider is configured. The Data Agent needs one to answer questions. Ask an administrator to add one.';
+  } else if (summary && ontologies.length === 0) {
+    disabledReason = failed('ontologies')
+      ? 'The data you can ask could not be loaded.'
+      : 'No data is available to ask yet.';
+  }
+
+  const handleAsk = async ({ text, ontologyId, mode }: AskSubmission) => {
+    // A failure is thrown on to the composer, which shows it with "Try again" and keeps the text.
+    const chat = await createDataChat({
+      name: text.slice(0, 60),
+      ontologyId,
+      llmProvider: defaultProvider,
+    });
+    storeOntologyId(ontologyId);
+    navigate(`/agent/${chat.id}`, { state: { initialQuestion: text, initialMode: mode } });
+  };
+
+  const showAttention = failed('attention') || (summary?.attention?.length ?? 0) > 0;
+  const loadingFirst = isLoading && !summary;
 
   return (
-    <PageContainer width="wide">
-      <PageHeader
-        title={name ? `${greeting()}, ${name}` : greeting()}
-        subtitle="Where your data stands, and what to do next."
-      />
+    <PageContainer>
+      <Box sx={{ maxWidth: COLUMN_MAX_WIDTH, minWidth: 0 }}>
+        <Stack spacing={{ xs: 2, sm: 3 }}>
+          <Box>
+            <Typography variant="body1" color="text.secondary">
+              {greetingLine}
+            </Typography>
+            <Typography
+              variant="h4"
+              component="h1"
+              sx={{ fontSize: { xs: '1.75rem', sm: '2.5rem' }, overflowWrap: 'anywhere' }}
+            >
+              What do you want to know?
+            </Typography>
+          </Box>
 
-      <Stack spacing={{ xs: 2, sm: 3 }}>
-        {/* Notification Permission Banner */}
-        {isSupported && browserPermission === 'default' && (
-          <Alert
-            severity="info"
-            action={
-              <Button color="inherit" size="small" onClick={requestBrowserPermission}>
-                Enable
-              </Button>
-            }
-          >
-            Enable notifications to know when your models and analyses complete.
-          </Alert>
-        )}
+          <ErrorBanner error={error} onRetry={retry} />
 
-        {/* The dashboard failed to load: say so first, with a retry. */}
-        {dashboard.error && (
-          <ErrorBanner error={dashboard.error} onRetry={dashboard.refresh} />
-        )}
+          {loadingFirst ? (
+            <Box data-testid="home-loading">
+              <Skeleton variant="rounded" height={isPhone ? 136 : 120} sx={{ borderRadius: 3 }} />
+              <Skeleton variant="text" width="60%" sx={{ mt: 1 }} />
+            </Box>
+          ) : (
+            summary && (
+              <Stack spacing={1}>
+                <AskComposer
+                  variant="hero"
+                  autoFocus
+                  value={question}
+                  onChange={setQuestion}
+                  onSubmit={handleAsk}
+                  ontologies={ontologies.map((o) => ({ id: o.id, name: o.name }))}
+                  ontologyId={selectedId}
+                  onOntologyChange={handleOntologyChange}
+                  disabled={noProvider || ontologies.length === 0}
+                  disabledReason={disabledReason}
+                  placeholder={selected ? `Ask a question about ${selected.name}` : 'Ask a question about your data'}
+                />
+                {noProvider && canManageProviders && (
+                  <Box>
+                    <Button component={RouterLink} to={LLM_PROVIDERS_ADMIN_PATH} size="small" sx={{ minHeight: 44 }}>
+                      Add a provider
+                    </Button>
+                  </Box>
+                )}
+                {failed('ontologies') && <SectionLoadError onRetry={retry} />}
+                {selected && <OntologyStatusLine ontology={selected} />}
+              </Stack>
+            )
+          )}
 
-        <HeroBanner
-          mode={dashboard.mode}
-          readyOntologies={dashboard.readyOntologies}
-          totalDatasets={dashboard.totalDatasets}
-          isLoading={dashboard.isLoading}
-          onAskQuestion={handleAskQuestion}
-          nextSetupStep={getNextSetupStep(dashboard)}
-        />
-
-        <PipelineStatusStrip
-          connectionsTotal={dashboard.connectionsTotal}
-          readyModelsCount={dashboard.readyModelsCount}
-          readyOntologiesCount={dashboard.readyOntologiesCount}
-          chatsTotal={dashboard.chatsTotal}
-          isLoading={dashboard.isLoading}
-        />
-
-        {/* Setup Stepper (hidden when all steps complete) */}
-        <SetupStepper
-          connectionsTotal={dashboard.connectionsTotal}
-          readyModelsCount={dashboard.readyModelsCount}
-          readyOntologiesCount={dashboard.readyOntologiesCount}
-          chatsTotal={dashboard.chatsTotal}
-        />
-
-        {/* Two columns from md: recent (8) | sidebar (4) */}
-        <Grid container spacing={{ xs: 2, sm: 3 }}>
-          <Grid item xs={12} md={8}>
-            <Stack spacing={{ xs: 2, sm: 3 }}>
-              <RecentConversations chats={dashboard.recentChats} isLoading={dashboard.isLoading} />
-              <RecentActivity
-                models={dashboard.recentModels}
-                ontologies={dashboard.recentOntologies}
-                isLoading={dashboard.isLoading}
-              />
-            </Stack>
-          </Grid>
-          <Grid item xs={12} md={4}>
-            <Stack spacing={{ xs: 2, sm: 3 }}>
-              <PlatformSummary
-                totalDatasets={dashboard.totalDatasets}
-                totalRelationships={dashboard.totalRelationships}
-                providerCount={dashboard.providerCount}
-                isLoading={dashboard.isLoading}
-              />
-              <HomeQuickActions />
-            </Stack>
-          </Grid>
-        </Grid>
-      </Stack>
+          {loadingFirst ? (
+            <Grid container spacing={{ xs: 2, sm: 3 }}>
+              <Grid item xs={12} md={6}>
+                <ListSkeleton rows={isPhone ? 2 : 3} />
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <ListSkeleton rows={isPhone ? 2 : 3} />
+              </Grid>
+            </Grid>
+          ) : (
+            summary && (
+              <>
+                {(summary.recentChats !== null || failed('recentChats') || showAttention) && (
+                  <Grid container spacing={{ xs: 2, sm: 3 }}>
+                    {(summary.recentChats !== null || failed('recentChats')) && (
+                      <Grid item xs={12} md={showAttention ? 6 : 12}>
+                        <RecentChats
+                          chats={summary.recentChats}
+                          failed={failed('recentChats')}
+                          onRetry={retry}
+                          max={isPhone ? 2 : 3}
+                        />
+                      </Grid>
+                    )}
+                    {showAttention && (
+                      <Grid item xs={12} md={6}>
+                        <AttentionList items={summary.attention} failed={failed('attention')} onRetry={retry} max={3} />
+                      </Grid>
+                    )}
+                  </Grid>
+                )}
+                <YourDataFooter
+                  counts={summary.counts}
+                  failed={failed('counts')}
+                  onRetry={retry}
+                  canAddData={hasPermission('connections:write')}
+                />
+              </>
+            )
+          )}
+        </Stack>
+      </Box>
     </PageContainer>
   );
 }
