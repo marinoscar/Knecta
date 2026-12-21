@@ -2342,6 +2342,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.valueIndex.denyPatterns` | see schema | up to 100 regular expressions | Field names never indexed |
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
+| `dataAgent.businessOntology.enabled` | **false** | boolean | Business concepts in grounding, a "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13). Off, the pack and every prompt are unchanged. Stays off until the benchmark has run with it |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.

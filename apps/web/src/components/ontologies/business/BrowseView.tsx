@@ -6,6 +6,9 @@
  * you type, and pages of 50. A row opens the concept's details.
  *
  * Every filter lives in the URL (the panel owns it).
+ *
+ * On a phone (BO.15) Browse is where the Graph tab opens; "Show graph" sits
+ * beside "Kinds of things" and goes to the graph.
  */
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -20,7 +23,7 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTreeOutlined as TreeIcon, Search as SearchIcon, TableRowsOutlined as ListIcon } from '@mui/icons-material';
+import { AccountTreeOutlined as TreeIcon, HubOutlined as GraphIcon, Search as SearchIcon, TableRowsOutlined as ListIcon } from '@mui/icons-material';
 import { listConcepts } from '../../../services/businessOntology';
 import type { BusinessSummary, ConceptListPage, ConceptListRow } from '../../../services/businessOntology';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint } from '../../../ui';
@@ -65,15 +68,31 @@ function StatusText({ row }: { row: ConceptListRow }) {
 
 const oneLine = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' } as const;
 
+/** "Also called client, account" when the row carries other names. */
+export function alsoCalledText(row: ConceptListRow): string | null {
+  const names = (row.synonyms ?? []).filter((n) => n.trim());
+  return names.length > 0 ? `Also called ${names.join(', ')}` : null;
+}
+
 const COLUMNS: Column<ConceptListRow>[] = [
   {
     key: 'concept',
     header: 'Concept',
-    render: (r) => (
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        {r.displayName || r.name}
-      </Typography>
-    ),
+    render: (r) => {
+      const also = alsoCalledText(r);
+      return (
+        <>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {r.displayName || r.name}
+          </Typography>
+          {also && (
+            <Typography variant="caption" color="text.secondary" sx={{ ...oneLine, maxWidth: 200 }} title={also}>
+              {also}
+            </Typography>
+          )}
+        </>
+      );
+    },
     width: 180,
   },
   { key: 'kindOf', header: 'A kind of', render: (r) => r.kindOf[0] ?? '\u2014', width: 140 },
@@ -107,6 +126,11 @@ function ConceptCard({ row }: { row: ConceptListRow }) {
           .filter(Boolean)
           .join(' \u00b7 ')}
       </Typography>
+      {alsoCalledText(row) && (
+        <Typography variant="caption" color="text.secondary" component="p">
+          {alsoCalledText(row)}
+        </Typography>
+      )}
       {row.summary && (
         <Typography variant="body2" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
           {row.summary}
@@ -123,9 +147,11 @@ export interface BrowseViewProps {
   onChange: (changes: Partial<BrowseState>) => void;
   onOpenConcept: (name: string) => void;
   toolbarProps: ScaleToolbarProps;
+  /** Phone only: "Show graph" (BO.15). */
+  onShowGraph?: () => void;
 }
 
-export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept, toolbarProps }: BrowseViewProps) {
+export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept, toolbarProps, onShowGraph }: BrowseViewProps) {
   const { isPhone } = useBreakpoint();
   const [page, setPage] = useState<ConceptListPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -165,7 +191,7 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
       variant={selected ? 'filled' : 'outlined'}
       onClick={onClick}
       aria-pressed={selected}
-      sx={{ minHeight: { xs: 36, sm: 32 } }}
+      sx={{ minHeight: { xs: 44, sm: 32 }, borderRadius: { xs: 22, sm: 16 } }}
     />
   );
 
@@ -201,14 +227,21 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
       <Box sx={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: { xs: 'column', md: 'row' }, overflow: { xs: 'auto', md: 'hidden' } }}>
         {isPhone ? (
           <Box sx={{ flex: 'none', borderBottom: 1, borderColor: 'divider' }}>
-            <Button
-              startIcon={treeOpen ? <ListIcon /> : <TreeIcon />}
-              onClick={() => setTreeOpen((o) => !o)}
-              aria-expanded={treeOpen}
-              sx={{ m: 1, minHeight: 44 }}
-            >
-              {treeOpen ? 'Hide kinds of things' : 'Kinds of things'}
-            </Button>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, p: 1 }}>
+              <Button
+                startIcon={treeOpen ? <ListIcon /> : <TreeIcon />}
+                onClick={() => setTreeOpen((o) => !o)}
+                aria-expanded={treeOpen}
+                sx={{ minHeight: 44 }}
+              >
+                {treeOpen ? 'Hide kinds of things' : 'Kinds of things'}
+              </Button>
+              {onShowGraph && (
+                <Button variant="outlined" startIcon={<GraphIcon />} onClick={onShowGraph} sx={{ minHeight: 44, ml: 'auto' }}>
+                  Show graph
+                </Button>
+              )}
+            </Box>
             <Collapse in={treeOpen} unmountOnExit>
               {tree}
             </Collapse>
@@ -279,6 +312,7 @@ export function BrowseView({ ontologyId, summary, state, onChange, onOpenConcept
                         onChange={(_e, p) => onChange({ page: p })}
                         siblingCount={isPhone ? 0 : 1}
                         aria-label="Pages of concepts"
+                        sx={{ '& .MuiPaginationItem-root': { minWidth: { xs: 44, sm: 32 }, height: { xs: 44, sm: 32 } } }}
                       />
                     </Box>
                   ) : undefined

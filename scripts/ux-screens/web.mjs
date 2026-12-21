@@ -268,12 +268,24 @@ const BUSINESS_HOOD = {
   ],
   groups: [],
 };
+// BO.15: Browse of o-1 (the phone's Graph tab opens on it) and its summary.
+const listRow = (c) => ({ type: 'entity', degree: c.linkCount, statusReason: null, ...c });
+const BUSINESS_SUMMARY = {
+  concepts: 9, valueTypes: 5, attributes: 31, links: 7,
+  domains: [
+    { name: 'Sales', concepts: 8, attention: { none: 1, partial: 1, conflicting: 1 } },
+    { name: 'Stores', concepts: 1, attention: { none: 1, partial: 0, conflicting: 0 } },
+  ],
+  domainLinks: [],
+  status: { mapped: 5, partial: 1, conflicting: 1, none: 2 },
+  notConnected: 2, calculated: 0,
+};
 const BUSINESS_MODEL = {
   ontologyId: 'o-1', exists: true, name: 'Sales', description: null, specVersion: '0.3.0.dev0', version: 4,
   counts: { concepts: 12, entityTypes: 7, valueTypes: 5, relationships: 18, mappings: 6 }, updatedAt: ago(80),
 };
 const UNCONNECTED = [
-  concept('WeatherReading', 'Weather Reading', 'A measurement of wind and temperature at a store', 'none', [], { linkCount: 0 }),
+  concept('WeatherReading', 'Weather Reading', 'A measurement of wind and temperature at a store', 'none', [], { linkCount: 0, domain: 'Stores' }),
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
 
@@ -285,7 +297,9 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
-async function editYamlWithProblem(p) {
+async function editYamlWithProblem(p, vp) {
+  // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
+  if (vp === 'phone') return;
   await p.getByRole('button', { name: 'Edit YAML' }).first().click();
   await p.waitForTimeout(500);
   const line = p.locator('.cm-line', { hasText: 'concept: Territory' }).first();
@@ -423,11 +437,21 @@ function respond(method, path) {
     [/^\/ontologies$/, () => page(ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
+    [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
+    [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
     [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
-      const rows = q.get('connected') === 'false' ? UNCONNECTED : [BUSINESS_CONCEPTS[3]];
-      return { items: rows, total: rows.length, page: 1, pageSize: Number(q.get('pageSize') ?? 50) };
+      // The most connected concept (Explore's default centre) is Order; Browse lists them all.
+      const all = [...BUSINESS_CONCEPTS, ...UNCONNECTED].map(listRow).sort((a, b) => a.displayName.localeCompare(b.displayName));
+      const rows = q.get('connected') === 'false' ? UNCONNECTED : q.get('sort') === 'degree' ? [BUSINESS_CONCEPTS[3]] : all;
+      return { items: rows, total: rows.length, page: 1, pageSize: Number(q.get('pageSize') ?? 50), totalPages: 1 };
     }],
-    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/neighbourhood$/, () => BUSINESS_HOOD],
+    // The neighbourhood of the concept asked for, so the toolbar's "Centred on" and the drawer agree.
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/neighbourhood$/, (m) => {
+      const name = decodeURIComponent(m[2]);
+      if (BUSINESS_CONCEPTS.some((c) => c.name === name)) return { ...BUSINESS_HOOD, center: name };
+      const alone = UNCONNECTED.find((c) => c.name === name);
+      return alone ? { center: name, truncated: false, concepts: [alone], relationships: [], groups: [] } : BUSINESS_HOOD;
+    }],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
@@ -467,24 +491,26 @@ const SHOTS = [
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
-  { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
-  { name: 'ontology-mapping', path: '/ontologies/o-1?view=mapping', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
+  { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-mapping', phoneScroll: true, path: '/ontologies/o-1?view=mapping', phonePath: '/ontologies/o-1?view=mapping&entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // BO.12: the scale views on the 412-concept ontology, and the Glossary.
-  { name: 'ontology-domains', path: '/ontologies/o-2', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
-  { name: 'ontology-overview', path: '/ontologies/o-2?entry=overview', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000 },
-  { name: 'ontology-explore-search', path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
-  { name: 'ontology-browse', path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
+  { name: 'ontology-domains', phoneScroll: true, path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-overview', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
   { name: 'ontology-glossary', path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
-  { name: 'ontology-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-physical', phoneScroll: true, path: '/ontologies/o-1?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
-  { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
-  { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
+  { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
   { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
-  { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
@@ -523,6 +549,8 @@ async function waitForServer(url, ms = 30_000) {
 }
 
 const only = process.argv.slice(2);
+/** Shots whose page scrolls sideways; the run fails when there are any. */
+const overflowing = [];
 // Never photograph someone else's build: refuse a port that already answers.
 try {
   await fetch(BASE);
@@ -557,10 +585,20 @@ try {
           await route.fulfill({ status: 200, json: { data: body === undefined ? page([]) : body } });
         });
         const p = await context.newPage();
-        await p.goto(BASE + shot.path, { waitUntil: 'networkidle' });
+        await p.goto(BASE + ((vp === 'phone' && shot.phonePath) || shot.path), { waitUntil: 'networkidle' });
         await p.waitForTimeout(shot.settle ?? 800);
-        if (shot.action) await shot.action(p);
+        if (shot.action) await shot.action(p, vp);
+        // A phone shot of the Graph tab starts at the section tabs, so the panel fills the screen.
+        if (vp === 'phone' && shot.phoneScroll) {
+          await p.evaluate(() => document.querySelector('[aria-label="Ontology sections"]')?.scrollIntoView({ block: 'start' }));
+          await p.waitForTimeout(400);
+        }
         const file = `web-${shot.name}-${vp}-${mode}.png`;
+        // No sideways page scroll below desktop width (docs/UX-DESIGN-SYSTEM.md §1).
+        if (VIEWPORTS[vp].width < DESKTOP.width) {
+          const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+          if (scrollWidth > innerWidth) overflowing.push(`${file}: page is ${scrollWidth}px wide in a ${innerWidth}px window`);
+        }
         await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
         console.log(`wrote docs/ux/screenshots/${file}`);
         await context.close();
@@ -568,6 +606,10 @@ try {
     }
   }
   await browser.close();
+  if (overflowing.length > 0) {
+    console.error(`Sideways scroll in ${overflowing.length} shot(s):\n  ${overflowing.join('\n  ')}`);
+    process.exitCode = 1;
+  }
 } finally {
   try {
     process.kill(-server.pid);

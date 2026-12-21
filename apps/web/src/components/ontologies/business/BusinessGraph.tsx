@@ -182,7 +182,7 @@ function Shelf({
       sx={{
         flex: 'none',
         width: { xs: '100%', md: 280 },
-        maxHeight: { xs: 220, md: 'none' },
+        maxHeight: { xs: 180, md: 'none' },
         overflowY: 'auto',
         borderTop: { xs: 1, md: 0 },
         borderLeft: { xs: 0, md: 1 },

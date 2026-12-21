@@ -11,6 +11,10 @@
  * URL: Explore `centre`, `depth`, `limit`, `domain`, `q`, `rel`; Browse
  * `bdomain`, `filter`, `bq`, `page`, `kind`. Physical draws the dataset graph
  * of `GET /graph`. Data comes only through `services/businessOntology.ts`.
+ *
+ * On a phone (below `sm`, BO.15) the tab opens on Browse, the list, with a
+ * "Show graph" action; Domains is a list of domains; the drawer covers the
+ * screen and its editors are read-only.
  */
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -38,7 +42,7 @@ import type {
   Neighbourhood,
 } from '../../../services/businessOntology';
 import type { GraphNode, OntologyGraph as OntologyGraphData } from '../../../types';
-import { EmptyState, ErrorBanner, useConfirm } from '../../../ui';
+import { EmptyState, ErrorBanner, useBreakpoint, useConfirm } from '../../../ui';
 import type { GraphEntry, GraphViewMode } from './GraphToolbar';
 import { BusinessSearchField } from './BusinessSearchField';
 import type { ScaleToolbarProps } from './DomainsView';
@@ -70,9 +74,10 @@ export const DOMAINS_DEFAULT_THRESHOLD = 60;
 
 const ENTRIES: GraphEntry[] = ['domains', 'explore', 'browse', 'overview'];
 
-/** The entry in the URL, else the default for the ontology's size. */
-export function parseEntry(value: string | null, conceptCount: number): GraphEntry {
+/** The entry in the URL, else the default: Browse on a phone, else by the ontology's size. */
+export function parseEntry(value: string | null, conceptCount: number, isPhone = false): GraphEntry {
   if (ENTRIES.includes(value as GraphEntry)) return value as GraphEntry;
+  if (isPhone) return 'browse';
   return conceptCount > DOMAINS_DEFAULT_THRESHOLD ? 'domains' : 'explore';
 }
 
@@ -116,6 +121,7 @@ export function OntologyGraphPanel({
   onPhysicalSelectionChange,
 }: OntologyGraphPanelProps) {
   const [params, setParams] = useSearchParams();
+  const { isPhone } = useBreakpoint();
   const view = parseView(params.get('view'));
   const selected = params.get('concept');
   const conceptTab = parseConceptTab(params.get('tab'));
@@ -203,7 +209,7 @@ export function OntologyGraphPanel({
   const hasConcepts = !!model && model.exists && model.counts.entityTypes > 0;
   const businessView = view !== 'physical';
   const conceptCount = model?.counts.entityTypes ?? 0;
-  const entry = parseEntry(params.get('entry'), conceptCount);
+  const entry = parseEntry(params.get('entry'), conceptCount, isPhone);
   const exploring = businessView && hasConcepts && entry === 'explore';
 
   // The default centre: the most connected concept (of the domain, when filtered).
@@ -574,6 +580,7 @@ export function OntologyGraphPanel({
             onChange={handleBrowseChange}
             onOpenConcept={(name) => handleSelect(name)}
             toolbarProps={{ ...toolbarProps, actions: [] }}
+            onShowGraph={isPhone ? () => handleEntryChange('explore') : undefined}
           />
         </Suspense>
         {drawer}

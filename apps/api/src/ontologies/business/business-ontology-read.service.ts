@@ -163,7 +163,7 @@ export class BusinessOntologyReadService {
   constructor(
     private readonly prisma: PrismaService,
     /** Set by Nest; absent when constructed by hand (the projection's own reader, tests). */
-    @Optional() @Inject(forwardRef(() => BusinessProjectionService)) private readonly projection?: BusinessProjectionService,
+    @Optional() @Inject(forwardRef(() => BusinessProjectionService)) private readonly projection?: InstanceType<typeof BusinessProjectionService>,
   ) {}
 
   /** Load the whole layer. Throws 404 when the ontology does not exist. */

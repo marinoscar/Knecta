@@ -9,6 +9,10 @@
  * owned by `OntologyGraphPanel`). Escape closes it, and focus goes back to
  * where it was before it opened.
  *
+ * On a phone (BO.15) it covers the screen below the app bar, the tabs
+ * scroll sideways, and the YAML and mapping are read-only ("Edit on a larger
+ * screen"); Download stays.
+ *
  * Data comes from `GET /business/concepts/:name` (BO.4, status from BO.6),
  * the concept mapping, and the value types its attributes use.
  */
@@ -17,7 +21,7 @@ import { Alert, Box, Button, Chip, Drawer, IconButton, Snackbar, Tab, Tabs, Tool
 import { Close as CloseIcon, FileDownloadOutlined as DownloadIcon } from '@mui/icons-material';
 import { getConcept, getConceptMapping } from '../../../services/businessOntology';
 import type { ConceptDetail, ConceptMappingResponse, ConceptWriteResult } from '../../../services/businessOntology';
-import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, aboveBottomBar } from '../../../ui';
+import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, aboveBottomBar, useBreakpoint } from '../../../ui';
 import { BUILTIN_VALUE_TYPES } from './businessGraphModel';
 import {
   CONCEPT_TABS,
@@ -129,6 +133,9 @@ export function ConceptDrawer({
   reloadKey = 0,
 }: ConceptDrawerProps) {
   const open = conceptName !== null;
+  const { isPhone } = useBreakpoint();
+  // Editing needs a larger screen: on a phone nothing in the drawer opens an editor.
+  const canEdit = canWrite && !isPhone;
   const [detail, setDetail] = useState<ConceptDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mapping, setMapping] = useState<ConceptMappingResponse | null>(null);
@@ -226,7 +233,7 @@ export function ConceptDrawer({
   const openDownloads = (e: React.MouseEvent<HTMLElement>) => setDownloadAnchor(e.currentTarget);
 
   const shown = detail && detail.name === conceptName ? detail : null;
-  const editingYaml = editRequested && canWrite && tab === 'yaml';
+  const editingYaml = editRequested && canEdit && tab === 'yaml';
   const attributeCount = shown ? shown.attributes.length + shown.flags.length : 0;
   const relationshipCount = shown ? shown.links.length : 0;
 
@@ -268,7 +275,7 @@ export function ConceptDrawer({
                 {shown ? conceptLabel(shown) : conceptName}
               </Typography>
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, gap: 1, flex: 'none' }}>
-                {canWrite && !editingYaml && (
+                {canEdit && !editingYaml && (
                   <Button variant="outlined" size="small" onClick={openYaml} disabled={!shown}>
                     Edit YAML
                   </Button>
@@ -286,18 +293,13 @@ export function ConceptDrawer({
                 </Button>
               </Box>
               <Tooltip title="Close">
-                <IconButton onClick={onClose} aria-label="Close concept details" edge="end" sx={{ flex: 'none' }}>
+                <IconButton onClick={onClose} aria-label="Close concept details" edge="end" sx={{ flex: 'none', minWidth: 44, minHeight: 44 }}>
                   <CloseIcon />
                 </IconButton>
               </Tooltip>
             </Box>
             {/* On a phone the actions take their own line. */}
             <Box sx={{ display: { xs: 'flex', sm: 'none' }, gap: 1, mt: 1 }}>
-              {canWrite && !editingYaml && (
-                <Button variant="outlined" size="small" onClick={openYaml} disabled={!shown} sx={{ minHeight: 44 }}>
-                  Edit YAML
-                </Button>
-              )}
               <Button
                 variant="outlined"
                 size="small"
@@ -362,7 +364,7 @@ export function ConceptDrawer({
                 kpis={kpis}
                 onOpenConcept={onOpenConcept}
                 onTabChange={onTabChange}
-                onAddRelationship={canWrite ? openYaml : undefined}
+                onAddRelationship={canEdit ? openYaml : undefined}
                 onFindSimilar={onFindSimilar ? () => onFindSimilar(shown) : undefined}
               />
             )}
@@ -371,7 +373,7 @@ export function ConceptDrawer({
               <ConceptRelationshipsTab
                 detail={shown}
                 onOpenConcept={onOpenConcept}
-                onAddRelationship={canWrite ? openYaml : undefined}
+                onAddRelationship={canEdit ? openYaml : undefined}
                 onFindSimilar={onFindSimilar ? () => onFindSimilar(shown) : undefined}
               />
             )}
@@ -385,10 +387,11 @@ export function ConceptDrawer({
                 mappingName={mappingName}
                 semanticModelName={semanticModelName}
                 canWrite={canWrite}
-                onEditMapping={canWrite ? () => setMappingEditing(true) : undefined}
+                onEditMapping={canEdit ? () => setMappingEditing(true) : undefined}
+                readOnlyOnPhone={isPhone}
                 onOpenPhysical={onOpenPhysical}
                 mappingEditor={
-                  canWrite && mappingEditing ? (
+                  canEdit && mappingEditing ? (
                     <ConceptMappingEditor
                       ontologyId={ontologyId}
                       detail={shown}

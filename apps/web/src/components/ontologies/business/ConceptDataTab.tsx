@@ -19,7 +19,7 @@ import {
   reasonText,
   type ValueTypeInfo,
 } from './conceptDetailModel';
-import { Code, MappingStatusLabel, SectionHeading, Wrap } from './ConceptDrawerParts';
+import { Code, EditOnLargerScreen, MappingStatusLabel, SectionHeading, Wrap } from './ConceptDrawerParts';
 
 interface DataRow {
   key: string;
@@ -122,6 +122,8 @@ export interface ConceptDataTabProps {
   onOpenPhysical?: () => void;
   /** The mapping editor, shown in place of the read-only YAML while editing (BO.11). */
   mappingEditor?: ReactNode;
+  /** On a phone the mapping is read-only: "Edit on a larger screen" replaces "Edit mapping" (BO.15). */
+  readOnlyOnPhone?: boolean;
 }
 
 export function ConceptDataTab({
@@ -135,6 +137,7 @@ export function ConceptDataTab({
   onEditMapping,
   onOpenPhysical,
   mappingEditor,
+  readOnlyOnPhone = false,
 }: ConceptDataTabProps) {
   const rows = useMemo(() => dataRows(detail, mapping, valueTypes), [detail, mapping, valueTypes]);
   const yamlText = useMemo(() => (mapping?.mapping ? dump(mapping.mapping, { noRefs: true, lineWidth: -1 }) : ''), [mapping]);
@@ -183,13 +186,14 @@ export function ConceptDataTab({
       <SectionHeading
         action={
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            {canWrite && !editing && (
+            {canWrite && !editing && readOnlyOnPhone && <EditOnLargerScreen />}
+            {canWrite && !editing && !readOnlyOnPhone && (
               <Button variant="outlined" size="small" onClick={onEditMapping} disabled={!onEditMapping || !mapping}>
                 Edit mapping
               </Button>
             )}
             {onOpenPhysical && (
-              <Button variant="outlined" size="small" onClick={onOpenPhysical}>
+              <Button variant="outlined" size="small" onClick={onOpenPhysical} sx={{ minHeight: { xs: 44, sm: 'auto' } }}>
                 Open in Physical view
               </Button>
             )}

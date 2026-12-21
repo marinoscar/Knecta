@@ -7,6 +7,9 @@
  *
  * The whole ontology is read-only here: whole-document changes go through
  * import (the page's "Import business model").
+ *
+ * On a phone (below `sm`, BO.15) the tab is read-only for everyone: the
+ * YAML, Copy and the drawer's Download stay, and "Edit on a larger screen" replaces Edit.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dump } from 'js-yaml';
@@ -22,7 +25,8 @@ import {
   type ConceptMappingResponse,
   type ConceptWriteResult,
 } from '../../../services/businessOntology';
-import { CardSkeleton, ErrorBanner, YamlCodeEditor } from '../../../ui';
+import { CardSkeleton, ErrorBanner, YamlCodeEditor, useBreakpoint } from '../../../ui';
+import { EditOnLargerScreen } from './ConceptDrawerParts';
 import { YamlDocumentEditor } from './YamlDocumentEditor';
 
 export type YamlScope = 'concept' | 'ontology' | 'mapping';
@@ -43,6 +47,10 @@ export interface ConceptYamlTabProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
+/** Touch targets of at least 44 px on a phone. */
+const phoneTarget = { minHeight: { xs: 44, sm: 'auto' } } as const;
+const phoneToggle = { minHeight: { xs: 44, sm: 'auto' }, px: { xs: 0.75, sm: '7px' }, textTransform: { xs: 'none', sm: 'uppercase' }, lineHeight: { xs: 1.2, sm: 1.75 } } as const;
+
 const DUMP = { noRefs: true, lineWidth: -1 } as const;
 
 /** A concept or mapping document as YAML text. */
@@ -60,7 +68,8 @@ export function savedMessage(result: ConceptWriteResult): string {
 }
 
 export function ConceptYamlTab({ ontologyId, detail, canWrite, editRequested, onEditRequestChange, mapping, onSaved, onDirtyChange }: ConceptYamlTabProps) {
-  const editing = canWrite && !!editRequested;
+  const { isPhone } = useBreakpoint();
+  const editing = canWrite && !!editRequested && !isPhone;
   const [scope, setScope] = useState<YamlScope>('concept');
   const [ontologyText, setOntologyText] = useState<string | null>(null);
   const [ontologyError, setOntologyError] = useState<string | null>(null);
@@ -152,25 +161,28 @@ export function ConceptYamlTab({ ontologyId, detail, canWrite, editRequested, on
           value={scope}
           onChange={(_e, value: YamlScope | null) => value && setScope(value)}
           aria-label="What the YAML shows"
-          sx={{ flexWrap: 'wrap' }}
+          fullWidth={isPhone}
+          sx={{ flexWrap: { xs: 'nowrap', sm: 'wrap' }, width: { xs: '100%', sm: 'auto' } }}
         >
-          <ToggleButton value="concept">This concept</ToggleButton>
-          <ToggleButton value="ontology">Whole ontology</ToggleButton>
-          <ToggleButton value="mapping">Its mapping</ToggleButton>
+          <ToggleButton value="concept" sx={phoneToggle}>This concept</ToggleButton>
+          <ToggleButton value="ontology" sx={phoneToggle}>Whole ontology</ToggleButton>
+          <ToggleButton value="mapping" sx={phoneToggle}>Its mapping</ToggleButton>
         </ToggleButtonGroup>
         <Box sx={{ flex: 1 }} />
-        {canWrite && scope === 'concept' && (
+        {canWrite && isPhone && <EditOnLargerScreen />}
+        {canWrite && !isPhone && scope === 'concept' && (
           <Button size="small" variant="outlined" startIcon={<EditIcon />} onClick={() => onEditRequestChange?.(true)}>
             Edit
           </Button>
         )}
         <Tooltip title={copied ? 'Copied' : 'Copy to the clipboard'}>
           <span>
-            <Button size="small" variant="outlined" startIcon={<CopyIcon />} onClick={() => void handleCopy()} disabled={shownText === null}>
+            <Button size="small" variant="outlined" startIcon={<CopyIcon />} onClick={() => void handleCopy()} disabled={shownText === null} sx={phoneTarget}>
               {copied ? 'Copied' : 'Copy'}
             </Button>
           </span>
         </Tooltip>
+
       </Box>
 
       {scope === 'ontology' && (

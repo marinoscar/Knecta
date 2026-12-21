@@ -7,23 +7,26 @@
  *
  * Colour is never the only signal: every bubble carries its name. Keyboard
  * and screen-reader users get the same domains as a list of buttons.
+ *
+ * On a phone (BO.15) the bubbles become that list, visible: one row per
+ * domain with its concept count and attention text, 56 px high.
  */
 import { useCallback, useMemo, useState } from 'react';
-import { Box, Button, Typography, useTheme } from '@mui/material';
+import { Box, Button, List, ListItemButton, ListItemText, Typography, useTheme } from '@mui/material';
 import type { Theme } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
-import { BubbleChartOutlined as DomainsIcon } from '@mui/icons-material';
+import { BubbleChartOutlined as DomainsIcon, ChevronRight as OpenIcon } from '@mui/icons-material';
 import type { Core, StylesheetJson } from 'cytoscape';
 import type { BusinessSummary } from '../../../services/businessOntology';
 import { domainColour } from '../../../theme/brand';
-import { EmptyState } from '../../../ui';
+import { EmptyState, useBreakpoint } from '../../../ui';
 import { GraphCanvas } from '../graph/GraphCanvas';
 import type { GraphLegendItem } from '../graph/GraphCanvas';
 import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import { graphFontFamily } from '../graph/graphStyle';
 import { GraphToolbar } from './GraphToolbar';
 import type { GraphToolbarProps } from './GraphToolbar';
-import { buildDomainElements, domainsCountText } from './domainsModel';
+import { attentionText, buildDomainElements, domainsCountText, needsAttention } from './domainsModel';
 
 export type ScaleToolbarProps = Omit<GraphToolbarProps, 'onFit' | 'onZoomIn' | 'onZoomOut' | 'countText'>;
 
@@ -121,10 +124,57 @@ function domainsLegend(theme: Theme): GraphLegendItem[] {
   ];
 }
 
+const nf = new Intl.NumberFormat('en');
+
+/** The phone form of Domains: a list of domains with counts (BO.15). */
+export function DomainsList({ summary, onOpenDomain, toolbarProps }: DomainsViewProps) {
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <GraphToolbar {...toolbarProps} countText={domainsCountText(summary)} />
+      <Box component="nav" aria-label="Domains" sx={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+        {summary.domains.length === 0 ? (
+          <EmptyState Icon={DomainsIcon} title="No domains yet" body="Concepts have no domain. Browse them as a list instead." />
+        ) : (
+          <List disablePadding>
+            {summary.domains.map((d) => {
+              const attention = needsAttention(d.attention) ? attentionText(d.attention) : null;
+              return (
+                <ListItemButton
+                  key={d.name}
+                  divider
+                  onClick={() => onOpenDomain(d.name)}
+                  aria-label={`Explore ${d.name}, ${d.concepts} ${d.concepts === 1 ? 'concept' : 'concepts'}`}
+                  sx={{ minHeight: 56, gap: 1 }}
+                >
+                  <ListItemText
+                    primary={d.name}
+                    primaryTypographyProps={{ fontWeight: 600 }}
+                    secondary={attention}
+                    secondaryTypographyProps={{ color: 'warning.main', fontWeight: 600 }}
+                  />
+                  <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+                    {`${nf.format(d.concepts)} ${d.concepts === 1 ? 'concept' : 'concepts'}`}
+                  </Typography>
+                  <OpenIcon fontSize="small" color="action" aria-hidden />
+                </ListItemButton>
+              );
+            })}
+          </List>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
 /** Positions come with the elements (computed in code), so there is nothing to lay out. */
 const presetLayout = () => {};
 
-export function DomainsView({ summary, onOpenDomain, toolbarProps }: DomainsViewProps) {
+export function DomainsView(props: DomainsViewProps) {
+  const { isPhone } = useBreakpoint();
+  return isPhone ? <DomainsList {...props} /> : <DomainsBubbles {...props} />;
+}
+
+function DomainsBubbles({ summary, onOpenDomain, toolbarProps }: DomainsViewProps) {
   const theme = useTheme();
   const [cy, setCy] = useState<Core | null>(null);
   const mode = theme.palette.mode;

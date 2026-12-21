@@ -32,6 +32,12 @@ import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useC
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
 const GRAPH_MIN_HEIGHT = 360;
+/**
+ * On a phone the toolbar takes three rows and the legend and "Not connected"
+ * shelf sit below the drawing (BO.15): the panel is about one screen high, and
+ * the page scrolls to it, so the drawing keeps room.
+ */
+const PHONE_GRAPH_MIN_HEIGHT = 720;
 
 const BACK = { to: '/ontologies', label: 'Ontologies' };
 
@@ -343,6 +349,7 @@ export default function OntologyDetailPage() {
             ontologyName={ontology.name}
             q={searchParams.get('gq') ?? ''}
             onSearch={(gq) => setSearchParams(gq ? { section: 'glossary', gq } : { section: 'glossary' }, { replace: true })}
+            onOpenConcept={(name) => setSearchParams({ concept: name })}
           />
         </Suspense>
       )}
@@ -361,7 +368,7 @@ export default function OntologyDetailPage() {
           {/* Takes the height the header leaves, never less than the floor. */}
           <Paper
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: GRAPH_MIN_HEIGHT, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT, sm: GRAPH_MIN_HEIGHT }, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
