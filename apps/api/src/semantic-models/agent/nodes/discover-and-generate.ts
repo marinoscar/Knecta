@@ -10,6 +10,7 @@ import { extractJson, extractTokenUsage } from '../utils';
 import { injectFieldDataTypes, isEligibleForSampleData } from '../utils/inject-field-data-types';
 import { Logger } from '@nestjs/common';
 import { createConcurrencyLimiter } from '../utils/concurrency';
+import { FailedTable, FailedTableReasonCode, truncateMessage } from '../report/run-report';
 
 const logger = new Logger('DiscoverAndGenerate');
 
@@ -125,7 +126,7 @@ async function prefetchForeignKeys(
       const fkResult = await discoveryService.getForeignKeys(connectionId, databaseName, schemaName);
       fkCache.set(schemaName, fkResult.data);
     } catch (err) {
-      logger.warn(`Failed to fetch foreign keys for schema ${schemaName}: ${err}`);
+      logger.warn(`Failed to fetch foreign keys for schema ${schemaName} (${(err as Error)?.name ?? "error"})`);
       fkCache.set(schemaName, []);
     }
   }
@@ -156,6 +157,7 @@ async function processOneTable(
     datasets: OSIDataset[];
     allMetrics: OSIMetric[][];
     failedTables: string[];
+    failedTableDetails: FailedTable[];
     tableStatus: TableStatusEntry[];
     tokensUsed: { prompt: number; completion: number; total: number };
     fkCache: Map<string, ForeignKeyInfo[]>;
@@ -166,7 +168,7 @@ async function processOneTable(
   },
 ): Promise<void> {
   const { llm, discoveryService, connectionId, databaseName, modelName, instructions, osiSpecText, emitProgress } = deps;
-  const { datasets, allMetrics, failedTables, tableStatus, tokensUsed, fkCache, startTimeMs, startTime, totalTables, completedCount } = sharedState;
+  const { datasets, allMetrics, failedTables, failedTableDetails, tableStatus, tokensUsed, fkCache, startTimeMs, startTime, totalTables, completedCount } = sharedState;
 
   const dotIdx = tableFQN.indexOf('.');
   const schemaName = tableFQN.substring(0, dotIdx);
@@ -174,6 +176,8 @@ async function processOneTable(
 
   const tableStartTime = new Date().toISOString();
   tableStatus[tableIndex].startedAt = tableStartTime;
+  // Where the table is, so a failure gets a reason code (SMQ.2)
+  let stage: 'discover' | 'llm' | 'parse' = 'discover';
 
   try {
     // --- Phase: Discover ---
@@ -208,7 +212,7 @@ async function processOneTable(
         const statsResult = await discoveryService.getColumnStats(connectionId, databaseName, schemaName, tableName, colName);
         columnStats.set(colName, statsResult.data);
       } catch (err) {
-        logger.warn(`Failed to get stats for ${tableFQN}.${colName}: ${err}`);
+        logger.warn(`Failed to get stats for ${tableFQN}.${colName} (${(err as Error)?.name ?? "error"})`);
       }
     }
 
@@ -236,7 +240,7 @@ async function processOneTable(
         );
         sampleDataMap.set(col.name.toLowerCase(), values);
       } catch (err) {
-        logger.warn(`Failed to get sample values for ${tableFQN}.${col.name}: ${err}`);
+        logger.warn(`Failed to get sample values for ${tableFQN}.${col.name} (${(err as Error)?.name ?? "error"})`);
         sampleDataMap.set(col.name.toLowerCase(), []);
       }
     }
@@ -265,7 +269,9 @@ async function processOneTable(
       osiSpecText: osiSpecText || undefined,
     });
 
+    stage = 'llm';
     const response = await llm.invoke([new HumanMessage(prompt)]);
+    stage = 'parse';
 
     // Track tokens (synchronous accumulation is safe in Node.js)
     const tableTokens = extractTokenUsage(response);
@@ -331,8 +337,15 @@ async function processOneTable(
     logger.log(`Completed table ${tableIndex + 1}/${totalTables}: ${tableFQN} (${tableTokens.total} tokens)`);
 
   } catch (error: any) {
-    // Table failed — log and continue
+    // Table failed — record it with a reason code and continue
+    const reasonCode: FailedTableReasonCode =
+      stage === 'discover' ? 'discovery_failed' : stage === 'llm' ? 'llm_error' : 'invalid_response';
     failedTables.push(tableFQN);
+    failedTableDetails.push({
+      table: tableFQN,
+      reasonCode,
+      message: truncateMessage(error?.message || 'Unknown error'),
+    });
     tableStatus[tableIndex].status = 'failed';
     tableStatus[tableIndex].error = error.message || 'Unknown error';
     tableStatus[tableIndex].completedAt = new Date().toISOString();
@@ -362,7 +375,8 @@ async function processOneTable(
       error: error.message || 'Unknown error',
     });
 
-    logger.warn(`Failed table ${tableIndex + 1}/${totalTables}: ${tableFQN}: ${error.message}`);
+    // Reason code only: a driver or model error message can echo SQL or values
+    logger.warn(`Failed table ${tableIndex + 1}/${totalTables}: ${tableFQN} (${reasonCode})`);
   }
 }
 
@@ -380,6 +394,7 @@ export function createDiscoverAndGenerateNode(
     const datasets: OSIDataset[] = [];
     const allMetrics: OSIMetric[][] = [];
     const failedTables: string[] = [];
+    const failedTableDetails: FailedTable[] = [];
     const tokensUsed = { prompt: 0, completion: 0, total: 0 };
     const startTimeMs = Date.now();
     const startTime = new Date().toISOString();
@@ -425,6 +440,7 @@ export function createDiscoverAndGenerateNode(
       datasets,
       allMetrics,
       failedTables,
+      failedTableDetails,
       tableStatus,
       tokensUsed,
       fkCache,
@@ -459,6 +475,7 @@ export function createDiscoverAndGenerateNode(
       foreignKeys: allForeignKeys,
       tableMetrics: allMetrics,
       failedTables,
+      failedTableDetails,
       tokensUsed,
     };
   };

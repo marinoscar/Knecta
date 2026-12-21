@@ -2042,6 +2042,17 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Semantic Models
+
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and the failure behaviour (SMQ.2).
+
+- `GET /semantic-models/:id` (`semantic_models:read`) returns the model and `lastRun: { id, outcome, failedTables } | null`. `outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
+- `PATCH /semantic-models/:id` with a `model` the structural checks reject answers **422** `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }` and saves nothing. Fatal: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
+- `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
+- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
+
+---
+
 ### Ontologies
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.

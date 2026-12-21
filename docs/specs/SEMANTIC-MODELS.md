@@ -132,7 +132,8 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 #### Agent Graph Flow
 
 ```
-START → discoverAndGenerate → discoverRelationships → generateRelationships → assembleModel → validateModel → persistModel → END
+START → discoverAndGenerate → discoverRelationships → generateRelationships → assembleModel → validateModel ─┬→ persistModel → END
+                                                                                                          └→ failRun (fatal issue or no model) → END
 ```
 
 1. **discoverAndGenerate**: Table-by-table processing - programmatic discovery + focused LLM call per table
@@ -141,6 +142,11 @@ START → discoverAndGenerate → discoverRelationships → generateRelationship
 4. **assembleModel**: Pure programmatic JSON assembly
 5. **validateModel**: Programmatic structural checks + optional LLM quality review
 6. **persistModel**: Save model to database with statistics
+7. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+
+#### Fatal structural checks (SMQ.2)
+
+`validateAndFixModel` (`agent/validation/structural-validator.ts`) returns fatal issues, which fail the run (generation) or refuse the save (PATCH, 422). Besides the existing checks it now treats these as fatal: a relationship whose `from` or `to` names a dataset that does not exist; relationship `from_columns`/`to_columns` and dataset `primary_key` entries that name no field of the dataset; duplicate dataset, field, relationship or metric names; a `primary_key` that is not an array. A column that differs from a field only in letter case is auto-fixed (renamed to the field, recorded in `autoFixes`), not fatal. Messages hold names only.
 
 ---
 
@@ -232,6 +238,7 @@ model SemanticModelRun {
   plan            Json?                     // Agent's discovery plan
   progress        Json?                     // Real-time progress updates
   errorMessage    String?                   @map("error_message")
+  report          Json?                     // SMQ.2 run report, null on older runs
   promptTokens     Int?                     @map("prompt_tokens")      // BM.19
   completionTokens Int?                     @map("completion_tokens")
   totalTokens      Int?                     @map("total_tokens")
@@ -270,6 +277,7 @@ model SemanticModelRun {
 | `plan` | JSONB | No | Reserved for future use (unused in current implementation) |
 | `progress` | JSONB | No | Per-table progress: `{ completedTables, totalTables, percentComplete, partialModel, tableStatus[], tokensUsed, elapsedMs }` |
 | `errorMessage` | String | No | Error details if status is failed |
+| `report` | JSONB | No | Run report (SMQ.2), see "Run report". Written when the run ends, whatever the outcome; null on runs recorded before SMQ.2 |
 | `promptTokens` | Int | No | Prompt tokens of every LLM call of the run (BM.19). Null on runs recorded before the column existed |
 | `completionTokens` | Int | No | Completion tokens of every LLM call of the run |
 | `totalTokens` | Int | No | `promptTokens + completionTokens` |
@@ -357,7 +365,7 @@ GET /api/semantic-models/:id
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** Single semantic model object including full OSI model JSON
+**Response (200):** Single semantic model object including full OSI model JSON and `lastRun: { id, outcome, failedTables } | null` (SMQ.2): the newest run of the model, its report `outcome` (`completed`, `completed_with_warnings`, `failed`, or `null` for a run with no report) and `failedTables` (`[{ table, reasonCode, message }]`, empty when none). `null` when the model has no run.
 
 **Response (404):** Model not found
 
@@ -382,6 +390,8 @@ PATCH /api/semantic-models/:id
 **Response (200):** Updated semantic model object
 
 **Response (404):** Model not found
+
+**Response (422):** When the body carries a `model` that fails the structural checks (see "Fatal structural checks"): `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Nothing is saved.
 
 **Note:** Only name and description can be updated. Model JSON is immutable after generation.
 
@@ -544,6 +554,8 @@ GET /api/semantic-models/runs/:runId
   }
 }
 ```
+
+Once the run has ended it also carries `report` (the run report, `null` on runs recorded before SMQ.2). The same field is returned by the run list of a model (`GET /semantic-models/:id/runs`).
 
 The run also carries its token usage once it has ended (completed or failed): `promptTokens`, `completionTokens`, `totalTokens`, `llmCalls`, `llmProvider` and `llmModel` (all null while it runs, and on runs recorded before BM.19).
 
@@ -800,8 +812,8 @@ POST /api/semantic-models/runs/:runId/stream
 | `table_error` | `{ tableName, error }` | Table processing failed |
 | `text` | `{ content }` | Step description or LLM-generated text |
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
-| `run_complete` | `{ semanticModelId, tokensUsed, failedTables, duration }` | Agent execution completed successfully |
-| `run_error` | `{ message }` | Agent execution failed |
+| `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
+| `run_error` | `{ message, report? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved |
 
 **Error Responses:**
 - **409 Conflict** - Run already executing (claimRun failed)
@@ -811,6 +823,29 @@ POST /api/semantic-models/runs/:runId/stream
 **Note:** No `tool_start` or `tool_result` events — discovery is programmatic via DiscoveryService methods, not LLM-driven tool calls.
 
 ---
+
+### Run report (SMQ.2)
+
+Every ended run stores a report in `semantic_model_runs.report` (version 1; `apps/api/src/semantic-models/agent/report/run-report.ts`; design in `docs/research/semantic-model-quality.md` §5.4). A run that failed before the graph wrote one gets a minimal `failed` report. The report holds counts, names, reason codes and short messages, never a prompt, SQL or warehouse value.
+
+```json
+{
+  "version": 1,
+  "outcome": "completed | completed_with_warnings | failed",
+  "datasets": { "selected": 12, "generated": 11, "failed": [{ "table": "public.orders", "reasonCode": "llm_error", "message": "..." }] },
+  "relationships": { "kept": 14, "rejected": 1 },
+  "metrics": { "kept": 5, "rejected": 0 },
+  "validation": { "fatal": [], "warnings": [], "autoFixes": [] },
+  "review": { "ran": true, "skippedReason": null, "findings": [] },
+  "phases": [{ "name": "discover_and_generate", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
+}
+```
+
+- **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`.
+- **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout), `invalid_response` (the model did not return a JSON object holding a dataset), `unknown_error`.
+- **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`.
+- Validation lists are capped at 200 entries with a closing count line; messages at 500 characters.
+- Later issues add fields; a rewrite keeps the fields it does not know.
 
 ### Token usage of a run (BM.19)
 

@@ -56,3 +56,38 @@ describe('AgentStreamController token usage', () => {
     expect(semanticModelsService.recordRunUsage).toHaveBeenCalledWith('run-1', expect.objectContaining({ promptTokens: 150, llmCalls: 2 }));
   });
 });
+
+describe('AgentStreamController run end (SMQ.2)', () => {
+  const events = (res: any) =>
+    res.raw.write.mock.calls
+      .map((c: any[]) => String(c[0]))
+      .filter((s: string) => s.startsWith('data: '))
+      .map((s: string) => JSON.parse(s.slice(6)));
+
+  it('emits run_error with the report when the graph failed the run', async () => {
+    const { controller, semanticModelsService, res } = setup();
+    const report = { version: 1, outcome: 'failed', validation: { fatal: ['x'] } };
+    semanticModelsService.getRun
+      .mockResolvedValueOnce({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n' })
+      .mockResolvedValueOnce({ id: 'run-1', status: 'failed', errorMessage: 'Structural validation found 1 fatal issue(s): x', semanticModelId: null, report });
+    await controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    const sent = events(res);
+    expect(sent.find((e: any) => e.type === 'run_complete')).toBeUndefined();
+    expect(sent.find((e: any) => e.type === 'run_error')).toEqual({
+      type: 'run_error',
+      message: 'Structural validation found 1 fatal issue(s): x',
+      report,
+    });
+  });
+
+  it('emits run_complete with the failed tables of the report', async () => {
+    const { controller, semanticModelsService, res } = setup();
+    const report = { version: 1, outcome: 'completed_with_warnings', datasets: { failed: [{ table: 's.t2', reasonCode: 'llm_error', message: 'm' }] } };
+    semanticModelsService.getRun
+      .mockResolvedValueOnce({ id: 'run-1', connectionId: 'c', databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n' })
+      .mockResolvedValueOnce({ id: 'run-1', status: 'completed', semanticModelId: 'm', report });
+    await controller.streamAgentRun('run-1', 'u1', {} as any, res);
+    const done = events(res).find((e: any) => e.type === 'run_complete');
+    expect(done).toMatchObject({ semanticModelId: 'm', failedTables: ['s.t2'], report });
+  });
+});

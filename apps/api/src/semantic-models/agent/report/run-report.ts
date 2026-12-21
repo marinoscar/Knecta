@@ -1,0 +1,207 @@
+/**
+ * Run report of a semantic-model generation run (SMQ.2, #310).
+ *
+ * Stored in `semantic_model_runs.report` (JSON). Version 1 is defined in
+ * `docs/research/semantic-model-quality.md` §5.4. Later issues add fields;
+ * a rewrite keeps the fields it does not know (`mergeRunReport`).
+ *
+ * The report holds counts, names, reason codes and short messages. It never
+ * holds a prompt, SQL text or a warehouse value.
+ */
+import type { AgentStateType } from '../state';
+
+export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
+export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
+
+/** Why a selected table did not become a dataset. */
+export type FailedTableReasonCode =
+  /** A discovery query (columns, sample, stats) failed on the warehouse */
+  | 'discovery_failed'
+  /** The model call failed (provider error, timeout) */
+  | 'llm_error'
+  /** The model answered, but not with a JSON object holding a dataset */
+  | 'invalid_response'
+  | 'unknown_error';
+
+export interface FailedTable {
+  table: string;
+  reasonCode: FailedTableReasonCode | string;
+  message: string;
+}
+
+export interface RunPhaseReport {
+  name: string;
+  status: RunPhaseStatus;
+  llmCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  warehouseQueries: number;
+  ms: number;
+}
+
+export interface RunValidationReport {
+  fatal: string[];
+  warnings: string[];
+  autoFixes: string[];
+}
+
+export interface RunReviewReport {
+  ran: boolean;
+  skippedReason?: string;
+  findings: { elementKey?: string; message: string }[];
+}
+
+export interface SemanticModelRunReport {
+  version: 1;
+  outcome: RunReportOutcome;
+  datasets: { selected: number; generated: number; failed: FailedTable[] };
+  relationships: { kept: number; rejected: number };
+  metrics: { kept: number; rejected: number };
+  validation: RunValidationReport;
+  review: RunReviewReport;
+  phases: RunPhaseReport[];
+}
+
+/** Review skip reasons (`review.skippedReason`). */
+export const REVIEW_SKIPPED = {
+  fatalIssues: 'fatal_validation_issues',
+  modelTooLarge: 'model_too_large',
+  reviewError: 'review_error',
+  noModel: 'no_model',
+  runFailed: 'run_failed',
+} as const;
+
+/** Most entries kept per validation list; the rest are counted in a last line. */
+export const MAX_REPORT_LIST = 200;
+/** Longest message kept for a failed table or a review finding. */
+export const MAX_REPORT_MESSAGE = 500;
+
+export function truncateMessage(message: string, max = MAX_REPORT_MESSAGE): string {
+  const text = String(message ?? '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** Keep at most `max` entries; the rest become one "+N more" line, never dropped silently. */
+export function capList(list: string[], max = MAX_REPORT_LIST, noun = 'entries'): string[] {
+  if (list.length <= max) return [...list];
+  return [...list.slice(0, max), `+${list.length - max} more ${noun} not listed`];
+}
+
+function countMetrics(model: Record<string, unknown> | null): number {
+  const def = (model as any)?.semantic_model?.[0];
+  const top = Array.isArray(def?.metrics) ? def.metrics.length : 0;
+  return top;
+}
+
+function countRelationships(model: Record<string, unknown> | null): number {
+  const def = (model as any)?.semantic_model?.[0];
+  return Array.isArray(def?.relationships) ? def.relationships.length : 0;
+}
+
+/**
+ * Outcome of a run. `failed` when validation found a fatal issue (or there is
+ * no model); `completed_with_warnings` when a table failed or the review did
+ * not run; `completed` otherwise. Validator warnings (a missing label, a
+ * missing data type) are routine and do not change the outcome.
+ */
+export function deriveOutcome(input: {
+  fatal: number;
+  failedTables: number;
+  reviewRan: boolean;
+  hasModel: boolean;
+}): RunReportOutcome {
+  if (!input.hasModel || input.fatal > 0) return 'failed';
+  if (input.failedTables > 0 || !input.reviewRan) return 'completed_with_warnings';
+  return 'completed';
+}
+
+/** Build the version 1 report from the final graph state. Pure. */
+export function buildRunReport(state: AgentStateType, opts: { failed?: boolean } = {}): SemanticModelRunReport {
+  const validation: RunValidationReport = state.validation ?? { fatal: [], warnings: [], autoFixes: [] };
+  const review: RunReviewReport = state.review ?? {
+    ran: false,
+    skippedReason: state.semanticModel ? REVIEW_SKIPPED.runFailed : REVIEW_SKIPPED.noModel,
+    findings: [],
+  };
+  const failed = state.failedTableDetails.length > 0
+    ? state.failedTableDetails
+    : state.failedTables.map((table) => ({ table, reasonCode: 'unknown_error', message: 'The table failed' }));
+
+  const fatal = [...validation.fatal];
+  if (opts.failed && fatal.length === 0 && state.error) {
+    fatal.push(truncateMessage(state.error));
+  }
+
+  const outcome = opts.failed
+    ? 'failed'
+    : deriveOutcome({
+        fatal: fatal.length,
+        failedTables: failed.length,
+        reviewRan: review.ran,
+        hasModel: !!state.semanticModel,
+      });
+
+  return {
+    version: 1,
+    outcome,
+    datasets: {
+      selected: state.selectedTables?.length ?? 0,
+      generated: state.datasets?.length ?? 0,
+      failed,
+    },
+    relationships: {
+      kept: countRelationships(state.semanticModel),
+      rejected: state.rejectedRelationshipCandidates ?? 0,
+    },
+    metrics: {
+      kept: countMetrics(state.semanticModel),
+      rejected: 0,
+    },
+    validation: {
+      fatal: capList(fatal, MAX_REPORT_LIST, 'fatal issues'),
+      warnings: capList(validation.warnings, MAX_REPORT_LIST, 'warnings'),
+      autoFixes: capList(validation.autoFixes, MAX_REPORT_LIST, 'auto-fixes'),
+    },
+    review,
+    phases: state.phases ?? [],
+  };
+}
+
+/**
+ * Minimal report for a run that ended with an error before the graph could
+ * write one (an exception in a node, a provider outage). Pure.
+ */
+export function buildErrorRunReport(input: { selectedTables: number; errorMessage?: string | null }): SemanticModelRunReport {
+  return {
+    version: 1,
+    outcome: 'failed',
+    datasets: { selected: input.selectedTables, generated: 0, failed: [] },
+    relationships: { kept: 0, rejected: 0 },
+    metrics: { kept: 0, rejected: 0 },
+    validation: {
+      fatal: input.errorMessage ? [truncateMessage(input.errorMessage)] : ['The run failed'],
+      warnings: [],
+      autoFixes: [],
+    },
+    review: { ran: false, skippedReason: REVIEW_SKIPPED.runFailed, findings: [] },
+    phases: [],
+  };
+}
+
+/**
+ * Merge a new report over a stored one: the new report's fields win, fields
+ * the new report does not have (added by later issues) are kept.
+ */
+export function mergeRunReport(existing: unknown, next: SemanticModelRunReport): Record<string, unknown> {
+  const base = existing && typeof existing === 'object' && !Array.isArray(existing) ? (existing as Record<string, unknown>) : {};
+  return { ...base, ...next };
+}
+
+/** Outcome and failed tables of a stored report, or nulls for a run without one. */
+export function summarizeStoredReport(report: unknown): { outcome: RunReportOutcome | null; failedTables: FailedTable[] } {
+  if (!report || typeof report !== 'object') return { outcome: null, failedTables: [] };
+  const r = report as any;
+  const outcome = r.outcome === 'completed' || r.outcome === 'completed_with_warnings' || r.outcome === 'failed' ? r.outcome : null;
+  const failedTables = Array.isArray(r.datasets?.failed) ? (r.datasets.failed as FailedTable[]) : [];
+  return { outcome, failedTables };
+}
