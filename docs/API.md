@@ -2345,6 +2345,7 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 | GET | `/chats/:chatId/messages/:messageId/traces` | `data_agent:read` | LLM traces of one answer, ordered by call index |
 | POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
 | GET | `/share/:shareToken` | Public | Shared chat, sanitized |
+| GET | `/ontologies/:id/starter-questions` | `data_agent:read` | At most 6 starter questions built in code (below); 409 `ONTOLOGY_NOT_AVAILABLE` when switched off |
 | GET, POST | `/preferences` | read / write | List, create or update a preference |
 | PATCH, DELETE | `/preferences/:id` | write | Update, delete (204) |
 | DELETE | `/preferences` | write | Clear all (204) |
@@ -2352,6 +2353,28 @@ Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes ar
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
 Returns the stored LLM calls of one assistant message as a JSON array, ordered by `callIndex`. Only the chat's owner can read them (404 otherwise). Each trace has `phase`, `callIndex`, `stepId`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort` (the effort sent for the call, or null), `structuredOutput`, `promptMessages`, `responseContent`, `toolCalls`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs`, `timeToFirstTokenMs` (set for streamed calls) and `error`. Prompts contain what the model was shown, which includes value-index values and schema text, so treat the response as sensitive.
+
+#### GET /data-agent/ontologies/:id/starter-questions
+Questions a new chat on the ontology can start with (DA4.22). Built in code, no model call; never a value of a field.
+
+**Permission:** `data_agent:read`
+
+**Response (200):**
+```json
+{
+  "data": {
+    "ontologyId": "b1f0c7e2-...",
+    "questions": [
+      { "text": "Gross sales by region of the store that sold them", "source": "verified_query" },
+      { "text": "Gross revenue by product name", "source": "template" }
+    ]
+  }
+}
+```
+
+At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). Templates are cached per ontology and `source_model_hash`. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
+
+**Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
 #### Data Agent settings
 Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (`system_settings:write`):
@@ -2372,6 +2395,7 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.guards.metricConformance.enabled` | true | boolean | Compares each ontology metric with the SQL that ran; a metric computed differently gets the caveat "`<metric>` was not applied as defined" and `metadata.guards.metricConformance` (DA4.4). Detection only |
 | `dataAgent.guards.metricConformance.repair` | **false** | boolean | With the guard on, sends a query that computes a metric differently back once through the single repair of `runValidatedQuery`; the original query runs if the repair fails |
 | `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
+| `dataAgent.suggestions.enabled` | true | boolean | Starter questions (`GET /ontologies/:id/starter-questions`) and up to 3 `metadata.followUps` under a data answer, built in code (DA4.22). Off, the endpoint returns `[]` and no `followUps` is stored. No prompt change |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
@@ -2388,7 +2412,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`; see `docs/specs/DATA_AGENT.md`, sections 8 and 11. |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`. `metadata.followUps` (DA4.22) holds at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack; absent when none can be built or `dataAgent.suggestions.enabled` is off. See `docs/specs/DATA_AGENT.md`, sections 8 and 11. |
 
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
