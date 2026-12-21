@@ -403,6 +403,14 @@ describe('DataAgentSettings', () => {
       await user.click(saveButton);
 
       expect(screen.getByRole('button', { name: /saving\.\.\./i })).toBeInTheDocument();
+
+      // Let the pending save settle so no state update fires after teardown
+      await waitFor(() => expect(slowSave).toHaveBeenCalled());
+      await waitFor(() => {
+        expect(
+          screen.queryByRole('button', { name: /saving\.\.\./i })
+        ).not.toBeInTheDocument();
+      });
     });
   });
 
