@@ -11,7 +11,7 @@ Design mocks for epic [#381](https://github.com/marinoscar/knecta/issues/381): e
 | `05-settings-sign-in-and-security-dark.png` | Settings: password, linked single sign-on accounts, sessions |
 | `06-change-password-dark.png` | The change password dialog |
 | `07-admin-users-dark.png` | Users: sign-in methods per user, status, the help actions |
-| `08-admin-add-user-dark.png` | Add user: email, role, a typed or generated password, "must change" |
+| `08-admin-add-user-dark.png` | Add user, both ways: invite a single sign-on account, or add an email and password user |
 | `09-admin-set-password-dark.png` | Set a new password for a locked-out user |
 | `10-admin-authentication-dark.png` | Administration → Authentication: methods, password rules, how passwords are protected |
 | `11-sign-in-phone-dark.png` | The sign-in page on a phone |
