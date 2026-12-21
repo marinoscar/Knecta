@@ -182,12 +182,65 @@ export const fastPathSettingsSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
+/**
+ * Answer-time guards (epic #166). Each guard has its own switch so the child
+ * issues can each read theirs without editing the schema again:
+ * - `conceptCoverage` (DA3.1, #168): every concept the question names is covered.
+ * - `ambiguousDate` (#147): ask which date field to use when several fit.
+ * - `emptyResultProbe` (DA3.2, #169): probe up to `maxFilters` filters of an
+ *   empty result to say which one removed every row.
+ * - `requirementsCheck` (DA3.3, #170): check the answer meets the question's requirements.
+ * - `answerNumbers` (DA3.4, #171): numbers in the answer come from the result rows.
+ * - `information` (DA3.6, #173): metadata questions answered from the context pack.
+ */
+export const guardsSettingsSchema = z.object({
+  conceptCoverage: z.object({ enabled: z.boolean().default(true) }).default({}),
+  ambiguousDate: z.object({ enabled: z.boolean().default(true) }).default({}),
+  emptyResultProbe: z
+    .object({
+      enabled: z.boolean().default(true),
+      maxFilters: z.number().int().min(1).max(10).default(4),
+    })
+    .default({}),
+  requirementsCheck: z.object({ enabled: z.boolean().default(false) }).default({}),
+  answerNumbers: z.object({ enabled: z.boolean().default(false) }).default({}),
+  information: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
+export type GuardSettings = z.infer<typeof guardsSettingsSchema>;
+
+/** Every guard at its default. */
+export const DEFAULT_GUARD_SETTINGS: GuardSettings = guardsSettingsSchema.parse({});
+
+/** Partial form of the guards block: each guard and each of its keys optional. */
+export const guardsSettingsPatchSchema = z.object({
+  conceptCoverage: guardsSettingsSchema.shape.conceptCoverage.removeDefault().partial().optional(),
+  ambiguousDate: guardsSettingsSchema.shape.ambiguousDate.removeDefault().partial().optional(),
+  emptyResultProbe: guardsSettingsSchema.shape.emptyResultProbe.removeDefault().partial().optional(),
+  requirementsCheck: guardsSettingsSchema.shape.requirementsCheck.removeDefault().partial().optional(),
+  answerNumbers: guardsSettingsSchema.shape.answerNumbers.removeDefault().partial().optional(),
+  information: guardsSettingsSchema.shape.information.removeDefault().partial().optional(),
+});
+
+export type GuardSettingsPatch = z.infer<typeof guardsSettingsPatchSchema>;
+
+/** Merge a guards patch over the current guards, one guard at a time. */
+export function mergeGuardSettings(current: GuardSettings, patch?: GuardSettingsPatch | null): GuardSettings {
+  const merged = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (value === undefined) continue;
+    merged[key] = { ...(current as Record<string, object>)[key], ...value };
+  }
+  return merged as GuardSettings;
+}
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
   valueIndex: valueIndexSettingsSchema.default({}),
   verifiedQueries: verifiedQuerySettingsSchema.default({}),
   fastPath: fastPathSettingsSchema.default({}),
+  guards: guardsSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -199,6 +252,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   valueIndex: valueIndexSettingsSchema.partial().optional(),
   verifiedQueries: verifiedQuerySettingsSchema.partial().optional(),
   fastPath: fastPathSettingsSchema.partial().optional(),
+  guards: guardsSettingsPatchSchema.optional(),
 });
 
 /**

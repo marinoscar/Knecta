@@ -375,6 +375,22 @@ phases?: Partial<Record<
 }
 ```
 
+### Data Agent answer-time guards (`dataAgent.guards`, epic #166)
+
+The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds a `guards` object: one switch per answer-time guard. Every guard and every key has a default, so stored settings without `guards` keep working. The agent service reads the block on each question and passes it to the graph (`DataAgentGraphDeps.guards`; `DEFAULT_GUARD_SETTINGS` when absent).
+
+| Key | Default | Issue | Effect |
+|-----|---------|-------|--------|
+| `guards.conceptCoverage.enabled` | `true` | DA3.1, #168 | Check that every concept the question names is covered before answering |
+| `guards.ambiguousDate.enabled` | `true` | #147 | Ask which date field to use when several could apply |
+| `guards.emptyResultProbe.enabled` | `true` | DA3.2, #169 | On an empty result, probe the filters to say which one removed every row |
+| `guards.emptyResultProbe.maxFilters` | `4` (1-10) | DA3.2, #169 | Most filters the probe checks |
+| `guards.requirementsCheck.enabled` | `false` | DA3.3, #170 | Check the answer meets the question's stated requirements |
+| `guards.answerNumbers.enabled` | `false` | DA3.4, #171 | Check the numbers in the answer come from the result rows |
+| `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
+
+A guard has an effect only once its issue is merged; the scaffold itself changes no behaviour. PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table:

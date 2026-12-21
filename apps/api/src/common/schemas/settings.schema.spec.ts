@@ -1,5 +1,8 @@
 import {
+  DEFAULT_GUARD_SETTINGS,
   DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+  guardsSettingsSchema,
+  mergeGuardSettings,
   dataAgentSettingsSchema,
   dataAgentSettingsPatchSchema,
   mcpSettingsSchema,
@@ -51,6 +54,15 @@ describe('mcp settings schema', () => {
   });
 });
 
+const guards = {
+  conceptCoverage: { enabled: true },
+  ambiguousDate: { enabled: true },
+  emptyResultProbe: { enabled: true, maxFilters: 4 },
+  requirementsCheck: { enabled: false },
+  answerNumbers: { enabled: false },
+  information: { enabled: true },
+};
+
 describe('dataAgent settings schema (DA2.6)', () => {
   const valueIndex = {
     enabled: true,
@@ -64,6 +76,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     valueIndex,
     verifiedQueries: { threshold: 0.75, maxExamples: 3 },
     fastPath: { enabled: true },
+    guards,
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -74,6 +87,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
       fastPath: { enabled: true },
+      guards,
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -95,6 +109,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
       fastPath: { enabled: true },
+      guards,
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
@@ -123,5 +138,48 @@ describe('dataAgent settings schema (DA2.6)', () => {
     });
     expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 999 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ conversation: { contextBudgetTokens: 50001 } })).toThrow();
+  });
+});
+
+describe('dataAgent guards settings (epic #166)', () => {
+  it('defaults every guard', () => {
+    expect(guardsSettingsSchema.parse({})).toEqual(guards);
+    expect(DEFAULT_GUARD_SETTINGS).toEqual(guards);
+    expect(resolveDataAgentSettings(undefined).guards).toEqual(guards);
+  });
+
+  it('fills defaults around a partial guards object', () => {
+    expect(
+      resolveDataAgentSettings({ guards: { emptyResultProbe: { maxFilters: 2 }, answerNumbers: { enabled: true } } })
+        .guards,
+    ).toEqual({
+      ...guards,
+      emptyResultProbe: { enabled: true, maxFilters: 2 },
+      answerNumbers: { enabled: true },
+    });
+  });
+
+  it('rejects an invalid maxFilters', () => {
+    expect(guardsSettingsSchema.safeParse({ emptyResultProbe: { maxFilters: 0 } }).success).toBe(false);
+    expect(guardsSettingsSchema.safeParse({ emptyResultProbe: { maxFilters: 11 } }).success).toBe(false);
+    expect(guardsSettingsSchema.safeParse({ emptyResultProbe: { maxFilters: 2.5 } }).success).toBe(false);
+    expect(dataAgentSettingsPatchSchema.safeParse({ guards: { emptyResultProbe: { maxFilters: 11 } } }).success).toBe(
+      false,
+    );
+  });
+
+  it('the patch schema accepts a partial guard without filling defaults', () => {
+    const parsed = dataAgentSettingsPatchSchema.parse({ guards: { emptyResultProbe: { maxFilters: 3 } } });
+    expect(parsed.guards).toEqual({ emptyResultProbe: { maxFilters: 3 } });
+    expect(dataAgentSettingsPatchSchema.safeParse({ guards: { information: { enabled: 'no' } } }).success).toBe(false);
+  });
+
+  it('merges a patch one guard at a time, keeping the other keys', () => {
+    const current = { ...guards, emptyResultProbe: { enabled: false, maxFilters: 4 } };
+    expect(mergeGuardSettings(current, { emptyResultProbe: { maxFilters: 3 } })).toEqual({
+      ...guards,
+      emptyResultProbe: { enabled: false, maxFilters: 3 },
+    });
+    expect(mergeGuardSettings(current, undefined)).toEqual(current);
   });
 });
