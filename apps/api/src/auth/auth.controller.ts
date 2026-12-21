@@ -9,6 +9,7 @@ import {
   HttpStatus,
   Logger,
   UnauthorizedException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DatabaseSeedException } from '../common/exceptions/database-seed.exception';
@@ -24,24 +25,37 @@ import { GoogleOAuthGuard } from './guards/google-oauth.guard';
 import { MicrosoftOAuthGuard } from './guards/microsoft-oauth.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { Public } from './decorators/public.decorator';
+import { AllowDuringPasswordChange } from './decorators/password-change.decorator';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { RequestUser } from './interfaces/authenticated-user.interface';
 import { GoogleProfile } from './strategies/google.strategy';
 import { MicrosoftProfile } from './strategies/microsoft.strategy';
-import {
-  AuthProvidersResponseDto,
-  AuthProviderDto,
-} from './dto/auth-provider.dto';
+import { AuthProvidersResponseDto } from './dto/auth-provider.dto';
 import { CurrentUserDto } from './dto/auth-user.dto';
 
-const REFRESH_TOKEN_COOKIE = 'refresh_token';
-const COOKIE_OPTIONS = {
+export const REFRESH_TOKEN_COOKIE = 'refresh_token';
+/** Refresh cookie options, shared by single sign-on and password sign-in. */
+export const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'lax' as const,
   path: '/api/auth',
   maxAge: 14 * 24 * 60 * 60, // 14 days in seconds (cookie spec uses seconds)
 };
+
+/**
+ * Session-management routes are for the signed-in user's web session only: a
+ * personal access token (a script, CLI or CI credential) is refused with 403,
+ * as the OAuth consent decision does.
+ */
+export function assertWebSession(req: FastifyRequest): void {
+  if (req.authCredential?.kind === 'pat') {
+    throw new ForbiddenException({
+      code: 'WEB_SESSION_REQUIRED',
+      message: 'A personal access token cannot be used here; sign in to the web app.',
+    });
+  }
+}
 
 @ApiTags('Authentication')
 @Controller('auth')
@@ -60,19 +74,21 @@ export class AuthController {
   @Public()
   @Get('providers')
   @ApiOperation({
-    summary: 'List enabled OAuth providers',
-    description: 'Returns a list of OAuth providers that are configured and enabled',
+    summary: 'List enabled sign-in methods',
+    description:
+      'Returns the OAuth providers that are configured (client id and secret set) and whether email and password sign-in is switched on. Every method is optional; the API refuses to start with none.',
   })
   @ApiResponse({
     status: 200,
-    description: 'List of enabled providers',
+    description: 'Enabled sign-in methods',
     type: AuthProvidersResponseDto,
   })
-  async getProviders(): Promise<{ data: { providers: AuthProviderDto[] } }> {
+  async getProviders(): Promise<{ data: AuthProvidersResponseDto }> {
     const providers = await this.authService.getEnabledProviders();
     return {
       data: {
         providers,
+        password: { enabled: this.authService.isPasswordEnabled() },
       },
     };
   }
@@ -224,10 +240,14 @@ export class AuthController {
    */
   @Get('me')
   @UseGuards(JwtAuthGuard)
+  @AllowDuringPasswordChange()
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Get current user',
-    description: 'Returns information about the currently authenticated user',
+    description:
+      'Returns information about the currently authenticated user, with how they sign in ' +
+      '(`signInMethods`), their password status (`password`: set, changedAt, mustChange; never the ' +
+      'password), the number of live sessions (`activeSessions`) and `passwordChangeRequired`.',
   })
   @ApiResponse({
     status: 200,
@@ -241,7 +261,9 @@ export class AuthController {
   async getCurrentUser(
     @CurrentUser() user: RequestUser,
   ): Promise<{ data: CurrentUserDto }> {
-    const currentUser = await this.authService.getCurrentUser(user.id);
+    const currentUser = await this.authService.getCurrentUser(user.id, {
+      passwordChangeRequired: user.passwordChangeRequired === true,
+    });
     return {
       data: currentUser,
     };
@@ -294,6 +316,7 @@ export class AuthController {
    */
   @Post('logout')
   @UseGuards(JwtAuthGuard)
+  @AllowDuringPasswordChange()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiBearerAuth()
   @ApiOperation({
@@ -353,5 +376,41 @@ export class AuthController {
     res.clearCookie(REFRESH_TOKEN_COOKIE, { path: '/api/auth' });
 
     this.logger.log(`User logged out from all devices: ${user.email}`);
+  }
+
+  /**
+   * POST /auth/logout-others
+   * Sign out every other session, keep this one ("Sign out everywhere else")
+   */
+  @Post('logout-others')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Sign out everywhere else',
+    description:
+      'Revokes every refresh token of the current user except the one in this request\'s refresh_token ' +
+      'cookie. Web session only (a personal access token is refused with 403). Audited `auth.sessions_revoked`.',
+  })
+  @ApiResponse({ status: 204, description: 'Other sessions revoked' })
+  @ApiResponse({ status: 401, description: 'Unauthorized - invalid or missing token' })
+  @ApiResponse({ status: 403, description: 'WEB_SESSION_REQUIRED: a personal access token was used' })
+  async logoutOthers(
+    @CurrentUser() user: RequestUser,
+    @Req() req: FastifyRequest,
+  ): Promise<void> {
+    assertWebSession(req);
+    const refreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    if (!refreshToken) {
+      // Without this session's refresh token every session would go,
+      // including this one: refuse rather than guess.
+      throw new UnauthorizedException({
+        code: 'NO_REFRESH_TOKEN',
+        message: 'No refresh token provided',
+      });
+    }
+    const count = await this.authService.revokeOtherSessions(user.id, refreshToken);
+    await this.authService.recordAudit('auth.sessions_revoked', user.id, { count });
+    this.logger.log(`User ${user.id} signed out ${count} other session(s)`);
   }
 }

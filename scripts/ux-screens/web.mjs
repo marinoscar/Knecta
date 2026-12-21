@@ -53,6 +53,9 @@ const ADMIN_PERMISSIONS = [
 const me = {
   id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', profileImageUrl: null,
   roles: [{ name: 'admin' }], permissions: ADMIN_PERMISSIONS, isActive: true, createdAt: ago(60 * 24 * 90),
+  // Sign-in and security (epic #381, issue #391).
+  signInMethods: [{ provider: 'google', email: 'maria.lopez@example.com', linkedAt: ago(60 * 24 * 60) }],
+  password: { set: true, changedAt: ago(60 * 24 * 90), mustChange: false }, activeSessions: 3, passwordChangeRequired: false,
 };
 const connections = [
   { id: 'c-1', name: 'Production warehouse', description: 'Snowflake analytics warehouse', dbType: 'snowflake', host: 'acme.snowflakecomputing.com', port: 443, databaseName: 'ANALYTICS', username: 'knecta_reader', hasCredential: true, useSsl: true, options: null, lastTestedAt: ago(42), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 40), updatedAt: ago(42) },
@@ -445,12 +448,29 @@ const llmProviders = [
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
   { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null },
 ];
+// Users with their sign-in methods and status (epic #381, issue #391; mock 07).
+const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
+  id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
+  createdAt: ago(60 * 24 * 30), updatedAt: ago(60), signInMethods, passwordStatus, status: 'active', lockedUntil: null, ...extra,
+});
 const users = [
-  { id: 'u-1', email: 'maria.lopez@example.com', displayName: 'Maria Lopez', providerDisplayName: 'Maria Lopez', profileImageUrl: null, isActive: true, roles: ['admin'], createdAt: ago(60 * 24 * 90), updatedAt: ago(60) },
-  { id: 'u-2', email: 'james.chen@example.com', displayName: 'James Chen', providerDisplayName: 'James Chen', profileImageUrl: null, isActive: true, roles: ['contributor'], createdAt: ago(60 * 24 * 60), updatedAt: ago(60 * 24) },
-  { id: 'u-3', email: 'priya.natarajan@example.com', displayName: 'Priya Natarajan', providerDisplayName: 'Priya Natarajan', profileImageUrl: null, isActive: true, roles: ['contributor'], createdAt: ago(60 * 24 * 20), updatedAt: ago(60 * 24 * 2) },
-  { id: 'u-4', email: 'sam.okafor@example.com', displayName: 'Sam Okafor', providerDisplayName: 'Sam Okafor', profileImageUrl: null, isActive: false, roles: ['viewer'], createdAt: ago(60 * 24 * 10), updatedAt: ago(60 * 24 * 5) },
+  fixtureUser('u-1', 'maria.lopez@example.com', 'María López', 'admin', ['local', 'google'], 'set'),
+  fixtureUser('u-2', 'daniel.rojas@example.com', 'Daniel Rojas', 'contributor', ['local'], 'set'),
+  fixtureUser('u-3', 'ana.jimenez@example.com', 'Ana Jiménez', 'contributor', ['local'], 'must_change'),
+  fixtureUser('invite:a-3', 'lucas.herrera@example.com', null, 'viewer', [], 'none', { status: 'invited' }),
+  fixtureUser('u-5', 'javier.castillo@example.com', 'Javier Castillo', 'viewer', ['google'], 'none'),
+  fixtureUser('u-6', 'paola.vargas@example.com', 'Paola Vargas', 'contributor', ['local'], 'locked', { lockedUntil: new Date(now + 3 * 60_000).toISOString() }),
+  fixtureUser('u-7', 'tomas.guerrero@example.com', 'Tomás Guerrero', 'viewer', ['microsoft', 'local'], 'set', { isActive: false, status: 'disabled' }),
 ];
+const AUTH_STATUS = {
+  methods: {
+    password: { enabled: true, variable: 'AUTH_PASSWORD_ENABLED' },
+    google: { enabled: true, variable: 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET' },
+    microsoft: { enabled: false, variable: 'MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET' },
+  },
+  users: { total: 7, withPassword: 5, withSso: 3, locked: 1, mustChange: 1 },
+  initialAdmin: { email: 'maria.lopez@example.com', method: 'password', state: 'set_up' },
+};
 const allowlist = [
   { id: 'a-1', email: 'maria.lopez@example.com', addedBy: null, addedAt: ago(60 * 24 * 90), claimedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, claimedAt: ago(60 * 24 * 90), notes: 'Initial admin' },
   { id: 'a-2', email: 'james.chen@example.com', addedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, addedAt: ago(60 * 24 * 61), claimedBy: { id: 'u-2', email: 'james.chen@example.com' }, claimedAt: ago(60 * 24 * 60), notes: 'Data engineering' },
@@ -459,6 +479,7 @@ const allowlist = [
 const userSettings = { theme: 'light', profile: { displayName: 'Maria Lopez', useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
 const systemSettings = {
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearch: false, sharing: true },
+  auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -736,6 +757,7 @@ function respond(method, path) {
   const q = new URLSearchParams(path.split('?')[1] ?? '');
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
+    if (p === '/users/password/generate') return { password: 'harbor-Violet-77-compass' };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     if (p === '/semantic-models/runs') return smRun('r-new', 0, { semanticModelId: null, status: 'pending', report: null, completedAt: null });
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
@@ -751,7 +773,9 @@ function respond(method, path) {
   }
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
-    [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
+    // Mock 10's deployment: password and Google on, Microsoft not configured.
+    [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', enabled: true, authUrl: '/api/auth/google' }], password: { enabled: true } })],
+    [/^\/admin\/auth-status$/, () => AUTH_STATUS],
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
     [/^\/system-settings$/, () => systemSettings],
@@ -822,6 +846,17 @@ function respond(method, path) {
 // ---------------------------------------------------------------------------
 // Shots
 // ---------------------------------------------------------------------------
+/** Password sign-in switched on next to Google and Microsoft (a shot's `mock`). */
+const PASSWORD_ON = (method, path) => (/\/auth\/providers$/.test(path)
+  ? { status: 200, json: { data: { providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }], password: { enabled: true } } } }
+  : undefined);
+/** Fill the sign-in form and press Enter (the shot's mock answers the attempt). */
+async function signInAttempt(p) {
+  await p.getByRole('textbox', { name: 'Email' }).fill('maria.lopez@example.com');
+  await p.locator('input[name=password]').fill('not-the-password');
+  await p.locator('input[name=password]').press('Enter');
+  await p.waitForTimeout(600);
+}
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const SHOTS = [
@@ -909,7 +944,14 @@ const SHOTS = [
   { name: 'settings-hub', path: '/settings', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'settings-appearance', path: '/settings/appearance', viewports: ['desktop', 'phone'], modes: ['light'] },
   { name: 'admin-hub', path: '/admin/settings', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
-  { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop'], modes: ['light'] },
+  { name: 'admin-users', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // Email and password sign-in (epic #381, issue #391; mocks 05 to 10).
+  { name: 'settings-security', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  { name: 'settings-change-password', path: '/settings/security', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Change password' }).click(); await p.waitForTimeout(400); await p.getByLabel('Current password', { exact: true }).fill('old-password-1'); await p.getByLabel('New password', { exact: true }).fill('harbor-Violet-77-compass'); await p.getByLabel('Confirm new password', { exact: true }).fill('harbor-Violet-77-compass'); await p.waitForTimeout(300); } },
+  { name: 'admin-add-user-sso', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByLabel('Email', { exact: true }).fill('lucas.herrera@example.com'); await p.waitForTimeout(200); } },
+  { name: 'admin-add-user-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Add user' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Email and password' }).click(); await p.getByLabel('Email', { exact: true }).fill('ana.jimenez@example.com'); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-set-password', path: '/admin/settings/users', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Actions for paola.vargas@example.com' }).click(); await p.waitForTimeout(300); await p.getByRole('menuitem', { name: 'Set a new password' }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Generate' }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-authentication', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
@@ -932,6 +974,18 @@ const SHOTS = [
   { name: 'benchmarks-trial', path: BENCH_TRIAL, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'benchmarks-suite', path: '/admin/settings/benchmarks/suites/knecta-fixture', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'login', path: '/login', viewports: ['desktop', 'phone'], modes: ['light'], signedOut: true },
+  // Email and password sign-in (epic #381, issue #390, mocks 01-04 and 11). `mock` answers a request first.
+  { name: 'login-password', path: '/login', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
+  { name: 'login-password-only', path: '/login', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: (m, p) => (/\/auth\/providers$/.test(p) ? { status: 200, json: { data: { providers: [], password: { enabled: true } } } } : undefined) },
+  { name: 'login-wrong-password', path: '/login', viewports: ['desktop'], modes: ['light', 'dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 401, json: { code: 'INVALID_CREDENTIALS', message: 'The email or password is not correct.' } } : undefined) },
+  { name: 'login-locked', path: '/login', viewports: ['desktop', 'phone'], modes: ['dark'], signedOut: true, action: signInAttempt, mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/login$/.test(p) ? { status: 423, json: { code: 'ACCOUNT_LOCKED', message: 'Too many attempts.', details: { retryAfterSeconds: 900 } } } : undefined) },
+  { name: 'login-password-changed', path: '/login?passwordChanged=1', viewports: ['desktop'], modes: ['dark'], signedOut: true, mock: PASSWORD_ON },
+  { name: 'forgot-password', path: '/forgot-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], signedOut: true, mock: PASSWORD_ON },
+  {
+    name: 'change-password', path: '/change-password', viewports: ['desktop', 'phone'], modes: ['light', 'dark'],
+    mock: (m, p) => PASSWORD_ON(m, p) ?? (/\/auth\/me$/.test(p) ? { status: 200, json: { data: { ...me, email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', passwordChangeRequired: true } } } : undefined),
+    action: async (p) => { await p.locator('input[name=new-password]').fill('river-lantern-42'); await p.locator('input[name=confirm-password]').fill('river-lant'); await p.waitForTimeout(300); },
+  },
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
@@ -975,6 +1029,8 @@ try {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+          const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
+          if (own) return route.fulfill(own);
           if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }

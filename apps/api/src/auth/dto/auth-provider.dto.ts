@@ -18,12 +18,30 @@ export class AuthProviderDto {
 }
 
 /**
- * Response for listing enabled OAuth providers
+ * Email and password sign-in state
+ */
+export class PasswordSignInDto {
+  @ApiProperty({
+    example: false,
+    description: 'Whether email and password sign-in is switched on (AUTH_PASSWORD_ENABLED)',
+  })
+  enabled!: boolean;
+}
+
+/**
+ * Response for listing the enabled sign-in methods
  */
 export class AuthProvidersResponseDto {
   @ApiProperty({
     type: [AuthProviderDto],
-    description: 'List of OAuth providers',
+    description:
+      'Enabled OAuth providers (only those whose client id and secret are set; may be empty)',
   })
   providers!: AuthProviderDto[];
+
+  @ApiProperty({
+    type: PasswordSignInDto,
+    description: 'Email and password sign-in',
+  })
+  password!: PasswordSignInDto;
 }

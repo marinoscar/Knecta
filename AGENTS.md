@@ -11,7 +11,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
 - **Backend**: Node.js + TypeScript, NestJS with Fastify adapter
 - **Frontend**: React + TypeScript, Material UI (MUI)
 - **Database**: PostgreSQL with Prisma ORM (external server, not containerized)
-- **Auth**: Passport strategies (Google OAuth required, Microsoft Azure AD optional)
+- **Auth**: Passport strategies (Google OAuth and Microsoft Azure AD, both optional) and optional email and password sign-in
 - **Testing**: Jest + Supertest (backend), React Testing Library + Jest (frontend)
 - **Observability**: OpenTelemetry, Uptrace, Pino structured logging
 - **Containerization**: Docker + Docker Compose
@@ -369,15 +369,18 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ## API Endpoints (MVP)
 
 ### Authentication
-- `GET /api/auth/providers` - List enabled OAuth providers
+- `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }`; the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
 - `GET /api/auth/google/callback` - OAuth callback
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 unless `AUTH_PASSWORD_ENABLED=true`; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
-- `GET /api/auth/me` - Get current user
+- `POST /api/auth/logout-others` - Sign out every other session, keep this one (204; web session only, PAT 403; audited `auth.sessions_revoked`)
+- `POST /api/auth/password/change` - Change or set your own password `{ currentPassword?, newPassword }` (204; web session only, PAT 403; 404 when password sign-in is off; 401 `INVALID_CURRENT_PASSWORD`, counted toward lockout; `currentPassword` may be omitted only with no password yet or "must change", and only within 10 minutes of sign-in (`auth_time`), else 401 `REAUTH_REQUIRED`; 400 `PASSWORD_POLICY` incl. `same_as_current`; revokes other sessions; audited `auth.password_changed`/`auth.password_set`). While the JWT has `pcr: true`, `JwtAuthGuard` allows only `me`, `logout`, `refresh`, `providers` and this route; everything else (and the user's PATs) is 403 `PASSWORD_CHANGE_REQUIRED`
+- `GET /api/auth/me` - Get current user, with `signInMethods: [{ provider, email, linkedAt }]`, `password: { set, changedAt, mustChange }`, `activeSessions` and `passwordChangeRequired`
 
 ### Personal Access Tokens (any signed-in user, own tokens only)
 - `POST /api/pat` - Create a token (`name`, `durationValue` 1-999, `durationUnit` minutes|days|months); the raw `pat_` token is returned once
@@ -400,6 +403,14 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/users/{id}` - Get user by ID
 - `PATCH /api/users/{id}` - Update user (roles, activation)
 - `PUT /api/users/{id}/roles` - Update user roles
+
+Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while `AUTH_PASSWORD_ENABLED` is off. Never a password (except `generate`) or a hash in a response, log or audit row.
+- `POST /api/users` - Add a user with a password (`{ email, role, password, mustChange = true }`; 409 `USER_EXISTS`; 400 `PASSWORD_POLICY`, `INVALID_ROLE`)
+- `POST /api/users/invitations` - Invite a single sign-on account with a role (`{ email, role }`; allowlist `invited_role`, given at first sign-in; 404 without an SSO provider)
+- `POST /api/users/password/generate` - One generated password that passes the policy (nothing stored)
+- `PUT /api/users/{id}/password` - Set a password (`{ password, mustChange = true }`; clears the lock, revokes refresh tokens; own account 400 `USE_CHANGE_PASSWORD`)
+- `POST /api/users/{id}/unlock`, `POST /api/users/{id}/require-password-change` - 204; 409 `NO_PASSWORD`
+- `POST /api/users/{id}/sessions/revoke` - Sign the user out of every device (204)
 
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
@@ -606,6 +617,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
+- `GET /api/admin/auth-status` - Sign-in methods on and the variable that switches each, user counts (total, with a password, with single sign-on, locked, must change) and the first administrator (`INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_AUTH`, `not_created`, `temporary_password` or `set_up`); never a password or a hash (`system_settings:read`). Shown at `/admin/settings/authentication`.
 
 ### Health
 - `GET /api/health/live` - Liveness check
@@ -639,13 +651,14 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
 - `users` - User accounts with profile info
 - `user_identities` - OAuth provider identities (provider + subject)
+- `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
 - `audit_events` - Action audit log
 - `refresh_tokens` - JWT refresh tokens (hashed)
-- `allowed_emails` - Allowlist for access control
+- `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
@@ -698,6 +711,25 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Every redirect back to a client carries `iss`** (RFC 9207).
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
+
+## Authentication rules
+
+Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anything under `apps/api/src/auth/`, `apps/api/src/users/` or `apps/api/src/auth-status/`, and `docs/guides/PASSWORD-SIGN-IN.md` for how deployments use it. Epic #381 rests on these rules. Do not break them.
+
+- **Never log, audit or return a password or a hash.** Audit meta holds ids, the method and the outcome; log lines hold ids only. The only response that holds a password is `POST /api/users/password/generate`, once, and nothing is stored. `apps/api/test/users-admin.integration.spec.ts` and `apps/api/test/auth/password-login.integration.spec.ts` check responses, audit rows and logs.
+- **Knecta sends no email for passwords.** No SMTP setting, mail library, link or token. An administrator sets passwords and hands them over.
+- **Only `CredentialService` touches `user_credentials`.** No route, DTO or other service reads or writes it, and no route returns a hash (`apps/api/test/architecture/password-credentials.spec.ts`).
+- **A password is set in three ways only:** by an administrator (`users:write`, web session), by the signed-in user who proves the current password (or has none, in a session under 10 minutes old), and by the first-administrator bootstrap. There is no sign-up, link or email; this is what makes linking by email safe.
+- **Sign-in never reveals whether an account exists**, by message, status code or timing: one 401 `INVALID_CREDENTIALS`, a dummy Argon2 verification for emails without a password, and unknown emails locked like real ones (`password-login.service.ts`, `password-hasher.ts`, `login-attempts.ts`).
+- **A personal access token cannot set, change or reset a password**, or add a user or invitation. These routes use `WebSessionOnlyGuard` (403 `WEB_SESSION_REQUIRED`), as OAuth consent does. A PAT of a user whose password must change is refused with 403 `PASSWORD_CHANGE_REQUIRED`.
+- **Token rules stay as they are.** A password sign-in issues the same web session (15-minute access token, `refresh_token` cookie). MCP tokens, `McpAuthGuard` and the consent API do not change. The access token carries `pcr: true` while the password must change and `auth_time` for session freshness.
+- **A forced change blocks everything else.** While `pcr` is set, `JwtAuthGuard` allows only routes marked `@AllowDuringPasswordChange()` and the public refresh and providers routes; the rest is 403 `PASSWORD_CHANGE_REQUIRED`.
+- **An existing deployment is not disrupted.** Every new variable defaults to "as before" (`AUTH_PASSWORD_ENABLED` off, `INITIAL_ADMIN_AUTH=sso`), migrations only add, and an unchanged `.env` gives the same sign-in page and routes.
+- **With `AUTH_PASSWORD_ENABLED` unset, every password route answers 404** (`PasswordEnabledGuard`) and the web shows no password field, link or card.
+- **Sign-in methods are environment variables, not settings.** A setting can be changed only by someone already signed in, so a wrong value could lock a deployment out. At least one method must be on or the API refuses to start (`assertSignInMethodConfigured`).
+- **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
+- **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
+- Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
 
 ## Business ontology rules
 
@@ -775,9 +807,10 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 
 ### Admin Management
 - Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
-- Two admin cards cover access:
-  - **Users** (`/admin/settings/users`): Manage existing registered users
+- Three admin cards cover access:
+  - **Users** (`/admin/settings/users`): Manage registered users; **Add user** either invites a single sign-on account (email and role on the allowlist, no password; listed as Invited until first sign-in) or adds an email and password user. Each choice is offered only when its method is on. The row menu sets a new password (shown once, in clear with a copy button), unlocks an account, requires a new password at next sign-in and signs a user out of all devices
   - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
+  - **Authentication** (`/admin/settings/authentication`): The sign-in methods (read-only, with the variable that switches each), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`)
 - The old addresses `/admin` and `/admin/users` redirect to the new ones
 
 ### Status Tracking
@@ -828,11 +861,16 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `JWT_SECRET` - JWT signing secret (min 32 chars)
 - `JWT_ACCESS_TTL_MINUTES` - Access token TTL (default: 15)
 - `JWT_REFRESH_TTL_DAYS` - Refresh token TTL (default: 14)
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials
-- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials
+- `AUTH_PASSWORD_ENABLED` - Email and password sign-in (default: false; `true` or `1` = on)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials (optional; Google is on only when both are set)
+- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials (optional; on only when both are set)
 - `MICROSOFT_TENANT_ID` - Azure AD tenant (default: common)
 - `MICROSOFT_CALLBACK_URL` - Microsoft OAuth callback URL
 - `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
+- `INITIAL_ADMIN_AUTH` - How the initial administrator signs in: `sso` (default) or `password`
+- `INITIAL_ADMIN_PASSWORD` - Temporary password for the initial administrator (changed at first sign-in; remove it from `.env` afterwards; never logged)
+
+Every sign-in method is optional, but at least one must be on: with none, the API refuses to start and names the three ways to switch one on.
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
 - `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
@@ -883,6 +921,9 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `benchmarks.defaultTrials` (3, 1-10), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180, 10-3600), `maxArms` (6, 1-20) - Start defaults and limits
 - `benchmarks.healthMaxErrorRate` (0.05) - Error share above which the headline is withheld
 - `benchmarks.prices` - Price overrides for models the built-in table (`apps/api/src/llm/pricing.ts`) lacks or prices differently
+
+**Auth system settings** (block `auth`; defaults in `settings.schema.ts`; the sign-in method switches are environment variables, not settings):
+- `auth.password.minLength` (12, 8-128), `blockCommon` (true), `lockoutThreshold` (5, 3-20), `lockoutMinutes` (15, 1-1440) - Password policy and lockout; read through `PasswordSettingsService` (`apps/api/src/auth/password/`)
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".

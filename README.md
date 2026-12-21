@@ -94,7 +94,7 @@ Benchmarks measure the agent on a built-in suite of 83 questions: in Administrat
 - **User preferences** - The agent learns your terminology and conventions over time
 - **Real-time progress** - SSE streaming shows each phase as it runs and the answer as it is written
 - **Multi-provider LLM support** - OpenAI, Anthropic, and Azure OpenAI with per-chat selection
-- **Enterprise auth** - Google OAuth, JWT tokens, role-based access control (Admin / Contributor / Viewer)
+- **Enterprise auth** - Google or Microsoft single sign-on and/or email and password (an administrator sets passwords; no email needed, works air-gapped), JWT tokens, role-based access control (Admin / Contributor / Viewer). See [the sign-in guide](docs/guides/PASSWORD-SIGN-IN.md)
 - **Encrypted credentials** - AES-256-GCM encryption for all stored database credentials
 - **Audit trail** - All actions logged for compliance
 - **About page** - Administration shows which source commit is deployed (web and API), when it started and the latest migration
@@ -129,7 +129,7 @@ Setup steps, a preflight check and troubleshooting are in [docs/MCP-CLIENTS.md](
 ### Prerequisites
 
 - Docker and Docker Compose
-- Google OAuth credentials (for authentication)
+- A sign-in method: Google or Microsoft OAuth credentials, or email and password (see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
 - At least one LLM provider API key (OpenAI, Anthropic, or Azure OpenAI)
 
 ### Quick Start
