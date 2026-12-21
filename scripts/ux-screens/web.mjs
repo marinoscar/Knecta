@@ -276,6 +276,92 @@ const UNCONNECTED = [
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
 
+// BO.10: concept details (GET /business/concepts/:name and its mapping).
+const crel = (owner, name, kind, concepts, sentence, extra = {}) => ({
+  key: `${owner}.${name}`, name, kind, concepts, verbalizes: [sentence], multiplicity: 'ManyToOne', calculated: false, status: 'mapped', statusReason: null, ...extra,
+});
+const WEATHER_DESCRIPTION = [
+  'A measurement of wind speed, wave height, air temperature or visibility at a site, taken by a station on the site or bought from a weather provider. Readings arrive every ten minutes from offshore platforms and every hour from onshore sites.',
+  'Readings are used to decide whether a crane lift, a helicopter flight or a boat transfer may go ahead. Each of those activities has its own limits, written in the site safety case, and a reading above a limit stops the activity until two consecutive readings are back below it.',
+  'Readings from a provider are forecasts until the hour has passed, after which the provider replaces them with observed values. Both versions are kept. A reading with no site, or with a site that has since been decommissioned, is still valid history and is never deleted.',
+  'Stores use the same readings to plan deliveries: a delivery van does not leave when the wind at the store is above the limit agreed with the carrier, and the store manager is told why.',
+].join('\n\n');
+const CONCEPT_DETAILS = {
+  Customer: {
+    name: 'Customer', type: 'EntityType', version: 7, origin: 'user', reviewStatus: 'reviewed', displayName: 'Customer', domain: 'Sales',
+    synonyms: ['client', 'account', 'buyer'], calculated: false,
+    document: {
+      name: 'Customer', type: 'EntityType', extends: ['Party'], identify_by: ['account_number'], iri: 'schema:Customer',
+      description: 'A person or company that has bought from us at least once. Prospects and test accounts are not customers. A customer keeps one account number for life, even when it moves to another territory or changes its legal name, and it may hold several billing addresses.',
+      requires: ['Customer.first_order_date <= today()', 'Customer.account_number != null', 'not Customer.is_test'],
+    },
+    attributes: [
+      crel('Customer', 'account_number', 'attribute', ['AccountNumber'], '{Customer} is identified by {AccountNumber}', { multiplicity: 'OneToOne' }),
+      crel('Customer', 'name', 'attribute', ['CustomerName'], '{Customer} is called {CustomerName}'),
+      crel('Customer', 'segment', 'attribute', ['Segment'], '{Customer} is in {Segment}'),
+      crel('Customer', 'first_order_date', 'attribute', ['FirstOrderDate'], '{Customer} first ordered on {FirstOrderDate}', { status: 'partial', statusReason: 'unknown_field' }),
+      crel('Customer', 'credit_limit', 'attribute', ['CreditLimit'], '{Customer} may owe up to {CreditLimit}'),
+    ],
+    flags: [
+      crel('Customer', 'is_active', 'flag', [], '{Customer} is active', { multiplicity: null }),
+      crel('Customer', 'is_key', 'flag', [], '{Customer} is a key account', { multiplicity: null, status: 'none', statusReason: 'no_link_mapping' }),
+    ],
+    links: [
+      crel('Customer', 'belongs_to', 'link', ['Territory'], '{Customer} belongs to {Territory}'),
+      crel('Customer', 'places', 'link', ['Order'], '{Customer} places {Order}', { multiplicity: null, status: 'conflicting', statusReason: 'several_sources' }),
+    ],
+    rules: ['Customer.first_order_date <= today()', 'Customer.account_number != null', 'not Customer.is_test'],
+    kindOf: ['Party'], subtypes: [], referencedBy: ['Order', 'SalesRep'],
+    inherited: [{ ...crel('Party', 'located_in', 'link', ['Country'], '{Party} is located in {Country}'), owner: 'Party' }],
+    hasMapping: true, updatedAt: ago(80), status: 'conflicting', statusReason: 'several_sources', statusReasons: ['several_sources'],
+    sources: [{ dataset: 'customers', via: ['object'], known: true }, { dataset: 'crm_accounts', via: ['object'], known: true }],
+  },
+  WeatherReading: {
+    name: 'WeatherReading', type: 'EntityType', version: 2, origin: 'seeded', reviewStatus: 'draft', displayName: 'Weather Reading', domain: 'Stores',
+    synonyms: ['met reading', 'metocean'], calculated: false,
+    document: { name: 'WeatherReading', type: 'EntityType', extends: ['Measurement'], identify_by: ['station', 'reading_time'], description: WEATHER_DESCRIPTION },
+    attributes: [
+      crel('WeatherReading', 'station', 'attribute', ['Station'], '{WeatherReading} is taken at {Station}'),
+      crel('WeatherReading', 'reading_time', 'attribute', ['ReadingTime'], '{WeatherReading} is taken at {ReadingTime}'),
+      crel('WeatherReading', 'wind_speed', 'attribute', ['WindSpeed'], '{WeatherReading} has {WindSpeed}', { status: 'none', statusReason: 'no_link_mapping' }),
+    ],
+    flags: [crel('WeatherReading', 'is_forecast', 'flag', [], '{WeatherReading} is a forecast', { multiplicity: null })],
+    links: [], rules: [], kindOf: ['Measurement'], subtypes: [], referencedBy: [], inherited: [],
+    hasMapping: true, updatedAt: ago(80), status: 'partial', statusReason: 'unmapped_members', statusReasons: ['unmapped_members'], sources: [],
+  },
+};
+const VALUE_TYPES = {
+  AccountNumber: ['Account number', 'String'], CustomerName: ['Customer name', 'String'], Segment: ['Segment', 'String'],
+  FirstOrderDate: ['First order date', 'Date'], CreditLimit: ['Credit limit', 'Decimal'], Station: ['Station', 'String'],
+  ReadingTime: ['Reading time', 'DateTime'], WindSpeed: ['Wind speed', 'Decimal'],
+};
+const conceptDetail = (name) => {
+  if (CONCEPT_DETAILS[name]) return CONCEPT_DETAILS[name];
+  const vt = VALUE_TYPES[name];
+  return { ...CONCEPT_DETAILS.Customer, name, type: 'ValueType', displayName: vt?.[0] ?? name, kindOf: vt ? [vt[1]] : [], attributes: [], flags: [], links: [] };
+};
+const CONCEPT_MAPPINGS = {
+  Customer: {
+    concept: 'Customer',
+    object_mappings: [
+      { referent_mappings: [{ relationship: 'account_number', expression: 'customers.account_no' }] },
+      { referent_mappings: [{ relationship: 'account_number', expression: 'crm_accounts.acct_id' }] },
+    ],
+    link_mappings: [{
+      object_mapping: { referent_mappings: [{ relationship: 'account_number', expression: 'customers.account_no' }] },
+      children: [
+        { relationship: 'name', object_mapping: { concept: 'CustomerName', expression: 'customers.name' } },
+        { relationship: 'segment', object_mapping: { concept: 'Segment', expression: 'customers.segment' } },
+        { relationship: 'first_order_date', object_mapping: { concept: 'FirstOrderDate', expression: 'customers.first_order_dt' } },
+        { relationship: 'credit_limit', object_mapping: { concept: 'CreditLimit', expression: 'customers.credit_limit' } },
+        { relationship: 'is_active', object_mapping: { expression: "customers.status = 'A'" } },
+        { relationship: 'belongs_to', object_mapping: { concept: 'Territory', referent_mappings: [{ relationship: 'code', expression: 'customers.territory_code' }] } },
+        { relationship: 'places', object_mapping: { concept: 'Order', referent_mappings: [{ relationship: 'id', expression: 'orders.customer_id' }] } },
+      ],
+    }],
+  },
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const p = path.replace(/^\/api/, '').split('?')[0];
@@ -308,6 +394,8 @@ function respond(method, path) {
       return { items: rows, total: rows.length, page: 1, pageSize: Number(q.get('pageSize') ?? 50) };
     }],
     [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/neighbourhood$/, () => BUSINESS_HOOD],
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -350,6 +438,9 @@ const SHOTS = [
   // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
   { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
   { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },

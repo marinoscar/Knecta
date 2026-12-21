@@ -5,6 +5,8 @@ vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.c
 vi.mock('cytoscape-dagre', () => import('../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
 vi.mock('../../../services/businessOntology', () => ({
   getBusinessModel: vi.fn(),
+  getConcept: vi.fn(),
+  getConceptMapping: vi.fn(),
   getMostConnectedConcept: vi.fn(),
   getNeighbourhood: vi.fn(),
   listConcepts: vi.fn(),
@@ -40,6 +42,8 @@ describe('OntologyGraphPanel recentring (BO.17)', () => {
     resetCytoscapeMock();
     vi.clearAllMocks();
     mocked.getBusinessModel.mockResolvedValue(model);
+    mocked.getConcept.mockReturnValue(new Promise(() => {}) as never);
+    mocked.getConceptMapping.mockReturnValue(new Promise(() => {}) as never);
     mocked.listConcepts.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 5 } as never);
     mocked.getNeighbourhood.mockImplementation(async (_id, name) => centredOn(name));
   });

@@ -334,6 +334,7 @@ export default function OntologyDetailPage() {
                   canWrite={canWrite}
                   graph={graph}
                   graphLoading={graphLoading}
+                  semanticModelName={ontology.semanticModel?.name ?? null}
                   onPhysicalNodeClick={handleNodeClick}
                   onMetricGroupClick={handleMetricGroupClick}
                   physicalSelectedId={physicalSelectedId}

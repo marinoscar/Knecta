@@ -1,14 +1,15 @@
 /**
  * The Graph tab of an ontology (BO.9): the Business, Mapping and Physical
  * views behind one view switch, with the view state in the URL
- * (`?view=business|mapping|physical&concept=<name>`) so a view can be shared.
+ * (`?view=business|mapping|physical&concept=<name>&tab=<tab>`) so a view can be shared.
+ * A selected concept opens the concept drawer (BO.10) beside the graph.
  *
  * Business and Mapping draw the neighbourhood of one concept (BO.7). The
  * default entry is the neighbourhood of the most connected concept, until
  * BO.12 adds Domains. Physical draws the dataset graph of `GET /graph`.
  * Data comes only through `services/businessOntology.ts`.
  */
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Button, CircularProgress, FormControlLabel, Switch } from '@mui/material';
 import { AutoAwesomeOutlined as SeedIcon, HubOutlined as ConceptIcon } from '@mui/icons-material';
@@ -25,6 +26,9 @@ import { EmptyState, ErrorBanner } from '../../../ui';
 import type { GraphViewMode } from './GraphToolbar';
 import type { NeighbourhoodDepth, UnconnectedShelf } from './BusinessGraph';
 import type { MetricGroupSelection } from '../OntologyGraph';
+import { attachKpis } from './businessGraphModel';
+import { ConceptDrawer } from './ConceptDrawer';
+import { mappingDocumentName, parseConceptTab, type ConceptTab } from './conceptDetailModel';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
 const BusinessGraph = lazy(() => import('./BusinessGraph'));
@@ -47,6 +51,8 @@ export interface OntologyGraphPanelProps {
   /** The dataset graph (Physical view, and KPIs in the business views). */
   graph: OntologyGraphData | null;
   graphLoading?: boolean;
+  /** Name of the semantic model, for the concept drawer's Data tab. */
+  semanticModelName?: string | null;
   onPhysicalNodeClick?: (node: GraphNode) => void;
   onMetricGroupClick?: (group: MetricGroupSelection) => void;
   /** Physical view: select (and centre) this dataset from outside (the inspector's "Related datasets"). */
@@ -63,6 +69,7 @@ export function OntologyGraphPanel({
   canWrite,
   graph,
   graphLoading,
+  semanticModelName,
   onPhysicalNodeClick,
   onMetricGroupClick,
   physicalSelectedId,
@@ -71,6 +78,7 @@ export function OntologyGraphPanel({
   const [params, setParams] = useSearchParams();
   const view = parseView(params.get('view'));
   const selected = params.get('concept');
+  const conceptTab = parseConceptTab(params.get('tab'));
 
   const [model, setModel] = useState<BusinessModelSummary | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -158,7 +166,11 @@ export function OntologyGraphPanel({
   }, [ontologyId, businessView, hasConcepts]);
 
   const handleViewChange = useCallback((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next }), [updateParams]);
-  const handleSelect = useCallback((name: string | null) => updateParams({ concept: name }), [updateParams]);
+  // Clearing the selection also drops the drawer's tab.
+  const handleSelect = useCallback((name: string | null) => updateParams(name === null ? { concept: null, tab: null } : { concept: name }), [updateParams]);
+  const handleTabChange = useCallback((tab: ConceptTab) => updateParams({ tab: tab === 'overview' ? null : tab }), [updateParams]);
+  const handleCloseDrawer = useCallback(() => updateParams({ concept: null, tab: null }), [updateParams]);
+  const handleOpenPhysical = useCallback(() => updateParams({ view: 'physical', concept: null, tab: null }), [updateParams]);
   // Recentring (double tap, "Centre here", the shelf) asks for one neighbourhood at the current depth.
   const handleDepthChange = useCallback((next: NeighbourhoodDepth) => {
     setExpand(undefined);
@@ -172,6 +184,9 @@ export function OntologyGraphPanel({
     },
     [updateParams],
   );
+
+  // KPIs of the selected concept, attached through the mapping as on the cards.
+  const selectedKpis = useMemo(() => (hood && selected ? (attachKpis(hood.concepts, graph)[selected] ?? []) : []), [hood, graph, selected]);
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -278,20 +293,35 @@ export function OntologyGraphPanel({
   if (!hood || (hoodLoading && hood.center !== centre)) return spinner;
 
   return (
-    <Suspense fallback={spinner}>
-      <BusinessGraph
-        neighbourhood={hood}
-        view={view}
-        onViewChange={handleViewChange}
-        physicalGraph={graph}
-        selectedConcept={selected}
-        onSelectConcept={handleSelect}
-        onRecentre={handleRecentre}
-        depth={depth}
-        onDepthChange={handleDepthChange}
-        onExpandGroup={setExpand}
-        unconnected={shelf}
+    <>
+      <Suspense fallback={spinner}>
+        <BusinessGraph
+          neighbourhood={hood}
+          view={view}
+          onViewChange={handleViewChange}
+          physicalGraph={graph}
+          selectedConcept={selected}
+          onSelectConcept={handleSelect}
+          onRecentre={handleRecentre}
+          depth={depth}
+          onDepthChange={handleDepthChange}
+          onExpandGroup={setExpand}
+          unconnected={shelf}
+        />
+      </Suspense>
+      <ConceptDrawer
+        ontologyId={ontologyId}
+        conceptName={selected}
+        tab={conceptTab}
+        onTabChange={handleTabChange}
+        onClose={handleCloseDrawer}
+        onOpenConcept={handleRecentre}
+        canWrite={canWrite}
+        kpis={selectedKpis}
+        mappingName={model.exists ? mappingDocumentName(model.name) : null}
+        semanticModelName={semanticModelName}
+        onOpenPhysical={handleOpenPhysical}
       />
-    </Suspense>
+    </>
   );
 }
