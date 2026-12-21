@@ -465,3 +465,65 @@ describe('purity', () => {
     }
   });
 });
+
+describe('ontology lift (BM.18)', () => {
+  const C = { ref: 'C', label: 'Control · m1', mode: 'schema_only' as const, provider: 'openai', model: 'm1' };
+  const O = { ref: 'O', label: 'Ontology · m1', mode: 'ontology' as const, provider: 'openai', model: 'm1' };
+  const ctl = (questionId: string, verdict: ScorecardTrialInput['verdict'], trialIndex = 0) =>
+    trial({ questionId, armRef: 'C', armLabel: C.label, armMode: 'schema_only', verdict, trialIndex });
+  const ont = (questionId: string, verdict: ScorecardTrialInput['verdict'], trialIndex = 0) =>
+    trial({ questionId, armRef: 'O', armLabel: O.label, armMode: 'ontology', verdict, trialIndex });
+
+  it('pairs a control and an ontology arm on the same provider and model: points, fixed and broken', () => {
+    // Control: q1 pass, q2 fail, q3 fail, q4 pass  -> 2/4 = 50%
+    // Ontology: q1 pass, q2 pass, q3 pass, q4 fail -> 3/4 = 75%
+    const rows = [
+      ctl('q1', 'pass'), ctl('q2', 'fail'), ctl('q3', 'fail'), ctl('q4', 'pass'),
+      ont('q1', 'pass'), ont('q2', 'pass'), ont('q3', 'pass'), ont('q4', 'fail'),
+    ];
+    const sc = computeScorecard({ trials: rows, arms: [O, C], healthMaxErrorRate: 0.05 });
+    expect(sc.ontologyLift).toEqual([
+      { controlArmRef: 'C', ontologyArmRef: 'O', accuracyDeltaPoints: 25, fixedQuestionIds: ['q2', 'q3'], brokenQuestionIds: ['q4'] },
+    ]);
+    expect(sc.arms.find((a) => a.ref === 'C')?.control).toBe(true);
+    expect(scorecardSchema.safeParse(sc).success).toBe(true);
+  });
+
+  it('decides a question by majority of judged trials and skips questions not judged in both arms', () => {
+    const rows = [
+      // q1: control 1 of 3 (fails), ontology 2 of 3 (passes) -> fixed
+      ctl('q1', 'pass', 0), ctl('q1', 'fail', 1), ctl('q1', 'fail', 2),
+      ont('q1', 'pass', 0), ont('q1', 'pass', 1), ont('q1', 'fail', 2),
+      // q2: control errors only (not judged) -> not compared
+      ctl('q2', 'error'), ont('q2', 'pass'),
+      // q3: 1 of 2 is not a majority in either arm -> neither fixed nor broken
+      ctl('q3', 'pass', 0), ctl('q3', 'fail', 1), ont('q3', 'fail', 0), ont('q3', 'pass', 1),
+    ];
+    const [lift] = computeScorecard({ trials: rows, arms: [C, O], healthMaxErrorRate: 1 }).ontologyLift!;
+    expect(lift.fixedQuestionIds).toEqual(['q1']);
+    expect(lift.brokenQuestionIds).toEqual([]);
+    // Control 2/5 = 40%, ontology 4/6 = 66.67%: +26.67 points
+    expect(lift.accuracyDeltaPoints).toBeCloseTo(26.67, 2);
+  });
+
+  it('is null ("Not measured") without a pair: different model, provider, or no control arm', () => {
+    const rows = [ctl('q1', 'fail'), ont('q1', 'pass')];
+    const lift = (arms: any[]) => computeScorecard({ trials: rows, arms, healthMaxErrorRate: 0.05 }).ontologyLift;
+    expect(lift([C, { ...O, model: 'm2' }])).toBeNull();
+    expect(lift([C, { ...O, provider: 'anthropic' }])).toBeNull();
+    expect(lift([{ ...C, mode: 'ontology' }, O])).toBeNull();
+    // Arms without provider and model cannot be paired.
+    expect(lift([{ ref: 'C', label: 'C', mode: 'schema_only' }, { ref: 'O', label: 'O', mode: 'ontology' }])).toBeNull();
+    // Both on the provider's default model pair.
+    expect(lift([{ ...C, model: undefined }, { ...O, model: null }])).toHaveLength(1);
+  });
+
+  it('gives one entry per twin and a null delta when an arm has no judged trial', () => {
+    const O2 = { ...O, ref: 'O2', label: 'Ontology 2 · m1' };
+    const rows = [ctl('q1', 'error'), ont('q1', 'pass')];
+    const lifts = computeScorecard({ trials: rows, arms: [C, O, O2], healthMaxErrorRate: 1 }).ontologyLift!;
+    expect(lifts.map((l) => [l.controlArmRef, l.ontologyArmRef])).toEqual([['C', 'O'], ['C', 'O2']]);
+    expect(lifts[0].accuracyDeltaPoints).toBeNull();
+    expect(lifts[1].accuracyDeltaPoints).toBeNull();
+  });
+});

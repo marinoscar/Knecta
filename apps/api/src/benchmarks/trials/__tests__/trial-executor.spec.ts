@@ -84,6 +84,8 @@ function setup(opts: {
   warehouse?: (sql: string) => { columns: string[]; rows: unknown[][] } | Error;
   parentTrial?: { chatId: string | null } | null;
   parentChatExists?: boolean;
+  /** The schema-only control arm (BM.18): emits like the agent. */
+  control?: (emit: Emit) => Promise<void> | void;
 }) {
   const traceRows = (opts.traces ?? [{ provider: 'openai', model: 'gpt-5-mini', promptTokens: 1000, completionTokens: 100 }]).map(
     (t, i) => ({
@@ -122,6 +124,9 @@ function setup(opts: {
   const agentService = {
     executeAgent: jest.fn().mockImplementation(async (_c, _m, _q, _u, onEvent: Emit) => opts.agent(onEvent)),
   };
+  const controlArm = {
+    run: jest.fn().mockImplementation(async (input: { onEvent: Emit }) => opts.control?.(input.onEvent)),
+  };
   const discoveryService = {
     executeQuery: jest.fn().mockImplementation(async (_conn: string, sql: string) => {
       const r = opts.warehouse ? opts.warehouse(sql) : { columns: ['n'], rows: [[3]] };
@@ -142,9 +147,10 @@ function setup(opts: {
     agentService as any,
     discoveryService as any,
     systemSettingsService as any,
+    controlArm as any,
   );
   (executor as any).traceWaitIntervalMs = 0;
-  return { executor, prisma, dataAgentService, agentService, discoveryService };
+  return { executor, prisma, dataAgentService, agentService, discoveryService, controlArm };
 }
 
 const trial = (over: Partial<{ id: string; questionId: string; armRef: string; trialIndex: number }> = {}) => ({
@@ -393,6 +399,78 @@ describe('TrialExecutor', () => {
     expect(result.grade.verdict).toBe('error');
     expect(result.grade.failureReason).toBe('grader_error');
     expect(agentService.executeAgent).not.toHaveBeenCalled();
+  });
+});
+
+describe('TrialExecutor, schema-only control arm (BM.18)', () => {
+  const CONTROL: BenchmarkArm = { ref: 'c1', label: 'Control', provider: 'openai', model: 'gpt-5-mini', mode: 'schema_only' };
+  const controlCtx = (question: BenchmarkQuestion = ANSWER_Q) => ({ ...ctx(question), arm: CONTROL });
+
+  /** What `ControlArmService.run` emits for an answered question. */
+  function controlAnswer(emit: Emit, sql: string): void {
+    emit({ type: 'message_start', startedAt: Date.now() });
+    emit({ type: 'llm_call_end', phase: 'control', callIndex: 0, promptTokens: 800, completionTokens: 50, totalTokens: 850 });
+    emit({ type: 'tool_start', phase: 'control', stepId: 1, name: 'query_database', args: { sql } });
+    emit({ type: 'tool_end', phase: 'control', stepId: 1, name: 'query_database', result: '1 rows returned' });
+    emit({ type: 'text', content: 'The query returned 1 row(s).' });
+    emit({ type: 'message_complete', content: 'The query returned 1 row(s).', metadata: { benchmarkControl: { mode: 'schema_only' } } });
+  }
+
+  it('dispatches to the control arm, never to executeAgent, and grades without declared_joins', async () => {
+    // A join the ontology does not declare would fail an ontology arm; the control arm has no ontology.
+    const sql = 'SELECT COUNT(*) AS n FROM orders o JOIN stores s ON s.manager_id = o.employee_id';
+    const { executor, agentService, controlArm } = setup({ agent: () => undefined, control: (emit) => controlAnswer(emit, sql) });
+    const result = await executor.run(trial({ armRef: 'c1' }), controlCtx());
+    expect(agentService.executeAgent).not.toHaveBeenCalled();
+    expect(controlArm.run).toHaveBeenCalledWith(
+      expect.objectContaining({
+        suiteKey: 'knecta-fixture',
+        messageId: 'msg-1',
+        question: ANSWER_Q.question,
+        connectionId: SUITE.connectionId,
+        databaseName: SUITE.databaseName,
+        provider: 'openai',
+      }),
+    );
+    expect(result.grade.verdict).toBe('pass');
+    expect(result.finalSql).toBe(sql);
+    expect(result.grade.checks.map((c) => c.name)).toEqual(['outcome', 'rows']);
+  });
+
+  it('reads the control trial\'s traces from llm_traces like any other answer', async () => {
+    const { executor, prisma } = setup({ agent: () => undefined, control: (emit) => controlAnswer(emit, 'SELECT COUNT(*) AS n FROM orders') });
+    const result = await executor.run(trial({ armRef: 'c1' }), controlCtx());
+    expect(prisma.llmTrace.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { messageId: 'msg-1' } }));
+    expect(result.metrics?.llmCalls).toBe(1);
+    expect(result.costKnown).toBe(true);
+  });
+
+  it('grades a control cannot-answer on a cannot_answer question: no SQL ran', async () => {
+    const q = { id: 'q9', category: 'cannot_answer', question: 'What is the weather?', expect: 'cannot_answer' } as BenchmarkQuestion;
+    const { executor } = setup({
+      agent: () => undefined,
+      control: (emit) => {
+        emit({ type: 'llm_call_end', phase: 'control', callIndex: 0, promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+        emit({ type: 'message_complete', content: 'Cannot answer', metadata: { cannotAnswer: { reason: 'no weather table' } } });
+      },
+    });
+    const result = await executor.run(trial({ armRef: 'c1', questionId: 'q9' }), controlCtx(q));
+    expect(result.outcome).toBe('cannot_answer');
+    expect(result.grade.verdict).toBe('pass');
+    expect(result.grade.checks.map((c) => c.name)).toEqual(['outcome', 'no_sql']);
+  });
+
+  it('records an unreachable suite database during the control query as warehouse_unreachable', async () => {
+    const { executor } = setup({
+      agent: () => undefined,
+      control: (emit) => {
+        emit({ type: 'llm_call_end', phase: 'control', callIndex: 0, promptTokens: 10, completionTokens: 5, totalTokens: 15 });
+        emit({ type: 'message_complete', content: 'failed', metadata: { error: 'query_failed (execute): connect ECONNREFUSED 127.0.0.1:5432' } });
+      },
+    });
+    const result = await executor.run(trial({ armRef: 'c1' }), controlCtx());
+    expect(result.grade.verdict).toBe('error');
+    expect(result.grade.failureReason).toBe('warehouse_unreachable');
   });
 });
 

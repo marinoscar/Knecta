@@ -43,6 +43,8 @@ const AiClientsPage = lazy(() => import('./pages/admin/AiClientsPage'));
 const InterfaceSettingsPage = lazy(() => import('./pages/admin/InterfaceSettingsPage'));
 const FeatureFlagsPage = lazy(() => import('./pages/admin/FeatureFlagsPage'));
 const ValueIndexSettingsPage = lazy(() => import('./pages/admin/ValueIndexSettingsPage'));
+const BenchmarksPage = lazy(() => import('./pages/admin/BenchmarksPage'));
+const BenchmarkSuitePage = lazy(() => import('./pages/admin/BenchmarkSuitePage'));
 const AdvancedSettingsPage = lazy(() => import('./pages/admin/AdvancedSettingsPage'));
 const AboutPage = lazy(() => import('./pages/admin/AboutPage'));
 const SharedChatPage = lazy(() => import('./pages/SharedChatPage'));
@@ -117,6 +119,8 @@ function AppRoutes() {
                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
                   <Route path="/admin/settings/agents" element={<AgentConfigPage />} />
                   <Route path="/admin/settings/ai-clients" element={<AiClientsPage />} />
+                  <Route path="/admin/settings/benchmarks" element={<BenchmarksPage />} />
+                  <Route path="/admin/settings/benchmarks/suites/:key" element={<BenchmarkSuitePage />} />
                   <Route path="/admin/settings/interface" element={<InterfaceSettingsPage />} />
                   <Route path="/admin/settings/feature-flags" element={<FeatureFlagsPage />} />
                   <Route path="/admin/settings/value-index" element={<ValueIndexSettingsPage />} />

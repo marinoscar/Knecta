@@ -6,7 +6,8 @@
  * `data.ts`), its hand-written gold semantic model (`osi-model.ts`), the
  * benchmark questions with reference SQL (`questions.yaml`), verified
  * examples (`verified-queries.yaml`) and labelled value phrases
- * (`value-phrases.yaml`).
+ * (`value-phrases.yaml`), and the frozen schema dump of the schema-only
+ * control arm (`schema-dump.txt`, built by `control/schema-dump.ts`).
  *
  * Suite version rule: any change that can change a result (a question, a
  * reference answer, the data, the grading rule) raises `version` and adds a
@@ -21,7 +22,7 @@ import { buildOsiModel } from './osi-model';
 
 export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
   key: 'knecta-fixture',
-  version: 2,
+  version: 3,
   title: 'Knecta fixture',
   description:
     'An invented retail business (stores, customers, orders, products, promotions and stock) with a hand-written gold semantic model. ' +
@@ -41,6 +42,13 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
   },
   changelog: [
     {
+      version: 3,
+      date: '2026-12-21',
+      changes:
+        'Schema-only control arm (BM.18): the pack stores the frozen schema dump the control arm is given (schema-dump.txt, format 1: tables, columns, types and declared keys, built from schema.sql), ' +
+        'and the dump is part of the fingerprint. Questions, data, model and grading of ontology arms unchanged.',
+    },
+    {
       version: 2,
       date: '2026-12-21',
       changes:
@@ -54,13 +62,14 @@ export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
         'First versioned release: the fixture, gold model, 83 questions and 8 verified examples of the command-line benchmark (DA2.1 to DA3.6), plus 16 labelled value phrases.',
     },
   ],
-  fingerprint: 'sha256:12ab38616b149e97443fc996250c8022f01a31f76560fc1c5e0ef48fc074a7b4',
+  fingerprint: 'sha256:6982a60a15e66c5072044fa47cd4dde4e61ca3d7d96e75a012e21d2c47e92456',
   dir: __dirname,
   files: {
     schema: 'schema.sql',
     questions: 'questions.yaml',
     verifiedQueries: 'verified-queries.yaml',
     valuePhrases: 'value-phrases.yaml',
+    schemaDump: 'schema-dump.txt',
   },
   buildData: () => buildFixtureData(),
   tableOrder: TABLE_ORDER,

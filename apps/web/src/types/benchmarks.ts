@@ -1,0 +1,391 @@
+// Benchmarks: the web's contract with `/api/benchmarks/*` (epic #237,
+// docs/specs/BENCHMARKS.md §7, §8, §12, §13).
+//
+// The web does not import from apps/api. This file is the agreed shape of
+// every response the Benchmarks pages read; the API's controllers return
+// exactly these fields (extra fields are ignored). Change both together.
+//
+// Conventions used throughout:
+// - Every share or rate is a fraction between 0 and 1 (0.867, not 86.7).
+// - Every interval is a Wilson 95% interval of a share, `[low, high]`, also 0..1.
+// - Every time is an ISO 8601 string; a missing one is `null`.
+// - Money is US dollars as a number (`41.2`); `costKnown: false` means a model
+//   price was unknown, so the figure is a lower bound ("at least").
+//
+// The scorecard (§9) has its own file: `benchmark-scorecard.ts`.
+import type { BenchmarkArmMode, BenchmarkScorecard } from './benchmark-scorecard';
+
+export type { BenchmarkArmMode, BenchmarkScorecard };
+
+// ─── Suites (GET /api/benchmarks/suites, POST /api/benchmarks/suites/:key/install) ──
+// Shapes copied from apps/api/src/benchmarks/suites/suite-install.service.ts.
+
+/** The status of a suite's install row (`benchmark_suite_installs.status`). */
+export type BenchmarkSuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading';
+
+/**
+ * A suite's state as the API reports it: not installed, an operation under
+ * way, a failed install, or installed with factory or modified semantics.
+ */
+export type BenchmarkSuiteState = 'not_installed' | BenchmarkSuiteInstallStatus | 'factory' | 'modified';
+
+/** Install, reload and restore run in the background: poll while one of these. */
+export const SUITE_BUSY_STATES: readonly BenchmarkSuiteState[] = ['installing', 'reloading', 'restoring'];
+
+export interface BenchmarkSuiteCounts {
+  questions: number;
+  categories: number;
+  verifiedQueries: number;
+  valuePhrases: number;
+  tables: number;
+  rows: number;
+  datasets: number;
+  relationships: number;
+  metrics: number;
+}
+
+export interface BenchmarkSuiteChangelogEntry {
+  version: number;
+  /** YYYY-MM-DD */
+  date: string;
+  changes: string;
+}
+
+export interface BenchmarkSuiteInstall {
+  id: string;
+  status: BenchmarkSuiteInstallStatus;
+  suiteVersion: string;
+  connectionId: string | null;
+  semanticModelId: string | null;
+  ontologyId: string | null;
+  databaseName: string | null;
+  dataFingerprint: string | null;
+  factoryModelHash: string | null;
+  factoryExamplesHash: string | null;
+  /** Why the last operation failed (failed installs only). */
+  errorMessage: string | null;
+  /** SQL a PostgreSQL administrator runs before Retry, when a privilege is missing. */
+  adminSql: string | null;
+  retryable: boolean;
+  installedAt: string | null;
+  restoredAt: string | null;
+  updatedAt: string;
+}
+
+/** One entry of `GET /api/benchmarks/suites`. */
+export interface BenchmarkSuite {
+  /** Stable forever, e.g. `knecta-fixture`. */
+  key: string;
+  version: number;
+  title: string;
+  description: string;
+  kind: 'built_in';
+  counts: BenchmarkSuiteCounts;
+  changelog: BenchmarkSuiteChangelogEntry[];
+  /** Null until the suite was ever installed. */
+  install: BenchmarkSuiteInstall | null;
+  state: BenchmarkSuiteState;
+}
+
+/** `POST /api/benchmarks/suites/:key/install` (202). */
+export interface BenchmarkSuiteOperationResponse {
+  key: string;
+  status: BenchmarkSuiteInstallStatus;
+  install: BenchmarkSuiteInstall;
+}
+
+// ─── One suite (GET /api/benchmarks/suites/:key, .../changes, .../questions) ──
+// Shapes copied from `get`, `changes` and `questions` in
+// apps/api/src/benchmarks/suites/suite-install.service.ts (BM.6, #243; spec §5).
+
+/** Why the ontology is out of date: the model changed after the last build, or the build did not record its model. */
+export type BenchmarkOntologyOutOfDateReason = 'model_changed' | 'build_not_recorded';
+
+/** `GET /api/benchmarks/suites/:key`: the suite, its install and its four layers. */
+export interface BenchmarkSuiteDetail extends BenchmarkSuite {
+  /** Question count by category. */
+  categories: Record<string, number>;
+  /** The installed version differs from the pack's. */
+  versionMismatch: boolean;
+  /** Null until the semantic model exists. */
+  semantics: {
+    state: 'factory' | 'modified';
+    factoryModelHash: string | null;
+    currentModelHash: string;
+    factoryExamplesHash: string | null;
+    currentExamplesHash: string;
+    /** Entries of `GET .../changes`. */
+    changeCount: number;
+  } | null;
+  /** Null until the ontology exists. */
+  ontology: {
+    id: string;
+    name: string;
+    status: string;
+    dataAgentEnabled: boolean;
+    /** Null when up to date (or unknown). */
+    outOfDate: BenchmarkOntologyOutOfDateReason | null;
+    builtAt: string;
+  } | null;
+  /** Counts only, never a value. */
+  valueIndex: {
+    enabled: boolean;
+    state: string;
+    lastRefreshedAt: string | null;
+    fieldsIndexed: number;
+    fieldsSkipped: number;
+    valuesStored: number;
+  } | null;
+  layers: {
+    data: { editable: false; databaseName: string | null; dataFingerprint: string | null };
+    semanticModel: { editable: true; id: string | null };
+    ontology: { editable: true; id: string | null };
+    questions: { editable: false; count: number };
+  };
+}
+
+export type BenchmarkSuiteChangeKind = 'model' | 'dataset' | 'field' | 'relationship' | 'metric' | 'verified_example';
+
+/** One difference from factory: an element added, removed or changed. */
+export interface BenchmarkSuiteChange {
+  kind: BenchmarkSuiteChangeKind;
+  /** `dataset`, `dataset.field`, a relationship or metric name, or a verified example's question. */
+  name: string;
+  change: 'added' | 'removed' | 'changed';
+  /** Null when the element is not in the factory semantics. */
+  factory: unknown;
+  /** Null when the element was removed. */
+  current: unknown;
+}
+
+/** `GET /api/benchmarks/suites/:key/changes` (404 when not installed). */
+export interface BenchmarkSuiteChanges {
+  key: string;
+  state: 'factory' | 'modified';
+  ontologyOutOfDate: boolean;
+  ontologyOutOfDateReason: BenchmarkOntologyOutOfDateReason | null;
+  changes: BenchmarkSuiteChange[];
+}
+
+export interface BenchmarkSuiteQuestion {
+  id: string;
+  question: string;
+  category: string;
+  /** Null for a question graded by its expected outcome instead. */
+  referenceSql: string | null;
+  /** The expected outcome (`cannot_answer`, `clarification`, …) when there is no reference SQL. */
+  expect: unknown;
+  followUpOf: string | null;
+  orderMatters: boolean;
+  tolerance: unknown;
+}
+
+/** `GET /api/benchmarks/suites/:key/questions`. */
+export interface BenchmarkSuiteQuestions {
+  key: string;
+  version: number;
+  categories: Record<string, number>;
+  total: number;
+  questions: BenchmarkSuiteQuestion[];
+}
+
+// ─── Component checks (§7: POST /api/benchmarks/checks, GET .../checks/latest, GET .../checks/:id) ──
+// Shapes copied from the API (BM.7, #244): `view()` in
+// apps/api/src/benchmarks/checks/component-checks.service.ts and
+// `benchmarkCheckRunResultsSchema` in apps/api/src/benchmarks/benchmarks.schemas.ts.
+// `GET .../checks/latest?suite=` answers 404 when the suite never ran its checks.
+
+/** A check run's lifecycle. A run starts as `running` (there is no queue): poll while running. */
+export type BenchmarkCheckRunStatus = 'running' | 'completed' | 'failed';
+
+/**
+ * A check's (or a question's) outcome. `inconclusive` means it could not run
+ * (suite not installed, ontology not ready, no embeddings, value index off or
+ * empty) and carries `reason`: it is never shown as a pass. `skipped`
+ * questions (a single-table question in the join check, a join that cannot be
+ * derived from the reference SQL) count neither way.
+ */
+export type BenchmarkCheckOutcome = 'passed' | 'failed' | 'inconclusive' | 'skipped';
+
+/** The names of the checks the API runs today. A check of another name (a later phase) is shown generically. */
+export const BENCHMARK_CHECK_NAMES = {
+  contextPackRecall: 'context_pack_recall',
+  joinPaths: 'join_paths',
+  valueIndexMatches: 'value_index_matches',
+} as const;
+
+/**
+ * Check-level figures, by check (null when nothing was graded):
+ * - `context_pack_recall`: `questions`, `meanRecall`, `strictRecall` (share of
+ *   questions whose pack held every reference table), `meanPackDatasets`,
+ *   `meanPackTokens`, `inconclusive`.
+ * - `join_paths`: `questions`, `exactMatchRate`, `wrongDirection` (questions
+ *   with a reversed fan-out), `notDerivable` (skipped), `inconclusive`.
+ * - `value_index_matches`: `phrases`, `recall`, `precision`, `matches`,
+ *   `correctMatches`, `inconclusive`.
+ */
+export type BenchmarkCheckMetrics = Record<string, number | null>;
+
+export interface BenchmarkCheckQuestionResult {
+  questionId: string;
+  outcome: BenchmarkCheckOutcome;
+  detail?: string;
+  /** Structured detail: table names, edge keys, counts, timings (never a warehouse value). */
+  data?: Record<string, unknown>;
+}
+
+export interface BenchmarkCheck {
+  name: string;
+  outcome: BenchmarkCheckOutcome;
+  /** Graded (not skipped) questions or phrases. */
+  total: number;
+  passed: number;
+  /** Why the check is inconclusive. */
+  reason?: string;
+  metrics?: BenchmarkCheckMetrics;
+  durationMs?: number;
+  perQuestion: BenchmarkCheckQuestionResult[];
+}
+
+export interface BenchmarkCheckRunResults {
+  /** Ontology the checks ran on (null when the suite is not installed). */
+  ontologyId?: string | null;
+  /** Why the whole run failed (an unexpected error or an API restart). */
+  error?: string;
+  durationMs?: number;
+  checks: BenchmarkCheck[];
+}
+
+/** A component check run (`benchmark_check_runs`). */
+export interface BenchmarkCheckRun {
+  id: string;
+  suiteKey: string;
+  suiteVersion: string;
+  semanticsFingerprint: string | null;
+  status: BenchmarkCheckRunStatus;
+  /** The commit the API ran (KNECTA_GIT_SHA), or null when not recorded. */
+  commit: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  /** Null while running (or when the stored results do not parse). */
+  results: BenchmarkCheckRunResults | null;
+}
+
+/** `POST /api/benchmarks/checks` body (202, the new run; 409 `CHECKS_RUNNING` while one is going). */
+export interface StartBenchmarkChecksBody {
+  suite: string;
+}
+
+// ─── Answer benchmarks (§8: GET /api/benchmarks, GET /api/benchmarks/:id, ...) ──
+
+/** A benchmark's lifecycle. `queued` and `running` are live: poll. */
+export type BenchmarkStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed';
+
+/** The suite's semantics when the benchmark started (§5): factory settings or modified. */
+export type BenchmarkSemanticsState = 'factory' | 'modified';
+
+/** One arm: a provider, a model and a mode (with or without the ontology). */
+export interface BenchmarkArmSummary {
+  /** Stable within the benchmark, e.g. `a1`. */
+  ref: string;
+  label: string;
+  provider: string;
+  model: string;
+  mode: BenchmarkArmMode;
+}
+
+export interface BenchmarkListProgress {
+  /** Trials planned (questions × trials × arms). */
+  total: number;
+  /** Trials finished, whatever their verdict. */
+  done: number;
+  byVerdict: { pass: number; fail: number; error: number; skipped: number };
+}
+
+/** The leading arm: ranked by accuracy, then cost per correct answer (§9). */
+export interface BenchmarkTopArm {
+  ref?: string;
+  label: string;
+  /** passes / judged; null before anything is judged. */
+  accuracy: number | null;
+  /** Wilson 95% interval, `[low, high]`. */
+  interval: [number, number] | null;
+  /** Fewer than 30 judged trials. */
+  provisional?: boolean;
+}
+
+/** One row of `GET /api/benchmarks`. */
+export interface BenchmarkListItem {
+  id: string;
+  name: string;
+  status: BenchmarkStatus;
+  suiteKey: string;
+  suiteVersion: string;
+  semanticsState: BenchmarkSemanticsState | null;
+  arms: BenchmarkArmSummary[];
+  progress: BenchmarkListProgress;
+  /** Null: no budget was set. */
+  budgetUsd: number | null;
+  spentUsd: number;
+  /** False when a model price was unknown: show the spend as "at least". */
+  costKnown: boolean;
+  /** Null until a trial is judged. Live while running ("so far"). */
+  topArm: BenchmarkTopArm | null;
+  /** The run is unhealthy (error rate above `benchmarks.healthMaxErrorRate`): no headline figure. */
+  headlineWithheld: boolean;
+  /** Why, in words ("13% of calls got no output"). */
+  headlineWithheldReason: string | null;
+  /** Ontology arm minus its schema-only twin, in accuracy points; null when not measured. */
+  ontologyLift: { points: number } | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+/** `GET /api/benchmarks?page=&pageSize=` (newest first). */
+export interface BenchmarkListResponse {
+  items: BenchmarkListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** `GET /api/benchmarks/:id`: the list row plus its settings. */
+export interface BenchmarkDetail extends BenchmarkListItem {
+  /** Trials per question (k). */
+  trialsPerQuestion: number;
+  /** Categories or question ids the run was narrowed to; null for the whole suite. */
+  questionFilter: { categories?: string[]; questionIds?: string[] } | null;
+  errorMessage: string | null;
+  cancelledAt: string | null;
+}
+
+/** `POST /api/benchmarks` body (201, status `queued`; 409 `BENCHMARK_RUNNING` while one is live). */
+export interface CreateBenchmarkBody {
+  name: string;
+  suite: string;
+  arms: Array<Omit<BenchmarkArmSummary, 'ref' | 'label'> & { label?: string; providerId?: string }>;
+  trialsPerQuestion?: number;
+  budgetUsd?: number;
+  categories?: string[];
+  questionIds?: string[];
+}
+
+/** `POST /api/benchmarks/estimate` response: trials, spend range and time. */
+export interface BenchmarkEstimate {
+  trials: number;
+  spendUsd: { low: number; high: number };
+  /** False when a model price is unknown: the range is a lower bound. */
+  costKnown: boolean;
+  durationSeconds: { low: number; high: number };
+}
+
+/** Live: the page polls every 5 seconds while one of these is true. */
+export function isBenchmarkLive(status: BenchmarkStatus): boolean {
+  return status === 'queued' || status === 'running';
+}
+
+export function isCheckRunLive(status: BenchmarkCheckRunStatus): boolean {
+  return status === 'running';
+}

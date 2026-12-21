@@ -1,0 +1,120 @@
+// The data of the Benchmarks landing page (`/admin/settings/benchmarks`, issue #250):
+// the suites, the answer benchmarks and the last component-check run of the
+// first installed suite. Each part loads on its own, so one failing endpoint
+// leaves the others on screen. While anything is live (a benchmark queued or
+// running, a check run under way, a suite installing) it reloads every 5 s.
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { getBenchmarkSuites, getBenchmarks, getLatestBenchmarkChecks } from '../services/benchmarks';
+import {
+  SUITE_BUSY_STATES,
+  isBenchmarkLive,
+  isCheckRunLive,
+  type BenchmarkCheckRun,
+  type BenchmarkListItem,
+  type BenchmarkSuite,
+} from '../types/benchmarks';
+
+export const BENCHMARKS_POLL_MS = 5000;
+/** The landing page shows the newest benchmarks only. */
+export const BENCHMARKS_PAGE_SIZE = 20;
+
+/** One part of the page: its data, or why it failed. `undefined` data means not loaded yet. */
+export interface Part<T> {
+  data: T | undefined;
+  error: string | null;
+}
+
+export interface BenchmarksOverview {
+  suites: Part<BenchmarkSuite[]>;
+  benchmarks: Part<BenchmarkListItem[]> & { total: number };
+  /** `data: null`: the suite never ran its checks. */
+  checks: Part<BenchmarkCheckRun | null>;
+  /** The suite the component checks are about: the first installed one. */
+  checksSuite: BenchmarkSuite | null;
+  /** Something is under way: the page polls. */
+  live: boolean;
+  reload: () => Promise<void>;
+  /** Replace the check run after "Run checks" (polling takes over from there). */
+  setChecks: (run: BenchmarkCheckRun) => void;
+}
+
+function message(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** An installed suite: ready, with factory or modified semantics. */
+export function isSuiteInstalled(suite: BenchmarkSuite): boolean {
+  return suite.state === 'factory' || suite.state === 'modified' || suite.state === 'ready';
+}
+
+export function useBenchmarksOverview(): BenchmarksOverview {
+  const [suites, setSuites] = useState<Part<BenchmarkSuite[]>>({ data: undefined, error: null });
+  const [benchmarks, setBenchmarks] = useState<Part<BenchmarkListItem[]> & { total: number }>({ data: undefined, error: null, total: 0 });
+  const [checks, setChecksPart] = useState<Part<BenchmarkCheckRun | null>>({ data: undefined, error: null });
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const reload = useCallback(async () => {
+    const [suitesResult, benchmarksResult] = await Promise.allSettled([getBenchmarkSuites(), getBenchmarks({ page: 1, pageSize: BENCHMARKS_PAGE_SIZE })]);
+    if (!mounted.current) return;
+
+    let checksKey: string | null = null;
+    if (suitesResult.status === 'fulfilled') {
+      setSuites({ data: suitesResult.value, error: null });
+      checksKey = suitesResult.value.find(isSuiteInstalled)?.key ?? null;
+    } else {
+      setSuites((s) => ({ data: s.data, error: message(suitesResult.reason, 'Could not load the suites') }));
+    }
+
+    if (benchmarksResult.status === 'fulfilled') {
+      setBenchmarks({ data: benchmarksResult.value.items, error: null, total: benchmarksResult.value.total });
+    } else {
+      setBenchmarks((b) => ({ ...b, error: message(benchmarksResult.reason, 'Could not load the benchmarks') }));
+    }
+
+    if (suitesResult.status !== 'fulfilled') return;
+    if (!checksKey) {
+      setChecksPart({ data: null, error: null });
+      return;
+    }
+    try {
+      const run = await getLatestBenchmarkChecks(checksKey);
+      if (mounted.current) setChecksPart({ data: run, error: null });
+    } catch (err) {
+      if (mounted.current) setChecksPart((c) => ({ data: c.data, error: message(err, 'Could not load the component checks') }));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const live =
+    (benchmarks.data ?? []).some((b) => isBenchmarkLive(b.status)) ||
+    (checks.data ? isCheckRunLive(checks.data.status) : false) ||
+    (suites.data ?? []).some((s) => SUITE_BUSY_STATES.includes(s.state));
+
+  // Poll while live: one timer at a time, restarted after each reload.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setTimeout(() => {
+      void reload().finally(() => {
+        if (mounted.current) setTick((t) => t + 1);
+      });
+    }, BENCHMARKS_POLL_MS);
+    return () => window.clearTimeout(timer);
+  }, [live, tick, reload]);
+
+  const setChecks = useCallback((run: BenchmarkCheckRun) => setChecksPart({ data: run, error: null }), []);
+  const checksSuite = (suites.data ?? []).find(isSuiteInstalled) ?? null;
+
+  return { suites, benchmarks, checks, checksSuite, live, reload, setChecks };
+}

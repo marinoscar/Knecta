@@ -380,7 +380,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     }
     return computeScorecard({
       trials: rows.map((r) => toScorecardTrial(r, modeOf.get(r.armRef) ?? 'ontology')),
-      arms: arms.map((a) => ({ ref: a.ref, label: a.label, mode: a.mode })),
+      arms: arms.map((a) => ({ ref: a.ref, label: a.label, mode: a.mode, provider: a.provider, model: a.model ?? null })),
       healthMaxErrorRate: healthMaxErrorRate ?? DEFAULT_HEALTH_MAX_ERROR_RATE,
       trialsPerQuestion: config.success ? config.data.trialsPerQuestion : undefined,
     });
