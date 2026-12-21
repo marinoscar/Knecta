@@ -16,7 +16,7 @@ import { PasswordLoginDto, PasswordLoginResponseDto } from './password-login.dto
 
 /**
  * Email and password sign-in (AUTH.4, epic #381). Public; 404 while
- * AUTH_PASSWORD_ENABLED is off.
+ * password sign-in is off (#477: the auth.password.enabled setting).
  */
 @ApiTags('Authentication')
 @Controller('auth')
@@ -40,7 +40,7 @@ export class PasswordAuthController {
       '`lockoutMinutes` (default 15): 423 ACCOUNT_LOCKED, for unknown emails too. 10 attempts per ' +
       'client address per minute, then 429 with Retry-After. When the password must be changed, ' +
       '`passwordChangeRequired` is true and the token carries `pcr: true`. 404 when password ' +
-      'sign-in is off (AUTH_PASSWORD_ENABLED).',
+      'sign-in is off (Administration → Authentication).',
   })
   @ApiBody({ type: PasswordLoginDto })
   @ApiResponse({ status: 200, description: '{ data: { accessToken, expiresIn, passwordChangeRequired } }', type: PasswordLoginResponseDto })

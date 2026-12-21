@@ -155,6 +155,7 @@ export function useEnvironment(database: string, env: Record<string, string | un
     JWT_SECRET: 'auth-e2e-secret-key-minimum-32-characters-long',
     ENCRYPTION_KEY: 'auth-e2e-encryption-key-32bytes!',
     APP_URL: 'http://localhost:8319',
+    // Retired by #477 (only warns); cleared so a stray value changes nothing.
     AUTH_PASSWORD_ENABLED: undefined,
     INITIAL_ADMIN_AUTH: undefined,
     INITIAL_ADMIN_PASSWORD: undefined,

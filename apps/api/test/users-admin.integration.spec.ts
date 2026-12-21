@@ -15,6 +15,7 @@ import {
   TestUser,
 } from './helpers/auth-mock.helper';
 import { PasswordHasher } from '../src/auth/password/password-hasher';
+import { PasswordSignInService } from '../src/auth/password/password-sign-in.service';
 import { LoginRateLimiter } from '../src/auth/password/login-rate-limit.guard';
 import { UnknownLoginAttempts } from '../src/auth/password/login-attempts';
 import { COMMON_PASSWORDS_TEXT } from '../src/auth/password/data/common-passwords';
@@ -58,13 +59,18 @@ describe('Users: administrator account and password actions (HTTP)', () => {
     const config = context.app.get(ConfigService);
     const original = config.get.bind(config);
     jest.spyOn(config, 'get').mockImplementation(((key: string, ...rest: any[]) => {
-      if (key === 'auth.password.enabled') return passwordEnabled;
       if (key === 'google.clientId') return ssoEnabled ? 'test-client-id' : undefined;
       if (key === 'google.clientSecret') return ssoEnabled ? 'test-client-secret' : undefined;
       if (key === 'microsoft.clientId' || key === 'microsoft.clientSecret') return undefined;
       if (key === 'INITIAL_ADMIN_EMAIL') return initialAdminEmail;
       return (original as any)(key, ...rest);
     }) as any);
+    // Email and password sign-in (#477): the setting, or forced on without
+    // single sign-on (the real rule over the spied configuration).
+    const passwordSignIn = context.module.get(PasswordSignInService);
+    jest
+      .spyOn(passwordSignIn, 'isEnabled')
+      .mockImplementation(async () => passwordEnabled || passwordSignIn.isForced());
 
     // Every log line of the app, to check no password reaches a log.
     for (const level of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
