@@ -552,6 +552,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/:id` - Settings, status, progress, spend (`benchmarks:read`)
 - `GET /api/benchmarks/:id/trials` - Trials in run order (`benchmarks:read`; filters `status`, `verdict`, `arm`, `category`, `question`; paginated)
 - `GET /api/benchmarks/:id/trials/:trialId` - One trial: checks, final SQL, row counts (never result rows), metrics; `trace` (chat and message of the LLM trace) only when the caller also has `data_agent:read`
+- `GET /api/benchmarks/:id/trials/:trialId/traces` - The full LLM trace of one trial (`benchmarks:read` and `data_agent:read`; same shape as the Data Agent traces route, which stays owner-only; 404 when the trial has no chat or its chat is not a chat of this benchmark; audited `benchmark.trace_viewed`, ids only)
 - `GET /api/benchmarks/:id/scorecard` - Scorecard, live while running, cached once ended (`benchmarks:read`)
 - `GET /api/benchmarks/:id/export?format=json|csv` - Scorecard download (`benchmarks:read`; 20 per user per minute, 429; audited `benchmark.exported`)
 - `POST /api/benchmarks/:id/cancel` - Cancel a live benchmark (`benchmarks:run`; 409 `BENCHMARK_NOT_LIVE` once ended)
