@@ -216,7 +216,7 @@ describe('Semantic model elements (Integration, SMQ.5)', () => {
       .post(`${base}/bulk`)
       .set(authHeader(user.accessToken))
       .set('If-Match', '1')
-      .send({ action: 'accept', filter: {} })
+      .send({ action: 'accept', filter: { kind: 'metric' } })
       .expect(200);
     expect(accepted.body.data).toMatchObject({ changed: 1, keys: ['total_revenue'], modelVersion: 2 });
 
@@ -246,5 +246,70 @@ describe('Semantic model elements (Integration, SMQ.5)', () => {
       .set('If-Match', '4')
       .send({ action: 'nuke' })
       .expect(400);
+  });
+
+  it('bulk accept all of datasets and fields (#466): dry run without If-Match, same counts applied, relationships and metrics untouched', async () => {
+    const user = await createMockContributorUser(context);
+    await primeRows(user);
+    row('field', 'orders.amount').checkStatus = 'failed';
+    const filter = { kind: ['dataset', 'field'], dataset: 'orders', reviewStatus: 'needs_review' };
+
+    const dry = await request(server())
+      .post(`${base}/bulk`)
+      .set(authHeader(user.accessToken))
+      .send({ action: 'accept', filter, dryRun: true })
+      .expect(200);
+    expect(dry.body.data).toEqual({
+      dryRun: true,
+      modelVersion: 1,
+      counts: { dataset: 1, field: 3, relationship: 0, metric: 0, total: 4 },
+      excluded: { failedChecks: 1, rejected: 0 },
+    });
+    expect(store.models[0].modelVersion).toBe(1);
+    expect(reviewAudits()).toHaveLength(0);
+
+    const staleDry = await request(server())
+      .post(`${base}/bulk`)
+      .set(authHeader(user.accessToken))
+      .set('If-Match', '7')
+      .send({ action: 'accept', filter, dryRun: true })
+      .expect(409);
+    expect(staleDry.body.code).toBe('MODEL_VERSION_STALE');
+
+    await request(server()).post(`${base}/bulk`).set(authHeader(user.accessToken)).send({ action: 'accept', filter }).expect(428);
+
+    const applied = await request(server())
+      .post(`${base}/bulk`)
+      .set(authHeader(user.accessToken))
+      .set('If-Match', '1')
+      .send({ action: 'accept', filter })
+      .expect(200);
+    expect(applied.body.data).toMatchObject({ dryRun: false, changed: 4, modelVersion: 2, counts: dry.body.data.counts, excluded: dry.body.data.excluded });
+    expect(row('field', 'orders.amount').reviewStatus).toBe('needs_review');
+    expect(row('relationship', 'orders_to_customers').reviewStatus).toBe('needs_review');
+    expect(store.elements.filter((e: any) => e.kind === 'metric').every((e: any) => e.reviewStatus === 'needs_review')).toBe(true);
+    expect(reviewAudits()).toHaveLength(1);
+    expect(reviewAudits()[0].meta).toMatchObject({ action: 'bulk_accept', count: 4, counts: { total: 4 }, includeFailedChecks: false });
+
+    const withFailed = await request(server())
+      .post(`${base}/bulk`)
+      .set(authHeader(user.accessToken))
+      .set('If-Match', '2')
+      .send({ action: 'accept', filter: { kind: 'field', dataset: 'orders' }, includeFailedChecks: true })
+      .expect(200);
+    expect(withFailed.body.data.counts).toEqual({ dataset: 0, field: 1, relationship: 0, metric: 0, total: 1 });
+    expect(row('field', 'orders.amount').reviewStatus).toBe('accepted');
+  });
+
+  it('bulk refuses includeFailedChecks outside accept, dryRun with delete_rejected and kind given twice (400)', async () => {
+    const user = await createMockContributorUser(context);
+    await primeRows(user);
+    const send = (body: object) =>
+      request(server()).post(`${base}/bulk`).set(authHeader(user.accessToken)).set('If-Match', '1').send(body).expect(400);
+    await send({ action: 'reject', filter: {}, includeFailedChecks: true });
+    await send({ action: 'delete_rejected', dryRun: true });
+    await send({ action: 'accept', kind: 'field', filter: { kind: 'dataset' } });
+    await send({ action: 'accept', filter: { kind: ['table'] } });
+    expect(store.models[0].modelVersion).toBe(1);
   });
 });

@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
-import { Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
+import { DoneAll as AcceptAllIcon, Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReviewStatusChip } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
@@ -35,6 +35,9 @@ export interface DatasetDetailProps {
   onRetry?: () => void;
   /** SMQ.16: the "New version available" notice of the dataset, when one waits. */
   proposalSlot?: ReactNode;
+  /** #466: "Accept all in this dataset (N)"; N is the dataset and its fields still waiting for review. */
+  onAcceptAll?: () => void;
+  acceptAllCount?: number | null;
 }
 
 function Keys({ columns }: { columns: string[] }) {
@@ -63,7 +66,20 @@ function RetryButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function DatasetDetail({ datasetKey, document, element, failed, canWrite, onEdit, canGenerate = false, onRegenerate, onRetry, proposalSlot }: DatasetDetailProps) {
+export function DatasetDetail({
+  datasetKey,
+  document,
+  element,
+  failed,
+  canWrite,
+  onEdit,
+  canGenerate = false,
+  onRegenerate,
+  onRetry,
+  proposalSlot,
+  onAcceptAll,
+  acceptAllCount,
+}: DatasetDetailProps) {
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
 
@@ -108,6 +124,17 @@ export function DatasetDetail({ datasetKey, document, element, failed, canWrite,
             </Button>
           )}
           {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
+          {canWrite && onAcceptAll && (
+            <Button
+              variant="contained"
+              startIcon={<AcceptAllIcon aria-hidden />}
+              onClick={onAcceptAll}
+              disabled={acceptAllCount === 0}
+              sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}
+            >
+              {acceptAllCount == null ? 'Accept all in this dataset' : `Accept all in this dataset (${acceptAllCount.toLocaleString('en-US')})`}
+            </Button>
+          )}
         </Box>
       </Box>
 

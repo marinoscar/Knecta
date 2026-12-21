@@ -419,6 +419,7 @@ export default function SemanticModelDetailPage() {
             onRegenerate={regeneration.start}
             onChanged={() => void refresh()}
             onReload={() => void refresh()}
+            waitingCount={summary ? summary.byKind.dataset.needs_review + summary.byKind.field.needs_review : null}
           />
         )}
         {tab === 'relationships' && (

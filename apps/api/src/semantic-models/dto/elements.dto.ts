@@ -37,14 +37,40 @@ export const reviewElementSchema = z.object({
 });
 export class ReviewElementDto extends createZodDto(reviewElementSchema) {}
 
+/**
+ * #466: the filter of a bulk action. `kind` and `reviewStatus` take one value
+ * or several; `dataset` matches the dataset, its fields and metrics and the
+ * relationships that touch it (narrow it with `kind`).
+ */
+export const bulkElementFilterSchema = z
+  .object({
+    ...elementFilterShape,
+    kind: oneOrMany(ELEMENT_KIND_VALUES).optional(),
+    reviewStatus: oneOrMany(REVIEW_STATUS_VALUES).optional(),
+  })
+  .strict();
+
 export const bulkElementsSchema = z
   .object({
     action: z.enum(['accept', 'reject', 'delete_rejected']),
-    kind: z.enum(ELEMENT_KIND_VALUES).optional(),
+    kind: oneOrMany(ELEMENT_KIND_VALUES).optional(),
     ids: z.array(z.string().uuid()).min(1).max(1000).optional(),
-    filter: z.object(elementFilterShape).strict().optional(),
+    filter: bulkElementFilterSchema.optional(),
+    /** #466: a filtered accept also takes elements whose checks failed or were inconclusive. */
+    includeFailedChecks: z.boolean().optional(),
+    /** #466: return the counts that would be applied; nothing is written. */
+    dryRun: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((b) => !(b.kind && b.filter?.kind), { message: 'Give kind once: at the top or in filter', path: ['kind'] })
+  .refine((b) => !b.includeFailedChecks || b.action === 'accept', {
+    message: 'includeFailedChecks applies to accept only',
+    path: ['includeFailedChecks'],
+  })
+  .refine((b) => !b.dryRun || b.action !== 'delete_rejected', {
+    message: 'dryRun applies to accept and reject only',
+    path: ['dryRun'],
+  });
 export class BulkElementsDto extends createZodDto(bulkElementsSchema) {}
 export type BulkElementsBody = z.infer<typeof bulkElementsSchema>;
 
