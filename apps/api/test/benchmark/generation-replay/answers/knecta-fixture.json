@@ -1,10 +1,10 @@
 {
   "format": 1,
   "source": "hand_recorded_stub",
-  "note": "Hand-recorded stub answers, not produced by a model: no LLM key was available when SMQ.10 (#318) was built. Written to be consistent with the fixture schema and what a careful model answers from the prompts; see test/benchmark/generation-replay/record.ts to re-record from a real model.",
+  "note": "Hand-recorded stub answers, not produced by a model: no LLM key was available when SMQ.10 (#318) was built. Written to be consistent with the fixture schema and what a careful model answers from the prompts; see test/benchmark/generation-replay/record.ts to re-record from a real model. Relabelled from fixture version 3 to 4 because version 4 (DA4.17, #350) added only research questions and a business layer; the schema, data and model the answers describe are unchanged.",
   "suite": {
     "key": "knecta-fixture",
-    "version": 3
+    "version": 4
   },
   "describe": {
     "regions": {

@@ -26,9 +26,9 @@ describe('agentConfigs.semanticModel phases', () => {
     expect(updateSystemSettingsSchema.safeParse({ ...base, agentConfigs: { semanticModel: bad } }).success).toBe(false);
   });
 
-  it('leaves the Data Agent phase list unchanged', () => {
+  it('pins the Data Agent phase list', () => {
     expect(Object.keys(agentPhasesSchema.shape).sort()).toEqual(
-      ['chart', 'explainer', 'planner', 'repair', 'router', 'sql', 'verifier'],
+      ['chart', 'explainer', 'planner', 'repair', 'research_reflect', 'research_scope', 'router', 'sql', 'verifier'],
     );
     const ok = { ...base, agentConfigs: { dataAgent: { openai: { phases: { router: { model: 'x' } } } } } };
     expect(systemSettingsSchema.safeParse(ok).success).toBe(true);
