@@ -99,14 +99,21 @@ export class VerifiedQueriesService {
   async findSimilar(
     ontologyId: string,
     questionEmbedding: number[],
-    options: { threshold: number; limit: number },
+    options: {
+      threshold: number;
+      limit: number;
+      /** Ids left out of this lookup only (BM.20 benchmark hold-out); nothing stored changes. */
+      excludeIds?: string[];
+    },
   ): Promise<Array<Omit<VerifiedExample, 'datasets'>>> {
     if (!questionEmbedding?.length || options.limit <= 0) return [];
+    const excluded = new Set(options.excludeIds ?? []);
     const rows = await this.prisma.dataAgentVerifiedQuery.findMany({
-      where: { ontologyId, status: 'active' },
+      where: { ontologyId, status: 'active', ...(excluded.size > 0 ? { id: { notIn: [...excluded] } } : {}) },
       select: { id: true, question: true, sql: true, notes: true, embedding: true },
     });
     return rows
+      .filter((r) => !excluded.has(r.id))
       .map((r) => ({
         id: r.id,
         question: r.question,
