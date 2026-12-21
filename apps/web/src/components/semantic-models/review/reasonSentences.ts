@@ -101,6 +101,10 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   permission_denied: 'Knecta may not read this table.',
   timeout: 'The warehouse did not answer in time.',
   unknown_error: 'Something went wrong; the run log has the details.',
+  // Failed tables and the metrics answer of a run report (SMQ.2, SMQ.8; shown by SMQ.14)
+  discovery_failed: 'Reading the table from the warehouse failed.',
+  llm_error: 'The model call failed (a provider error or a timeout).',
+  invalid_response: 'The model did not answer in the expected shape, even after one retry.',
   // Review
   referenced: 'Other elements of the model use it.',
 };

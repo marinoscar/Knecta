@@ -54,7 +54,7 @@ import { ModelViewer } from '../components/semantic-models/ModelViewer';
 import { YamlEditor } from '../components/semantic-models/YamlEditor';
 import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
 import { MetricsReviewTab } from '../components/semantic-models/review/MetricsReviewTab';
-import { RunReportSummary } from '../components/semantic-models/review/RunReportSummary';
+import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 
 const BACK = { to: '/semantic-models', label: 'Semantic models' };
@@ -492,7 +492,7 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         )}
-        {tab === 'run-report' && <RunReportSummary lastRun={model.lastRun} />}
+        {tab === 'run-report' && <RunReportTab model={model} metricCounts={summary?.byKind.metric ?? null} canWrite={canWrite} />}
         {tab === 'yaml' &&
           (isLoadingYaml ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
