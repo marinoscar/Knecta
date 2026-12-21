@@ -98,6 +98,8 @@ export interface BenchmarkPriceOverride {
   inputPerMTok: number;
   cachedInputPerMTok?: number;
   outputPerMTok: number;
+  /** YYYY-MM-DD; the override applies from this date. */
+  effectiveDate?: string;
 }
 
 export interface BenchmarksSystemSettings {
