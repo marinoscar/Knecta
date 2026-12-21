@@ -20,7 +20,7 @@ import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { JoinPathResolverService } from '../../src/ontologies/join-paths/join-path-resolver.service';
 import { GroundingService } from '../../src/ontologies/grounding/grounding.service';
 import { tokenize } from '../../src/ontologies/grounding/lexical';
-import { buildOsiModel } from '../benchmark/fixture/osi-model';
+import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 
 const url = process.env.GROUNDING_NEO4J_URL;
 const maybe = url ? describe : describe.skip;

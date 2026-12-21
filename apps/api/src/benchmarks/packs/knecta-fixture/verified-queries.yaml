@@ -7,7 +7,7 @@
 # Each entry is a PARAPHRASE or a sibling of benchmark questions (another
 # grouping, literal or time window), never the same question: the run measures
 # whether the examples generalise, not whether the agent can copy an answer.
-# `__tests__/verified-queries.spec.ts` checks that no question here matches a
+# `apps/api/test/benchmark/__tests__/verified-queries.spec.ts` checks that no question here matches a
 # benchmark question and that every SQL statement runs on the fixture.
 #
 # Fields: question, sql (schema knecta_bench, PostgreSQL and DuckDB), notes (optional)

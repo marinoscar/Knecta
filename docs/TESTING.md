@@ -622,16 +622,31 @@ To add a job:
 
 The command-line benchmark below stays as it is. The product feature is specified in [specs/BENCHMARKS.md](specs/BENCHMARKS.md) and tracked in epic [#237](https://github.com/marinoscar/Knecta/issues/237).
 
-The Data Agent benchmark (epic #108) measures accuracy, LLM call count and latency per question category against a fixed, invented retail warehouse. Every change to the agent's prompts, routing or grounding should be compared against an earlier report. It lives in `apps/api/test/benchmark/`.
+The Data Agent benchmark (epic #108) measures accuracy, LLM call count and latency per question category against a fixed, invented retail warehouse. Every change to the agent's prompts, routing or grounding should be compared against an earlier report.
+
+The suite itself (warehouse, gold model, questions, verified examples) is the built-in pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, so the API image carries it (BM.3, #240). The command-line runner, the DuckDB loader and the offline specs stay in `apps/api/test/benchmark/` and read the pack from there.
 
 ### What is in it
 
+Pack, `apps/api/src/benchmarks/packs/knecta-fixture/`:
+
 | Path | Purpose |
 |---|---|
-| `fixture/schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
-| `fixture/data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
-| `fixture/osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
+| `pack.ts` | Manifest: key `knecta-fixture`, `version`, title, description, counts, changelog and the stored content fingerprint |
+| `schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
+| `data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
+| `osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
 | `questions.yaml` | 83 questions in 12 categories with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3 and `information` has 4) |
+| `verified-queries.yaml` | 8 verified examples, paraphrases of benchmark questions (DA2.15) |
+| `value-phrases.yaml` | 16 labelled phrases (phrase in a question, field and stored value) for the value-index component check |
+
+Shared code, `apps/api/src/benchmarks/suites/`: `questions.ts` (question schema, categories, selection), `verified-queries.ts`, `value-phrases.ts`, `pack-fingerprint.ts` and `suite-registry.ts` (`SuiteRegistry`: lists the suites and loads a pack: questions, counts per category, reference SQL, verified examples, value phrases, DDL).
+
+Runner, `apps/api/test/benchmark/`:
+
+| Path | Purpose |
+|---|---|
+| `fixture/duckdb-fixture.ts`, `fixture/load.ts` | In-memory DuckDB copy of the pack for the offline specs; `npm run benchmark:fixture` |
 | `lib/` | Result comparator, metrics from events and `LlmTrace`, grading, report and comparison, CLI parsing |
 | `run.ts` | The runner |
 
@@ -660,7 +675,7 @@ npm run benchmark:data-agent
 npm run benchmark:data-agent -- --runs 1 --category join_2
 npm run benchmark:data-agent -- --id st_customer_count,fu_corporate_share
 npm run benchmark:data-agent -- --compare path/to/earlier/benchmark-report.json
-npm run benchmark:data-agent -- --verified-queries   # load test/benchmark/verified-queries.yaml first (DA2.15)
+npm run benchmark:data-agent -- --verified-queries   # load the pack's verified-queries.yaml first (DA2.15)
 
 # Compare two existing reports without running anything
 npm run benchmark:data-agent -- --compare old.json --current new.json
@@ -668,7 +683,7 @@ npm run benchmark:data-agent -- --compare old.json --current new.json
 
 The first run creates a benchmark user, a connection to the fixture database, a semantic model and an ontology (all named "Benchmark Retail Fixture"). Later runs reuse the ontology while the model file is unchanged.
 
-`--verified-queries [FILE]` (DA2.15) makes the ontology's verified queries match the file (default `test/benchmark/verified-queries.yaml`) before running; without the flag the benchmark ontology's verified queries are removed, so a run with and a run without are comparable. The file holds paraphrases only: a unit test fails if a question equals a benchmark question or an SQL equals a reference SQL. The report records the number loaded.
+`--verified-queries [FILE]` (DA2.15) makes the ontology's verified queries match the file (default `src/benchmarks/packs/knecta-fixture/verified-queries.yaml`) before running; without the flag the benchmark ontology's verified queries are removed, so a run with and a run without are comparable. The file holds paraphrases only: a unit test fails if a question equals a benchmark question or an SQL equals a reference SQL. The report records the number loaded.
 
 Output goes to `benchmark-results/` (change with `--out`): `benchmark-report.json` (every run of every question) and `benchmark-report.md` (summary). The summary has accuracy, median and 90th percentile of duration, time to first text and LLM calls per category and overall, plus tokens, mean revisions, fallback rate, verifier bypass rate, retrieval recall and median time per phase.
 
@@ -706,14 +721,23 @@ GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_N
 
 ### Adding a question
 
-1. Add an entry to `apps/api/test/benchmark/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
+1. Add an entry to `apps/api/src/benchmarks/packs/knecta-fixture/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
 2. Avoid ties where a question asks for "top N" or "the highest", and say "rounded to 2 decimals" (or set `tolerance`) where rounding could differ.
 3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id.
-4. Run `npm test -- test/benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
+4. Raise the suite version (see "Suite version" below).
+5. Run `npm test -- benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
 
-To change the fixture, edit `fixture/schema.sql`, `fixture/data.ts` and `fixture/osi-model.ts` together; a test checks the model against the schema columns and relationships. Changing the model changes its fingerprint, so the next run rebuilds the ontology.
+To change the fixture, edit the pack's `schema.sql`, `data.ts` and `osi-model.ts` together; a test checks the model against the schema columns and relationships. Changing the model changes its fingerprint, so the next run rebuilds the ontology.
 
-The benchmark tests (`npm test -- test/benchmark`) need no database, Neo4j or LLM key. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
+#### Suite version
+
+Any change to the pack that can change a result (a question, a reference SQL, the data, the DDL, the gold model, the verified examples, the value phrases, or the grading rule) raises `version` in `pack.ts` and adds a changelog line (newest first). `pack.ts` also stores the content fingerprint (`computePackFingerprint`: SHA-256 over the parsed questions, verified queries and value phrases, the DDL, the generated data and the gold model; YAML comments and key order do not count). `src/benchmarks/suites/pack-fingerprint.spec.ts` fails when the content no longer matches the stored fingerprint and prints the new value: raise the version, add the changelog line and store the printed fingerprint. A change to the grading code is not hashed; raise the version by hand. Keep `counts` in `pack.ts` in step; `suite-registry.spec.ts` and the dist check compare them with the content.
+
+#### The pack in the production build
+
+`nest-cli.json` copies `benchmarks/packs/**/*.{sql,yaml}` into `dist` beside the compiled pack (swc builder, `assets`), and the registry reads files relative to the pack's directory. `npm run build && npm run benchmark:verify-dist` (`scripts/verify-benchmark-packs.js`) loads every pack from `dist` and checks its counts and fingerprint; the API Dockerfile runs the same check in its build stage, so an image without the pack files fails to build.
+
+The benchmark tests (`npm test -- benchmark`: `test/benchmark/` and `src/benchmarks/`) need no database, Neo4j or LLM key. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
 
 ### Unit specs for the answer-time guards (epic #166)
 

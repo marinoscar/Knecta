@@ -1,35 +1,9 @@
 /** Shared types for the Data Agent benchmark harness. */
 
-export const CATEGORIES = [
-  'single_table',
-  'join_2',
-  'join_3_4',
-  'metric',
-  'filter_literal',
-  'time',
-  'fan_out',
-  'ambiguous_join',
-  'follow_up',
-  'cannot_answer',
-  /** DA3.2 (#169): the first query returns no rows; a wrong literal or a genuinely empty slice. */
-  'empty_result',
-  /** DA3.6: questions about the data itself, answered from the ontology's definitions without SQL. */
-  'information',
-] as const;
-export type Category = (typeof CATEGORIES)[number];
-
-export type Expectation = 'cannot_answer' | 'clarification' | 'information';
-
-export interface BenchmarkQuestion {
-  id: string;
-  question: string;
-  category: Category;
-  referenceSql?: string;
-  orderMatters?: boolean;
-  followUpOf?: string;
-  expect?: Expectation;
-  tolerance?: number;
-}
+// The question shape lives with the suite packs in the product (BM.3, #240).
+export { CATEGORIES } from '../../../src/benchmarks/suites/questions';
+export type { BenchmarkQuestion, Category, Expectation } from '../../../src/benchmarks/suites/questions';
+import type { BenchmarkQuestion, Category, Expectation } from '../../../src/benchmarks/suites/questions';
 
 /** What the agent did with the question, derived from the event stream. */
 /** `information` (DA3.6): answered from the ontology's definitions (routing tier `information`), no SQL. */

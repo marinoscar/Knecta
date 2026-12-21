@@ -1,0 +1,61 @@
+/**
+ * Manifest of the built-in Knecta fixture suite (BM.3, #240;
+ * docs/specs/BENCHMARKS.md §4.1).
+ *
+ * The pack is an invented retail warehouse (`schema.sql`, seeded by
+ * `data.ts`), its hand-written gold semantic model (`osi-model.ts`), the
+ * benchmark questions with reference SQL (`questions.yaml`), verified
+ * examples (`verified-queries.yaml`) and labelled value phrases
+ * (`value-phrases.yaml`).
+ *
+ * Suite version rule: any change that can change a result (a question, a
+ * reference answer, the data, the grading rule) raises `version` and adds a
+ * changelog line. `fingerprint` is `computePackFingerprint` of this version;
+ * `pack-fingerprint.spec.ts` fails when the content changes and it does not.
+ * After a deliberate change: raise `version`, add the changelog line, and
+ * store the new fingerprint the failing test prints.
+ */
+import type { BenchmarkPackManifest } from '../../suites/suite.types';
+import { FIXTURE_SCHEMA, TABLE_ORDER, buildFixtureData } from './data';
+import { buildOsiModel } from './osi-model';
+
+export const KNECTA_FIXTURE_PACK: BenchmarkPackManifest = {
+  key: 'knecta-fixture',
+  version: 1,
+  title: 'Knecta fixture',
+  description:
+    'An invented retail business (stores, customers, orders, products, promotions and stock) with a hand-written gold semantic model. ' +
+    'Questions cover single tables, joins up to four tables, metrics, literal filters, time, fan-out, ambiguous joins, follow-ups, ' +
+    'empty results, information questions and questions the data cannot answer.',
+  schemaName: FIXTURE_SCHEMA,
+  counts: {
+    questions: 83,
+    categories: 12,
+    verifiedQueries: 8,
+    valuePhrases: 16,
+    tables: 13,
+    rows: 3700,
+    datasets: 13,
+    relationships: 18,
+    metrics: 7,
+  },
+  changelog: [
+    {
+      version: 1,
+      date: '2026-12-21',
+      changes:
+        'First versioned release: the fixture, gold model, 83 questions and 8 verified examples of the command-line benchmark (DA2.1 to DA3.6), plus 16 labelled value phrases.',
+    },
+  ],
+  fingerprint: 'sha256:12ab38616b149e97443fc996250c8022f01a31f76560fc1c5e0ef48fc074a7b4',
+  dir: __dirname,
+  files: {
+    schema: 'schema.sql',
+    questions: 'questions.yaml',
+    verifiedQueries: 'verified-queries.yaml',
+    valuePhrases: 'value-phrases.yaml',
+  },
+  buildData: () => buildFixtureData(),
+  tableOrder: TABLE_ORDER,
+  buildSemanticModel: buildOsiModel,
+};

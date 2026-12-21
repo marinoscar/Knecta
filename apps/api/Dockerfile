@@ -43,7 +43,9 @@ CMD ["npm", "run", "start:dev"]
 FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# The build copies the benchmark pack files (.sql, .yaml) into dist
+# (nest-cli.json assets); the check fails the image if any is missing.
+RUN npm run build && node scripts/verify-benchmark-packs.js
 
 # -----------------------------------------------------------------------------
 # Production stage

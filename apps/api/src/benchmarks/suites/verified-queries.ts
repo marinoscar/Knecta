@@ -9,13 +9,13 @@
  * guards are not in the path), which runs the same validation, embedding and
  * audit as a signed-in person's request: no other code path creates a
  * verified query.
+ *
+ * Moved from `test/benchmark/lib/verified-queries.ts` (BM.3, #240); the file
+ * itself lives in each suite pack (`verified-queries.yaml`).
  */
 import * as fs from 'fs';
-import * as path from 'path';
 import * as yaml from 'js-yaml';
 import { z } from 'zod';
-
-export const VERIFIED_QUERIES_PATH = path.join(__dirname, '..', 'verified-queries.yaml');
 
 const entrySchema = z
   .object({
@@ -24,16 +24,20 @@ const entrySchema = z
     notes: z.string().optional(),
   })
   .strict();
-const fileSchema = z.object({ verifiedQueries: z.array(entrySchema).min(1) }).strict();
+export const verifiedQueriesFileSchema = z.object({ verifiedQueries: z.array(entrySchema).min(1) }).strict();
 
 export type BenchmarkVerifiedQuery = z.infer<typeof entrySchema>;
 
-export function loadVerifiedQueries(file: string = VERIFIED_QUERIES_PATH): BenchmarkVerifiedQuery[] {
-  const parsed = fileSchema.safeParse(yaml.load(fs.readFileSync(file, 'utf8')));
+export function parseVerifiedQueriesYaml(text: string, source = 'verified-queries.yaml'): BenchmarkVerifiedQuery[] {
+  const parsed = verifiedQueriesFileSchema.safeParse(yaml.load(text));
   if (!parsed.success) {
-    throw new Error(`${file}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+    throw new Error(`${source}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
   }
   return parsed.data.verifiedQueries.map((q) => ({ ...q, sql: q.sql.trim() }));
+}
+
+export function loadVerifiedQueries(file: string): BenchmarkVerifiedQuery[] {
+  return parseVerifiedQueriesYaml(fs.readFileSync(file, 'utf8'), file);
 }
 
 /** Lower-case words only, to compare questions regardless of punctuation and case. */

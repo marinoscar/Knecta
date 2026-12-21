@@ -9,9 +9,10 @@
  * field must not.
  */
 import * as yaml from 'js-yaml';
-import { buildOsiModel } from '../fixture/osi-model';
-import { FIXTURE_SCHEMA } from '../fixture/data';
-import { loadQuestions, referencedTables } from '../lib/questions';
+import { buildOsiModel } from '../../../src/benchmarks/packs/knecta-fixture/osi-model';
+import { FIXTURE_SCHEMA } from '../../../src/benchmarks/packs/knecta-fixture/data';
+import { loadQuestions, referencedTables } from '../../../src/benchmarks/suites/questions';
+import { QUESTIONS_PATH } from '../lib/pack';
 import { checkAmbiguousDate } from '../../../src/data-agent/agent/utils/ambiguous-date';
 import type { TopologyEdge } from '../../../src/ontologies/join-paths/join-path-resolver';
 
@@ -41,7 +42,7 @@ function queryOf(sql: string) {
   return { sql, datasetsUsed, relationshipsUsed, measureDatasets };
 }
 
-const questions = loadQuestions();
+const questions = loadQuestions(QUESTIONS_PATH);
 const byId = new Map(questions.map((q) => [q.id, q]));
 
 describe('ambiguous date guard over the benchmark questions (#147)', () => {

@@ -644,7 +644,7 @@ Benchmark (needs a running PostgreSQL and Neo4j, and an LLM key; it spends token
 ```bash
 cd apps/api
 npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
-npm run benchmark:data-agent -- --runs 1                    # all 76 questions, once (default is 3 runs)
+npm run benchmark:data-agent -- --runs 1                    # all 83 questions, once (default is 3 runs)
 npm run benchmark:data-agent -- --runs 1 --category join_2  # one category (--id and --limit also narrow)
 npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
 ```

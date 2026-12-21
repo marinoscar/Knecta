@@ -26,7 +26,7 @@ export const USAGE = `Usage: npm run benchmark:data-agent -- [options]
   --current FILE      with --compare: compare two existing reports, run nothing
   --skip-fixture      do not reload the fixture warehouse before running
   --verified-queries [FILE]
-                      load verified queries (default test/benchmark/verified-queries.yaml)
+                      load verified queries (default src/benchmarks/packs/knecta-fixture/verified-queries.yaml)
                       into the benchmark ontology; without it they are removed
   -h, --help          show this help
 `;

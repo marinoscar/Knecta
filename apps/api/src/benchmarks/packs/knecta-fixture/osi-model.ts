@@ -10,7 +10,7 @@ import type {
   OSIField,
   OSIMetric,
   OSIRelationship,
-} from '../../../src/semantic-models/agent/osi/types';
+} from '../../../semantic-models/agent/osi/types';
 import { FIXTURE_SCHEMA } from './data';
 
 const field = (

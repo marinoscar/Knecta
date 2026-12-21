@@ -308,7 +308,7 @@ The grounding node resolves each SQL step of the plan separately from the datase
 
 ### Worked example on the benchmark fixture
 
-The benchmark fixture (`apps/api/test/benchmark/fixture/`, 13 datasets, 18 relationships, 7 metrics) is a retail warehouse. These results were produced by running `resolveJoinTree` and `labelDirections` over the fixture's topology.
+The benchmark fixture (`apps/api/src/benchmarks/packs/knecta-fixture/`, 13 datasets, 18 relationships, 7 metrics) is a retail warehouse. These results were produced by running `resolveJoinTree` and `labelDirections` over the fixture's topology.
 
 **A multi-hop join with a bridge.** The question "What is the gross revenue for each product category?" needs `order_items` (the measure) and `categories` (the grouping). They are not directly related:
 
@@ -659,9 +659,9 @@ Prompts in traces contain what the model saw, including schema text and value-in
 
 The command-line benchmark described here stays as it is. The product feature (benchmarks in Administration, with an installable suite, scorecards and a comparison page) is specified in [BENCHMARKS.md](BENCHMARKS.md) and tracked in epic [#237](https://github.com/marinoscar/Knecta/issues/237).
 
-The benchmark measures the agent on a fixed, invented retail warehouse, so a change to prompts, routing or grounding can be judged on numbers instead of impressions. It lives in `apps/api/test/benchmark/`; the complete usage guide is in [TESTING.md](../TESTING.md#data-agent-benchmark).
+The benchmark measures the agent on a fixed, invented retail warehouse, so a change to prompts, routing or grounding can be judged on numbers instead of impressions. The suite (warehouse DDL and seeded data, gold semantic model, questions, verified examples, labelled value phrases) is the built-in pack `knecta-fixture` in `apps/api/src/benchmarks/packs/knecta-fixture/`, versioned in its `pack.ts` and loaded through `SuiteRegistry` (`apps/api/src/benchmarks/suites/`); the command-line runner and its offline specs live in `apps/api/test/benchmark/` and read the pack from there. The complete usage guide is in [TESTING.md](../TESTING.md#data-agent-benchmark).
 
-**What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up`, `cannot_answer`, and since epic #166 `empty_result` (3 questions) and `information` (4). The question set is `questions.yaml` (76 questions before epic #166, plus the 7 new ones).
+**What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up`, `cannot_answer`, and since epic #166 `empty_result` (3 questions) and `information` (4). The question set is the pack's `questions.yaml`: 83 questions in 12 categories (76 before epic #166, plus the 7 new ones).
 
 **How questions are graded.** The runner calls `executeAgent`, takes the SQL behind the final answer from the event stream, runs it on the fixture and compares its result with `referenceSql` (`lib/compare.ts`: columns are matched by value rather than by name, rows in any order unless the reference orders them, numbers within a tolerance of 1e-6). Questions with `expect: cannot_answer` or `expect: clarification` pass only when the agent refuses or asks. `expect: information` passes only when the answer is an information answer (tier or `plan.complexity` `information`, no `cannotAnswer`), `finalSql` is null and no `query_database` call was made.
 
@@ -670,14 +670,14 @@ The benchmark measures the agent on a fixed, invented retail warehouse, so a cha
 ```bash
 cd apps/api
 npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
-npm run benchmark:data-agent -- --runs 1                    # all 76 questions, once (the default is 3 runs)
+npm run benchmark:data-agent -- --runs 1                    # all 83 questions, once (the default is 3 runs)
 npm run benchmark:data-agent -- --runs 1 --category join_2  # one category; --id and --limit also narrow
 npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
 ```
 
 Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEMPERATURE` (default 0; gpt-5.5 only accepts 1) and `BENCHMARK_DB_NAME`. Output goes to `benchmark-results/` as `benchmark-report.json` and `benchmark-report.md`. A manual GitHub workflow (`.github/workflows/data-agent-benchmark.yml`) runs it with the repository's secrets.
 
-**How to add a question.** Add an entry to `questions.yaml` with a unique `id`, the `question`, a `category`, and either a `referenceSql` that runs on the fixture schema (`knecta_bench`) or an `expect` of `cannot_answer` or `clarification`. A follow-up question sets `followUpOf` to the `id` of the question it follows. If the question needs data the fixture does not have, extend the fixture (`fixture/schema.sql`, `data.ts`, `osi-model.ts`) in the same change. Run the new question alone with `--id` and check its result before committing.
+**How to add a question.** Add an entry to the pack's `questions.yaml` with a unique `id`, the `question`, a `category`, and either a `referenceSql` that runs on the fixture schema (`knecta_bench`) or an `expect` of `cannot_answer` or `clarification`. A follow-up question sets `followUpOf` to the `id` of the question it follows. If the question needs data the fixture does not have, extend the pack (`schema.sql`, `data.ts`, `osi-model.ts`) in the same change, and raise the pack's `version` with a changelog line and the new fingerprint (`pack-fingerprint.spec.ts` fails until you do; see TESTING.md, "Suite version"). Run the new question alone with `--id` and check its result before committing.
 
 **The rule.** A change to the agent's prompts, routing, grounding or verification runs the benchmark before merge, and the pull request states the result: accuracy by category, LLM calls and latency against the last accepted report. No category may fall below the last accepted run without an explanation. The baseline taken before Data Agent v2 is in `apps/api/test/benchmark/reports/baseline/` and its numbers are in [the research record](../research/data-agent-v2.md#benchmark-results).
 

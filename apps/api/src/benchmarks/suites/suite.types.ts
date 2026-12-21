@@ -1,0 +1,97 @@
+/**
+ * Shapes of a benchmark suite pack and of a loaded suite (BM.3, #240;
+ * docs/specs/BENCHMARKS.md §4.1).
+ */
+import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
+import type { BenchmarkQuestion, Category } from './questions';
+import type { BenchmarkVerifiedQuery } from './verified-queries';
+import type { BenchmarkValuePhrase } from './value-phrases';
+
+/** One table of a pack's seeded data: rows in the column order of `schema.sql`. */
+export interface PackTableData {
+  name: string;
+  columns: string[];
+  rows: Array<Array<string | number | boolean | null>>;
+}
+
+export interface PackChangelogEntry {
+  version: number;
+  date: string; // YYYY-MM-DD
+  changes: string;
+}
+
+export interface PackCounts {
+  questions: number;
+  categories: number;
+  verifiedQueries: number;
+  valuePhrases: number;
+  tables: number;
+  rows: number;
+  datasets: number;
+  relationships: number;
+  metrics: number;
+}
+
+/**
+ * A built-in suite pack. Its non-TypeScript files sit beside `pack.ts` and are
+ * read from `dir` (the pack's `__dirname`, in `src` or in `dist`).
+ */
+export interface BenchmarkPackManifest {
+  /** Suite key, stable forever, e.g. `knecta-fixture`. */
+  key: string;
+  /**
+   * Raised by any change that can change a result: a question, a reference
+   * answer, the data or the grading rule. Two benchmarks are compared only on
+   * the same key and version.
+   */
+  version: number;
+  title: string;
+  description: string;
+  /** Warehouse schema the pack's DDL creates and its reference SQL reads. */
+  schemaName: string;
+  counts: PackCounts;
+  changelog: PackChangelogEntry[];
+  /**
+   * `computePackFingerprint` of this version. A unit test fails when the
+   * computed value differs, so a content change cannot ship without a new
+   * version (raise `version`, add a changelog line, store the new value).
+   */
+  fingerprint: string;
+  /** Directory holding the pack's files. */
+  dir: string;
+  files: {
+    schema: string;
+    questions: string;
+    verifiedQueries: string;
+    valuePhrases: string;
+  };
+  /** Deterministic seed data, parents before children. */
+  buildData(): Record<string, PackTableData>;
+  /** Table names in load order (parents before children). */
+  tableOrder: readonly string[];
+  /** The hand-written gold semantic model. */
+  buildSemanticModel(): OSISemanticModel;
+}
+
+/** What `SuiteRegistry.list` returns for each suite. */
+export interface SuiteSummary {
+  key: string;
+  version: number;
+  title: string;
+  description: string;
+  kind: 'built_in';
+  counts: PackCounts;
+  changelog: PackChangelogEntry[];
+}
+
+/** A pack with its files read and validated. */
+export interface LoadedSuite {
+  manifest: BenchmarkPackManifest;
+  questions: BenchmarkQuestion[];
+  categories: Record<Category, number>;
+  /** Reference SQL by question id (questions with `expect` have none). */
+  referenceSql: Record<string, string>;
+  verifiedQueries: BenchmarkVerifiedQuery[];
+  valuePhrases: BenchmarkValuePhrase[];
+  schemaSql: string;
+}
