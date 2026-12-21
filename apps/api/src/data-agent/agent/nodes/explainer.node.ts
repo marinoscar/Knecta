@@ -8,9 +8,9 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
-import { buildResultCaveats, buildAnswerCheckCaveats } from '../utils/result-caveats';
+import { buildResultCaveats, buildAnswerCheckCaveats, businessTermsCaveats } from '../utils/result-caveats';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
-import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_MATCHING_DATA } from '../utils/concept-coverage';
+import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_DATA_YET, NO_MATCHING_DATA } from '../utils/concept-coverage';
 import {
   buildInformationPrompt,
   INFORMATION_CAVEAT,
@@ -183,8 +183,9 @@ export function createExplainerNode(
           : null;
 
       // Concept coverage (DA3.1): the ontology has no term for a measure or an
-      // entity of the question. Written in code, no LLM call.
-      if (state.cannotAnswer?.reason === NO_MATCHING_DATA || informationRefusal) {
+      // entity of the question, or (BO.13, no_data_yet) the business model
+      // defines it but no data is mapped to it yet. Written in code, no LLM call.
+      if (state.cannotAnswer?.reason === NO_MATCHING_DATA || state.cannotAnswer?.reason === NO_DATA_YET || informationRefusal) {
         const { narrative, caveats } = buildNoMatchingDataAnswer(state.cannotAnswer ?? informationRefusal!, state.contextPack);
         const output: ExplainerOutput = {
           narrative,
@@ -239,7 +240,11 @@ export function createExplainerNode(
         const output: ExplainerOutput = {
           narrative,
           dataLineage: informationLineage(state.contextPack),
-          caveats: [...conceptCoverageCaveats(state.conceptCoverage), INFORMATION_CAVEAT],
+          caveats: [
+            ...conceptCoverageCaveats(state.conceptCoverage),
+            ...businessTermsCaveats(state.contextPack?.warnings),
+            INFORMATION_CAVEAT,
+          ],
           charts: [],
         };
         emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
@@ -294,6 +299,8 @@ export function createExplainerNode(
       const resultCaveats = [
         ...buildResultCaveats(stepResults, verificationReport, state.routing, state.requirementsReport),
         ...conceptCoverageCaveats(state.conceptCoverage),
+        // Business layer failures (BO.13; only while dataAgent.businessOntology.enabled is on)
+        ...businessTermsCaveats(state.contextPack?.warnings),
       ];
 
       const prompt = buildExplainerPrompt(

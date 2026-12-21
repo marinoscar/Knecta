@@ -33,6 +33,30 @@ interface EmbeddingInput {
   metrics: Array<{ name: string; description: string; synonyms: string[] }>;
 }
 
+/**
+ * Neo4j properties that never leave the API in a graph response (BO.2).
+ * `embedding` is a 1536-number vector on every Dataset, Field and Metric node:
+ * the browser never uses it, it dominates the payload, and nothing outside the
+ * API needs it. Cypher that searches by embedding reads it directly and is not
+ * affected.
+ */
+export const GRAPH_RESPONSE_HIDDEN_PROPERTIES: readonly string[] = ['embedding'];
+
+/**
+ * Copy a Neo4j property map into a plain object, leaving out
+ * `GRAPH_RESPONSE_HIDDEN_PROPERTIES`. The one place the deny-list is applied.
+ */
+export function toGraphResponseProperties(
+  props: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  for (const key in props ?? {}) {
+    if (GRAPH_RESPONSE_HIDDEN_PROPERTIES.includes(key)) continue;
+    properties[key] = (props as Record<string, unknown>)[key];
+  }
+  return properties;
+}
+
 export interface GraphNode {
   id: string;
   label: 'Dataset' | 'Field' | 'Metric';
@@ -540,7 +564,8 @@ export class NeoOntologyService {
   }
 
   /**
-   * Retrieve graph data for visualization
+   * Retrieve graph data for visualization. Node and edge `properties` never
+   * include `GRAPH_RESPONSE_HIDDEN_PROPERTIES` (the embedding vectors).
    */
   async getGraph(
     ontologyId: string,
@@ -550,7 +575,7 @@ export class NeoOntologyService {
       const nodesResult = await tx.run(
         `
         MATCH (n {ontologyId: $ontologyId})
-        WHERE NOT n:OntologyMeta
+        WHERE NOT n:OntologyMeta AND NOT n:Concept AND NOT n:ConceptRelationship
         RETURN elementId(n) AS id, labels(n) AS labels, properties(n) AS props
         `,
         { ontologyId },
@@ -568,11 +593,8 @@ export class NeoOntologyService {
             ? 'Metric'
             : 'Field';
 
-        // Convert Neo4j properties to plain object
-        const properties: Record<string, unknown> = {};
-        for (const key in props) {
-          properties[key] = props[key];
-        }
+        // Plain object without hidden properties (no embedding vectors)
+        const properties = toGraphResponseProperties(props);
 
         return {
           id,
@@ -586,6 +608,7 @@ export class NeoOntologyService {
       const edgesResult = await tx.run(
         `
         MATCH (a {ontologyId: $ontologyId})-[r]->(b {ontologyId: $ontologyId})
+        WHERE NOT a:Concept AND NOT a:ConceptRelationship
         RETURN elementId(a) AS sourceId, elementId(b) AS targetId, type(r) AS type, properties(r) AS props, elementId(r) AS id
         `,
         { ontologyId },
@@ -598,11 +621,8 @@ export class NeoOntologyService {
         const props = record.get('props');
         const id = record.get('id');
 
-        // Convert Neo4j properties to plain object
-        const properties: Record<string, unknown> = {};
-        for (const key in props) {
-          properties[key] = props[key];
-        }
+        // Plain object without hidden properties
+        const properties = toGraphResponseProperties(props);
 
         return {
           id,
@@ -937,13 +957,17 @@ export class NeoOntologyService {
   }
 
   /**
-   * Delete graph from Neo4j
+   * Delete the physical graph from Neo4j. The business projection (Concept,
+   * ConceptRelationship) is kept: a rebuild never deletes a concept (epic
+   * #202, 4.1); its MAPS_TO edges go with the old Dataset nodes until the
+   * next projection refresh. BusinessProjectionService.removeAll drops it.
    */
   async deleteGraph(ontologyId: string): Promise<void> {
     await this.neoGraphService.writeTransaction(async (tx) => {
       await tx.run(
         `
         MATCH (n {ontologyId: $ontologyId})
+        WHERE NOT n:Concept AND NOT n:ConceptRelationship
         DETACH DELETE n
         `,
         { ontologyId },

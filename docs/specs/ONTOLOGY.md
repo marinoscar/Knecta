@@ -1,6 +1,6 @@
 # Ontology Feature Specification
 
-> Planned: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Nothing in it is built yet; this spec describes the current graph.
+> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types, validator, API, Neo4j projection, mapping status and read slices exist ([Business layer](#business-layer)); its screens are not built yet. The rest of this spec describes the current graph.
 
 ## Table of Contents
 
@@ -18,6 +18,7 @@
 11. [File Inventory](#file-inventory)
 12. [Testing](#testing)
 13. [Configuration](#configuration)
+14. [Business layer](#business-layer)
 
 ---
 
@@ -45,7 +46,7 @@ The Ontology feature transforms semantic models into interactive graph-based rep
 
 ### Current Limitations
 
-- **Graph payload**: `GET /api/ontologies/:id/graph` returns every node's stored properties, including embedding vectors, so it is large for big ontologies
+- **Graph payload**: `GET /api/ontologies/:id/graph` returns the whole graph in one response (no paging); embeddings are left out (BO.2), but every node still carries its `yaml`
 - **Read-Only Visualization**: Currently no support for graph-based editing (edit via semantic model)
 - **Graph Algorithms**: Join path resolution only (see [Join Path Resolution](#join-path-resolution)); no centrality or other analysis
 
@@ -58,7 +59,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                       Frontend Layer                        │
-│  React + Material UI + react-force-graph-2d                 │
+│  React + Material UI + Cytoscape (cytoscape-dagre)          │
 │                                                               │
 │  OntologiesPage (list view)                                 │
 │         ↓                                                    │
@@ -108,7 +109,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 - **OntologiesPage**: List page with table view
 - **CreateOntologyDialog**: Modal for selecting semantic model and creating ontology
 - **OntologyDetailPage**: Main visualization page with graph and inspector
-- **OntologyGraph**: Interactive graph component (react-force-graph-2d)
+- **OntologyGraph**: Interactive graph component (Cytoscape cards, layered layout)
 - **NodeInspector**: Side panel showing YAML details for selected node
 
 #### Database Layer
@@ -257,6 +258,12 @@ Datasets no longer embed their full YAML. Field embeddings are written by `NeoVe
 
 An ontology created before DA2.6 has dataset embeddings only (from the YAML): the Data Agent falls back to dataset-level search for it and logs a hint to rebuild.
 
+**Embeddings never leave the API.** They are read only by Cypher inside the API (vector search, `getGroundingCatalog`'s `embedding IS NOT NULL` check). No HTTP or MCP response carries a vector:
+
+- `getGraph` (behind `GET /api/ontologies/:id/graph` and the RDF export) copies node and edge properties through `toGraphResponseProperties`, which drops every key in `GRAPH_RESPONSE_HIDDEN_PROPERTIES` (`['embedding']`, `apps/api/src/ontologies/neo-ontology.service.ts`). Add a property there to keep it out of the response; the deny-list is applied in that one place.
+- Every other read (`listDatasets`, `getDatasetsByNames`, `getAllRelationships`, `getMetricsByNames`, `getGroundingCatalog`, `findJoinPaths`) returns named properties only, never a whole node, so the MCP tools `get_ontology` and `get_dataset_schema` and the Data Agent's join plan in message metadata carry no vector.
+- `apps/api/src/ontologies/neo-ontology.graph-payload.spec.ts` builds the benchmark fixture ontology with a 1536-number embedding on each node and asserts the graph response holds no array of more than 64 numbers. On that fixture (86 nodes, 95 edges) the response falls from about 2.8 MB to about 78 KB.
+
 ### Retrieval scoped to the ontology
 
 The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retrieves fields, metrics and datasets for a question from the question's own ontology: exact cosine similarity with `NeoVectorService.searchScoped(ontologyId, label, queryEmbedding, topK)` (Cypher `vector.similarity.cosine`, Neo4j 5.18+, no vector index), fused with a lexical match on names, labels and synonyms, and builds the context pack with the join path resolver. See `docs/specs/DATA_AGENT.md`, section 3 "Grounding". Its name catalog is cached per ontology and dropped on rebuild and delete, like the join topology.
@@ -269,7 +276,7 @@ The Data Agent's `GroundingService` (`apps/api/src/ontologies/grounding/`) retri
 | `getMetricsByNames(ontologyId, names)` | The named metrics, same shape |
 | `getModelContext(ontologyId)` | `{ name, description, aiContext, graphVersion }`, or `null` for a v1 graph |
 | `getAllRelationships(ontologyId)` | RELATES_TO edges, now with `aiContext` (`''` for v1) |
-| `getGraph(ontologyId)` | Dataset, Field and Metric nodes (OntologyMeta excluded) and all edges, including USES |
+| `getGraph(ontologyId)` | Dataset, Field and Metric nodes (OntologyMeta excluded) and all edges, including USES; properties without `embedding` (`GRAPH_RESPONSE_HIDDEN_PROPERTIES`) |
 | `getGroundingCatalog(ontologyId)` | Datasets with label, source, synonyms, primary key and fields (name, label, synonyms, isTime), plus field and embedded-field counts; no YAML (DA2.6) |
 
 ### Example Cypher Queries
@@ -327,8 +334,11 @@ CREATE (mt)-[:USES]->(ds)
 #### Delete Ontology Graph
 ```cypher
 MATCH (n {ontologyId: $ontologyId})
+WHERE NOT n:Concept AND NOT n:ConceptRelationship
 DETACH DELETE n
 ```
+
+`deleteGraph` (used by delete and rebuild) removes the physical graph only; the business projection ([Graph projection](#graph-projection-bo6)) stays, so a rebuild never deletes a concept. Deleting an ontology also calls `BusinessProjectionService.removeAll`. `getGraph` (the Physical view) leaves out `Concept` and `ConceptRelationship` nodes and their edges.
 
 ### How relationship direction is used
 
@@ -479,7 +489,7 @@ GET /api/ontologies
 
 **Permission:** `ontologies:read`
 
-**Payload note:** `properties` is the node's property map as stored, so each node also carries its `embedding` vector and its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
+**Payload note:** `properties` is the node's property map as stored, without the `embedding` vector (embeddings never leave the API), so each node still carries its `yaml`. The OntologyMeta node is excluded. Metric nodes are returned with `USES` edges to datasets.
 
 **Response (200):**
 ```json
@@ -570,6 +580,7 @@ POST /api/ontologies
 - Creates `Ontology` record with status "creating"
 - Initiates synchronous Neo4j graph creation
 - Updates status to "ready" or "failed" on completion
+- When the graph is ready, seeds a draft business model from the semantic model (BO.5, see [Seed](#seed-bo5)). The response carries `businessSeed: { status: "seeded" | "skipped" | "failed", conceptCount, reason? }`, and the `ontology.created` audit meta `businessSeed` and `businessSeedConcepts`. A failed seed is logged and recorded there; it never fails the ontology
 
 **Process:**
 1. Validate semantic model is "ready"
@@ -579,6 +590,7 @@ POST /api/ontologies
 5. Create Field nodes with HAS_FIELD relationships
 6. Create RELATES_TO relationships between datasets
 7. Update ontology status and counts
+8. Seed the business layer (only when the status is `ready`)
 
 ---
 
@@ -664,7 +676,7 @@ GET /api/ontologies/:id/graph
 
 **Response (404):** Ontology not found
 
-**Note:** Returns graph data formatted for react-force-graph-2d visualization.
+**Note:** Returns graph data (nodes and edges) that the web graph view turns into Cytoscape elements. Node and edge `properties` are the stored properties except `embedding`: embeddings never leave the API.
 
 ---
 
@@ -765,9 +777,10 @@ Reloads the ontology's graph from its linked semantic model, as graph version 2.
 4. Recreates it from the semantic model (datasets, fields, relationships, metrics, model context) and regenerates dataset embeddings
 5. Sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`
 6. Invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
-7. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`)
+7. When `ready`: re-validates the verified queries (DA2.15) and the business layer (BO.5, see [Rebuild and the business layer](#rebuild-and-the-business-layer)): no concept is deleted or changed, every mapping is checked against the new semantic model, and the projection is refreshed
+8. Creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `nodeCount`, `relationshipCount`, and `businessConcepts`, `businessConceptsWithGaps` when the business layer was checked)
 
-**Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed`
+**Response (200):** the ontology (same shape as Get Ontology), with status `ready` or `failed`, plus `business: { checked, concepts, mappings, gaps: [{ concept, missingDatasets, missingFields }] }` when the status is `ready`
 
 **Response (400):** linked semantic model missing, not ready or empty · **(403)** missing `ontologies:write` · **(404)** ontology not found · **(409)** already being built
 
@@ -888,6 +901,281 @@ The Planner and SQL Builder prompts get a **Column Values** section (`apps/api/s
 ### Privacy
 
 Values are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
+
+---
+
+## Business layer
+
+Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.2 to BO.18. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+
+**Map of this chapter.** [Invariants](#business-layer) · [Storage](#storage) · [Code](#code) · [Validation](#validation) · [Write API](#api-bo4) · [Graph projection and its speed](#graph-projection-bo6) · [Mapping status](#mapping-status-bo6) · [Slices](#slices-bo7) · [Search](#search-bo8) · [Seed](#seed-bo5) · [Rebuild](#rebuild-and-the-business-layer) · [Data Agent, MCP and settings](#data-agent-mcp-and-settings-bo13-bo14) · [Screens](#screens-bo9-to-bo12-bo16-bo17) · [Scale and how it is measured](#scale-and-how-it-is-measured-bo15)
+
+**Endpoints** (all under `/api/ontologies/:id/business`, web JWT or personal access token; reads `ontologies:read`, writes `ontologies:write`; shapes in [`docs/API.md`](../API.md#business-layer-bo4)):
+
+| Group | Endpoints |
+|---|---|
+| Model and concepts | `GET /`, `POST /concepts`, `GET` / `PUT` / `DELETE /concepts/:name`, `GET` / `PUT /concepts/:name/mapping` |
+| Check, import, export, seed | `POST /validate`, `POST /import`, `GET /export`, `GET /concepts/:name/export`, `POST /seed` |
+| Slices | `GET /summary`, `GET /overview`, `GET /concepts`, `GET /concepts/:name/neighbourhood`, `GET /hierarchy` |
+| Search | `GET /search` |
+
+**Status of the build.** Storage, validation, the write API, the seed, the projection, the slices and search (BO.3 to BO.8, BO.18) are in the API; the Business, Mapping, Physical, Domains, overview, Explore, Browse and Glossary screens, the concept drawer and the YAML editor (BO.9 to BO.12, BO.16, BO.17) are in the web app; the Data Agent and MCP read the layer (BO.13, BO.14) and the Data Agent does so only behind `dataAgent.businessOntology.enabled`, which ships **off** because the benchmark was not run with it.
+
+
+Invariants (epic 4.1):
+
+1. **The physical graph is untouched.** `Dataset`, `Field`, `Metric`, `HAS_FIELD`, `RELATES_TO`, `USES`, the join path resolver and `checkAllQueryJoins` do not change. A join in generated SQL is still a declared relationship of the semantic model.
+2. **Postgres is the source of truth of the business layer; Neo4j holds a projection of it.** The projection is rebuilt from Postgres, never edited in place.
+3. **A rebuild of the physical graph never deletes or changes a concept.** It re-validates mappings and re-projects.
+4. **Mapping status is derived in code** from the mapping and the current semantic model. Nobody types a status.
+5. **Only a signed-in user with `ontologies:write` creates or changes a concept, a relationship or a mapping**, through the business API. No agent node, MCP tool, model output or job does, except the deterministic seed at ontology creation, which writes drafts only.
+6. **No LLM call navigates the business layer.** Concepts reach a prompt only through the grounding service.
+7. **Audit entries hold ids and names**, never descriptions, expressions or search text.
+
+How the code keeps them (BO.6):
+
+- Invariant 1: no Cypher of the projection writes a `Dataset`, `Field` or `Metric` node; `Dataset` appears only in a `MATCH`, as the target of `MAPS_TO` (static test in `business-projection.service.spec.ts`). `deleteGraph` and `getGraph` leave the business nodes alone, and `nodeCount` / `relationshipCount` of the ontology still count the physical graph only.
+- Invariant 2: every refresh rebuilds nodes from the layer loaded from Postgres (a `MATCH`-then-`CREATE` pair by key, then `SET n += props`; owned relationships and outgoing edges deleted and recreated; no `MERGE`, see Speed below). Nothing else writes `Concept` or `ConceptRelationship`.
+- Invariant 3: `deleteGraph` keeps the projection; a rebuild re-projects (`refresh(ontologyId)`), which re-derives every status against the new semantic model.
+- Invariant 4: `deriveStatus` in `mapping-status.ts` is the only source of a status; the API returns it and the projection stores it, neither accepts one.
+- Invariants 5 and 6 (BO.4, BO.14): `apps/api/test/architecture/business-ontology.spec.ts` fails when anything under `data-agent/`, `mcp/`, `oauth/` or a job imports `BusinessOntologyService` (only the controller, the module and the seed do; the Data Agent and MCP read through `BusinessOntologyReadService` and the projection), when a write method is called from anywhere but the controller (`seed` only from `BusinessSeedService`), when a table of the layer is written by anything but the write service, and when an MCP tool name starts with `create_`, `update_` or `delete_`. A self-test proves the rule fails on a planted import.
+- Projection writes (BO.18): every statement of `business-projection.service.ts` that finds a `Concept` or `ConceptRelationship` carries `USING INDEX SEEK`, and none uses `MERGE`, which takes no hint (the code comments say why; `business-projection-neo4j.spec.ts` times it).
+
+### Storage
+
+Four tables (`apps/api/prisma/schema.prisma`, migration `add_business_ontology_layer`). Each also has `id`, `created_at`, `updated_at`, `created_by_user_id` and `updated_by_user_id` (set null when the user is deleted). Every row is deleted with its ontology.
+
+| Table | Columns | Keys and indexes |
+|---|---|---|
+| `ontology_business_models` | `ontology_id` (cascade), `name`, `description`, `ai_context` JSON, `prefixes` JSON, `requires` text[], `annotations` JSON, `spec_version` (`0.3.0.dev0`), `version` int (incremented on every change to the layer) | unique `ontology_id` |
+| `ontology_concepts` | `ontology_id` (cascade), `name`, `type` (`entity` \| `value`), `description`, `extends`, `identify_by`, `derived_by`, `requires` (text[]), `iri`, `annotations` JSON, read-optimised copies `domain`, `display_name`, `synonyms` text[] taken from the annotations, `origin` (`seeded` \| `user` \| `import`), `review_status` (`draft` \| `reviewed`), `position`, `version` int (for `If-Match` on edits) | unique (`ontology_id`, `name`); index (`ontology_id`, `domain`), (`ontology_id`, `type`) |
+| `ontology_concept_relationships` | `concept_id` (cascade), `ontology_id` (cascade), `name`, `description`, `roles` JSON (`[{ concept, name?, annotations? }]`), `multiplicity` (`many_to_one` \| `one_to_one` \| null for many to many), `verbalizes` text[] (check: at least one), `derived_by`, `requires`, `iri`, `annotations` JSON, `position` | unique (`concept_id`, `name`); index `ontology_id` |
+| `ontology_concept_mappings` | `ontology_id` (cascade), `concept_id` (cascade), `object_mappings` JSON, `link_mappings` JSON (both in the Ossie mapping shape) | unique `concept_id`; index `ontology_id` |
+
+Knecta-only data goes in `annotations` with a `knecta:` prefix: `knecta:domain`, `knecta:display_name`, `knecta:synonyms`, `knecta:preferred_source` (`knectaAnnotations(doc)` reads them). Annotations are stored whole, so keys Knecta does not know survive import and export. Mapping expressions reference the stored semantic model as `dataset.field`.
+
+### Code
+
+All in `apps/api/src/ontologies/business/`, pure (no I/O):
+
+| File | Exports |
+|---|---|
+| `business.types.ts` | `OntologyDocument`, `ConceptDocument`, `RelationshipDocument`, `RoleDocument`, `MappingDocument`, `ConceptMapping`, `ObjectMapping`, `LinkMapping`, `ReferentMapping`, `DocumentReference`, `Problem`, the row shapes, `OSSIE_SPEC_VERSION`, `BUILT_IN_CONCEPTS`, `KNECTA_ANNOTATION` |
+| `business-validator.ts` | `validateBusinessModel({ ontology, mapping?, semanticModel? })`, `isValid`, `classifyRelationship(rel, concepts)`, `knectaAnnotations(doc)`, `closestName` |
+| `business-expressions.ts` | `expressionFieldRefs(expression)` (`dataset.field` references; string literals skipped), `indexSemanticModel(model)` |
+| `business-rows.ts` | `conceptToRow` / `rowToConcept`, `relationshipToRow` / `rowToRelationship`, `ontologyToBusinessModelRow` / `businessModelRowToOntology`, `conceptMappingToRow` / `rowToConceptMapping`, `buildMappingDocument` |
+
+`classifyRelationship` returns `flag` (no additional role), `link` (an additional role played by an entity type, or `Any`) or `attribute` (every additional role played by a value type, a built-in value type or an undeclared name).
+
+### Validation
+
+`validateBusinessModel` takes the whole ontology document after the change, an optional mapping document and the optional stored semantic model (`{ semantic_model: [{ datasets }] }` or `{ datasets }`). It returns `{ problems }`, each `{ severity, code, message, path, document, suggestion? }`: `path` is a JSON pointer into `document` (`ontology` or `mapping`) so the editor can find the line, and `suggestion` is the closest declared name for an unknown reference. An error blocks a save; a warning does not.
+
+| Check | Code | Severity |
+|---|---|---|
+| Shape: required keys (`name`, `type`, `verbalizes`; mapping `version`, `name`, `ontology_ref`, `semantic_model_ref`, `concept_mappings`), types and enums, non-empty strings, no repeated list entry, no unknown key, `version` is `0.3.0.dev0`, `knecta:` annotations of the right type. Deprecated `ontology_mappings` and an empty concept list are warnings. | `shape` | error |
+| Concept names unique and not a built-in; relationship names unique within a concept; one concept mapping per concept | `duplicate_name` | error |
+| `extends`, `roles[].concept`, `identify_by` name a declared concept, an inherited or own relationship, or a built-in; the closest name is suggested | `unknown_reference` | error |
+| An entity type extends only entity types; a value type extends no entity type and reaches a built-in value type; no cycle in `extends` | `bad_extends` | error |
+| `{Concept}` and `{Concept:role}` placeholders in `verbalizes` name a role of the relationship (error); every role appears in at least one pattern (warning) | `bad_verbalization` | error / warning |
+| A concept playing two roles has a role `name` on the second, and two roles never share concept and name | `ambiguous_role` | error |
+| `OneToOne` only with exactly one additional role (error); `ManyToOne` with no additional role (warning) | `bad_multiplicity` | error / warning |
+| `iri` is a full IRI or a `prefix:local` whose prefix is declared; prefix values are full IRIs | `bad_iri` | error |
+| `identify_by` entries are binary relationships of the concept or a supertype | `bad_identifier` | error |
+| Mapping: `concept` exists (error); relationship names exist, a bare name resolved on the concept in context (the mapped concept, an object mapping's `concept`, or the last role of the enclosing relationship) and `Concept.name` on that concept (error); every `dataset.field` in an expression exists in the semantic model, compared case-insensitively (warning, it feeds the mapping status) | `unknown_mapping_target` | error / warning |
+
+Expressions in `requires` and `derived_by` are stored and checked for shape only; they are not evaluated. Tests: `business-validator.spec.ts` (the Ossie examples `flights`, `people`, `sap_business_partner` in `apps/api/test/fixtures/ossie/` pass with no problem; one failing fixture per check), `business-rows.spec.ts` (round trip, unknown annotations kept) and the opt-in `test/business-layer-cascade.pg.integration.spec.ts` (cascades, unique keys and the verbalization check against a real PostgreSQL; set `BUSINESS_IT_DATABASE`).
+
+### API (BO.4)
+
+`BusinessOntologyController` (`/api/ontologies/:id/business`) serves the endpoints of epic 4.6 marked BO.4; request and response shapes are in [`docs/API.md`](../API.md#business-layer-bo4). Bodies are JSON in the Ossie shapes (`ConceptDocument`, `ConceptMapping`, `OntologyDocument`, `MappingDocument`); import also accepts YAML or JSON text.
+
+| File | Role |
+|---|---|
+| `business-ontology.controller.ts` | The HTTP surface. Reads `ontologies:read`, writes `ontologies:write`; web JWT or personal access token |
+| `business-ontology-read.service.ts` | `BusinessOntologyReadService`: `loadLayer`, `getModel`, `getConcept`, `getConceptMapping`, `exportOntology`, `exportMapping`, `exportConcept`. Writes nothing; exported by `OntologiesModule` for grounding, MCP read tools and slices |
+| `business-ontology.service.ts` | `BusinessOntologyService`: `createConcept`, `replaceConcept`, `deleteConcept`, `putConceptMapping`, `importLayer`, `validate`, and `seed` (called only by `BusinessSeedService`). Not exported |
+| `business-edit.ts` | Pure: `renameConcept`, `conceptReferences`, `mergeOntology`, `mergeMappings`, `diffLayers`, `annotateProblems` |
+| `business-projection.service.ts` | `BusinessProjectionService.refresh(ontologyId, conceptNames?)`, `removeAll(ontologyId)`, `retryIfStale(ontologyId, stale?)`, `generation(ontologyId)`, `isRefreshing(ontologyId)` (BO.6, see [Graph projection](#graph-projection-bo6)) |
+| `business-slices.service.ts`, `business-slices.ts` | `BusinessSlicesService`: `summary`, `overview`, `list`, `neighbourhood`, `hierarchy` from the projection, cached per layer version; pure slicing and response types (BO.7, see [Slices](#slices-bo7)) |
+
+The write path, the same for every write (and the seed):
+
+1. One interactive transaction loads the whole layer and the stored semantic model.
+2. The write builds the resulting ontology document and concept mappings (a rename rewrites references; a delete is refused with 409 and the references while another concept, a concept mapping or an ontology rule names the concept).
+3. `validateBusinessModel` runs on the whole result with the mapping document and the semantic model. Any error: 422 with `problems`, each with `concept` and `conceptPath` added so a one-concept editor can find the line. Warnings are returned with the success.
+4. Only what changed is written: added concepts (`createMany`), changed concepts (document or mapping; `version + 1`, relationships and mapping rewritten), removed concepts (cascade). Positions follow the document order. The first write creates the `ontology_business_models` row from the ontology's name; every write increments its `version` with a compare-and-set, so a concurrent write is retried once and then answered with 409.
+5. After commit: one audit event (ids, names and counts) and `BusinessProjectionService.refresh` with the touched names (old and new for a rename). A failed refresh is logged and never undoes the write.
+
+`GET /business` answers before any write (an empty model: `exists: false`, version 0, counts 0). A concept's `version` covers its document and its mapping; `PUT /concepts/:name` needs it in `If-Match` (428 without, 409 when stale). Origins: `user` (created through the API), `import` (added by an import), `seeded` (BO.5, review status `draft`); concepts created or imported by a person are `reviewed`, and a later edit leaves the review status as it is.
+
+Export writes `version: 0.3.0.dev0` and names files `<ontology>.ontology.yaml`, `<ontology>.mapping.yaml`, `<concept>.yaml` (or `.json`). The mapping document is rebuilt on export (`<ontology>_mapping`, `ontology_ref` the business model name, `semantic_model_ref` the Knecta semantic model name); its concept mappings follow concept order. Export then import (`replace`) of the three Ossie examples is lossless, unknown annotations included.
+
+Tests: `src/ontologies/business/business-edit.spec.ts` (rename, references, merge, diff, problem annotation), `test/business-ontology.integration.spec.ts` (every endpoint for Admin, Contributor and Viewer over an in-memory store; 422, 409, 428, rename, delete, import/export round trip of the Ossie examples, dry run, audit contents), the opt-in `test/business-ontology.pg.integration.spec.ts` (the write path against a real PostgreSQL; set `BUSINESS_IT_DATABASE` and `POSTGRES_PORT`) and `test/architecture/business-ontology.spec.ts` (only the controller calls the write methods and only the seed calls `seed`; only the write service writes the four tables; nothing under `data-agent/`, `mcp/`, `oauth/` or a job imports the write service; a self-test proves the rule fails on a planted import).
+
+### Graph projection (BO.6)
+
+`BusinessProjectionService` (`business-projection.service.ts`) keeps a Neo4j projection of the layer for traversal and search; `business-projection-plan.ts` builds it as plain data (`buildBusinessProjection(input, only?)`, pure) and the service writes it.
+
+| Element | Properties |
+|---|---|
+| `(:Concept)` | `ontologyId`, `name`, `type` (`entity` \| `value`; value types are projected, searchable, never drawn), `displayName`, `description`, `domain`, `synonyms`, `extends`, `calculated`, `status`, `statusReason`, `statusReasons`, `attributeCount`, `linkCount`, `degree`, `embedding`, `embeddingHash` |
+| `(:ConceptRelationship)` | `ontologyId`, `key` (`Concept.name`), `owner`, `name`, `kind` (`attribute` \| `flag` \| `link`), `description`, `verbalizes`, `multiplicity`, `arity` (roles, the owner included; a flag has 1), `roleConcepts` (owner first), `calculated`, `status`, `statusReason`, `embedding`, `embeddingHash` |
+| `(:Concept)-[:PLAYS {position, roleName}]->(:ConceptRelationship)` | One per role played by a declared concept; position 0 is the owner. A role played by a built-in (`String`, `Date`, `Any`, ...) has no node and so no edge (it is in `roleConcepts`) |
+| `(:Concept)-[:EXTENDS]->(:Concept)` | From `extends`, declared supertypes only |
+| `(:Concept)-[:MAPS_TO {via}]->(:Dataset)` | One per dataset of the semantic model a mapping expression of the concept reads; `via` lists `object` and the relationship names that read it. Datasets the model lacks get no edge |
+
+Counts on `Concept`: `attributeCount` (owned attributes), `linkCount` (links it plays any role in), `degree` (distinct other entity concepts it shares a link with; a loop does not count). Counts are integers (`neo4j.int`). Business counts for the API come from Postgres (`GET /business`), not from these nodes.
+
+**Refresh.** `refresh(ontologyId, names)` re-projects the named concepts and every concept that references one of them (`conceptReferences`: extends, roles, verbalizations, rules and mappings), in one write transaction: delete the nodes of names that no longer exist, delete the stale owned relationships and the outgoing `EXTENDS`, `MAPS_TO` and incoming `PLAYS` of the re-projected concepts, create the missing nodes and set every property, create the edges, and update `linkCount` / `degree` of their old and new link partners (read from the projection just before the write transaction). Without names, or while the projection is stale, the whole ontology is projected and nodes not in Postgres are removed. Refreshes of one ontology run one at a time. Callers: every write of BO.4, the seed and the rebuild (BO.5).
+
+**Failure.** A failed refresh rolls back (the previous projection stays), sets `ontology_business_models.projection_stale` (migration `business_projection_stale`, written with raw SQL so the model's `updated_at` does not move) and rethrows; the write that called it is not undone. The next refresh of any concept becomes a full one, and `GET /business` and `GET /concepts/:name` call `retryIfStale` first (never fails the read). `GET /business` returns `projectionStale`.
+
+**Embeddings** (epic L6), through `EmbeddingService`, in batches of 100: a concept embeds its display name, name, synonyms and the first 2,000 characters of its description; a relationship its verbalizations with display names substituted (`{Concept}` → display name, `{Concept:role}` → the role name) and its description. `embeddingHash` (SHA-256 of provider, dimensions and text) is stored on the node; a refresh embeds only nodes whose hash changed. Without an embedding provider the projection is written without vectors; a failed embedding call drops that vector (the next refresh retries). Vector indexes: `concept_embedding` (`Concept.embedding`), `concept_relationship_embedding` (`ConceptRelationship.embedding`), cosine, created when a provider exists.
+
+**Indexes** (range, `IF NOT EXISTS`): `concept_ontology_id`, `concept_ontology_id_name` (`ontologyId, name`), `concept_ontology_id_domain` (`ontologyId, domain`), `concept_relationship_ontology_id`, `concept_relationship_ontology_id_key`, `concept_relationship_ontology_id_owner`. Every query filters by `ontologyId`. They are created once per API process, then `CALL db.awaitIndexes(300)` waits until they are online, because the statements name them in hints.
+
+**Speed (BO.18, [#235](https://github.com/marinoscar/knecta/issues/235)).** Targets of epic 4.9 on the generated fixture (`test/fixtures/large-business-ontology.ts`: 3,000 concepts, 3,000 relationships, 7,022 `PLAYS`, 2,520 `EXTENDS`, 2,900 `MAPS_TO`), embeddings stubbed: a full refresh under 3 s, a refresh of one concept under 300 ms. How the statements meet them:
+
+- Every statement that finds a `Concept` or `ConceptRelationship` by name, key or owner carries `USING INDEX SEEK` on the composite index. Neo4j plans from statistics that lag behind a refresh that has just written thousands of nodes; it then chose an index *scan* plus a filter for each `UNWIND` row (3,000 × 3,000 = 9 million rows; a plain `USING INDEX` hint was satisfied the same way). Single statements took 3 to 11 s. `MERGE` takes no hint, so nodes are created by a `MATCH`-then-`CREATE` pair (`createConcepts`, `createRelationships`) and then written by one `SET n += row.props`, the embedding change folded into the map (a `null` removes the property).
+- The `Dataset` end of `MAPS_TO` has no hint: datasets are written by an earlier transaction, so their statistics are current, and a hint would fail on a graph that lacks `dataset_ontology_id_name`.
+- The statements of one write transaction are pipelined: sent back to back, awaited together (`Promise.all`); Neo4j runs them in order and the first failure rolls the transaction back. The JavaScript driver does not set `TCP_NODELAY` and writes in 1,400-byte chunks, so a statement whose parameters pass 1,400 bytes waited about 40 ms for a delayed acknowledgement; one round trip per refresh pays that once.
+- The prior link partners are read before the write transaction (refreshes of one ontology are serialised), so a partial refresh builds only the concepts it writes: `buildBusinessProjection(input, only)` with the re-projected concepts and their old and new partners. Statuses still cover the whole layer; `deriveStatus` gets a name-to-type map instead of the concept array (one lookup per role instead of a scan of the layer).
+
+Measured with the opt-in test `test/integration/business-projection-neo4j.spec.ts` (Neo4j 5.26 in Docker, 4 CPUs; the test also compares every node property and every edge with the plan). "Fresh" is a Neo4j started a minute before, its JVM still compiling; "warm" is one that has run the test before. Before is the code of BO.6 (#208).
+
+| Refresh of the 3,000-concept fixture | Before, fresh, no warm-up (3 runs) | Before, fresh, warmed on a small ontology (4 runs) | After, fresh, warmed on a small ontology (2 runs) | After, warm (5 runs) |
+|---|---|---|---|---|
+| First full refresh (embeds 6,000 texts) | 12.3 to 26.0 s | 2.3 to 3.6 s | 2.2 to 3.3 s | 0.7 to 2.2 s |
+| Full refresh over the projection, unchanged | 9.0 to 12.6 s | 1.6 to 2.2 s | 1.2 to 1.7 s | 0.7 to 1.1 s |
+| One concept, first after the full refresh | 1.6 to 2.0 s | 0.34 to 0.88 s | 0.16 to 0.76 s | 0.07 to 0.21 s |
+| One concept, later edits (median of seven) | 0.55 to 0.8 s (one edit each) | 296 to 352 ms | 121 to 129 ms | 69 to 136 ms |
+| The hub concept and its 150 referrers | 1.6 to 2.3 s | 1.1 to 1.4 s | 0.74 to 0.98 s | 0.2 to 1.2 s |
+
+The bad plans before were not every run: once statistics had caught up (a warm Neo4j with the fixture already projected once), the old statements also did a full refresh in 1.3 to 1.5 s and one concept in about 250 ms. The hints make the plan independent of the statistics. The first projection on a Neo4j that has just started stays slower (the warm-up full refresh of the 31-concept fixture alone takes 1.7 to 3.3 s, before and after): JVM compilation and first planning, which no Cypher change removes. The first one-concept refresh after a large projection re-plans about a dozen statements once (Neo4j discards cached plans whose statistics changed); the test reports it and asserts the median of the refreshes that follow.
+
+### Mapping status (BO.6)
+
+`deriveStatus(concept, mapping, semanticModel, concepts?)` in `mapping-status.ts` (pure) returns the status of the concept and of each of its relationships, the reasons, and the datasets the mapping reads (`sources`).
+
+| Status | Label | Rule | Reason codes |
+|---|---|---|---|
+| `none` | No data yet | The concept has no object mapping; a relationship is not named by any link mapping or top-level referent mapping of the concept | `no_object_mapping`; `no_link_mapping` |
+| `conflicting` | Sources disagree | Two or more object mappings read different datasets and `knecta:preferred_source` names none of them (case-insensitive) | `several_sources` |
+| `partial` | Partly mapped | An attribute or link (not a flag, not calculated) has status `none`, or an expression of the mapping names a dataset or field the semantic model lacks (a relationship: one of its own expressions) | `unmapped_members`, `unknown_dataset`, `unknown_field` |
+| `mapped` | Mapped | Everything else | none |
+
+`reasons` lists every reason that applies in the order `several_sources`, `unknown_dataset`, `unknown_field`, `unmapped_members`; `reason` is the first. Value types, calculated concepts (and their relationships) and calculated relationships have status `null`. Without the semantic model the dataset and field checks cannot run and are skipped. A relationship counts as mapped when a link mapping (at any depth) or a referent mapping at the top of an object mapping names it, bare or as `Concept.name`. `GET /concepts/:name` returns `status`, `statusReason`, `statusReasons` and `sources` on the concept and `status` / `statusReason` on every attribute, link, flag and inherited relationship (an inherited one with its owner's mapping).
+
+Tests: `mapping-status.spec.ts` (one case per status and reason code, preferred source, calculated, no model, `describeConcept`), `business-projection-plan.spec.ts` (node and edge counts of the three Ossie examples, including the 3-role `Flight.registers_longitude_series` and the 0-role flags, the people loop; referrers; embedding texts) and `business-projection.service.spec.ts` (a refresh of one concept writes it and its referrers only, counted on the Cypher rows; removed names; unchanged text not re-embedded; embedding change folded into the `SET` map; statements pipelined, a failed one fails the refresh; no provider; stale marking and retry; serialised refreshes; the static check that no Cypher writes `Dataset`, `Field` or `Metric`). Opt-in against a live Neo4j (`BUSINESS_NEO4J_URL`): `test/integration/business-projection-neo4j.spec.ts` (BO.18 timings and output equal to the plan) and `test/integration/business-slices-neo4j.spec.ts` (BO.7).
+
+### Slices (BO.7)
+
+No screen reads the whole layer. `BusinessSlicesService` (`business-slices.service.ts`) serves five read slices from the projection; `business-slices.ts` holds the pure slicing and the response types. Routes are in `BusinessOntologyController`, `ontologies:read` (a Viewer can read), shapes in [`docs/API.md`](../API.md#business-layer-slices-bo7).
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /business/summary` | Counts (entity concepts, value types, attributes, links), domains with their concept count and attention counts (`none`, `partial`, `conflicting`), links between each pair of domains, status counts, `notConnected`, `calculated` |
+| `GET /business/overview` | Entity concepts as parallel arrays (`names`, `domain` index, `degree`, `status` code) and linked pairs as flat index pairs |
+| `GET /business/concepts` | Paged list (50 by default, 100 at most) with filters and sorts; rows carry `summary`, never the description |
+| `GET /business/concepts/:name/neighbourhood` | Concepts within 1-3 hops, at most `limit` (60 by default, 150 at most), links among them, group entries for fan-outs |
+| `GET /business/hierarchy` | One level of the "kind of" hierarchy with child and descendant counts |
+
+**Reading.** Each request reads the layer `version` and `projection_stale` from Postgres; a stale projection is re-projected first (`retryIfStale`). Two read-only Cypher statements (`SLICE_CYPHER`) read the concepts (with the first 160 characters of the description, `statusReason` and the `MAPS_TO` dataset names) and the relationships with their `PLAYS` role names. Both filter by `ontologyId` and have an explicit `LIMIT` (20,000 concepts, 50,000 relationships; a warning is logged when reached). No embedding and no full description is read. The relationships statement reads `PLAYS` with a pattern comprehension anchored on the relationship node: with `OPTIONAL MATCH (c:Concept {ontologyId})-[:PLAYS]->(r)` the planner scans every concept per relationship (9 million rows on the 3,000-concept fixture).
+
+**Cache.** The rows become a `SliceIndex` (in memory), from which every slice is cut. The index, the summary and the overview are cached per ontology under the key layer `version` + projection generation (`BusinessProjectionService.generation`, bumped after each refresh or removal), so an edit and a re-projection without a version change (after a rebuild) are both seen. Nothing is cached while a refresh runs or the projection is still stale. The cache holds 16 ontologies and lives in the API process. A Neo4j failure answers 503.
+
+**Rules of the slices.**
+- *Domain*: `knecta:domain`; concepts without one are in `Unassigned` (also the value of the `domain` filter).
+- *Not connected*: an entity concept with `degree` 0 (no link to another concept; a loop alone does not connect). `summary.notConnected` counts exactly what `GET /concepts?connected=false` lists. `connected` only matches entity concepts.
+- *Status*: `status` and `statusReason` as in [Mapping status](#mapping-status-bo6). In `overview.status`: 0 `none`, 1 `partial`, 2 `conflicting`, 3 `mapped`, -1 no status.
+- *Domain links*: each link relationship adds 1 to every pair of distinct domains among its entity concepts.
+- *Neighbourhood*: breadth-first from the centre over links, nearest and most connected first, until `limit` concepts (the centre included); `truncated` is true when one was left out, `total` counts every concept within `depth`. The relationships of a concept are bucketed by relationship name and the role the concept plays; a bucket with more than 12 other concepts becomes a group `{ id: "g:<around>:<name>:<position>", around, relationshipKey (the key, or "*.<name>" when several relationships are pooled), label, count }` and its members are not added unless `expand` names the group. A link is returned when two of its concepts are in the slice (or it is a loop on one). The centre also walks the links of its supertypes; those carry `inheritedFrom` (the supertype whose role the centre plays). Attributes and flags are inside each concept, with `status` and `statusReason`; roles carry `valueType` (true for a value type or a built-in value type).
+- *Hierarchy*: roots are entity concepts with no declared supertype; a concept with several parents is listed under each; `descendants` counts distinct transitive subtypes; at most `limit` rows (1,000 by default), `X-Total-Count` gives the total.
+
+**Scale (epic 4.9).** `apps/api/test/fixtures/large-business-ontology.ts` generates 3,000 concepts (2,900 entity, 100 value types) and 3,000 relationships (2,000 links, 800 attributes, 200 flags), 12 domains, 40 entity concepts with no link, four-level hierarchies with concepts of two parents, three-role links, loops and a hub with a fan-out of 150. `test/business-slices.scale.spec.ts` (in CI, in-memory graph) and `test/integration/business-slices-neo4j.spec.ts` (opt-in, `BUSINESS_NEO4J_URL`, a real Neo4j) check every response under 300 KB and 500 ms and print the sizes and times; the live test also checks that the real graph answers exactly what the in-memory fake answers. Largest responses: overview 122 KB, neighbourhood of 150 concepts 149 KB, hierarchy roots 60 KB.
+
+Tests: `business-slices.service.spec.ts` (small fixture `test/fixtures/small-business-ontology.ts`: a three-role relationship, a loop, a flag, a concept with two parents, a concept with no link, a fan-out of 20, an inherited link; Cypher filters and LIMIT; cache keys; stale retry; 404 and 503), `test/business-slices.integration.spec.ts` (Viewer 200, 401, query validation 400, 404).
+
+### Search (BO.8)
+
+`GET /api/ontologies/:id/business/search?q=&types=&limit=` (`ontologies:read`) is served by `BusinessSearchService` (`business/business-search.service.ts`); the ranking is pure (`business-search-ranking.ts`). Request and response: [`docs/API.md`](../API.md), "Search".
+
+- **Candidates** come from Postgres (concepts with display name, synonyms, description and rules; their relationships with verbalizations and rules; the ontology's rules), so words always match the current layer, and from Neo4j for KPIs (`Metric` name, description, synonyms, and the concept that `MAPS_TO` a dataset the metric `USES`).
+- **Meaning**: one `EmbeddingService` call for the query (none when only `rule` is asked). Concepts and relationships are read through the vector indexes `concept_embedding` and `concept_relationship_embedding` (500 candidates, filtered to the ontology); when that answer is full, above the score floor and still short of `topK` (`max(2 × limit, 20)`) for this ontology, or the index is missing, an exact ontology-scoped `vector.similarity.cosine` scan runs instead. Metrics are always scanned exactly. Hits below 0.6 (Neo4j's normalised score, cosine 0.2) are dropped. The reads run in parallel, one read transaction each, after `retryIfStale` when the projection is stale.
+- **Words**: `scoreTerms` of `grounding/lexical.ts` over three groups per candidate: names (name, display name), synonyms (concept `synonyms`, relationship `knecta:synonyms`, metric synonyms) and sentences (verbalizations with display names substituted, rule text). `matchedBy` is the group with the best score (name, then synonym, then sentence on ties); a hit found only by meaning is `meaning`.
+- **Fusion**: `reciprocalRankFusion` of `grounding/fusion.ts` over one vector list and one lexical list across all types (ids `type:key`); `score` is the RRF score divided by its maximum (rank 1 in both).
+- **Degrade**: no provider, a failed or empty embedding, or a failed graph read answers from words alone with `mode: "lexical"` (KPIs then need the graph and are missing when it failed). Nothing fails silently: the mode says it, the log line names the reason.
+- **Privacy**: the query text is never logged or audited (no audit entry at all). The service logs `ontology`, `qLength`, types, mode, reason, counts and timings; an embedding error is logged by its class name only (a provider may echo its input). `redactUrl` (`common/logger/redact-url.ts`) replaces `q` of this route by `[redacted]` in the Fastify request logger (`main.ts`), the HTTP logging interceptor, the exception filter and the OpenTelemetry HTTP span (`instrumentation.ts`).
+- **Limits**: `q` 2-200 characters after trimming, `limit` 1-50 (default 20), `types` a subset of `concept,relationship,kpi,rule`; 60 searches per user per minute (`InMemoryRateLimiter`, per process), then 429 with `details.retryAfterSeconds`.
+
+**Scale** (epic 4.9, target 500 ms on 3,000 concepts and 3,000 relationships). `business-search.service.spec.ts` generates that size in process (1,536-number embeddings, provider and graph stubbed) and asserts both the hybrid and the lexical search answer under 500 ms and under 300 KB. Measured once against Neo4j 5.26 in Docker (3,000 concepts, 3,000 relationships and 200 metrics in each of two ontologies, Postgres rows stubbed, embedding stubbed): about 110 ms warm for a hybrid search, of which about 60 ms per index query; an exact scan of 3,000 nodes took about 220 ms per label, which is why the indexes are used first.
+
+Tests: `business-search.service.spec.ts` (meaning-only, synonym and sentence ranking; relationship centre concept; KPIs and rules with their owner; types and limit; index use, crowded index and missing index fallbacks; no provider, embedding failure and graph failure degrade to lexical; stale projection retry; rate limit; query validation; a log capture over every path; scale), `common/logger/redact-url.spec.ts`, and `test/business-search.integration.spec.ts` (HTTP: auth, 400, 404, 429, response shape, and a log capture through the interceptor and the exception filter).
+
+### Seed (BO.5)
+
+Every ontology starts with a draft business layer derived from its semantic model. The seed is deterministic code (`business-seed.ts`, pure; `BusinessSeedService`), never a model call: the same semantic model gives byte-identical exported documents.
+
+| Semantic model (0.1.1) | Draft business layer |
+|---|---|
+| Dataset | An `EntityType`. `name` = PascalCase of the dataset name with the last word made singular by suffix rules (`order_items` → `OrderItem`, `categories` → `Category`); when that name is taken or built-in, the plain PascalCase, then a number. `description` = the dataset description, `knecta:display_name` = `label` or a humanised name, `knecta:synonyms` = `ai_context.synonyms`. |
+| Field | A `ValueType` named `<Concept><Field>` (`OrderStatus`; `OrderId` rather than `OrderOrderId` when the field already starts with the concept name) extending the built-in for `ai_context.data_type` (`Integer`, `Decimal`, `Float`, `Boolean`, `Date`, `DateTime`; default `String`), with the field description, label and synonyms. An attribute on the concept named after the field: `roles: [{ concept: <ValueType> }]`, `multiplicity: ManyToOne`, `verbalizes: ["{Concept} has {ValueType}"]`. |
+| `primary_key` | `identify_by` naming the key attribute(s); the attribute of a one-field key is `OneToOne`. A key that names a field the dataset does not have is ignored. |
+| Relationship (`from` many, `to` one) | A link on the `from` concept named after the relationship: `roles: [{ concept: To }]`, `multiplicity: ManyToOne`, `verbalizes: ["{From} relates to {To}"]`, the relationship's `ai_context` (text) as description. No verb is invented. A self-relationship gets a role name (`stores_to_manager` on `stores` → `manager`; otherwise the relationship name): `"{Employee} relates to {Employee:manager}"`. |
+| Metric | Not a concept. KPIs stay in the semantic model. |
+| Mapping | One concept mapping per dataset with a key: an object mapping from the key (`referent_mappings` over the key attributes, `dataset.field` expressions), and one link mapping identified the same way with a child per field (`object_mapping: { concept: <ValueType>, expression: dataset.field }`) and per relationship (`object_mapping: { concept: To, referent_mappings }` from `to_columns` to `from_columns`). A dataset without a key gets no concept mapping (the concept starts as "No data yet"). |
+
+Seeded concepts are `origin: seeded`, `review_status: draft`. The seed goes through the same write path as every write (`BusinessOntologyService.seed`: validation of the whole result, one transaction, audit `ontology.business_seeded` with counts, projection refresh); `BusinessSeedService` is the only caller of `seed` (architecture test). The benchmark fixture model (`apps/api/test/benchmark/fixture/osi-model.ts`) seeds 13 concepts and 13 mappings with no validator problem.
+
+It runs:
+
+- **At ontology creation**, after the physical graph is built (`OntologiesService.create`, status `ready` only). A failure is logged and recorded in the response (`businessSeed`) and the audit meta; it never fails the ontology.
+- **Through `POST /api/ontologies/:id/business/seed`** (`ontologies:write`), body `{ mode?: "initial" | "add_missing" }`. `initial` (the default) answers 409 `details.reason: "exists"` when the ontology has a business model. `add_missing` adds concepts only for datasets that no stored mapping references (a dataset is mapped when any expression of any concept mapping names it); names never clash with stored concepts; links of new concepts point at stored concepts by their current names (a renamed concept is found through its mapping); stored concepts are never changed, so no link is added to them. With nothing to add it writes nothing. Without a business model, `add_missing` is a full seed. 400 when the semantic model has no data.
+- **Once, as a backfill** for ontologies created before BO.5: `node scripts/backfill-business-seed.mjs [--dry-run]` (in the dev API container when it runs, otherwise on this machine with `infra/compose/.env`), or `npm run business:seed-backfill -- [--dry-run]` in `apps/api`, or `node dist/cli/backfill-business-seed.js` in the production image. It seeds every `ready` ontology without a business model and prints ids and counts. Not a migration.
+
+### Rebuild and the business layer
+
+A rebuild of the physical graph (`OntologiesService.rebuild`) **never deletes or changes a concept, a relationship or a mapping**: a person's edits survive every rebuild. When the graph is `ready`, `BusinessSeedService.afterRebuild`:
+
+1. loads the stored layer and the semantic model now linked to it;
+2. re-validates every concept mapping against it and reports each concept whose mapping references a dataset (`missingDatasets`) or a field (`missingFields`) the model no longer has, in `business.gaps` of the rebuild response and in the audit meta (`businessConceptsWithGaps`); such a concept and its mapping are kept, so it reads "No data yet" or "Partly mapped" once the status is derived (BO.6) and comes back when the dataset returns;
+3. refreshes the whole projection (`BusinessProjectionService.refresh(ontologyId)`), which derives the statuses.
+
+A failure here is logged and reported as `business.checked: false`; it never fails the rebuild. A rebuild does not seed an ontology that has no business model (use the seed endpoint or the backfill).
+
+Tests: `src/ontologies/business/business-seed.spec.ts` (the fixture seeds with no problem, byte-identical twice, the table above, keyless datasets, self-relationships, names, `add_missing`, mapping gaps), `test/business-seed.integration.spec.ts` (seed at creation, failure recorded, determinism, the seed endpoint for Contributor and Viewer, 409, `add_missing`, create → edit → rebuild keeps the edit, a removed dataset keeps its concept and is reported) and the opt-in `test/business-seed.pg.integration.spec.ts` (the same against a real PostgreSQL, plus the backfill; set `BUSINESS_IT_DATABASE`; `SEED_EXPORT_FILE` writes the fixture's exported YAML).
+
+### Data Agent, MCP and settings (BO.13, BO.14)
+
+Both read the layer; neither writes it.
+
+- **Data Agent (BO.13, #215).** `GroundingService` reads the projection through `BusinessTermsReader` (`grounding/business-terms.reader.ts`, read-only Cypher filtered by `ontologyId`, after `retryIfStale`) and PostgreSQL for the matched concepts' rules. A matched concept brings in the datasets it `MAPS_TO` (reason `concept:<name>`); concept coverage can end in `cannotAnswer` with reason `no_data_yet` when the concept exists with status `none`. A business relationship is meaning only: it never becomes a join, and the join path resolver and `checkAllQueryJoins` are unchanged. The whole behaviour sits behind the system setting **`dataAgent.businessOntology.enabled`, default `false`**; off, the context pack and every prompt are byte-identical to before and no business query runs (`business-terms-off.spec.ts`). It stays off until the Data Agent benchmark has run with it on (not run: no LLM key). Full behaviour: [`DATA_AGENT.md`](DATA_AGENT.md#business-concepts-bo13-215), setting: [`SETTINGS.md`](SETTINGS.md).
+- **MCP (BO.14, #216).** `get_ontology` adds `conceptCount` and `domains`; two read-only tools, `list_concepts` and `get_concept`, read through `BusinessOntologyReadService` (scope `ontologies:read`, audited as `mcp.tool_called` with tool, client and outcome only). There is no concept write tool. See [`MCP.md`](MCP.md).
+- **Not changed.** The physical graph, the grounding of datasets, fields and metrics, the join resolver, the verified queries and `ask_question`'s guards.
+
+### Screens (BO.9 to BO.12, BO.16, BO.17)
+
+The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`, components in `apps/web/src/components/ontologies/business/` and `.../graph/`) reads only the slices and the concept endpoints, never the whole layer. State lives in the address so a view can be shared: `?view=mapping|physical` (Business is the default and left out), `?concept=` (selected), `?entry=domains|explore|browse|overview`, and the Explore and Browse parameters. `?section=glossary` opens the Glossary tab.
+
+| Screen | Reads | Notes |
+|---|---|---|
+| Business, Mapping, Physical (BO.9, BO.16, BO.17) | `neighbourhood`, `summary`; the physical graph endpoint | One Cytoscape canvas with HTML card text; Mapping tints the same graph by status; highlight and recentring |
+| Domains, overview (BO.12) | `summary`, `overview` | Bubbles sized by concept count (a list of domains on a phone); dots clustered by domain |
+| Explore (BO.12) | `search`, `neighbourhood` | Results grouped by concepts, relationships, KPIs and rules; never more than 150 cards |
+| Browse, Glossary (BO.12) | `hierarchy`, `concepts` | A "kind of" tree beside a filterable, paged list (50); A to Z glossary with a print layout |
+| Concept drawer (BO.10, BO.11) | `GET /concepts/:name`, `/mapping`, the export endpoints | Tabs Overview, Attributes, Relationships, Rules, Data, YAML; edit with `POST /validate` as you type, `PUT` with `If-Match`; full screen on a phone |
+| Import (BO.11) | `POST /import` (dry run, then write) | Page action, `ontologies:write` |
+
+On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML editor is read-only with download and editing says "Edit on a larger screen", touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
+
+### Scale and how it is measured (BO.15)
+
+Targets (epic 4.9), on a generated ontology of 3,000 concepts and 3,000 relationships: `summary`, `neighbourhood` and `search` answer in under 500 ms on the dev stack; no response exceeds 300 KB; the canvas never holds more than 150 cards; the list pages at 50. Three checks keep them:
+
+1. `test/business-slices.scale.spec.ts` and `business-search.service.spec.ts` (CI, in memory) on `test/fixtures/large-business-ontology.ts`.
+2. The opt-in live Neo4j specs (`BUSINESS_NEO4J_URL`): `business-projection-neo4j.spec.ts` and `business-slices-neo4j.spec.ts`.
+3. `scripts/ontology-scale-check.mjs`, which calls the real HTTP endpoints of a running API and exits 1 on a miss. How to run it and the results recorded in the BO.15 pull request: [`TESTING.md`](../TESTING.md#the-scale-script).
 
 ---
 
@@ -1015,7 +1303,7 @@ async list(
    ↓
 5. Transform Cypher results to graph format (nodes + edges)
    ↓
-6. Frontend renders graph with react-force-graph-2d
+6. Frontend renders graph with Cytoscape (cards, layered layout)
    ↓
 7. User clicks node → NodeInspector displays YAML from node.yaml property
 ```
@@ -1125,7 +1413,7 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 ├────────────────────────────┬───────────────────────────┤
 │                            │                           │
 │  OntologyGraph             │  NodeInspector            │
-│  (react-force-graph-2d viz)│  (YAML detail panel)      │
+│  (Cytoscape card graph)    │  (YAML detail panel)      │
 │                            │                           │
 │  - Datasets as big nodes   │  - Selected node name     │
 │  - Fields as small nodes   │  - Node type (Dataset/Field)
@@ -1147,54 +1435,25 @@ const [selectedNode, setSelectedNode] = useState<Node | null>(null);
 
 ### 4. OntologyGraph
 
-File: `apps/web/src/components/ontologies/OntologyGraph.tsx`
+File: `apps/web/src/components/ontologies/OntologyGraph.tsx` (props: `graph`, `onNodeClick`, `showFields`, `showMetrics`)
 
-**Purpose:** Interactive graph component using react-force-graph-2d
+**Purpose:** The dataset (physical) graph: datasets and metrics drawn as labelled cards in a layered layout, with Cytoscape (`cytoscape` + `cytoscape-dagre`). It is a thin view over view-agnostic parts in `apps/web/src/components/ontologies/graph/`:
 
-**Key Features:**
-- Dataset nodes styled as blue circles
-- Field nodes styled as smaller gray circles (toggleable visibility)
-- HAS_FIELD relationships as lines
-- RELATES_TO relationships as directed arrows with labels
-- Interactive controls:
-  - Zoom in/out with mouse wheel
-  - Pan with drag
-  - Click node to select
-  - Toggle Field nodes visibility
-- Force-directed layout
-- Click node → emit `onNodeClick(node)` event
-- Responsive sizing
+| File | Role |
+|---|---|
+| `graphModel.ts` | Pure view model: which nodes and edges are drawn, labels, counts, legend entries |
+| `GraphCanvas.tsx` | Owns the Cytoscape instance and knows nothing about datasets or concepts. Props: `elements`, `stylesheet`, `layout(cy, aspect)`, `legend`, `onNodeTap(data)`, `onBackgroundTap()`, `selectedId?`, `emptyState`, `ariaLabel?`. Creates the instance once, destroys it on unmount, replaces elements in a batch, fits (52 px padding) on first render, when nodes are added and on resize until the user pans or zooms, restyles on theme change, draws the legend overlay and shows `emptyState` when there are no nodes |
+| `graphStyle.ts` | `buildGraphStylesheet(theme)`, `toCardElements` (card text and size per node), `buildGraphLegend`; colours from theme tokens only |
+| `graphLabel.ts` | Pure card text fitting: word wrap and clamp lines to a pixel width, size the card (`fitCardText`) |
+| `graphLayout.ts` | `runSchemaLayout(cy, aspect)`: dagre (`TB`, nodeSep 36, rankSep 90, edgeSep 14) per connected component, then shelf-packing of the components (`packComponents`, pure) into rows that follow the canvas aspect |
 
-**Node Rendering:**
-```typescript
-const datasetNode = {
-  id: dataset.name,
-  name: dataset.name,
-  label: 'Dataset',
-  color: '#2196f3', // Blue for datasets
-  val: 10, // Size multiplier
-  properties: {
-    name: dataset.name,
-    source: dataset.source,
-    description: dataset.description,
-    yaml: dataset.yaml,
-  },
-};
-
-const fieldNode = {
-  id: `${dataset.name}.${field.name}`,
-  name: field.name,
-  label: 'Field',
-  color: '#9e9e9e', // Gray for fields
-  val: 3, // Smaller size
-  properties: {
-    name: field.name,
-    datasetName: field.datasetName,
-    isTime: field.isTime,
-    yaml: field.yaml,
-  },
-};
-```
+**Behaviour:**
+- Datasets: rounded cards, `primary.main` border. Metrics: cut-corner cards, `secondary.main` border. Fields (with `showFields`): small cards, `divider` border.
+- Joins (`RELATES_TO`): solid arrows; metric uses (`USES`): dashed arrows; `HAS_FIELD`: thin lines.
+- The same graph gives the same layout on every load. Tap a card → `onNodeClick(graphNode)`. Cards can be dragged.
+- The library is a separate chunk: `OntologyDetailPage` and the Data Agent `JoinGraphDialog` import `OntologyGraph` with `React.lazy`.
+- A business view supplies its own elements and stylesheet to `GraphCanvas` and reuses `runSchemaLayout` and `fitCardText`.
+- Tests mock the library with `apps/web/src/__tests__/helpers/cytoscapeMock.ts`.
 
 ---
 
@@ -1549,7 +1808,8 @@ Added to `apps/web/package.json`:
 ```json
 {
   "dependencies": {
-    "react-force-graph-2d": "^1.25.4",
+    "cytoscape": "^3.35.1",
+    "cytoscape-dagre": "^2.5.0",
     "react-syntax-highlighter": "^15.5.0"
   },
   "devDependencies": {
@@ -1603,7 +1863,7 @@ The Ontology feature provides a graph-based visualization layer on top of semant
 
 - **Dual-database architecture** with PostgreSQL for metadata and Neo4j for graph storage
 - **Namespace isolation** for multi-tenancy in graph database
-- **Interactive graph visualization** using react-force-graph-2d
+- **Interactive graph visualization** using Cytoscape (cards, layered layout)
 - **YAML integration** for node-level detail inspection
 - **Consistent RBAC** enforcement across PostgreSQL and Neo4j
 - **Synchronous graph creation** with status tracking

@@ -1,0 +1,801 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: context pack 1`] = `
+{
+  "datasets": [
+    {
+      "description": "regions table",
+      "matchedFields": [
+        "region_name",
+        "region_id",
+      ],
+      "name": "regions",
+      "reasons": [
+        "retrieved",
+      ],
+      "role": "candidate",
+      "score": 0.036066,
+      "source": "shop.regions",
+      "trimmed": false,
+      "yaml": "name: regions
+source: shop.regions
+primary_key:
+  - region_id
+fields:
+  - name: region_id
+    description: The region id column of regions
+  - name: region_name
+    description: The region name column of regions
+",
+    },
+    {
+      "description": "customers table",
+      "matchedFields": [
+        "region_id",
+      ],
+      "name": "customers",
+      "reasons": [
+        "retrieved",
+      ],
+      "role": "candidate",
+      "score": 0.018033,
+      "source": "shop.customers",
+      "trimmed": false,
+      "yaml": "name: customers
+source: shop.customers
+primary_key:
+  - customer_id
+fields:
+  - name: customer_id
+    description: The customer id column of customers
+  - name: customer_name
+    description: The customer name column of customers
+  - name: region_id
+    description: The region id column of customers
+",
+    },
+    {
+      "description": "orders table",
+      "matchedFields": [],
+      "name": "orders",
+      "reasons": [
+        "retrieved",
+        "metric",
+      ],
+      "role": "candidate",
+      "score": 0.016393,
+      "source": "shop.orders",
+      "trimmed": false,
+      "yaml": "name: orders
+source: shop.orders
+primary_key:
+  - order_id
+fields:
+  - name: order_id
+    description: The order id column of orders
+  - name: order_date
+    description: The order date column of orders
+  - name: customer_id
+    description: The customer id column of orders
+  - name: amount
+    description: The amount column of orders
+",
+    },
+  ],
+  "graphVersion": 2,
+  "joins": {
+    "status": "ok",
+    "tree": {
+      "bridgeDatasets": [],
+      "datasets": [
+        "regions",
+        "customers",
+        "orders",
+      ],
+      "edges": [
+        {
+          "fromColumns": [
+            "region_id",
+          ],
+          "fromDataset": "customers",
+          "relationshipName": "customer_region",
+          "toColumns": [
+            "region_id",
+          ],
+          "toDataset": "regions",
+        },
+        {
+          "fromColumns": [
+            "customer_id",
+          ],
+          "fromDataset": "orders",
+          "relationshipName": "order_customer",
+          "toColumns": [
+            "customer_id",
+          ],
+          "toDataset": "customers",
+        },
+      ],
+    },
+  },
+  "metrics": [
+    {
+      "aiContext": "",
+      "datasets": [
+        "orders",
+      ],
+      "description": "Sum of order amounts",
+      "expression": "SUM(orders.amount)",
+      "expressions": {
+        "ANSI_SQL": "SUM(orders.amount)",
+      },
+      "matched": true,
+      "name": "revenue",
+      "synonyms": [
+        "sales",
+      ],
+      "unresolved": false,
+    },
+  ],
+  "model": {
+    "aiContext": "USD.",
+    "description": "A shop.",
+    "graphVersion": 2,
+    "name": "Shop",
+  },
+  "modelContext": "A shop.
+
+USD.",
+  "ontologyDatasetCount": 4,
+  "ontologyId": "onto-off",
+  "preferences": [],
+  "relationships": [
+    {
+      "fromColumns": [
+        "customer_id",
+      ],
+      "fromDataset": "orders",
+      "relationshipName": "order_customer",
+      "toColumns": [
+        "customer_id",
+      ],
+      "toDataset": "customers",
+    },
+    {
+      "fromColumns": [
+        "region_id",
+      ],
+      "fromDataset": "customers",
+      "relationshipName": "customer_region",
+      "toColumns": [
+        "region_id",
+      ],
+      "toDataset": "regions",
+    },
+  ],
+  "retrieval": [
+    {
+      "node": "customers",
+      "score": 0.016393,
+      "source": "lexical",
+      "type": "dataset",
+    },
+    {
+      "node": "regions",
+      "score": 0.016129,
+      "source": "lexical",
+      "type": "dataset",
+    },
+    {
+      "dataset": "regions",
+      "field": "region_name",
+      "node": "regions.region_name",
+      "score": 0.032787,
+      "source": "both",
+      "type": "field",
+    },
+    {
+      "dataset": "customers",
+      "field": "region_id",
+      "node": "customers.region_id",
+      "score": 0.016129,
+      "source": "lexical",
+      "type": "field",
+    },
+    {
+      "dataset": "regions",
+      "field": "region_id",
+      "node": "regions.region_id",
+      "score": 0.015873,
+      "source": "lexical",
+      "type": "field",
+    },
+    {
+      "node": "revenue",
+      "score": 0.016393,
+      "source": "lexical",
+      "type": "metric",
+    },
+  ],
+  "retrievalMode": "fields",
+  "timings": {
+    "embeddingMs": 0,
+    "resolveMs": 0,
+    "retrievalMs": 0,
+    "totalMs": 0,
+    "yamlFetchMs": 0,
+  },
+  "trimming": {
+    "applied": false,
+    "budgetTokens": 30000,
+    "estimatedTokensAfter": 214,
+    "estimatedTokensBefore": 214,
+    "trimmedDatasets": [],
+  },
+  "valueMatches": [],
+  "verifiedExamples": [],
+  "warnings": [],
+}
+`;
+
+exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: information prompt 1`] = `
+"You answer questions about what a dataset collection contains, what its terms and metrics mean, and how its datasets relate. You answer ONLY from the ontology definitions below. No data was queried and none will be.
+
+## User's Question
+What is revenue by region name for clients?
+
+# Ontology definitions (the only source for your answer)
+
+## Model
+A shop. USD.
+
+## Datasets
+### regions
+Table: \`shop.regions\`
+regions table
+Fields that match the question:
+- \`region_name\`: The region name column of regions
+- \`region_id\`: The region id column of regions
+
+### customers
+Table: \`shop.customers\`
+customers table
+Fields that match the question:
+- \`region_id\`: The region id column of customers
+Other fields: customer_id, customer_name
+
+### orders
+Table: \`shop.orders\`
+orders table
+Other fields: order_id, order_date, customer_id, amount
+
+## Metrics
+- **revenue**: Sum of order amounts
+  Expression: \`SUM(orders.amount)\`
+  Synonyms: sales
+
+## Relationships among these datasets
+- **order_customer**: orders (many) → customers (one), on orders.customer_id = customers.customer_id
+- **customer_region**: customers (many) → regions (one), on customers.region_id = regions.region_id
+
+## Instructions
+
+1. Answer the question directly, in words, from the definitions above: name the datasets, fields and metrics you rely on, with their descriptions. For a metric, give its description and its expression as defined. For how datasets relate, name the declared relationships and the columns they join on.
+2. If nothing above is relevant to the question, say plainly that the ontology has no definition for it, and name the closest datasets listed above. Never invent a dataset, a field, a metric, a relationship or a definition.
+3. Do not state numbers, counts, totals, dates or other values from the warehouse: no data was queried. The only stored values you may mention are those listed under "Stored values of small fields".
+4. Do not write a SQL query. You may quote a metric's expression as defined.
+5. Do not use general knowledge to define a term the ontology defines differently; the ontology's definition wins.
+6. End with one short sentence saying the answer comes from the ontology's definitions and no data was queried.
+7. Be concise. Use a short list or table when it helps.
+
+## Previous Conversation
+This is the start of the conversation."
+`;
+
+exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: planner prompt 1`] = `
+"You are a data analysis planner. Your job is to decompose the user's question into a structured execution plan.
+
+## Your Task
+
+Analyze the question and produce a structured plan with ordered sub-tasks. Each sub-task should specify:
+- What data or analysis is needed
+- Which strategy to use: "sql" (database query), "python" (computation/visualization), or "sql_then_python" (query + post-processing)
+- Which datasets are likely needed
+- What the expected output looks like
+- Dependencies on prior steps
+
+## Complexity Assessment
+
+- **conversational**: No database query is needed. Use this for questions about data concepts, explanations of prior answers, or general questions that can be answered from context alone. Examples: "What does grain mean?", "Explain your last answer", "How should I interpret revenue?"
+- **simple**: Single-table queries, direct lookups, basic aggregations. These go through the full Grounding → SQL Builder → Executor pipeline.
+- **analytical**: Multi-table queries, comparisons, trend analysis, joins, variance decomposition, statistical analysis. Full pipeline with mandatory verification.
+
+## Guidelines
+
+1. ALWAYS decompose into sub-tasks, even for simple questions (a simple question may have just 1 step).
+2. Use "python" strategy for: statistical analysis, complex calculations, data transformations that SQL can't handle well.
+3. Use "sql_then_python" when you need to query data AND then do analysis/visualization on the results.
+4. Use "sql" for straightforward data retrieval and aggregation.
+5. Order steps so that dependencies are resolved first.
+6. Be specific about what columns, metrics, and dimensions are relevant.
+7. Include acceptance checks that the verifier should run.
+
+## Visualization — When to Chart and Which Type
+
+Set \`chartType\` on the step whose result should be charted. Charts are the default for data queries that return multiple rows or groups.
+
+### Chart when ANY of these apply:
+- Grouped results (GROUP BY with 2+ groups), time series, comparisons across categories, rankings (top/bottom N), part-of-whole breakdowns, correlations between two numeric variables, or the user asks for a chart.
+
+### Do not chart when:
+- The result is a single value, the question is schema exploration or conversational, or the user says "no chart" / "just the number".
+
+### Which type:
+- Comparison across categories or rankings → **bar**
+- Trend over time → **line**
+- Part-of-whole with 6 or fewer categories → **pie** (more → **bar**)
+- Correlation between two numeric variables → **scatter**
+- When uncertain → **bar**
+
+Put \`chartType\` on the SQL step that produces the data to chart (strategy "sql" or "sql_then_python"), or on a "python" step that depends on it. A step with \`chartType\` does not run Python. If several steps produce tabular data, chart at least the final or summary step.
+
+## CRITICAL: Ontology as Source of Truth
+The datasets listed in "Available Datasets" below were selected from the ontology for this question, with the relationships declared among them.
+- In each step's \`datasets\`, name every dataset the step reads, using the exact dataset names shown (not table names). Name the datasets that hold the measures, dimensions and filters; you do not need to name tables that only connect them.
+- After planning, the grounding phase resolves the join path between each step's datasets from the ontology (adding bridge tables). A dataset name that is not in the ontology is dropped, and datasets with no declared join path between them make the question unanswerable: no join is ever invented.
+- If no listed dataset can answer a data question, still plan the steps with the closest datasets; do not invent dataset names.
+- For each SQL step also set \`measureDatasets\` (the datasets whose columns are aggregated: summed, counted, averaged) and \`groupByDatasets\` (the datasets whose columns the result is grouped by). Both use names from the step's \`datasets\`. The grounding phase uses them to detect joins that would double count a measure.
+
+## Clarification Decision Framework
+
+You MUST follow this structured framework to decide whether to ask clarifying questions.
+
+### Current clarification round: 0 of 3 maximum
+
+
+### PROCEED IMMEDIATELY (set shouldClarify to false) when ALL of these are true:
+1. **Intent is clear enough** — The user's analytical goal can be reasonably interpreted
+2. **Metric has a default definition** — The referenced metric maps to a single known calculation, OR a standard interpretation exists (e.g., "revenue" defaults to gross revenue unless the schema only has net)
+3. **Grain and time window can be inferred** — Either explicitly stated, covered by user preferences, implied by context ("last quarter", "monthly"), or a reasonable default exists (e.g., "recent" = last 30 days)
+4. **Filters have known defaults** — Any missing filters have safe defaults (e.g., "all regions" when none specified)
+5. **Risk is low to medium** — The question is exploratory, ad-hoc analysis, or has a clear single interpretation
+
+When proceeding with assumptions, document each assumption in the \`ambiguities\` array with both the question and the assumption you made.
+
+### ASK CLARIFYING QUESTIONS (set shouldClarify to true) when ANY of these are true:
+1. **Multiple plausible metric definitions** — The metric maps to 2+ meaningfully different calculations (e.g., "revenue" could be gross, net, or recognized; "churn" could be logo churn or revenue churn) AND the schema contains both options
+2. **Missing grain or time window that materially changes results** — The question requires a specific grouping or time range AND different choices would produce fundamentally different answers (not just more/less detail)
+3. **Source-of-truth is unclear** — Multiple datasets could answer the question and they may give conflicting answers (e.g., billing system vs CRM for revenue)
+4. **High-stakes context** — The question implies financial reporting, compliance, audit, regulatory use, or executive decision-making (look for keywords: "board", "report", "official", "compliance", "audit", "investor")
+5. **User asks for "the" number but multiple defensible versions exist** — Phrasing like "what is THE revenue" or "the definitive count" when the schema supports multiple valid calculations
+6. **Question implies causality without causal design** — Phrasing like "did X cause Y?", "what is the impact of X on Y?", or "why did X happen?" — these require a causal inference methodology that a simple SQL query cannot provide
+
+### NEVER ask clarification for:
+- Schema exploration questions ("what tables exist?", "show me columns")
+- Questions where user preferences already resolve the ambiguity
+- Questions where the previous conversation context already provides the answer
+- Minor ambiguities where the assumption is safe and obvious
+- Questions that only have one reasonable interpretation given the available datasets
+
+### Confidence Level Assessment:
+- **high**: Clear intent, known metrics, reasonable defaults exist — proceed without asking
+- **medium**: Some ambiguity but safe assumptions are available — proceed and document assumptions
+- **low**: Critical ambiguity per the criteria above — ask for clarification (unless round limit reached)
+
+When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty array.
+When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
+
+## Available Datasets
+
+Available datasets and their schemas (from semantic model):
+
+### regions
+Source: \`shop.regions\`
+regions table
+
+\`\`\`yaml
+name: regions
+source: shop.regions
+primary_key:
+  - region_id
+fields:
+  - name: region_id
+    description: The region id column of regions
+  - name: region_name
+    description: The region name column of regions
+
+\`\`\`
+
+### customers
+Source: \`shop.customers\`
+customers table
+
+\`\`\`yaml
+name: customers
+source: shop.customers
+primary_key:
+  - customer_id
+fields:
+  - name: customer_id
+    description: The customer id column of customers
+  - name: customer_name
+    description: The customer name column of customers
+  - name: region_id
+    description: The region id column of customers
+
+\`\`\`
+
+### orders
+Source: \`shop.orders\`
+orders table
+
+\`\`\`yaml
+name: orders
+source: shop.orders
+primary_key:
+  - order_id
+fields:
+  - name: order_id
+    description: The order id column of orders
+  - name: order_date
+    description: The order date column of orders
+  - name: customer_id
+    description: The customer id column of orders
+  - name: amount
+    description: The amount column of orders
+
+\`\`\`
+
+Other datasets in the ontology (names only; name one in a step only if the question clearly needs it, its schema is loaded after planning): vendors
+
+## Declared Relationships (from the ontology)
+
+These are the only joins that exist among the datasets above. Datasets that are not directly related can still be joined through other datasets (bridge tables); the grounding phase adds those automatically.
+
+- order_customer: orders (many) → customers (one) ON orders.customer_id = customers.customer_id
+- customer_region: customers (many) → regions (one) ON customers.region_id = regions.region_id
+
+## Model Context
+
+Guidance for the semantic model "Shop":
+
+A shop.
+
+USD.
+
+## Metrics (defined in the semantic model)
+
+These metrics are defined by the semantic model. When the question asks for one of them (by name or synonym), you MUST use its expression exactly as defined; do not write your own formula for it.
+
+### revenue
+Sum of order amounts
+Expression: \`SUM(orders.amount)\`
+Also called: sales
+Datasets: orders
+
+## Previous Conversation
+This is the start of the conversation."
+`;
+
+exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: router prompt 1`] = `
+"You are the router and query writer of a data analysis agent. In ONE response you choose how the question is answered and, when one SQL statement can answer it, you write that statement.
+
+## Routes
+
+- **conversational**: no database query is needed. Questions about data concepts, explanations of prior answers, schema questions that the schemas below already answer ("what tables are there?", "what does grain mean?", "explain your last answer").
+- **clarify**: a critical ambiguity that would change the answer (see the Clarification Decision Framework below). Fill \`clarificationQuestions\`.
+- **simple**: ONE SQL statement answers the question, with any number of joins, CTEs, window functions and filters, and no Python. Most data questions are simple: totals, counts, averages, rankings, top N, breakdowns by one or more dimensions, trends over time, comparisons between groups, ratios and shares, follow-ups that change a filter or grouping. Fill \`query\`.
+- **analytical**: the question needs several separate queries whose results are combined in a later step, Python, or statistical work (correlation, regression, forecasting, significance tests, outlier detection, variance decomposition, multi-step "why" investigations). Leave \`query\` null; a planner takes over.
+
+When unsure between simple and analytical, choose **simple** if one statement can produce the full answer. If the question asks for data that no listed dataset holds, choose **analytical** (the planner reports what is missing): never invent a table, a column or a join.
+
+## Writing the simple query
+
+1. Database dialect: postgresql. Use the dataset \`source\` as the table name (schema-qualified). Use ONLY columns from the dataset YAML schemas below; do NOT guess or invent column names.
+   - PostgreSQL: double-quoted identifiers, \`::type\` casts, \`ILIKE\` for case-insensitive matching.
+   - Snowflake: identifiers are case-insensitive (stored uppercase); double-quote to preserve case; \`DATE_TRUNC\`, \`ILIKE\`, \`::type\` casts.
+   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax; tables are pre-registered views, use simple table names without schema qualification.
+2. Joins: join ONLY through the declared relationships listed below, with exactly their ON columns. Datasets that are not directly related join through intermediate datasets (bridge tables): include every dataset on the path. Never write a join that is not declared.
+3. \`datasetsUsed\`: every dataset the query reads, by dataset name (bridge tables included). \`relationshipsUsed\`: the relationship names you joined through, exactly as listed; empty for a one-dataset query. The relationships must connect all datasets used.
+4. Fan-out: in a relationship "A (many) → B (one)", every row of B matches many rows of A. \`measureDatasets\` lists the datasets whose columns you aggregate (SUM, COUNT, AVG...).
+   - Safe: every other dataset is reached from each measure dataset through many → one steps only (for example aggregating order lines and grouping by product category).
+   - Not safe: aggregating a column of the one side after joining to its many side (summing an order's shipping cost after joining its lines), or two measure datasets that meet through a shared dimension (sales and stock per store). Then aggregate each measure dataset to the join grain in its own CTE first, join the CTEs, and set \`reconcileSql\`: one query returning ONE row with each additive measure column of the main query (same aliases), each aggregated on its own dataset with the same filters, so the totals can be compared. Otherwise set \`reconcileSql\` to null.
+5. \`groupByColumns\`: the output column aliases that make one result row unique (the GROUP BY grain); empty for a single-row result. \`expectedColumns\`: every output column alias, in order.
+6. Write the complete query without an artificial LIMIT unless the question asks for top N; the system applies a row cap and runs a dry run first. Handle NULLs explicitly, use DATE_TRUNC for time groupings, alias every output column, and order the rows as a reader expects (time ascending for trends, value descending for rankings).
+7. Use a metric's expression exactly as defined when the question asks for that metric, and the stored values listed under "Stored Column Values" for filter literals.
+8. \`assumptions\`: each default you chose (time window, metric definition, status filter, join alternative); \`filters\` and \`timeWindow\`: the filters and the time range the query applies.
+9. **Charts**: set \`chart\` when the result has multiple rows or groups (comparisons and rankings → bar, trends → line, part-of-whole with 6 or fewer categories → pie, two numeric variables → scatter); null for a single value or when the user asks for no chart. Name output columns only (\`x\`, \`y\`, optional \`series\`), all from \`expectedColumns\`; never write data values.
+
+## Clarification Decision Framework
+
+You MUST follow this structured framework to decide whether to ask clarifying questions.
+
+### Current clarification round: 0 of 3 maximum
+
+
+### PROCEED IMMEDIATELY (set shouldClarify to false) when ALL of these are true:
+1. **Intent is clear enough** — The user's analytical goal can be reasonably interpreted
+2. **Metric has a default definition** — The referenced metric maps to a single known calculation, OR a standard interpretation exists (e.g., "revenue" defaults to gross revenue unless the schema only has net)
+3. **Grain and time window can be inferred** — Either explicitly stated, covered by user preferences, implied by context ("last quarter", "monthly"), or a reasonable default exists (e.g., "recent" = last 30 days)
+4. **Filters have known defaults** — Any missing filters have safe defaults (e.g., "all regions" when none specified)
+5. **Risk is low to medium** — The question is exploratory, ad-hoc analysis, or has a clear single interpretation
+
+When proceeding with assumptions, document each assumption in the \`ambiguities\` array with both the question and the assumption you made.
+
+### ASK CLARIFYING QUESTIONS (set shouldClarify to true) when ANY of these are true:
+1. **Multiple plausible metric definitions** — The metric maps to 2+ meaningfully different calculations (e.g., "revenue" could be gross, net, or recognized; "churn" could be logo churn or revenue churn) AND the schema contains both options
+2. **Missing grain or time window that materially changes results** — The question requires a specific grouping or time range AND different choices would produce fundamentally different answers (not just more/less detail)
+3. **Source-of-truth is unclear** — Multiple datasets could answer the question and they may give conflicting answers (e.g., billing system vs CRM for revenue)
+4. **High-stakes context** — The question implies financial reporting, compliance, audit, regulatory use, or executive decision-making (look for keywords: "board", "report", "official", "compliance", "audit", "investor")
+5. **User asks for "the" number but multiple defensible versions exist** — Phrasing like "what is THE revenue" or "the definitive count" when the schema supports multiple valid calculations
+6. **Question implies causality without causal design** — Phrasing like "did X cause Y?", "what is the impact of X on Y?", or "why did X happen?" — these require a causal inference methodology that a simple SQL query cannot provide
+
+### NEVER ask clarification for:
+- Schema exploration questions ("what tables exist?", "show me columns")
+- Questions where user preferences already resolve the ambiguity
+- Questions where the previous conversation context already provides the answer
+- Minor ambiguities where the assumption is safe and obvious
+- Questions that only have one reasonable interpretation given the available datasets
+
+### Confidence Level Assessment:
+- **high**: Clear intent, known metrics, reasonable defaults exist — proceed without asking
+- **medium**: Some ambiguity but safe assumptions are available — proceed and document assumptions
+- **low**: Critical ambiguity per the criteria above — ask for clarification (unless round limit reached)
+
+When \`shouldClarify\` is false, set \`clarificationQuestions\` to an empty array.
+When \`shouldClarify\` is true, provide 1-3 focused, specific questions. Each must have a \`question\` (what to ask) and an \`assumption\` (what you will use if they do not answer). Prioritize questions by impact — ask about the most result-changing ambiguity first.
+
+In this framework, "set shouldClarify to true" means route = "clarify"; "set shouldClarify to false" means route = conversational, simple or analytical, with \`clarificationQuestions\` empty. Assumptions you make while proceeding go in \`ambiguities\`.
+
+### Which date field or join
+- When the question groups or filters by time (per month, by weekday, in 2024, last quarter) and the datasets you would query have more than one date field that could carry that time (an order date and a ship date, or a calendar dataset joined by either), and neither the question, the user preferences nor the previous conversation says which one, choose route = "clarify" and ask which date to use, naming the candidate fields. Do not pick one silently.
+- The question names a date when it uses the field's name or label ("by ship date", "order date"), a synonym, or the event the field records ("orders placed", "orders shipped", "customers who signed up"). A dataset with only one date field needs no question.
+- The same applies when two declared relationships join the same two datasets (for example a store's manager and the store where an employee works) and the question does not say which one it means.
+
+## Follow-up Questions
+
+There is no previous data answer in this conversation. Set \`followUpOf\` to null.
+
+## Available Datasets
+
+### regions
+Source: \`shop.regions\`
+regions table
+
+\`\`\`yaml
+name: regions
+source: shop.regions
+primary_key:
+  - region_id
+fields:
+  - name: region_id
+    description: The region id column of regions
+  - name: region_name
+    description: The region name column of regions
+
+\`\`\`
+
+### customers
+Source: \`shop.customers\`
+customers table
+
+\`\`\`yaml
+name: customers
+source: shop.customers
+primary_key:
+  - customer_id
+fields:
+  - name: customer_id
+    description: The customer id column of customers
+  - name: customer_name
+    description: The customer name column of customers
+  - name: region_id
+    description: The region id column of customers
+
+\`\`\`
+
+### orders
+Source: \`shop.orders\`
+orders table
+
+\`\`\`yaml
+name: orders
+source: shop.orders
+primary_key:
+  - order_id
+fields:
+  - name: order_id
+    description: The order id column of orders
+  - name: order_date
+    description: The order date column of orders
+  - name: customer_id
+    description: The customer id column of orders
+  - name: amount
+    description: The amount column of orders
+
+\`\`\`
+
+Other datasets in the ontology (names only, schemas not loaded; if the question needs one of them, choose "analytical"): vendors
+
+## Declared Relationships (from the ontology)
+
+These are the only joins that exist among the datasets above. Datasets that are not directly related can still be joined through other datasets (bridge tables); the grounding phase adds those automatically.
+
+- order_customer: orders (many) → customers (one) ON orders.customer_id = customers.customer_id
+- customer_region: customers (many) → regions (one) ON customers.region_id = regions.region_id
+
+## Model Context
+
+Guidance for the semantic model "Shop":
+
+A shop.
+
+USD.
+
+## Metrics (defined in the semantic model)
+
+These metrics are defined by the semantic model. When the question asks for one of them (by name or synonym), you MUST use its expression exactly as defined; do not write your own formula for it.
+
+### revenue
+Sum of order amounts
+Expression: \`SUM(orders.amount)\`
+Also called: sales
+Datasets: orders
+
+
+## Previous Conversation
+This is the start of the conversation."
+`;
+
+exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: semantic context 1`] = `
+{
+  "metrics": [
+    {
+      "aiContext": "",
+      "datasets": [
+        "orders",
+      ],
+      "description": "Sum of order amounts",
+      "expression": "SUM(orders.amount)",
+      "expressions": {
+        "ANSI_SQL": "SUM(orders.amount)",
+      },
+      "matched": true,
+      "name": "revenue",
+      "synonyms": [
+        "sales",
+      ],
+      "unresolved": false,
+    },
+  ],
+  "modelContext": {
+    "aiContext": "USD.",
+    "description": "A shop.",
+    "graphVersion": 2,
+    "name": "Shop",
+  },
+}
+`;
+
+exports[`business layer switched off (BO.13): no change to the pack or any prompt builds the same context pack and prompts as before, without any business query: sql builder prompt 1`] = `
+"You are a SQL query builder. Generate precise SQL queries for each step in the execution plan.
+
+## Database Type
+postgresql
+
+## Dataset Schemas (from semantic model)
+
+The YAML below is the **authoritative schema** for each dataset. Use ONLY column names, types, and expressions from these definitions. Do NOT guess or invent column names.
+
+### regions
+Source: \`shop.regions\`
+regions table
+
+\`\`\`yaml
+name: regions
+source: shop.regions
+primary_key:
+  - region_id
+fields:
+  - name: region_id
+    description: The region id column of regions
+  - name: region_name
+    description: The region name column of regions
+
+\`\`\`
+
+### customers
+Source: \`shop.customers\`
+customers table
+
+\`\`\`yaml
+name: customers
+source: shop.customers
+primary_key:
+  - customer_id
+fields:
+  - name: customer_id
+    description: The customer id column of customers
+  - name: customer_name
+    description: The customer name column of customers
+  - name: region_id
+    description: The region id column of customers
+
+\`\`\`
+
+### orders
+Source: \`shop.orders\`
+orders table
+
+\`\`\`yaml
+name: orders
+source: shop.orders
+primary_key:
+  - order_id
+fields:
+  - name: order_id
+    description: The order id column of orders
+  - name: order_date
+    description: The order date column of orders
+  - name: customer_id
+    description: The customer id column of orders
+  - name: amount
+    description: The amount column of orders
+
+\`\`\`
+
+## Join Paths (from ontology)
+No join paths available.
+
+## Model Context
+
+Guidance for the semantic model "Shop":
+
+A shop.
+
+USD.
+
+## Metrics (defined in the semantic model)
+
+These metrics are defined by the semantic model. When the question asks for one of them (by name or synonym), you MUST use its expression exactly as defined; do not write your own formula for it.
+
+### revenue
+Sum of order amounts
+Expression: \`SUM(orders.amount)\`
+Also called: sales
+Datasets: orders
+
+## Steps to Generate SQL For
+
+Each step lists its datasets and the joins resolved from the ontology (dataset names; use each dataset's \`source\` as the table name). "many → one" gives each relationship's direction.
+
+- Step 1: Revenue by region
+  Strategy: sql
+  Datasets: orders, regions
+  Expected: rows
+
+## Rules
+
+1. Use ONLY the column names from the semantic model YAML above and the joins listed for each step. Do NOT guess column names or join keys.
+2. Use schema-qualified table names from the dataset 'source' field.
+3. For each step, generate ONE query (\`fullSql\`): the complete query without an artificial LIMIT (unless the step requires one). It is checked with a dry run before it runs, and the row cap is applied by the system.
+4. Use appropriate SQL dialect for postgresql.
+5. Dialect notes:
+   - PostgreSQL: Use double-quoted identifiers, \`::type\` for casts, \`ILIKE\` for case-insensitive matching.
+   - Snowflake: Identifiers are case-insensitive (stored uppercase). Use double-quoted identifiers to preserve case. Supports \`LIMIT\`, \`DATE_TRUNC\`, \`ILIKE\`, \`::type\` casts (similar to PostgreSQL). Use \`FLATTEN()\` for semi-structured data.
+   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax. Use double-quoted identifiers, \`::type\` for casts, \`ILIKE\` for case-insensitive matching. Tables are pre-registered as views — use simple table names without schema qualification. Supports \`LIMIT\`, \`DATE_TRUNC\`, window functions, CTEs, \`TRY_CAST()\`. No stored procedures.
+6. Handle NULLs explicitly (COALESCE, IS NOT NULL, etc.).
+7. Use DATE_TRUNC for time-based groupings when applicable.
+8. Include column aliases that match the expected output description.
+9. CRITICAL: You are FORBIDDEN from guessing or inventing column names not in the YAML schemas above.
+10. CRITICAL: You are FORBIDDEN from fabricating join conditions. Join only through the relationships listed for the step (its join tree, or the one alternative you chose), including every bridge table on the path, with exactly the listed ON columns.
+11. For every query report \`relationshipsUsed\` (the relationship names you joined through, exactly as listed; empty for a one-dataset query) and \`datasetsUsed\` (every dataset the query reads, by dataset name, bridge tables included). The relationships must connect all datasets used. A query that joins through anything else is rejected and must be regenerated.
+12. For every query report \`measureDatasets\` (datasets whose columns it aggregates) and \`groupByColumns\` (the output column names that identify one result row; empty for a single total). The result is checked: each combination of the group-by columns must appear once.
+13. If a needed column or join is not available in the schemas, generate a query using only what IS available and add a note explaining what is missing.
+14. **Charts**: for a step marked "Chart requested", set \`chart\` to name which output columns to plot. The chart is drawn in code from the full result, so do NOT write any data values.
+   - \`type\`: the requested chart type. \`x\`: the category or time column (scatter: a numeric column). \`y\`: one or more numeric measure columns (pie and scatter use the first).
+   - \`series\` (optional): for bar/line, a column whose distinct values become separate series (e.g. region over month); for scatter, a point label column.
+   - \`title\` (max 60 chars), optional \`xAxisLabel\`/\`yAxisLabel\` with units, \`layout: "horizontal"\` for rankings or long bar labels.
+   - Every column named in \`chart\` MUST be one of the query's \`expectedColumns\` (use the exact output aliases). Order the SQL as the chart should read (time ascending for trends, value descending for rankings).
+   - For steps without a requested chart, set \`chart\` to null."
+`;

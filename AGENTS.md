@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, lib/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -271,6 +271,9 @@ node scripts/run-migrations.mjs      # npm run db:migrate
 # Unit tests of the repo scripts (also run in CI)
 npm run test:scripts
 
+# Measure the business-ontology slice endpoints on the generated 3,000-concept ontology against the epic #202 targets (needs a running API, Neo4j and a PAT; exit 1 on a miss)
+KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs --seed
+
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
 
@@ -450,7 +453,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
 - `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
-- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures)
+- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures; never deletes or changes a business concept, reports concepts whose mapped dataset disappeared)
 - `GET /api/ontologies/:id/values` - Value index status: progress, last refresh, per-field outcome, never values (`ontologies:read`)
 - `POST /api/ontologies/:id/values/refresh` - Rebuild the value index in the background (`ontologies:write`; 202)
 - `GET /api/ontologies/:id/verified-queries` - List verified queries (`ontologies:read`)
@@ -458,8 +461,26 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
 - `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
 - `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+- `GET /api/ontologies/:id/business` - Business model record: name, layer version, counts (`ontologies:read`; empty model before the first write)
+- `POST /api/ontologies/:id/business/concepts` - Create a concept from an Ossie concept (`ontologies:write`; the whole model is validated, 422 with `problems`)
+- `GET /api/ontologies/:id/business/concepts/:name` - One concept: document, attributes, links, rules, hierarchy, references, version (ETag) (`ontologies:read`)
+- `PUT /api/ontologies/:id/business/concepts/:name` - Replace or rename a concept (`ontologies:write`; `If-Match` version required, 409 when stale; rename rewrites references)
+- `DELETE /api/ontologies/:id/business/concepts/:name` - Delete a concept (`ontologies:write`; 409 while referenced)
+- `GET /api/ontologies/:id/business/concepts/:name/mapping` - The concept mapping in the Ossie shape (`ontologies:read`)
+- `PUT /api/ontologies/:id/business/concepts/:name/mapping` - Replace or remove the concept mapping (`ontologies:write`)
+- `POST /api/ontologies/:id/business/validate` - Validate a concept, a mapping or a whole document without saving (`ontologies:write`)
+- `GET /api/ontologies/:id/business/export?part=ontology|mapping&format=yaml|json` - Export the Ossie document as an attachment (`ontologies:read`)
+- `GET /api/ontologies/:id/business/concepts/:name/export?format=yaml|json` - Export one concept (`ontologies:read`)
+- `POST /api/ontologies/:id/business/import` - Import an Ossie ontology (and mapping) document, `replace` or `merge`, with `dryRun` (`ontologies:write`)
+- `GET /api/ontologies/:id/business/summary` - Domains with counts and attention, links between domains, status counts, not connected, calculated (`ontologies:read`; cached per layer version)
+- `GET /api/ontologies/:id/business/overview` - Entity concepts as compact parallel arrays (name, domain, degree, status) and link pairs as indices (`ontologies:read`; cached)
+- `GET /api/ontologies/:id/business/concepts` - Paged list (50, at most 100): filters `q`, `domain`, `status`, `kindOf`, `calculated`, `connected`, `type`; sort `name`, `degree`, `attributes` (`ontologies:read`)
+- `GET /api/ontologies/:id/business/concepts/:name/neighbourhood` - Concepts and links within `depth` 1-3, at most `limit` (60, at most 150), fan-outs over 12 as groups (`expand=<id>`), `truncated` (`ontologies:read`)
+- `GET /api/ontologies/:id/business/hierarchy?parent=` - One level of the "kind of" hierarchy with child and descendant counts (`ontologies:read`)
+- `POST /api/ontologies/:id/business/seed` - Seed a draft business model from the semantic model (`ontologies:write`; deterministic, drafts only; 409 when a model exists unless `mode: "add_missing"`, which adds concepts only for unmapped datasets). Also runs at ontology creation; `node scripts/backfill-business-seed.mjs` seeds older ontologies once
+- `GET /api/ontologies/:id/business/search?q=&types=concept,relationship,kpi,rule&limit=` - Search by meaning over concepts, relationship sentences, KPIs and rules (`ontologies:read`; one embedding call, no chat model; `mode: "lexical"` when meaning search is unavailable; `q` 2-200, `limit` ≤ 50, 60 per user per minute; the query text is never logged: request URLs carry `q=[redacted]`)
 
-A verified query is created or changed only by a signed-in user with `ontologies:write` through these endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`).
+A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
@@ -528,7 +549,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with optional `missingConcepts`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -585,6 +606,10 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
+- `ontology_business_models` - Business layer root per ontology (Ossie 0.3.0.dev0: name, description, ai_context, prefixes, rules, annotations, layer version; cascade with the ontology)
+- `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
+- `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)
+- `ontology_concept_mappings` - One Ossie concept mapping per concept (object and link mappings over `dataset.field` of the semantic model)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
@@ -619,6 +644,19 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
 
+## Business ontology rules
+
+Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under `apps/api/src/ontologies/business/` or `apps/web/src/components/ontologies/business/`, and `docs/ONTOLOGY-EXPERIENCE.md` before changing how it looks. Epic #202 rests on these rules. Do not break them.
+
+- **Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed write a concept, relationship or mapping.** The write service (`BusinessOntologyService`) is imported only by `business-ontology.controller.ts`, the module and `business-seed.service.ts`; `data-agent/`, `mcp/`, `oauth/` and jobs never import it and read through `BusinessOntologyReadService` or the projection. No MCP tool name starts with `create_`, `update_` or `delete_`. `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
+- **PostgreSQL is the source of truth; Neo4j holds a projection** that is rebuilt from it, never edited. A rebuild of the physical graph never deletes or changes a concept. Mapping status is derived in code (`deriveStatus`); nobody types one.
+- **The physical graph and the joins do not change.** A business relationship is meaning only; a join in generated SQL is still a declared relationship of the semantic model.
+- **`dataAgent.businessOntology.enabled` defaults to off** and stays off until the Data Agent benchmark has run with it; off, the context pack and every prompt are byte-identical to before.
+- **Projection writes use `USING INDEX SEEK` on the composite index and no `MERGE`** (`MERGE` takes no hint; nodes are created by `MATCH` then `CREATE`). Every Cypher query filters by `ontologyId`.
+- **No screen reads the whole layer.** The web app uses the slice endpoints (`summary`, `overview`, `concepts`, `neighbourhood`, `hierarchy`, `search`), capped at 150 concepts and 300 KB. Run `node scripts/ontology-scale-check.mjs` (see `docs/TESTING.md`) after a change to the projection or a slice.
+- **Never log or audit a description, an expression or search text.** Audit meta holds ids, names and counts.
+- A web screen for the layer works on a phone (below `sm`), keeps touch targets at 44 px, and is added to `scripts/ux-screens/web.mjs`.
+
 ## Data Agent rules
 
 Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/data-agent/` or `apps/api/src/ontologies/grounding/`, and `docs/specs/ONTOLOGY.md` before changing the graph. Data Agent v2 (epic #108, `docs/research/data-agent-v2.md`) rests on these rules. Do not break them.
@@ -631,6 +669,7 @@ Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/dat
 - **Value-index values follow the ontology's access rules and are never logged or audited.** Log ids, field names, counts and timings only. `GET /api/ontologies/:id/values` never returns values. Traces store prompts and so can hold them; treat them as sensitive.
 - **Every answer-time guard has a `dataAgent.guards.<name>.enabled` switch and records its outcome in message metadata.** A guard that cannot run is `inconclusive` or `checked: false`, never a pass; with the switch off the agent behaves as before the guard.
 - **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
+- **Business concepts describe meaning, never structure** (BO.13, `dataAgent.businessOntology.enabled`, default off). Grounding reads them read-only (`BusinessTermsReader`: Cypher filtered by `ontologyId`, never the write service); a matched concept brings in the datasets it `MAPS_TO` (reason `concept:<name>`), but a business relationship never becomes a join. No tool lists concepts and no model navigates them. A concept with no data mapped yet is refused with `no_data_yet`, never answered from another dataset. With the switch off the pack and every prompt are byte-identical (`business-terms-off.spec.ts`).
 - **Charts are built in code** from the result rows (`charts/build-chart-spec.ts`). The model chooses a chart type and columns; it never re-types numbers.
 - **A change to prompts, routing, grounding or verification runs the benchmark before merge** and the PR states the result (accuracy by category, LLM calls, latency). No category may fall below the last accepted run without an explanation.
 
@@ -754,6 +793,7 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
+- `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
 
 **Build info (build args, not runtime env):**

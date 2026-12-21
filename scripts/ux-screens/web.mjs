@@ -17,6 +17,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { scaleRespond } from './scaleFixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -71,14 +72,33 @@ const ontologies = [
   { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
 ];
 const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
+const DATASET_LABELS = { customers: 'Customers', orders: 'Sales orders', order_items: 'Order line items', products: 'Product catalogue', territories: 'Sales territories', sales_reps: 'Sales representatives', returns: 'Product returns' };
+// Joins as the API returns them: a relationship name and JSON-encoded column lists.
+const JOINS = [
+  ['d1', 'd0', 'orders_to_customers', ['customer_id'], ['customer_id']],
+  ['d2', 'd1', 'order_items_to_orders', ['order_id'], ['order_id']],
+  ['d2', 'd3', 'order_items_to_products', ['product_id'], ['product_id']],
+  ['d0', 'd4', 'customers_to_territories', ['territory_id'], ['territory_id']],
+  ['d5', 'd4', 'sales_reps_to_territories', ['territory_id'], ['territory_id']],
+  ['d6', 'd1', 'returns_to_orders', ['order_id'], ['order_id']],
+  ['d1', 'd5', 'orders_to_sales_reps', ['rep_id'], ['rep_id']],
+];
+// Metrics and the datasets each one uses.
+const METRICS = [
+  ['m0', 'total_revenue', 'Total revenue', ['d2', 'd1']],
+  ['m1', 'average_order_value', 'Average order value', ['d1']],
+  ['m2', 'return_rate', 'Return rate', ['d6', 'd1']],
+];
 const graph = {
   nodes: [
-    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table` } })),
-    ...['customer_id', 'order_id', 'product_id', 'amount', 'region', 'order_date', 'rep_id', 'sku', 'segment', 'status'].map((name, i) => ({ id: `f${i}`, label: 'Field', name, properties: { datasetName: DATASETS[i % DATASETS.length], expression: name, dataType: 'varchar' } })),
+    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { label: DATASET_LABELS[name], source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table`, primaryKey: JSON.stringify([`${name.replace(/s$/, '')}_id`]) } })),
+    ...['customer_id', 'order_id', 'product_id', 'amount', 'region', 'order_date', 'rep_id', 'sku', 'segment', 'status'].map((name, i) => ({ id: `f${i}`, label: 'Field', name, properties: { name, datasetName: DATASETS[i % DATASETS.length], expression: name, dataType: 'varchar', isTime: name === 'order_date' } })),
+    ...METRICS.map(([id, name, label]) => ({ id, label: 'Metric', name, properties: { label, expressions: JSON.stringify({ ANSI_SQL: 'SUM(order_items.amount)' }) } })),
   ],
   edges: [
-    ...['d1:d0', 'd2:d1', 'd2:d3', 'd0:d4', 'd5:d4', 'd6:d1', 'd1:d5'].map((pair, i) => ({ id: `r${i}`, source: pair.split(':')[0], target: pair.split(':')[1], type: 'RELATES_TO', properties: { name: pair } })),
+    ...JOINS.map(([source, target, name, fromColumns, toColumns], i) => ({ id: `r${i}`, source, target, type: 'RELATES_TO', properties: { name, fromColumns: JSON.stringify(fromColumns), toColumns: JSON.stringify(toColumns), relationship: 'many_to_one' } })),
     ...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, source: `d${i % DATASETS.length}`, target: `f${i}`, type: 'HAS_FIELD', properties: {} })),
+    ...METRICS.flatMap(([id, , , uses]) => uses.map((target) => ({ id: `u-${id}-${target}`, source: id, target, type: 'USES', properties: {} }))),
   ],
 };
 const imports = [
@@ -214,13 +234,190 @@ const askStreamingQuestion = async (p) => {
   await p.waitForTimeout(600);
 };
 
+// BO.9: the business layer of o-1 (shapes of services/businessOntology.ts).
+const concept = (name, displayName, summary, status, sources, extra = {}) => ({
+  name, displayName, domain: 'Sales', kindOf: [], summary, linkCount: 1, attributeCount: 4, status, calculated: false, sources, ...extra,
+});
+const BUSINESS_CONCEPTS = [
+  concept('Territory', 'Territory', 'A sales region with its own targets', 'mapped', ['territories']),
+  concept('Customer', 'Customer', 'A person or company that buys our products, identified by its account number, which may hold several billing addresses.', 'conflicting', ['customers', 'crm_accounts'], {
+    flags: [{ key: 'Customer.is_active', name: 'is_active', verbalizes: ['{Customer} is active'] }, { key: 'Customer.is_key', name: 'is_key', verbalizes: ['{Customer} is a key account'] }],
+  }),
+  concept('SalesRep', 'Sales Rep', 'Owns the customer deal', 'mapped', ['sales_reps']),
+  concept('Order', 'Order', 'A confirmed purchase', 'mapped', ['orders', 'order_items'], { linkCount: 4 }),
+  concept('Product', 'Product', 'Something we sell', 'partial', ['products']),
+  concept('Return', 'Return', 'Goods sent back by a customer', 'mapped', ['returns']),
+  concept('Supplier', 'Supplier', 'Provides our products', 'none', []),
+];
+const link = (key, sentence, from, to, status, multiplicity = 'ManyToOne') => ({
+  key, kind: 'link', verbalizes: [sentence], multiplicity, calculated: false, status,
+  roles: [{ concept: from, roleName: null, position: 0 }, { concept: to, roleName: null, position: 1 }],
+});
+const BUSINESS_HOOD = {
+  center: 'Order',
+  truncated: false,
+  concepts: BUSINESS_CONCEPTS,
+  relationships: [
+    link('Customer.belongs_to', '{Customer} belongs to {Territory}', 'Customer', 'Territory', 'mapped'),
+    link('SalesRep.covers', '{SalesRep} covers {Territory}', 'SalesRep', 'Territory', 'mapped'),
+    link('Customer.places', '{Customer} places {Order}', 'Customer', 'Order', 'mapped', null),
+    link('SalesRep.closes', '{SalesRep} closes {Order}', 'SalesRep', 'Order', 'mapped', null),
+    link('Order.contains', '{Order} contains {Product}', 'Order', 'Product', 'partial', null),
+    link('Order.can_end_in', '{Order} can end in {Return}', 'Order', 'Return', 'mapped', null),
+    link('Supplier.supplies', '{Supplier} supplies {Product}', 'Supplier', 'Product', 'none', null),
+  ],
+  groups: [],
+};
+// BO.15: Browse of o-1 (the phone's Graph tab opens on it) and its summary.
+const listRow = (c) => ({ type: 'entity', degree: c.linkCount, statusReason: null, ...c });
+const BUSINESS_SUMMARY = {
+  concepts: 9, valueTypes: 5, attributes: 31, links: 7,
+  domains: [
+    { name: 'Sales', concepts: 8, attention: { none: 1, partial: 1, conflicting: 1 } },
+    { name: 'Stores', concepts: 1, attention: { none: 1, partial: 0, conflicting: 0 } },
+  ],
+  domainLinks: [],
+  status: { mapped: 5, partial: 1, conflicting: 1, none: 2 },
+  notConnected: 2, calculated: 0,
+};
+const BUSINESS_MODEL = {
+  ontologyId: 'o-1', exists: true, name: 'Sales', description: null, specVersion: '0.3.0.dev0', version: 4,
+  counts: { concepts: 12, entityTypes: 7, valueTypes: 5, relationships: 18, mappings: 6 }, updatedAt: ago(80),
+};
+const UNCONNECTED = [
+  concept('WeatherReading', 'Weather Reading', 'A measurement of wind and temperature at a store', 'none', [], { linkCount: 0, domain: 'Stores' }),
+  concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
+];
+
+// BO.11: the problem the YAML editor shows in the edit shot.
+const YAML_PROBLEM = {
+  severity: 'error', code: 'unknown_reference', document: 'ontology', suggestion: 'Territory',
+  message: 'Teritory is not a concept in this ontology. Did you mean Territory?',
+  path: '/concepts/3/relationships/1/roles/0/concept', concept: 'Customer', conceptPath: '/relationships/1/roles/0/concept',
+};
+
+/** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
+async function editYamlWithProblem(p, vp) {
+  // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
+  if (vp === 'phone') return;
+  await p.getByRole('button', { name: 'Edit YAML' }).first().click();
+  await p.waitForTimeout(500);
+  const line = p.locator('.cm-line', { hasText: 'concept: Territory' }).first();
+  await line.click();
+  await p.keyboard.press('End');
+  for (let i = 0; i < 'rritory'.length; i += 1) await p.keyboard.press('Backspace');
+  await p.keyboard.insertText('ritory');
+  await p.waitForTimeout(1200);
+}
+
+// BO.10: concept details (GET /business/concepts/:name and its mapping).
+const crel = (owner, name, kind, concepts, sentence, extra = {}) => ({
+  key: `${owner}.${name}`, name, kind, concepts, verbalizes: [sentence], multiplicity: 'ManyToOne', calculated: false, status: 'mapped', statusReason: null, ...extra,
+});
+const WEATHER_DESCRIPTION = [
+  'A measurement of wind speed, wave height, air temperature or visibility at a site, taken by a station on the site or bought from a weather provider. Readings arrive every ten minutes from offshore platforms and every hour from onshore sites.',
+  'Readings are used to decide whether a crane lift, a helicopter flight or a boat transfer may go ahead. Each of those activities has its own limits, written in the site safety case, and a reading above a limit stops the activity until two consecutive readings are back below it.',
+  'Readings from a provider are forecasts until the hour has passed, after which the provider replaces them with observed values. Both versions are kept. A reading with no site, or with a site that has since been decommissioned, is still valid history and is never deleted.',
+  'Stores use the same readings to plan deliveries: a delivery van does not leave when the wind at the store is above the limit agreed with the carrier, and the store manager is told why.',
+].join('\n\n');
+const CONCEPT_DETAILS = {
+  Customer: {
+    name: 'Customer', type: 'EntityType', version: 7, origin: 'user', reviewStatus: 'reviewed', displayName: 'Customer', domain: 'Sales',
+    synonyms: ['client', 'account', 'buyer'], calculated: false,
+    document: {
+      name: 'Customer', type: 'EntityType', extends: ['Party'], identify_by: ['account_number'], iri: 'schema:Customer',
+      description: 'A person or company that has bought from us at least once. Prospects and test accounts are not customers. A customer keeps one account number for life, even when it moves to another territory or changes its legal name, and it may hold several billing addresses.',
+      requires: ['Customer.first_order_date <= today()', 'Customer.account_number != null', 'not Customer.is_test'],
+      annotations: { 'knecta:domain': 'Sales', 'knecta:synonyms': ['client', 'account', 'buyer'] },
+      relationships: [
+        { name: 'account_number', roles: [{ concept: 'AccountNumber' }], multiplicity: 'OneToOne', verbalizes: ['{Customer} is identified by {AccountNumber}'] },
+        { name: 'belongs_to', roles: [{ concept: 'Territory' }], multiplicity: 'ManyToOne', verbalizes: ['{Customer} belongs to {Territory}', '{Territory} has {Customer}'] },
+        { name: 'places', roles: [{ concept: 'Order' }], verbalizes: ['{Customer} places {Order}'] },
+        { name: 'is_active', verbalizes: ['{Customer} is active'] },
+      ],
+    },
+    attributes: [
+      crel('Customer', 'account_number', 'attribute', ['AccountNumber'], '{Customer} is identified by {AccountNumber}', { multiplicity: 'OneToOne' }),
+      crel('Customer', 'name', 'attribute', ['CustomerName'], '{Customer} is called {CustomerName}'),
+      crel('Customer', 'segment', 'attribute', ['Segment'], '{Customer} is in {Segment}'),
+      crel('Customer', 'first_order_date', 'attribute', ['FirstOrderDate'], '{Customer} first ordered on {FirstOrderDate}', { status: 'partial', statusReason: 'unknown_field' }),
+      crel('Customer', 'credit_limit', 'attribute', ['CreditLimit'], '{Customer} may owe up to {CreditLimit}'),
+    ],
+    flags: [
+      crel('Customer', 'is_active', 'flag', [], '{Customer} is active', { multiplicity: null }),
+      crel('Customer', 'is_key', 'flag', [], '{Customer} is a key account', { multiplicity: null, status: 'none', statusReason: 'no_link_mapping' }),
+    ],
+    links: [
+      crel('Customer', 'belongs_to', 'link', ['Territory'], '{Customer} belongs to {Territory}'),
+      crel('Customer', 'places', 'link', ['Order'], '{Customer} places {Order}', { multiplicity: null, status: 'conflicting', statusReason: 'several_sources' }),
+    ],
+    rules: ['Customer.first_order_date <= today()', 'Customer.account_number != null', 'not Customer.is_test'],
+    kindOf: ['Party'], subtypes: [], referencedBy: ['Order', 'SalesRep'],
+    inherited: [{ ...crel('Party', 'located_in', 'link', ['Country'], '{Party} is located in {Country}'), owner: 'Party' }],
+    hasMapping: true, updatedAt: ago(80), status: 'conflicting', statusReason: 'several_sources', statusReasons: ['several_sources'],
+    sources: [{ dataset: 'customers', via: ['object'], known: true }, { dataset: 'crm_accounts', via: ['object'], known: true }],
+  },
+  WeatherReading: {
+    name: 'WeatherReading', type: 'EntityType', version: 2, origin: 'seeded', reviewStatus: 'draft', displayName: 'Weather Reading', domain: 'Stores',
+    synonyms: ['met reading', 'metocean'], calculated: false,
+    document: { name: 'WeatherReading', type: 'EntityType', extends: ['Measurement'], identify_by: ['station', 'reading_time'], description: WEATHER_DESCRIPTION },
+    attributes: [
+      crel('WeatherReading', 'station', 'attribute', ['Station'], '{WeatherReading} is taken at {Station}'),
+      crel('WeatherReading', 'reading_time', 'attribute', ['ReadingTime'], '{WeatherReading} is taken at {ReadingTime}'),
+      crel('WeatherReading', 'wind_speed', 'attribute', ['WindSpeed'], '{WeatherReading} has {WindSpeed}', { status: 'none', statusReason: 'no_link_mapping' }),
+    ],
+    flags: [crel('WeatherReading', 'is_forecast', 'flag', [], '{WeatherReading} is a forecast', { multiplicity: null })],
+    links: [], rules: [], kindOf: ['Measurement'], subtypes: [], referencedBy: [], inherited: [],
+    hasMapping: true, updatedAt: ago(80), status: 'partial', statusReason: 'unmapped_members', statusReasons: ['unmapped_members'], sources: [],
+  },
+};
+const VALUE_TYPES = {
+  AccountNumber: ['Account number', 'String'], CustomerName: ['Customer name', 'String'], Segment: ['Segment', 'String'],
+  FirstOrderDate: ['First order date', 'Date'], CreditLimit: ['Credit limit', 'Decimal'], Station: ['Station', 'String'],
+  ReadingTime: ['Reading time', 'DateTime'], WindSpeed: ['Wind speed', 'Decimal'],
+};
+const conceptDetail = (name) => {
+  if (CONCEPT_DETAILS[name]) return CONCEPT_DETAILS[name];
+  const vt = VALUE_TYPES[name];
+  return { ...CONCEPT_DETAILS.Customer, name, type: 'ValueType', displayName: vt?.[0] ?? name, kindOf: vt ? [vt[1]] : [], attributes: [], flags: [], links: [] };
+};
+const CONCEPT_MAPPINGS = {
+  Customer: {
+    concept: 'Customer',
+    object_mappings: [
+      { referent_mappings: [{ relationship: 'account_number', expression: 'customers.account_no' }] },
+      { referent_mappings: [{ relationship: 'account_number', expression: 'crm_accounts.acct_id' }] },
+    ],
+    link_mappings: [{
+      object_mapping: { referent_mappings: [{ relationship: 'account_number', expression: 'customers.account_no' }] },
+      children: [
+        { relationship: 'name', object_mapping: { concept: 'CustomerName', expression: 'customers.name' } },
+        { relationship: 'segment', object_mapping: { concept: 'Segment', expression: 'customers.segment' } },
+        { relationship: 'first_order_date', object_mapping: { concept: 'FirstOrderDate', expression: 'customers.first_order_dt' } },
+        { relationship: 'credit_limit', object_mapping: { concept: 'CreditLimit', expression: 'customers.credit_limit' } },
+        { relationship: 'is_active', object_mapping: { expression: "customers.status = 'A'" } },
+        { relationship: 'belongs_to', object_mapping: { concept: 'Territory', referent_mappings: [{ relationship: 'code', expression: 'customers.territory_code' }] } },
+        { relationship: 'places', object_mapping: { concept: 'Order', referent_mappings: [{ relationship: 'id', expression: 'orders.customer_id' }] } },
+      ],
+    }],
+  },
+};
+
 /** The response for one request, or `undefined` for the generic fallback. */
 function respond(method, path) {
   const p = path.replace(/^\/api/, '').split('?')[0];
+  const q = new URLSearchParams(path.split('?')[1] ?? '');
   if (method !== 'GET') {
     if (p === '/auth/refresh') return { accessToken: 'demo-token', expiresIn: 900 };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
+    // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
+    if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     return {};
+  }
+  // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
+  if (p.startsWith('/ontologies/o-2/business')) {
+    const scale = scaleRespond(p, q);
+    if (scale !== undefined) return scale;
   }
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
@@ -239,6 +436,24 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
     [/^\/ontologies$/, () => page(ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
+    [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
+    [/^\/ontologies\/([^/]+)\/business\/hierarchy$/, () => []],
+    [/^\/ontologies\/([^/]+)\/business\/concepts$/, () => {
+      // The most connected concept (Explore's default centre) is Order; Browse lists them all.
+      const all = [...BUSINESS_CONCEPTS, ...UNCONNECTED].map(listRow).sort((a, b) => a.displayName.localeCompare(b.displayName));
+      const rows = q.get('connected') === 'false' ? UNCONNECTED : q.get('sort') === 'degree' ? [BUSINESS_CONCEPTS[3]] : all;
+      return { items: rows, total: rows.length, page: 1, pageSize: Number(q.get('pageSize') ?? 50), totalPages: 1 };
+    }],
+    // The neighbourhood of the concept asked for, so the toolbar's "Centred on" and the drawer agree.
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/neighbourhood$/, (m) => {
+      const name = decodeURIComponent(m[2]);
+      if (BUSINESS_CONCEPTS.some((c) => c.name === name)) return { ...BUSINESS_HOOD, center: name };
+      const alone = UNCONNECTED.find((c) => c.name === name);
+      return alone ? { center: name, truncated: false, concepts: [alone], relationships: [], groups: [] } : BUSINESS_HOOD;
+    }],
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)\/mapping$/, (m) => ({ concept: decodeURIComponent(m[2]), version: 7, mapping: CONCEPT_MAPPINGS[decodeURIComponent(m[2])] ?? null })],
+    [/^\/ontologies\/([^/]+)\/business\/concepts\/([^/]+)$/, (m) => conceptDetail(decodeURIComponent(m[2]))],
     [/^\/ontologies\/([^/]+)\/verified-queries(\?.*)?$/, () => ({ items: verifiedQueries, total: verifiedQueries.length })],
     [/^\/ontologies\/([^/]+)$/, (m) => ontologies.find((x) => x.id === m[1]) ?? ontologies[0]],
     [/^\/data-imports$/, () => page(imports)],
@@ -276,7 +491,26 @@ const SHOTS = [
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
-  { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.
+  { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-mapping', phoneScroll: true, path: '/ontologies/o-1?view=mapping', phonePath: '/ontologies/o-1?view=mapping&entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  // BO.12: the scale views on the 412-concept ontology, and the Glossary.
+  { name: 'ontology-domains', phoneScroll: true, path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-overview', phoneScroll: true, path: '/ontologies/o-2?entry=overview', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-explore-search', phoneScroll: true, path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 3000 },
+  { name: 'ontology-browse', phoneScroll: true, path: '/ontologies/o-2?entry=browse', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2000, action: async (p) => { const open = p.getByRole('button', { name: 'Open Asset' }); if (await open.isVisible()) { await open.click(); await p.waitForTimeout(400); const well = p.getByRole('button', { name: 'Open Well' }); if (await well.isVisible()) { await well.click(); await p.waitForTimeout(600); } } } },
+  { name: 'ontology-glossary', path: '/ontologies/o-2?section=glossary', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  // BO.17: a selected concept (from the URL) lit with its neighbours, the rest faded.
+  { name: 'ontology-highlight', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-physical', phoneScroll: true, path: '/ontologies/o-1?view=physical', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept', path: '/ontologies/o-1?concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-data', path: '/ontologies/o-1?concept=Customer&tab=data', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-unconnected', path: '/ontologies/o-1?concept=WeatherReading', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Show full description' }).click(); await p.waitForTimeout(400); } },
+  { name: 'ontology-physical-fields', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light'], settle: 2000, action: async (p) => { await p.getByLabel('Show Fields').check(); await p.waitForTimeout(1200); } },
+  { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
+  { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
@@ -315,6 +549,8 @@ async function waitForServer(url, ms = 30_000) {
 }
 
 const only = process.argv.slice(2);
+/** Shots whose page scrolls sideways; the run fails when there are any. */
+const overflowing = [];
 // Never photograph someone else's build: refuse a port that already answers.
 try {
   await fetch(BASE);
@@ -322,7 +558,8 @@ try {
 } catch (err) {
   if (err instanceof Error && err.message.startsWith('port ')) throw err;
 }
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore' });
+// Its own process group, so stopping it also stops the vite process npx starts.
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { cwd: webDir, stdio: 'ignore', detached: true });
 try {
   await waitForServer(BASE);
   const browser = await chromium.launch({ headless: false });
@@ -348,10 +585,20 @@ try {
           await route.fulfill({ status: 200, json: { data: body === undefined ? page([]) : body } });
         });
         const p = await context.newPage();
-        await p.goto(BASE + shot.path, { waitUntil: 'networkidle' });
+        await p.goto(BASE + ((vp === 'phone' && shot.phonePath) || shot.path), { waitUntil: 'networkidle' });
         await p.waitForTimeout(shot.settle ?? 800);
-        if (shot.action) await shot.action(p);
+        if (shot.action) await shot.action(p, vp);
+        // A phone shot of the Graph tab starts at the section tabs, so the panel fills the screen.
+        if (vp === 'phone' && shot.phoneScroll) {
+          await p.evaluate(() => document.querySelector('[aria-label="Ontology sections"]')?.scrollIntoView({ block: 'start' }));
+          await p.waitForTimeout(400);
+        }
         const file = `web-${shot.name}-${vp}-${mode}.png`;
+        // No sideways page scroll below desktop width (docs/UX-DESIGN-SYSTEM.md §1).
+        if (VIEWPORTS[vp].width < DESKTOP.width) {
+          const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+          if (scrollWidth > innerWidth) overflowing.push(`${file}: page is ${scrollWidth}px wide in a ${innerWidth}px window`);
+        }
         await p.screenshot({ path: join(outDir, file), fullPage: shot.fullPage ?? false });
         console.log(`wrote docs/ux/screenshots/${file}`);
         await context.close();
@@ -359,6 +606,14 @@ try {
     }
   }
   await browser.close();
+  if (overflowing.length > 0) {
+    console.error(`Sideways scroll in ${overflowing.length} shot(s):\n  ${overflowing.join('\n  ')}`);
+    process.exitCode = 1;
+  }
 } finally {
-  server.kill();
+  try {
+    process.kill(-server.pid);
+  } catch {
+    server.kill();
+  }
 }

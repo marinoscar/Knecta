@@ -45,3 +45,22 @@ export const BRAND = {
 
 /** The wordmark and heading face; body text stays Inter. */
 export const DISPLAY_FONT = '"Space Grotesk", "Inter", "Helvetica Neue", Arial, sans-serif';
+
+/**
+ * Twelve domain colours (Domains and Overview views of the business graph,
+ * epic #202). Twelve hues cannot be told apart reliably, so a domain is never
+ * shown by colour alone: every bubble and cluster carries its name. Light
+ * values hold 3:1 or better against the light ground, dark values against the
+ * dark ground (graphical objects, WCAG 1.4.11). Past twelve domains the
+ * colours repeat.
+ */
+export const DOMAIN_PALETTE = {
+  light: ['#1d6fb8', '#c2410c', '#15803d', '#7c3aed', '#b45309', '#0f766e', '#be185d', '#4d7c0f', '#b91c1c', '#0369a1', '#6d28d9', '#92400e'],
+  dark: ['#60a5fa', '#fb923c', '#4ade80', '#c4b5fd', '#fbbf24', '#2dd4bf', '#f9a8d4', '#a3e635', '#f87171', '#7dd3fc', '#d8b4fe', '#fdba74'],
+} as const;
+
+/** The colour of the domain at `index` for a palette mode. */
+export function domainColour(mode: 'light' | 'dark', index: number): string {
+  const palette = DOMAIN_PALETTE[mode];
+  return palette[((index % palette.length) + palette.length) % palette.length];
+}

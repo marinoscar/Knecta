@@ -1,0 +1,368 @@
+/**
+ * Pure edits of a whole business layer (epic #202, BO.4): rename with
+ * reference rewriting, reference lookup for delete, merge for import, the
+ * diff between two states, and problem annotation for editors.
+ *
+ * No I/O. The service loads the layer, applies one of these, validates the
+ * whole result with `validateBusinessModel` and writes the diff.
+ */
+import type {
+  ConceptDocument,
+  ConceptMapping,
+  LinkMapping,
+  ObjectMapping,
+  OntologyDocument,
+  Problem,
+  ReferentMapping,
+  RelationshipDocument,
+} from './business.types';
+import { conceptMappingToRow, conceptToRow, rowToConcept, rowToConceptMapping } from './business-rows';
+
+/** A validation problem with the concept it concerns, for editors of one concept. */
+export interface BusinessProblem extends Problem {
+  /** The concept whose document (or concept mapping) the path points into. */
+  concept?: string;
+  /** JSON pointer relative to that concept's document (or its concept mapping). */
+  conceptPath?: string;
+}
+
+/** One reference to a concept, found before a delete. */
+export interface ConceptReference {
+  /** The referring concept; absent for a rule of the ontology itself. */
+  concept?: string;
+  document: 'ontology' | 'mapping';
+  /** JSON pointer into the ontology or mapping document. */
+  path: string;
+}
+
+/** What a write changes, by concept name. */
+export interface LayerDiff {
+  added: string[];
+  changed: string[];
+  removed: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function clone<T>(v: T): T {
+  return v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T);
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Stable JSON: object keys sorted, so equal documents compare equal. */
+export function canonicalJson(value: unknown): string {
+  const sort = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sort);
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(
+        Object.keys(v as Record<string, unknown>)
+          .sort()
+          .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+          .map((k) => [k, sort((v as Record<string, unknown>)[k])]),
+      );
+    }
+    return v;
+  };
+  return JSON.stringify(sort(value));
+}
+
+/** The concept as it reads back from storage (empty lists dropped), for comparisons. */
+export function normalizeConcept(doc: ConceptDocument): ConceptDocument {
+  const { concept, relationships } = conceptToRow(clone(doc));
+  return rowToConcept(concept, relationships);
+}
+
+/** The concept mapping as it reads back from storage, for comparisons. */
+export function normalizeConceptMapping(cm: ConceptMapping): ConceptMapping {
+  return rowToConceptMapping(cm.concept, conceptMappingToRow(clone(cm)));
+}
+
+/**
+ * Occurrences of a concept name as an identifier in an expression: not inside
+ * a single-quoted literal, not part of a longer identifier, not after a dot
+ * (a member such as `X.Name` is a relationship, not the concept).
+ */
+function identifierPattern(name: string): RegExp {
+  return new RegExp(`(?<![A-Za-z0-9_$.])${escapeRegExp(name)}(?![A-Za-z0-9_$])`, 'g');
+}
+
+function mapOutsideLiterals(expression: string, fn: (code: string) => string): string {
+  return expression
+    .split(/('(?:[^']|'')*')/)
+    .map((part, i) => (i % 2 === 1 ? part : fn(part)))
+    .join('');
+}
+
+function expressionMentions(expression: string, name: string): boolean {
+  let found = false;
+  mapOutsideLiterals(expression, (code) => {
+    if (identifierPattern(name).test(code)) found = true;
+    return code;
+  });
+  return found;
+}
+
+function renameInExpression(expression: string, from: string, to: string): string {
+  return mapOutsideLiterals(expression, (code) => code.replace(identifierPattern(from), to));
+}
+
+function verbalizationPattern(name: string): RegExp {
+  return new RegExp(`\\{${escapeRegExp(name)}(?=[}:])`, 'g');
+}
+
+/** `Concept.relationship` names a relationship of a concept; rewrite the concept part. */
+function renameQualified(rel: string | undefined, from: string, to: string): string | undefined {
+  if (typeof rel !== 'string') return rel;
+  return rel.startsWith(`${from}.`) ? `${to}${rel.slice(from.length)}` : rel;
+}
+
+// ---------------------------------------------------------------------------
+// Mapping walkers
+// ---------------------------------------------------------------------------
+
+function walkReferent(rm: ReferentMapping, visit: { relationship?: (r: string) => string | undefined }): ReferentMapping {
+  const out = { ...rm };
+  if (visit.relationship && typeof out.relationship === 'string') out.relationship = visit.relationship(out.relationship) ?? out.relationship;
+  if (Array.isArray(out.referent_mappings)) out.referent_mappings = out.referent_mappings.map((r) => walkReferent(r, visit));
+  return out;
+}
+
+interface MappingVisitor {
+  concept?: (c: string) => string;
+  relationship?: (r: string) => string | undefined;
+}
+
+function walkObject(om: ObjectMapping, visit: MappingVisitor): ObjectMapping {
+  const out = { ...om };
+  if (visit.concept && typeof out.concept === 'string') out.concept = visit.concept(out.concept);
+  if (Array.isArray(out.referent_mappings)) out.referent_mappings = out.referent_mappings.map((r) => walkReferent(r, visit));
+  return out;
+}
+
+function walkLink(lm: LinkMapping, visit: MappingVisitor): LinkMapping {
+  const out = { ...lm };
+  if (visit.relationship && typeof out.relationship === 'string') out.relationship = visit.relationship(out.relationship) ?? out.relationship;
+  if (out.object_mapping) out.object_mapping = walkObject(out.object_mapping, visit);
+  if (Array.isArray(out.children)) out.children = out.children.map((c) => walkLink(c, visit));
+  return out;
+}
+
+function walkConceptMapping(cm: ConceptMapping, visit: MappingVisitor): ConceptMapping {
+  const out = { ...cm };
+  if (visit.concept && typeof out.concept === 'string') out.concept = visit.concept(out.concept);
+  if (Array.isArray(out.object_mappings)) out.object_mappings = out.object_mappings.map((o) => walkObject(o, visit));
+  if (Array.isArray(out.link_mappings)) out.link_mappings = out.link_mappings.map((l) => walkLink(l, visit));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Rename
+// ---------------------------------------------------------------------------
+
+function renameInRelationship(rel: RelationshipDocument, from: string, to: string): RelationshipDocument {
+  const out = { ...rel };
+  if (Array.isArray(out.roles)) out.roles = out.roles.map((r) => (r && r.concept === from ? { ...r, concept: to } : r));
+  if (Array.isArray(out.verbalizes)) {
+    out.verbalizes = out.verbalizes.map((v) => (typeof v === 'string' ? v.replace(verbalizationPattern(from), `{${to}`) : v));
+  }
+  if (Array.isArray(out.derived_by)) out.derived_by = out.derived_by.map((e) => renameInExpression(e, from, to));
+  if (Array.isArray(out.requires)) out.requires = out.requires.map((e) => renameInExpression(e, from, to));
+  return out;
+}
+
+function renameInConcept(c: ConceptDocument, from: string, to: string): ConceptDocument {
+  const out = { ...c };
+  if (out.name === from) out.name = to;
+  if (Array.isArray(out.extends)) out.extends = out.extends.map((s) => (s === from ? to : s));
+  if (Array.isArray(out.derived_by)) out.derived_by = out.derived_by.map((e) => renameInExpression(e, from, to));
+  if (Array.isArray(out.requires)) out.requires = out.requires.map((e) => renameInExpression(e, from, to));
+  if (Array.isArray(out.relationships)) out.relationships = out.relationships.map((r) => renameInRelationship(r, from, to));
+  return out;
+}
+
+/**
+ * Rename a concept and rewrite every reference to it: `extends`, role
+ * concepts, `{Concept}` / `{Concept:role}` placeholders in verbalizations,
+ * the concept as an identifier in `requires` and `derived_by` (concepts,
+ * relationships and the ontology), and in the mapping the concept mapping,
+ * object mapping concepts and `Concept.relationship` names.
+ * Returns the new documents and the names (after the rename) of the other
+ * concepts whose document or mapping changed.
+ */
+export function renameConcept(
+  ontology: OntologyDocument,
+  mappings: ConceptMapping[],
+  from: string,
+  to: string,
+): { ontology: OntologyDocument; mappings: ConceptMapping[]; rewritten: string[] } {
+  const rewritten = new Set<string>();
+  const concepts = ontology.concepts.map((c) => {
+    const next = renameInConcept(c, from, to);
+    if (c.name !== from && canonicalJson(next) !== canonicalJson(c)) rewritten.add(next.name);
+    return next;
+  });
+  const out: OntologyDocument = { ...ontology, concepts };
+  if (Array.isArray(ontology.requires)) out.requires = ontology.requires.map((e) => renameInExpression(e, from, to));
+  const visit: MappingVisitor = {
+    concept: (c) => (c === from ? to : c),
+    relationship: (r) => renameQualified(r, from, to),
+  };
+  const nextMappings = mappings.map((cm) => {
+    const next = walkConceptMapping(cm, visit);
+    if (cm.concept !== from && canonicalJson(next) !== canonicalJson(cm)) rewritten.add(next.concept);
+    return next;
+  });
+  return { ontology: out, mappings: nextMappings, rewritten: [...rewritten].sort() };
+}
+
+// ---------------------------------------------------------------------------
+// References (delete)
+// ---------------------------------------------------------------------------
+
+/**
+ * Every place outside the concept itself that names it: another concept's
+ * `extends`, a role, a verbalization placeholder, an identifier in
+ * `requires` / `derived_by`, a rule of the ontology, or another concept's
+ * mapping (object mapping concept or `Concept.relationship`).
+ */
+export function conceptReferences(ontology: OntologyDocument, mappings: ConceptMapping[], name: string): ConceptReference[] {
+  const refs: ConceptReference[] = [];
+  const placeholder = new RegExp(`\\{${escapeRegExp(name)}[}:]`);
+  ontology.concepts.forEach((c, ci) => {
+    if (c.name === name) return;
+    const base = `/concepts/${ci}`;
+    const add = (path: string) => refs.push({ concept: c.name, document: 'ontology', path: base + path });
+    (c.extends ?? []).forEach((s, i) => s === name && add(`/extends/${i}`));
+    (c.derived_by ?? []).forEach((e, i) => expressionMentions(e, name) && add(`/derived_by/${i}`));
+    (c.requires ?? []).forEach((e, i) => expressionMentions(e, name) && add(`/requires/${i}`));
+    (c.relationships ?? []).forEach((r, ri) => {
+      const rp = `/relationships/${ri}`;
+      (r.roles ?? []).forEach((role, i) => role?.concept === name && add(`${rp}/roles/${i}/concept`));
+      (r.verbalizes ?? []).forEach((v, i) => typeof v === 'string' && placeholder.test(v) && add(`${rp}/verbalizes/${i}`));
+      (r.derived_by ?? []).forEach((e, i) => expressionMentions(e, name) && add(`${rp}/derived_by/${i}`));
+      (r.requires ?? []).forEach((e, i) => expressionMentions(e, name) && add(`${rp}/requires/${i}`));
+    });
+  });
+  (ontology.requires ?? []).forEach((e, i) => {
+    if (expressionMentions(e, name)) refs.push({ document: 'ontology', path: `/requires/${i}` });
+  });
+  mappings.forEach((cm, mi) => {
+    if (cm.concept === name) return;
+    let found = false;
+    walkConceptMapping(cm, {
+      concept: (c) => {
+        if (c === name) found = true;
+        return c;
+      },
+      relationship: (r) => {
+        if (r.startsWith(`${name}.`)) found = true;
+        return r;
+      },
+    });
+    if (found) refs.push({ concept: cm.concept, document: 'mapping', path: `/concept_mappings/${mi}` });
+  });
+  return refs;
+}
+
+// ---------------------------------------------------------------------------
+// Merge (import)
+// ---------------------------------------------------------------------------
+
+/**
+ * Merge an imported ontology into the current one: imported concepts are
+ * added or replace the concept of the same name (in place); other concepts
+ * stay. At the root, imported fields win, `prefixes` and `annotations` are
+ * merged key by key, `requires` is the union. The current name is kept.
+ */
+export function mergeOntology(current: OntologyDocument, imported: OntologyDocument): OntologyDocument {
+  const byName = new Map(imported.concepts.map((c) => [c.name, c]));
+  const concepts = current.concepts.map((c) => byName.get(c.name) ?? c);
+  const existing = new Set(current.concepts.map((c) => c.name));
+  for (const c of imported.concepts) if (!existing.has(c.name)) concepts.push(c);
+  const out: OntologyDocument = { ...current, concepts };
+  if (imported.description !== undefined) out.description = imported.description;
+  if (imported.ai_context !== undefined) out.ai_context = clone(imported.ai_context);
+  if (imported.prefixes) out.prefixes = { ...(current.prefixes ?? {}), ...imported.prefixes };
+  if (imported.annotations) out.annotations = { ...(current.annotations ?? {}), ...clone(imported.annotations) };
+  if (imported.requires) out.requires = [...new Set([...(current.requires ?? []), ...imported.requires])];
+  return out;
+}
+
+/** Imported concept mappings replace the current one of the same concept. */
+export function mergeMappings(current: ConceptMapping[], imported: ConceptMapping[]): ConceptMapping[] {
+  const byConcept = new Map(imported.map((m) => [m.concept, m]));
+  const out = current.map((m) => byConcept.get(m.concept) ?? m);
+  const existing = new Set(current.map((m) => m.concept));
+  for (const m of imported) if (!existing.has(m.concept)) out.push(m);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Diff
+// ---------------------------------------------------------------------------
+
+/**
+ * Concepts added, changed (document or concept mapping) and removed between
+ * two states. `renames` maps an old name to its new name: a renamed concept
+ * is "changed" under its new name, not removed and added.
+ */
+export function diffLayers(
+  before: { concepts: ConceptDocument[]; mappings: ConceptMapping[] },
+  after: { concepts: ConceptDocument[]; mappings: ConceptMapping[] },
+  renames: Record<string, string> = {},
+): LayerDiff {
+  const oldNameOf = new Map(Object.entries(renames).map(([from, to]) => [to, from]));
+  const beforeConcepts = new Map(before.concepts.map((c) => [c.name, canonicalJson(normalizeConcept(c))]));
+  const beforeMappings = new Map(before.mappings.map((m) => [m.concept, canonicalJson(normalizeConceptMapping(m).object_mappings ?? []) + canonicalJson(normalizeConceptMapping(m).link_mappings ?? [])]));
+  const afterMappings = new Map(after.mappings.map((m) => [m.concept, canonicalJson(normalizeConceptMapping(m).object_mappings ?? []) + canonicalJson(normalizeConceptMapping(m).link_mappings ?? [])]));
+  const added: string[] = [];
+  const changed: string[] = [];
+  const seen = new Set<string>();
+  for (const c of after.concepts) {
+    const old = oldNameOf.get(c.name) ?? c.name;
+    seen.add(old);
+    const prev = beforeConcepts.get(old);
+    if (prev === undefined) {
+      added.push(c.name);
+      continue;
+    }
+    const renamed = old !== c.name;
+    const docChanged = prev !== canonicalJson(normalizeConcept(c));
+    const mapChanged = (beforeMappings.get(old) ?? '') !== (afterMappings.get(c.name) ?? '');
+    if (renamed || docChanged || mapChanged) changed.push(c.name);
+  }
+  const removed = before.concepts.map((c) => c.name).filter((n) => !seen.has(n));
+  return { added, changed, removed };
+}
+
+// ---------------------------------------------------------------------------
+// Problems
+// ---------------------------------------------------------------------------
+
+/**
+ * Add `concept` and `conceptPath` to each problem whose path points into one
+ * concept (`/concepts/<i>/...`) or one concept mapping
+ * (`/concept_mappings/<i>/...`), so the editor of that concept can find the
+ * line in its own document.
+ */
+export function annotateProblems(
+  problems: Problem[],
+  ontology: { concepts?: unknown } | null | undefined,
+  mappings: Array<{ concept?: unknown }> | undefined,
+): BusinessProblem[] {
+  const concepts = Array.isArray(ontology?.concepts) ? (ontology!.concepts as Array<{ name?: unknown }>) : [];
+  return problems.map((p) => {
+    const re = p.document === 'ontology' ? /^\/concepts\/(\d+)(\/.*)?$/ : /^\/concept_mappings\/(\d+)(\/.*)?$/;
+    const m = re.exec(p.path);
+    if (!m) return { ...p };
+    const entry = p.document === 'ontology' ? concepts[Number(m[1])] : mappings?.[Number(m[1])];
+    const name = p.document === 'ontology' ? (entry as { name?: unknown } | undefined)?.name : (entry as { concept?: unknown } | undefined)?.concept;
+    if (typeof name !== 'string') return { ...p };
+    return { ...p, concept: name, conceptPath: m[2] ?? '' };
+  });
+}

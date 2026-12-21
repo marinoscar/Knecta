@@ -1,0 +1,566 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { PrismaService } from '../../prisma/prisma.service';
+import { NeoGraphService } from '../../neo-graph/neo-graph.service';
+import { NeoVectorService } from '../../neo-graph/neo-vector.service';
+import { EmbeddingService } from '../../embedding/embedding.service';
+import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
+import { BusinessOntologyReadService } from './business-ontology-read.service';
+import {
+  affectedConcepts,
+  buildBusinessProjection,
+  embeddingHash,
+  type BusinessProjection,
+  type ProjectedConcept,
+  type ProjectedRelationship,
+} from './business-projection-plan';
+
+/** Vector index names (epic #202, BO.6). Search (BO.8) queries these labels. */
+export const CONCEPT_EMBEDDING_INDEX = 'concept_embedding';
+export const CONCEPT_RELATIONSHIP_EMBEDDING_INDEX = 'concept_relationship_embedding';
+
+/** Range indexes of the business projection. Names are stable for IF NOT EXISTS. */
+export const BUSINESS_GRAPH_INDEXES = [
+  'CREATE INDEX concept_ontology_id IF NOT EXISTS FOR (n:Concept) ON (n.ontologyId)',
+  'CREATE INDEX concept_ontology_id_name IF NOT EXISTS FOR (n:Concept) ON (n.ontologyId, n.name)',
+  'CREATE INDEX concept_ontology_id_domain IF NOT EXISTS FOR (n:Concept) ON (n.ontologyId, n.domain)',
+  'CREATE INDEX concept_relationship_ontology_id IF NOT EXISTS FOR (n:ConceptRelationship) ON (n.ontologyId)',
+  'CREATE INDEX concept_relationship_ontology_id_key IF NOT EXISTS FOR (n:ConceptRelationship) ON (n.ontologyId, n.key)',
+  'CREATE INDEX concept_relationship_ontology_id_owner IF NOT EXISTS FOR (n:ConceptRelationship) ON (n.ontologyId, n.owner)',
+];
+
+/** Wait (at most 300 s) until the indexes are online: a new index on a large graph populates in the background. */
+const AWAIT_INDEXES = 'CALL db.awaitIndexes(300)';
+
+const EMBEDDING_BATCH_SIZE = 100;
+
+type EmbeddingAction = 'keep' | 'set' | 'clear';
+interface EmbeddingChange {
+  action: EmbeddingAction;
+  embedding: number[] | null;
+  embeddingHash: string | null;
+}
+
+/** What one refresh did; returned for tests and logs. */
+export interface ProjectionRefreshResult {
+  full: boolean;
+  /** Concepts written (named + referrers, or all). */
+  projected: string[];
+  /** Concepts whose nodes were removed (partial refresh only; a full refresh removes by difference). */
+  removed: string[];
+  /** Texts sent to the embedding provider. */
+  embedded: number;
+}
+
+// ---------------------------------------------------------------------------
+// Cypher. None of these writes a Dataset, Field or Metric node: Dataset is
+// only MATCHed, as the target of MAPS_TO (test: business-projection.service.spec.ts).
+//
+// Speed (BO.18, #235; times in docs/specs/ONTOLOGY.md): every statement is
+// anchored on a composite range index, and statements that find Concept or
+// ConceptRelationship nodes by name or key carry a USING INDEX SEEK hint.
+// Neo4j plans from statistics that lag behind a refresh that has just created
+// thousands of nodes: without the hint it chose an index scan plus a filter
+// for every UNWIND row (3,000 x 3,000 = 9M rows; a plain USING INDEX hint
+// was satisfied the same way), and one full refresh of the 3,000-concept
+// fixture took 7 to 26 s. Nodes are created by a MATCH-then-CREATE pair
+// rather than MERGE, because MERGE takes no hint. Dataset nodes are written
+// in an earlier transaction, so their statistics are current and the planner
+// finds their index without a hint (which would fail on a graph that lacks
+// the index). The statements of one refresh are pipelined (see write()).
+// ---------------------------------------------------------------------------
+
+export const PROJECTION_CYPHER = {
+  priorNeighbours: `
+    MATCH (c:Concept {ontologyId: $ontologyId}) USING INDEX SEEK c:Concept(ontologyId, name)
+    WHERE c.name IN $names
+    MATCH (c)-[:PLAYS]->(r:ConceptRelationship)<-[:PLAYS]-(n:Concept)
+    WHERE r.ontologyId = $ontologyId AND n.ontologyId = $ontologyId
+    RETURN collect(DISTINCT n.name) AS names`,
+  existingHashes: `
+    MATCH (n:Concept {ontologyId: $ontologyId})
+    RETURN 'c:' + n.name AS id, n.embeddingHash AS hash
+    UNION ALL
+    MATCH (n:ConceptRelationship {ontologyId: $ontologyId})
+    RETURN 'r:' + n.key AS id, n.embeddingHash AS hash`,
+  existingHashesOf: `
+    MATCH (n:Concept {ontologyId: $ontologyId}) USING INDEX SEEK n:Concept(ontologyId, name)
+    WHERE n.name IN $names
+    RETURN 'c:' + n.name AS id, n.embeddingHash AS hash
+    UNION ALL
+    MATCH (n:ConceptRelationship {ontologyId: $ontologyId}) USING INDEX SEEK n:ConceptRelationship(ontologyId, owner)
+    WHERE n.owner IN $names
+    RETURN 'r:' + n.key AS id, n.embeddingHash AS hash`,
+  removeRelationshipsOfRemoved: `
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId})
+    WHERE CASE WHEN $full THEN NOT r.owner IN $keep ELSE r.owner IN $removed END
+    DETACH DELETE r`,
+  removeConcepts: `
+    MATCH (c:Concept {ontologyId: $ontologyId})
+    WHERE CASE WHEN $full THEN NOT c.name IN $keep ELSE c.name IN $removed END
+    DETACH DELETE c`,
+  removeStaleRelationships: `
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId}) USING INDEX SEEK r:ConceptRelationship(ontologyId, owner)
+    WHERE r.owner IN $project AND NOT r.key IN $keys
+    DETACH DELETE r`,
+  removeOutgoingEdges: `
+    MATCH (c:Concept {ontologyId: $ontologyId}) USING INDEX SEEK c:Concept(ontologyId, name)
+    WHERE c.name IN $project
+    MATCH (c)-[e:EXTENDS|MAPS_TO]->()
+    DELETE e`,
+  removePlays: `
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId}) USING INDEX SEEK r:ConceptRelationship(ontologyId, owner)
+    WHERE r.owner IN $project
+    MATCH ()-[p:PLAYS]->(r)
+    DELETE p`,
+  createConcepts: `
+    UNWIND $names AS name
+    OPTIONAL MATCH (c:Concept {ontologyId: $ontologyId, name: name}) USING INDEX SEEK c:Concept(ontologyId, name)
+    WITH name WHERE c IS NULL
+    CREATE (:Concept {ontologyId: $ontologyId, name: name})`,
+  upsertConcepts: `
+    UNWIND $rows AS row
+    MATCH (c:Concept {ontologyId: $ontologyId, name: row.name}) USING INDEX SEEK c:Concept(ontologyId, name)
+    SET c += row.props`,
+  createRelationships: `
+    UNWIND $keys AS key
+    OPTIONAL MATCH (r:ConceptRelationship {ontologyId: $ontologyId, key: key}) USING INDEX SEEK r:ConceptRelationship(ontologyId, key)
+    WITH key WHERE r IS NULL
+    CREATE (:ConceptRelationship {ontologyId: $ontologyId, key: key})`,
+  upsertRelationships: `
+    UNWIND $rows AS row
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId, key: row.key}) USING INDEX SEEK r:ConceptRelationship(ontologyId, key)
+    SET r += row.props`,
+  createPlays: `
+    UNWIND $rows AS row
+    MATCH (c:Concept {ontologyId: $ontologyId, name: row.concept}) USING INDEX SEEK c:Concept(ontologyId, name)
+    MATCH (r:ConceptRelationship {ontologyId: $ontologyId, key: row.key}) USING INDEX SEEK r:ConceptRelationship(ontologyId, key)
+    CREATE (c)-[:PLAYS {position: row.position, roleName: row.roleName}]->(r)`,
+  createExtends: `
+    UNWIND $rows AS row
+    MATCH (a:Concept {ontologyId: $ontologyId, name: row.from}) USING INDEX SEEK a:Concept(ontologyId, name)
+    MATCH (b:Concept {ontologyId: $ontologyId, name: row.to}) USING INDEX SEEK b:Concept(ontologyId, name)
+    CREATE (a)-[:EXTENDS]->(b)`,
+  createMapsTo: `
+    UNWIND $rows AS row
+    MATCH (c:Concept {ontologyId: $ontologyId, name: row.concept}) USING INDEX SEEK c:Concept(ontologyId, name)
+    MATCH (d:Dataset {ontologyId: $ontologyId, name: row.dataset})
+    CREATE (c)-[:MAPS_TO {via: row.via}]->(d)`,
+  updateCounts: `
+    UNWIND $rows AS row
+    MATCH (c:Concept {ontologyId: $ontologyId, name: row.name}) USING INDEX SEEK c:Concept(ontologyId, name)
+    SET c.linkCount = row.linkCount, c.degree = row.degree`,
+  removeAll: `
+    CALL { MATCH (r:ConceptRelationship {ontologyId: $ontologyId}) DETACH DELETE r }
+    CALL { MATCH (c:Concept {ontologyId: $ontologyId}) DETACH DELETE c }`,
+} as const;
+
+function int(n: number) {
+  return neo4j.int(n);
+}
+
+function conceptProps(c: ProjectedConcept): Record<string, unknown> {
+  return {
+    type: c.type,
+    displayName: c.displayName,
+    description: c.description,
+    domain: c.domain,
+    synonyms: c.synonyms,
+    extends: c.extends,
+    calculated: c.calculated,
+    status: c.status,
+    statusReason: c.statusReason,
+    statusReasons: c.statusReasons,
+    attributeCount: int(c.attributeCount),
+    linkCount: int(c.linkCount),
+    degree: int(c.degree),
+  };
+}
+
+function relationshipProps(r: ProjectedRelationship): Record<string, unknown> {
+  return {
+    owner: r.owner,
+    name: r.name,
+    kind: r.kind,
+    description: r.description,
+    verbalizes: r.verbalizes,
+    multiplicity: r.multiplicity,
+    arity: int(r.arity),
+    roleConcepts: r.roleConcepts,
+    calculated: r.calculated,
+    status: r.status,
+    statusReason: r.statusReason,
+  };
+}
+
+/**
+ * One row of upsertConcepts or upsertRelationships: the embedding change is
+ * folded into the SET map (a null removes the property). `action` and
+ * `embeddingHash` repeat the change for tests; Cypher reads only `props`.
+ */
+function upsertRow<K extends Record<string, string>>(
+  id: K,
+  props: Record<string, unknown>,
+  change: EmbeddingChange | undefined,
+): K & { props: Record<string, unknown>; action: EmbeddingAction; embeddingHash: string | null } {
+  const action = change?.action ?? 'keep';
+  const embedding =
+    action === 'set'
+      ? { embedding: change!.embedding, embeddingHash: change!.embeddingHash }
+      : action === 'clear'
+        ? { embedding: null, embeddingHash: null }
+        : {};
+  return { ...id, props: { ...props, ...embedding }, action, embeddingHash: change?.embeddingHash ?? null };
+}
+
+/**
+ * The Neo4j projection of the business layer (epic #202, 4.4; BO.6).
+ *
+ * Postgres is the source of truth; the projection is rebuilt from it, never
+ * edited in place. One refresh is one Neo4j write transaction: a failure
+ * leaves the previous projection and marks the business model
+ * `projection_stale`, so the next refresh or read re-projects the whole
+ * layer. Refreshes of one ontology run one at a time.
+ */
+@Injectable()
+export class BusinessProjectionService {
+  private readonly logger = new Logger(BusinessProjectionService.name);
+  private readonly reader: BusinessOntologyReadService;
+  private readonly queues = new Map<string, Promise<unknown>>();
+  /** Bumped after every refresh or removal of an ontology's projection (BO.7 slice cache key). */
+  private readonly generations = new Map<string, number>();
+  private rangeIndexesEnsured = false;
+  private readonly vectorIndexesEnsured = new Set<number>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly neoGraph: NeoGraphService,
+    private readonly neoVector: NeoVectorService,
+    private readonly embeddingService: EmbeddingService,
+  ) {
+    // Its own reader: the read service calls retryIfStale, so it cannot be injected here.
+    this.reader = new BusinessOntologyReadService(prisma);
+  }
+
+  /**
+   * Re-project the named concepts and every concept that references them
+   * (its document or mapping names one of them). Names may include concepts
+   * that no longer exist (deleted, the old name of a rename): their nodes are
+   * removed. Without names, or while the projection is stale, the whole
+   * ontology. Throws after marking the projection stale when Neo4j fails.
+   */
+  async refresh(ontologyId: string, conceptNames?: string[]): Promise<ProjectionRefreshResult | null> {
+    return this.serialize(ontologyId, () => this.doRefresh(ontologyId, conceptNames));
+  }
+
+  /** Remove the whole business projection of an ontology (its Concept and ConceptRelationship nodes). */
+  async removeAll(ontologyId: string): Promise<void> {
+    await this.serialize(ontologyId, () =>
+      this.neoGraph.writeTransaction(async (tx) => {
+        await tx.run(PROJECTION_CYPHER.removeAll, { ontologyId });
+      }),
+    );
+    this.logger.log(`Removed the business projection of ontology ${ontologyId}`);
+  }
+
+  /**
+   * Re-project the whole layer when the last refresh failed. Never throws.
+   * Pass `stale` when the caller already read the flag (saves a query).
+   * Returns true when a retry ran and succeeded.
+   */
+  async retryIfStale(ontologyId: string, stale?: boolean): Promise<boolean> {
+    try {
+      let isStale = stale;
+      if (isStale === undefined) {
+        const row = await this.prisma.ontologyBusinessModel.findUnique({
+          where: { ontologyId },
+          select: { projectionStale: true },
+        });
+        isStale = row?.projectionStale === true;
+      }
+      if (!isStale) return false;
+      await this.refresh(ontologyId);
+      return true;
+    } catch (error) {
+      this.logger.warn(`Retry of the stale business projection of ontology ${ontologyId} failed: ${message(error)}`);
+      return false;
+    }
+  }
+
+  /**
+   * How many refreshes or removals of this ontology's projection finished in
+   * this process. Readers that cache what they read from the projection
+   * (BusinessSlicesService) key the cache on it, so a re-projection without a
+   * layer version change (after a rebuild) is seen.
+   */
+  generation(ontologyId: string): number {
+    return this.generations.get(ontologyId) ?? 0;
+  }
+
+  /** True while a refresh or removal of this ontology's projection is queued or running. */
+  isRefreshing(ontologyId: string): boolean {
+    return this.queues.has(ontologyId);
+  }
+
+  // -------------------------------------------------------------------------
+
+  private async serialize<T>(ontologyId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(ontologyId) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(work);
+    this.queues.set(ontologyId, next);
+    try {
+      return await next;
+    } finally {
+      this.generations.set(ontologyId, (this.generations.get(ontologyId) ?? 0) + 1);
+      if (this.queues.get(ontologyId) === next) this.queues.delete(ontologyId);
+    }
+  }
+
+  private async doRefresh(ontologyId: string, conceptNames?: string[]): Promise<ProjectionRefreshResult | null> {
+    let layer;
+    try {
+      layer = await this.reader.loadLayer(ontologyId, { withSemanticModel: true });
+    } catch (error) {
+      if (error instanceof NotFoundException) return null;
+      throw error;
+    }
+    const wasStale = layer.model?.projectionStale === true;
+    const full = conceptNames === undefined || wasStale;
+    const input = { document: layer.document, mappings: layer.mappings, semanticModel: layer.ontology.semanticModel ?? null };
+    const allNames = layer.document.concepts.map((c) => c.name);
+    const { project, removed } = full ? { project: allNames, removed: [] as string[] } : affectedConcepts(input, conceptNames);
+    if (!full && project.length === 0 && removed.length === 0) {
+      return { full, projected: [], removed: [], embedded: 0 };
+    }
+
+    try {
+      await this.ensureRangeIndexes();
+      const projectSet = new Set(project);
+      // A partial refresh builds only what it writes: the re-projected concepts
+      // and the concepts whose link counts may change (their old partners, read
+      // from the projection, and their new ones). Counts and statuses are still
+      // computed over the whole layer. Refreshes of one ontology run one at a
+      // time, so the partners read here are those the write replaces.
+      let partnerCandidates: string[] = [];
+      if (!full) {
+        const prior = await this.neoGraph.readTransaction((tx) =>
+          tx.run(PROJECTION_CYPHER.priorNeighbours, { ontologyId, names: [...project, ...removed] }),
+        );
+        partnerCandidates = (prior?.records[0]?.get('names') as string[] | undefined) ?? [];
+      }
+      const roleConcepts = layer.document.concepts
+        .filter((c) => projectSet.has(c.name))
+        .flatMap((c) => (c.relationships ?? []).flatMap((r) => (r.roles ?? []).map((role) => role.concept)));
+      const built = full
+        ? buildBusinessProjection(input)
+        : buildBusinessProjection(input, new Set([...project, ...partnerCandidates, ...roleConcepts]));
+      const relationships = built.relationships.filter((r) => projectSet.has(r.owner));
+      const keys = new Set(relationships.map((r) => r.key));
+      const plan: BusinessProjection = {
+        concepts: built.concepts.filter((c) => projectSet.has(c.name)),
+        relationships,
+        plays: built.plays.filter((p) => keys.has(p.key)),
+        extends: built.extends.filter((e) => projectSet.has(e.from)),
+        mapsTo: built.mapsTo.filter((m) => projectSet.has(m.concept)),
+      };
+      // Concepts whose link counts may change without being re-projected:
+      // the old and new partners of the re-projected concepts.
+      const partners = new Set(partnerCandidates);
+      for (const r of plan.relationships) {
+        if (r.kind === 'link') for (const c of r.roleConcepts) partners.add(c);
+      }
+      for (const n of project) partners.delete(n);
+      const counts = full ? [] : built.concepts.filter((c) => partners.has(c.name));
+
+      const provider = this.provider();
+      if (provider) await this.ensureVectorIndexes(provider);
+      const { changes, embedded } = await this.embeddingChanges(ontologyId, plan, full, project, provider);
+
+      await this.neoGraph.writeTransaction(async (tx) => {
+        await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, changes });
+      });
+
+      if (wasStale) await this.setStale(ontologyId, false);
+      this.logger.log(
+        `Projected business layer of ontology ${ontologyId}: ${full ? 'full' : 'partial'}, ${project.length} concepts, ${removed.length} removed, ${embedded} embedded`,
+      );
+      return { full, projected: project, removed, embedded };
+    } catch (error) {
+      await this.setStale(ontologyId, true).catch((e) =>
+        this.logger.error(`Could not mark the business projection of ontology ${ontologyId} stale: ${message(e)}`),
+      );
+      throw error;
+    }
+  }
+
+  private async write(
+    tx: ManagedTransaction,
+    ontologyId: string,
+    args: {
+      full: boolean;
+      project: string[];
+      removed: string[];
+      keep: string[];
+      plan: BusinessProjection;
+      /** Concepts not re-projected whose linkCount and degree are rewritten. */
+      counts: ProjectedConcept[];
+      changes: Map<string, EmbeddingChange>;
+    },
+  ): Promise<void> {
+    const { full, project, removed, keep, plan, counts, changes } = args;
+    const p = { ontologyId };
+
+    // No statement reads what an earlier one returns, so they are sent
+    // back to back (pipelined) and awaited together: Neo4j runs them in
+    // order in the one transaction, and the refresh pays one round trip
+    // instead of one per statement (BO.18). The first failure rejects the
+    // whole write, which rolls the transaction back.
+    const sent: Array<Promise<unknown>> = [];
+    const send = (cypher: string, params: Record<string, unknown>) => {
+      sent.push(tx.run(cypher, { ...p, ...params }));
+    };
+    const sendRows = (cypher: string, rows: unknown[]) => {
+      if (rows.length > 0) send(cypher, { rows });
+    };
+
+    if (full || removed.length > 0) {
+      send(PROJECTION_CYPHER.removeRelationshipsOfRemoved, { full, keep, removed });
+      send(PROJECTION_CYPHER.removeConcepts, { full, keep, removed });
+    }
+    if (project.length > 0) {
+      send(PROJECTION_CYPHER.removeStaleRelationships, { project, keys: plan.relationships.map((r) => r.key) });
+      send(PROJECTION_CYPHER.removeOutgoingEdges, { project });
+      send(PROJECTION_CYPHER.removePlays, { project });
+    }
+
+    // Create the missing nodes, then set every property in one SET: an
+    // embedding of null removes the property ('clear'); 'keep' leaves it.
+    if (plan.concepts.length > 0) {
+      // Distinct: MATCH-then-CREATE, unlike MERGE, would create a repeated name twice.
+      send(PROJECTION_CYPHER.createConcepts, { names: [...new Set(plan.concepts.map((c) => c.name))] });
+    }
+    sendRows(
+      PROJECTION_CYPHER.upsertConcepts,
+      plan.concepts.map((c) => upsertRow({ name: c.name }, conceptProps(c), changes.get(`c:${c.name}`))),
+    );
+    if (plan.relationships.length > 0) {
+      send(PROJECTION_CYPHER.createRelationships, { keys: [...new Set(plan.relationships.map((r) => r.key))] });
+    }
+    sendRows(
+      PROJECTION_CYPHER.upsertRelationships,
+      plan.relationships.map((r) => upsertRow({ key: r.key }, relationshipProps(r), changes.get(`r:${r.key}`))),
+    );
+    sendRows(
+      PROJECTION_CYPHER.createPlays,
+      plan.plays.map((x) => ({ ...x, position: int(x.position) })),
+    );
+    sendRows(PROJECTION_CYPHER.createExtends, plan.extends);
+    sendRows(PROJECTION_CYPHER.createMapsTo, plan.mapsTo);
+    sendRows(
+      PROJECTION_CYPHER.updateCounts,
+      counts.map((c) => ({ name: c.name, linkCount: int(c.linkCount), degree: int(c.degree) })),
+    );
+    await Promise.all(sent);
+  }
+
+  /** Which nodes get a new embedding, keep theirs, or lose it. Never throws. */
+  private async embeddingChanges(
+    ontologyId: string,
+    plan: BusinessProjection,
+    full: boolean,
+    names: string[],
+    provider: EmbeddingProvider | null,
+  ): Promise<{ changes: Map<string, EmbeddingChange>; embedded: number }> {
+    const changes = new Map<string, EmbeddingChange>();
+    if (!provider) return { changes, embedded: 0 };
+    const providerName = provider.getProviderName();
+    const dims = provider.getDimensions();
+
+    const existing = new Map<string, string | null>();
+    const result = await this.neoGraph.readTransaction((tx) =>
+      full
+        ? tx.run(PROJECTION_CYPHER.existingHashes, { ontologyId })
+        : tx.run(PROJECTION_CYPHER.existingHashesOf, { ontologyId, names }),
+    );
+    for (const record of result?.records ?? []) {
+      existing.set(record.get('id') as string, (record.get('hash') as string | null) ?? null);
+    }
+
+    const pending: Array<{ id: string; text: string; hash: string }> = [];
+    const consider = (id: string, text: string) => {
+      if (!text.trim()) {
+        if (existing.get(id)) changes.set(id, { action: 'clear', embedding: null, embeddingHash: null });
+        return;
+      }
+      const hash = embeddingHash(text, providerName, dims);
+      if (existing.get(id) === hash) return; // unchanged: keep
+      pending.push({ id, text, hash });
+    };
+    for (const c of plan.concepts) consider(`c:${c.name}`, c.embeddingText);
+    for (const r of plan.relationships) consider(`r:${r.key}`, r.embeddingText);
+
+    let embedded = 0;
+    for (let i = 0; i < pending.length; i += EMBEDDING_BATCH_SIZE) {
+      const chunk = pending.slice(i, i + EMBEDDING_BATCH_SIZE);
+      try {
+        const vectors = await provider.generateEmbeddings(chunk.map((x) => x.text));
+        chunk.forEach((x, j) => changes.set(x.id, { action: 'set', embedding: vectors[j], embeddingHash: x.hash }));
+        embedded += chunk.length;
+      } catch (error) {
+        // A stale vector would mislead search; drop it, the next refresh retries.
+        this.logger.warn(`Embedding ${chunk.length} business texts of ontology ${ontologyId} failed: ${message(error)}`);
+        chunk.forEach((x) => changes.set(x.id, { action: 'clear', embedding: null, embeddingHash: null }));
+      }
+    }
+    return { changes, embedded };
+  }
+
+  private provider(): EmbeddingProvider | null {
+    try {
+      return this.embeddingService.getProvider();
+    } catch {
+      return null; // no embedding provider configured: project without vectors
+    }
+  }
+
+  private async ensureRangeIndexes(): Promise<void> {
+    if (this.rangeIndexesEnsured) return;
+    try {
+      await this.neoGraph.writeTransaction(async (tx) => {
+        for (const statement of BUSINESS_GRAPH_INDEXES) await tx.run(statement);
+      });
+      // The statements hint these indexes (USING INDEX), so they must be online.
+      await this.neoGraph.readTransaction((tx) => tx.run(AWAIT_INDEXES));
+      this.rangeIndexesEnsured = true;
+    } catch (error) {
+      this.logger.warn(`Failed to ensure business graph indexes: ${message(error)}`);
+    }
+  }
+
+  private async ensureVectorIndexes(provider: EmbeddingProvider): Promise<void> {
+    const dims = provider.getDimensions();
+    if (this.vectorIndexesEnsured.has(dims)) return;
+    try {
+      await this.neoVector.ensureVectorIndex(CONCEPT_EMBEDDING_INDEX, 'Concept', 'embedding', dims, 'cosine');
+      await this.neoVector.ensureVectorIndex(
+        CONCEPT_RELATIONSHIP_EMBEDDING_INDEX,
+        'ConceptRelationship',
+        'embedding',
+        dims,
+        'cosine',
+      );
+      this.vectorIndexesEnsured.add(dims);
+    } catch (error) {
+      this.logger.warn(`Failed to ensure business vector indexes: ${message(error)}`);
+    }
+  }
+
+  /** Raw SQL so the business model's updatedAt (a user-visible edit time) is not touched. */
+  private async setStale(ontologyId: string, stale: boolean): Promise<void> {
+    await this.prisma.$executeRaw`UPDATE ontology_business_models SET projection_stale = ${stale} WHERE ontology_id = ${ontologyId}::uuid`;
+  }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { RawBodyHttpException } from '../exceptions/raw-body-http.exception';
+import { redactUrl } from '../logger/redact-url';
 
 interface ErrorResponse {
   statusCode: number;
@@ -29,7 +30,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // Standard-defined error bodies (OAuth / MCP) are sent unchanged.
     if (exception instanceof RawBodyHttpException) {
       const rawStatus = exception.getStatus();
-      this.logger.warn(`${request.method} ${request.url} - ${rawStatus}`);
+      this.logger.warn(`${request.method} ${redactUrl(request.url)} - ${rawStatus}`);
       response.code(rawStatus).send(exception.rawBody);
       return;
     }
@@ -76,11 +77,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // Log error
     if (status >= 500) {
       this.logger.error(
-        `${request.method} ${request.url} - ${status}`,
+        `${request.method} ${redactUrl(request.url)} - ${status}`,
         exception instanceof Error ? exception.stack : exception,
       );
     } else {
-      this.logger.warn(`${request.method} ${request.url} - ${status}: ${message}`);
+      this.logger.warn(`${request.method} ${redactUrl(request.url)} - ${status}: ${message}`);
     }
 
     // Fastify response - use code() and send()
@@ -95,6 +96,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       404: 'NOT_FOUND',
       409: 'CONFLICT',
       422: 'UNPROCESSABLE_ENTITY',
+      428: 'PRECONDITION_REQUIRED',
       429: 'TOO_MANY_REQUESTS',
       500: 'INTERNAL_ERROR',
     };
