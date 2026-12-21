@@ -852,6 +852,12 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 
 `base.compose.yml` passes only `WAREHOUSE_POOL_MAX_PER_KEY` and `WAREHOUSE_POOL_IDLE_MS` to the API container; add the other two to the `api` environment to set them in Docker.
 
+**DuckDB sessions (data lake connections, Deep research combine):**
+- `DUCKDB_MEMORY_LIMIT` - `memory_limit` of every DuckDB session (default: 1GB; a size such as 512MB or 2GiB, anything else falls back to the default)
+- `DUCKDB_THREADS` - `threads` of every DuckDB session (default: 2; 1-64)
+
+Both are set when a session opens, before its configuration is locked, and passed to the API container by `base.compose.yml` (`docs/specs/CLOUD-STORAGE-CONNECTIONS.md`, "Limits and quoting").
+
 **Data Agent system settings** (`PUT`/`PATCH /api/system-settings`, not environment variables; defaults in `apps/api/src/common/schemas/settings.schema.ts`):
 - `dataAgent.grounding.maxDatasets` (12) and `dataAgent.grounding.schemaTokenBudget` (30000) - Context pack size
 - `dataAgent.fastPath.enabled` (true) - Router and simple tier; off starts every question at the Planner

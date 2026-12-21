@@ -437,7 +437,7 @@ The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341)
 | `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
 | `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
-| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step; over it the step is refused |
+| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345) |
 
 PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Only `maxConceptToolCalls` is read by code today (the concept tools of #341); the other caps are read by the research run as its issues land.
 

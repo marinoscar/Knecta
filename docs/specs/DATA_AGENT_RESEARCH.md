@@ -222,7 +222,7 @@ interface ResearchInvestigateResult {
   durationMs: number;
 }
 
-runSubQuestion(subQuestion, located: LocateResult, { graph, budget, rowCap, run, conversationContext? })
+runSubQuestion(subQuestion, located: LocateResult, { graph, budget, rowCap, run, conversationContext?, dependencyContext? })
   => Promise<{ querySpecs, stepResults, verificationReport, routing, caveats, cannotAnswer, assumptions, plan,
                resultData, error, stoppedBy, clarificationAsAssumption, queries, llmCalls, tokensUsed, durationMs }>
 ```
@@ -247,9 +247,11 @@ interface ResearchFindingRaw {
   rowCap: number;                    // intermediateRowCap when another sub-question depends on it, else 500
   truncated: boolean;
   dependencyIssues: string[];        // dependencies whose outcome was not answered when it ran
-  queries: number; llmCalls: number; // this sub-run's statements (probes, reconcile included) and model calls
+  queries: number; llmCalls: number; // this sub-run's statements (probes, reconcile included) and model calls, plus a combine
   tokensUsed: { prompt: number; completion: number; total: number };
   durationMs: number;
+  engine?: 'warehouse' | 'duckdb';   // where the result was computed (#345); absent without a result
+  combine?: ResearchCombine;         // how a dependent sub-question used its dependencies (#345)
 }
 ```
 
@@ -283,6 +285,24 @@ phase_start / phase_artifact / phase_complete research_reflect   → continue
 sub_question_start sq3 · router, validate, executor, verifier (sq3) · sub_question_complete sq3 (f3, confirmed)
 phase_start / phase_artifact / phase_complete research_reflect   → stop
 ```
+
+### Combine as built (#345)
+
+Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `combineFindings`), wired in `investigate.node.ts`; DuckDB limits and quoting in `apps/api/src/connections/drivers/duckdb.util.ts`. It runs only inside the investigate stage, so only in a Deep research run (`dataAgent.research.enabled`, default off). Standard mode is unchanged.
+
+**Which way a dependent sub-question goes.** Its inputs are the dependencies' results (`dependencyOf`): the last step with rows, the statement that produced them (the repaired one when repaired) and its engine.
+
+1. A dependency cut at its row cap (`intermediateRowCap`, default 10000, the row cap of any result another sub-question depends on) makes it `not_answerable` with `input_truncated` before anything runs: no push-down, no combine query, and a caveat names the result that was too large.
+2. **Push down (rule 1, the default).** The sub-run gets `dependencyContext` (`buildDependencyContext`): each answered dependency's statement under its CTE name `finding_<id>`, its columns and row count, and the rule to answer with one statement that puts each statement it needs in a WITH clause unchanged and aggregates there. The section goes into the Router's and Planner's context (after the conversation context) and at the end of the SQL Builder's prompt. The statement is an ordinary sub-run statement: `runValidatedQuery`, the join check on declared relationships, every guard. The finding records `combine: { mode: 'push_down', inputs }` and `engine: 'warehouse'`.
+3. **DuckDB (rule 2)** when every dependency has a result and either a dependency was itself produced by DuckDB (`dependency_from_duckdb`: no sub-run, the warehouse cannot read it) or the push-down failed validation twice (`push_down_failed_validation`: no result, not stopped by the budget, and either the executor's dry run failed after its one repair, recorded as `failedStage: 'validate'` on the step, or the simple tier's statement failed its checks and its repair and the analytical tier then produced no statement).
+
+**The DuckDB combine.** `combineFindings` opens `DuckDBSession.createInMemory()` (memory and thread limits, no extension, no credentials), registers each dependency's complete rows as a table `finding_<id>` with typed columns inferred from the values (BOOLEAN, BIGINT, `DECIMAL(38,s)` for exact decimals sent as text, DOUBLE, DATE, TIMESTAMP, else VARCHAR; text with a leading zero stays text), then `lockDown()`. One plain-text model call (phase `research_combine`, purpose `research_combine`, the sql phase's model) writes one DuckDB statement from the table names, column types, the step and at most 5 sample rows per table wrapped as data; the model may answer `CANNOT_COMBINE: <reason>` (the finding is then `not_answerable`, reason `cannot_combine`). The statement goes through `validateReadOnly` (DuckDB dialect), `checkCombineTables` (only `finding_<id>` tables, checked with `analyzeSql`, or the data lake table extractor when it cannot be parsed; file and table functions and a quoted file name are refused) and a dry run (`EXPLAIN`) in the session. A failure gets one repair call (purpose `research_combine_repair`); a second failure ends the combine with the error and nothing runs. The statement counts as one query against `maxQueries` (`budget.require('query')`), its model calls against `maxLlmCalls`, and it keeps at most the sub-question's row cap (`truncated` above it). Python is never used.
+
+**What the finding records.** `engine: 'duckdb'`, one synthetic step (`stepId` 1, strategy `sql`) with the combined rows in `resultData`, no `querySpecs` (the combine statement is in `combine.query`; a failed push-down is a caveat), a caveat that the result was computed from the complete results of the named sub-questions in a separate combine step, and `combine: { mode: 'duckdb', reason, inputs, query }`. `inputs[]` (`ResearchCombineInput`) lists each dependency's `findingId`, table name, statement, engine and row count; with `query` they are the evidence of the combined finding (the dependencies' queries plus the combine query). `query` (`ResearchCombineQuery`) has the shape of a `metadata.executedQueries` entry: `queryId` `combine-<sqId>`, `kind: 'combine'`, `origin` `model` or `repaired`, `engine` and `dialect` `duckdb`, `sql` exactly as run, `runnableOnSource: false`, `rowCount`, `truncated`, `durationMs`, `executedAt`, `error`. When every input ran on the warehouse, code composes `standaloneSql` (the inputs' SQL as CTEs named `finding_<id>`, then the combine statement, its own WITH list merged) and keeps it only when the warehouse dry run passes; otherwise `note` says the step ran on combined results and cannot run on the database as one statement. #353 copies the entry into `metadata.executedQueries`.
+
+**Events.** `phase_start`, `tool_start` (`name: 'combine_findings'`, `args: { sql, tables }`), `tool_end` or `tool_error`, `token_update`, `phase_complete`, all with phase `research_combine` and the sub-question's `subQuestionId`; the model calls' `llm_call_*` carry it too.
+
+**Logs.** `Combine <sqId>: inputs=<n> reason=<reason> rows=<n> [standalone] in <ms>`: ids, counts and timings, never SQL, a column value or the step's text.
 
 ### Rules that hold in every stage
 
@@ -589,7 +609,7 @@ Block `dataAgent` of system settings (`PUT`/`PATCH /api/system-settings`; defaul
 | `dataAgent.guards.metricConformance.repair` | boolean | `false` | | On an `adapted` metric, sends the query back once through the existing single-repair path. Off because it changes answers and is unmeasured |
 | `dataAgent.evidence.inPrompt` | boolean | `false` | | Adds a "Definitions used" block (metric names and expressions from `evidence.metrics`) to the Standard Explainer prompt. Off keeps the prompt byte-identical; a snapshot test proves it |
 
-Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session before configuration is locked (#345).
+Environment variables (not settings): `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2), applied to every DuckDB session (data lake and combine) when it opens, before configuration is locked (#345); an invalid value falls back to the default. `base.compose.yml` passes both; `docs/specs/CLOUD-STORAGE-CONNECTIONS.md` ("Limits and quoting").
 
 Notes:
 
