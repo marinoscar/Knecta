@@ -629,10 +629,22 @@ List all users with pagination and filtering.
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 | `search` | string | - | Search by email or display name |
-| `isActive` | boolean | - | Filter by active status |
-| `role` | string | - | Filter by role name |
+| `isActive` | boolean | - | Filter by active status (leaves invitations out) |
+| `status` | enum | - | `active`, `disabled` (users only) or `invited` (pending invitations only) |
+| `role` | string | - | Filter by role name (an invitation counts with its invited role; one without counts as the default role) |
 | `sortBy` | enum | `createdAt` | Sort field: `email`, `createdAt`, `updatedAt` |
 | `sortOrder` | enum | `desc` | Sort order: `asc`, `desc` |
+
+**Rows (AUTH.5).** Each user row also has:
+
+| Field | Values |
+|---|---|
+| `signInMethods` | Array of `google`, `microsoft`, `local` (from the user's identities; `local` = email and password) |
+| `passwordStatus` | `none`, `set`, `must_change` or `locked` (locked wins over must_change) |
+| `status` | `active` or `disabled` |
+| `lockedUntil` | ISO time while the password sign-in is locked, else `null` |
+
+**Pending invitations** (allowlist entries not claimed yet, whether added by `POST /users/invitations` or the allowlist routes) are rows too: `id` = `invite:<allowlistId>`, `status: "invited"`, `roles` = `[invitedRole]` or `[<default role>]`, `signInMethods: []`, `passwordStatus: "none"`, `isActive: false`, `createdAt` = when the entry was added. The list is the users (sorted as asked) followed by the invitations (sorted the same way; `createdAt`/`updatedAt` sort by the date added); `total` counts both, so the pages run through the users first and then the invitations. `search` and `role` apply to invitations; `isActive` or `status=active|disabled` leave them out. To remove an invitation, delete its allowlist entry (`DELETE /allowlist/:allowlistId`). No row ever holds a password or a hash.
 
 **Response:**
 ```json
@@ -804,6 +816,24 @@ Update user roles (replaces all current roles).
 - 401 Unauthorized - Not authenticated
 - 403 Forbidden - Missing `rbac:manage` permission
 - 404 Not Found - User not found
+
+---
+
+#### Administrator account and password actions (AUTH.5, epic #381)
+
+Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while `AUTH_PASSWORD_ENABLED` is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /users` | `{ email, role, password, mustChange = true }` | 201 `{ data: <users-list row> }`. Adds the email to the allowlist when missing and marks it claimed, creates the user (role, default settings, `local` identity) and the password. 409 `USER_EXISTS` (case-insensitive), 400 `INVALID_ROLE` |
+| `POST /users/invitations` | `{ email, role }` | 201 `{ data: { id: "invite:<allowlistId>", email, role, status: "invited" } }`. Adds (or updates, when not claimed) the allowlist entry with `invited_role`; no user, no password. At the first single sign-on the user gets that role instead of the default; `INITIAL_ADMIN_EMAIL` still becomes Admin. Entries added through `POST /allowlist` keep meaning "default role". 409 `USER_EXISTS`, 400 `INVALID_ROLE` |
+| `POST /users/password/generate` | none | 200 `{ data: { password } }`: one generated password that passes the policy. Nothing is stored or logged |
+| `PUT /users/:id/password` | `{ password, mustChange = true }` | 204. Sets or replaces the password (also for a single sign-on user who has none, adding the `local` identity), clears the lock and the failure count, revokes all of the user's refresh tokens. Your own account: 400 `USE_CHANGE_PASSWORD` |
+| `POST /users/:id/unlock` | none | 204. Clears the lock and the failure count. 409 `NO_PASSWORD` |
+| `POST /users/:id/require-password-change` | none | 204. Marks "must change at next sign-in" and revokes all refresh tokens. 409 `NO_PASSWORD` |
+| `POST /users/:id/sessions/revoke` | none | 204. Signs the user out of every device (all refresh tokens revoked); any sign-in method, also with the password switch off |
+
+Unknown user: 404. Contributor and Viewer: 403. Audit (`actorUserId` = the administrator, `targetId` = the user, or the allowlist entry for an invitation; never a password or a hash): `user.created_by_admin` (`role`, `signInMethod`, `mustChange`), `user.invited` (`role`), `auth.password_set_by_admin` (`mustChange`), `auth.account_unlocked`, `auth.password_change_required`, `auth.sessions_revoked`.
 
 ---
 

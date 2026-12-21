@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiUnauthorizedResponse, ApiForbiddenResponse } from '@n
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { PermissionsGuard } from '../guards/permissions.guard';
+import { WebSessionOnlyGuard } from '../guards/web-session-only.guard';
 import { Roles } from './roles.decorator';
 import { Permissions } from './permissions.decorator';
 import { RoleName, PermissionName } from '../../common/constants/roles.constants';
@@ -10,6 +11,11 @@ import { RoleName, PermissionName } from '../../common/constants/roles.constants
 interface AuthOptions {
   roles?: RoleName[];
   permissions?: PermissionName[];
+  /**
+   * Refuse a personal access token with 403 (`WebSessionOnlyGuard`, right
+   * after `JwtAuthGuard`): the route needs the user's web session.
+   */
+  webSessionOnly?: boolean;
 }
 
 /**
@@ -27,10 +33,16 @@ interface AuthOptions {
  *
  * // Combined
  * @Auth({ roles: [ROLES.ADMIN], permissions: [PERMISSIONS.SYSTEM_SETTINGS_WRITE] })
+ *
+ * // Web session only: a personal access token gets 403
+ * @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
  */
 export function Auth(options: AuthOptions = {}) {
+  const guards = options.webSessionOnly
+    ? [JwtAuthGuard, WebSessionOnlyGuard, RolesGuard, PermissionsGuard]
+    : [JwtAuthGuard, RolesGuard, PermissionsGuard];
   const decorators = [
-    UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard),
+    UseGuards(...guards),
     ApiBearerAuth('JWT-auth'),
     ApiUnauthorizedResponse({ description: 'Unauthorized - Invalid or missing token' }),
     ApiForbiddenResponse({ description: 'Forbidden - Insufficient permissions' }),
