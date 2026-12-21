@@ -17,6 +17,8 @@ import { LoadingSpinner } from './components/common/LoadingSpinner';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage'));
 const ActivateDevicePage = lazy(() => import('./pages/ActivateDevicePage'));
 const OAuthConsentPage = lazy(() => import('./pages/oauth/OAuthConsentPage'));
 const OAuthErrorPage = lazy(() => import('./pages/oauth/OAuthErrorPage'));
@@ -73,6 +75,8 @@ function AppRoutes() {
             {/* Public routes */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            {/* Email and password sign-in (epic #381); redirects to /login when it is off */}
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/share/:shareToken" element={<SharedChatPage />} />
             {/* Where the OAuth authorize endpoint sends a request it cannot return to the app */}
             <Route path="/oauth/error" element={<OAuthErrorPage />} />
@@ -92,6 +96,8 @@ function AppRoutes() {
             >
               {/* Device activation page - without layout for full-screen experience */}
               <Route path="/activate" element={<ActivateDevicePage />} />
+              {/* A temporary password: ProtectedRoute sends every page here until it is changed */}
+              <Route path="/change-password" element={<ChangePasswordPage />} />
               {/* An AI app asks to use the account (MCP): full-screen card, outside the shell */}
               <Route path="/oauth/consent" element={<OAuthConsentPage />} />
 
