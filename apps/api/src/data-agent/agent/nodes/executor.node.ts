@@ -383,6 +383,7 @@ export function createExecutorNode(
               }
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
+              stepResult.failedStage = outcome.stage;
               emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'query_database', error: outcome.error, warehouse: outcome.metrics });
             }
           }

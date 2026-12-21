@@ -109,6 +109,15 @@ export const PLANNING_FAILED_PREFIX = 'Planning failed';
 /** Number of structured-output attempts before giving up (first call + one retry) */
 const MAX_PLANNER_ATTEMPTS = 2;
 
+/**
+ * Planner section of a research sub-run (#345): steps are SQL only. Results
+ * of earlier sub-questions are combined in SQL (their statements as CTEs),
+ * never in Python.
+ */
+export const PLANNER_SQL_ONLY_SECTION =
+  '\n\n## Strategy in this research step\n\nUse only the "sql" strategy. Do not use "python" or "sql_then_python": ' +
+  'results of earlier steps are combined in SQL, with their statements as CTEs.\n';
+
 export function createPlannerNode(
   llm: any,
   emit: EmitFn,
@@ -120,6 +129,12 @@ export function createPlannerNode(
   requirementsCheck = false,
   /** `dataAgent.guards.information.enabled` (DA3.6); off keeps the three complexities as before. */
   information = false,
+  /**
+   * Research sub-runs only (DA4.12, #345): only the "sql" strategy is
+   * offered, and a python or sql_then_python step becomes a sql step. Off
+   * keeps the Planner as before (Standard mode's analytical tier).
+   */
+  sqlOnly = false,
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -155,7 +170,8 @@ export function createPlannerNode(
         + buildPlannerEscalationSection(state.routing)
         + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '')
         + (requirementsCheck ? buildRequirementsSection() : '')
-        + (information ? buildPlannerInformationSection() : '');
+        + (information ? buildPlannerInformationSection() : '')
+        + (sqlOnly ? PLANNER_SQL_ONLY_SECTION : '');
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
@@ -202,6 +218,11 @@ export function createPlannerNode(
 
       if (!result) {
         return planningFailed(lastFailure, nodeTokens);
+      }
+
+      // Research sub-run (#345): Python is not offered for combining; every step is SQL
+      if (sqlOnly) {
+        for (const step of result.steps ?? []) if (step.strategy !== 'sql') step.strategy = 'sql';
       }
 
       // A follow-up needs a previous data turn to follow (DA2.16)

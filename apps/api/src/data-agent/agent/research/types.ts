@@ -226,11 +226,83 @@ export interface ResearchFindingRaw {
   truncated: boolean;
   /** Dependencies whose outcome was not `answered` when this one ran. */
   dependencyIssues: string[];
-  /** Statements the sub-run sent to the warehouse (probes and reconcile queries included). */
+  /** Statements the sub-run sent to the warehouse (probes and reconcile queries included), plus the combine statement. */
   queries: number;
   llmCalls: number;
   tokensUsed: { prompt: number; completion: number; total: number };
   durationMs: number;
+  /**
+   * Where the finding's result was computed (#345): `warehouse` for a sub-run
+   * (a pushed-down statement included), `duckdb` for a combine over earlier
+   * findings. Absent when no result exists.
+   */
+  engine?: 'warehouse' | 'duckdb';
+  /**
+   * How a dependent sub-question combined its dependencies (#345). Absent
+   * for a sub-question with no answered dependency.
+   */
+  combine?: ResearchCombine;
+}
+
+// ─── Combine (DA4.12, #345) ───
+
+/** One dependency a combine read: its finding, its own statement and engine, and the rows it fed in. */
+export interface ResearchCombineInput {
+  subQuestionId: string;
+  findingId: string;
+  /** `finding_<subQuestionId>`: the CTE name of a push-down, the table name of a DuckDB combine. */
+  tableName: string;
+  /** The statement the dependency ran (the repaired one when repaired). */
+  sql: string;
+  engine: 'warehouse' | 'duckdb';
+  rowCount: number;
+}
+
+/**
+ * The DuckDB combine statement of a finding, in the shape of a
+ * `metadata.executedQueries` entry (#353 records it; kind `combine`, origin
+ * `model` or `repaired`, engine `duckdb`). Never logged.
+ */
+export interface ResearchCombineQuery {
+  queryId: string;
+  kind: 'combine';
+  origin: 'model' | 'repaired';
+  engine: 'duckdb';
+  dialect: 'duckdb';
+  /** Exactly the text that ran (or was last tried). */
+  sql: string;
+  /** False: it reads temporary `finding_<id>` tables. */
+  runnableOnSource: false;
+  /**
+   * The dependencies' SQL as CTEs named `finding_<id>`, then the combine
+   * statement; set only when every dependency ran on the warehouse and the
+   * warehouse dry run of that statement passed.
+   */
+  standaloneSql?: string;
+  /** Plain words when `standaloneSql` is absent. */
+  note?: string;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+}
+
+/**
+ * How a dependent sub-question was answered from its dependencies (#345):
+ * - `push_down`: one warehouse statement with the dependencies' SQL as CTEs
+ *   (the default, no DuckDB);
+ * - `duckdb`: one model-written DuckDB statement over the dependencies'
+ *   complete rows, because a dependency was produced by DuckDB or the
+ *   push-down statement failed validation twice.
+ */
+export interface ResearchCombine {
+  mode: 'push_down' | 'duckdb';
+  /** Why DuckDB was used: `dependency_from_duckdb` or `push_down_failed_validation`. Absent for push-down. */
+  reason?: 'dependency_from_duckdb' | 'push_down_failed_validation';
+  inputs: ResearchCombineInput[];
+  /** The DuckDB statement; absent for push-down (its statement is the sub-run's own). */
+  query?: ResearchCombineQuery;
 }
 
 export type ResearchReflectDecision = 'continue' | 'add' | 'drop' | 'stop';

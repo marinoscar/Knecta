@@ -80,6 +80,11 @@ export function createSqlBuilderNode(
    * the question are an input to the one regeneration; off keeps the node as before.
    */
   requirementsCheck = false,
+  /**
+   * Research sub-runs only (DA4.12, #345): the SQL of the findings this
+   * sub-question depends on, to reuse as CTEs. Empty keeps the prompt as before.
+   */
+  dependencyContext = '',
 ) {
   const sqlGenerationFailed = (
     detail: string,
@@ -152,7 +157,8 @@ export function createSqlBuilderNode(
         state.revisionDiagnosis,
         !!webSearchTool,
         state.semanticContext,
-      ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples);
+      ) + buildSqlBuilderFollowUpSection(plan, state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
+        + (dependencyContext ? `\n\n${dependencyContext}` : '');
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and

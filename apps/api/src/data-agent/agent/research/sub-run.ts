@@ -65,8 +65,15 @@ export interface SubRunDeps {
     userPreferences: Array<{ key: string; value: string; source: string }>;
     ontologyDatasetNames: string[];
   };
-  /** Context of the sub-run's prompts (the research question and its dependencies' findings; #345 fills it). Default empty. */
+  /** Context of the sub-run's prompts (the research question). Default empty. */
   conversationContext?: string;
+  /**
+   * The push-down section (#345, `buildDependencyContext`): the SQL of the
+   * findings the sub-question depends on, to reuse as CTEs. It goes into the
+   * Router's and Planner's context (after `conversationContext`) and the SQL
+   * Builder's prompt. Absent for a sub-question with no answered dependency.
+   */
+  dependencyContext?: string;
 }
 
 export interface SubRunResult {
@@ -159,6 +166,8 @@ export async function runSubQuestion(
     tracer: deps.budget.wrapTracer(base.tracer, counter),
     discoveryService: deps.budget.wrapDiscovery(base.discoveryService, counter),
     fastPath: true,
+    // Python is not offered for combining in a research run; the dependencies' SQL goes to the SQL Builder (#345)
+    research: { sqlOnly: true, ...(deps.dependencyContext ? { dependencyContext: deps.dependencyContext } : {}) },
     // A research run checks requirements for each finding whatever the Standard switch says
     guards: { ...guards, requirementsCheck: { ...guards.requirementsCheck, enabled: true } },
   };
@@ -184,7 +193,7 @@ export async function runSubQuestion(
         connectionId: base.connectionId,
         databaseName: base.databaseName,
         databaseType: base.databaseType,
-        conversationContext: deps.conversationContext ?? '',
+        conversationContext: [deps.conversationContext ?? '', deps.dependencyContext ?? ''].filter((t) => t.trim()).join('\n\n'),
         previousTurn: null,
         relevantDatasets: pack.datasets.map((d) => d.name),
         relevantDatasetDetails: pack.datasets.map((d) => ({ name: d.name, description: d.description, source: d.source, yaml: d.yaml })),
