@@ -1008,7 +1008,13 @@ const viewFindingQueries = async (p) => {
 
 // Opens the Insights panel (a drawer on a phone) from the chat header.
 const openInsights = async (p) => {
-  await p.getByRole('button', { name: 'Show insights' }).click();
+  // The header shows an Insights button on a wide window and puts it in the More menu on a narrow one (epic #397).
+  const button = p.getByRole('button', { name: 'Insights', exact: true });
+  if (await button.isVisible()) await button.click();
+  else {
+    await p.getByRole('button', { name: 'More actions' }).click();
+    await p.getByRole('menuitem', { name: 'Insights', exact: true }).click();
+  }
   await p.getByTestId('sql-queries-section').waitFor();
   await p.waitForTimeout(500);
 };
