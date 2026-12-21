@@ -78,7 +78,7 @@ describe('AuthController', () => {
       expect(result).toEqual({
         data: userDetails,
       });
-      expect(mockAuthService.getCurrentUser).toHaveBeenCalledWith('user-1');
+      expect(mockAuthService.getCurrentUser).toHaveBeenCalledWith('user-1', { passwordChangeRequired: false });
     });
   });
 
