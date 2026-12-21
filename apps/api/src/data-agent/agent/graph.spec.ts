@@ -82,7 +82,29 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        true, // dataAgent.guards.conceptCoverage.enabled (default on, DA3.1)
       );
+    });
+
+    it('passes the concept coverage switch to the planner node (DA3.1)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled: false } },
+      });
+
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false);
     });
 
     it('should pass structuredLlm to sql_builder node', () => {
