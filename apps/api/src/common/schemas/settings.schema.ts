@@ -277,6 +277,33 @@ export const businessOntologySettingsSchema = z.object({
   enabled: z.boolean().default(false),
 });
 
+/**
+ * Deep research mode (epic #333; docs/specs/DATA_AGENT_RESEARCH.md section 6).
+ * Off by default. The caps are read once at the start of a run and bound it:
+ * sub-questions, warehouse and DuckDB statements, model calls, concept tool
+ * calls of the scope stage (DA4.8, #341), wall time, parallel sub-runs, spend
+ * and the rows of an intermediate result.
+ */
+export const researchSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  maxSubQuestions: z.number().int().min(1).max(20).default(8),
+  maxQueries: z.number().int().min(1).max(100).default(20),
+  maxLlmCalls: z.number().int().min(5).max(200).default(40),
+  maxConceptToolCalls: z.number().int().min(0).max(50).default(15),
+  maxDurationSeconds: z.number().int().min(30).max(1800).default(300),
+  maxParallel: z.number().int().min(1).max(8).default(3),
+  budgetUsd: z.number().min(0.05).max(100).default(2),
+  intermediateRowCap: z.number().int().min(100).max(50000).default(10000),
+});
+
+export type ResearchSettings = z.infer<typeof researchSettingsSchema>;
+
+/** Every research setting at its default. */
+export const DEFAULT_RESEARCH_SETTINGS: ResearchSettings = researchSettingsSchema.parse({});
+
+/** Partial form of the research block: each key optional, ranges still enforced. */
+export const researchSettingsPatchSchema = researchSettingsSchema.partial();
+
 export const dataAgentSettingsSchema = z.object({
   grounding: groundingSettingsSchema.default({}),
   conversation: conversationSettingsSchema.default({}),
@@ -285,6 +312,7 @@ export const dataAgentSettingsSchema = z.object({
   fastPath: fastPathSettingsSchema.default({}),
   guards: guardsSettingsSchema.default({}),
   businessOntology: businessOntologySettingsSchema.default({}),
+  research: researchSettingsSchema.default({}),
 });
 
 export type DataAgentSettings = z.infer<typeof dataAgentSettingsSchema>;
@@ -298,6 +326,7 @@ export const dataAgentSettingsPatchSchema = z.object({
   fastPath: fastPathSettingsSchema.partial().optional(),
   guards: guardsSettingsPatchSchema.optional(),
   businessOntology: businessOntologySettingsSchema.partial().optional(),
+  research: researchSettingsPatchSchema.optional(),
 });
 
 /**
