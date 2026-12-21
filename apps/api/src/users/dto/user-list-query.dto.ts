@@ -7,6 +7,8 @@ export const userListQuerySchema = z.object({
   search: z.string().optional(),
   role: z.string().optional(),
   isActive: z.enum(['true', 'false']).optional().transform((v) => v !== undefined ? v === 'true' : undefined),
+  // AUTH.5: active and disabled users, or pending invitations only.
+  status: z.enum(['active', 'disabled', 'invited']).optional(),
   sortBy: z.enum(['email', 'createdAt', 'updatedAt']).default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
