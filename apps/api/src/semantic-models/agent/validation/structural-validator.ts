@@ -1,4 +1,4 @@
-import { OSISemanticModel, OSISemanticModelDefinition, OSIDataset, OSIField, OSIRelationship, OSIMetric } from '../osi/types';
+import { datasetLabel, knectaValue } from '../osi/knecta-extensions';
 
 export interface ValidationResult {
   isValid: boolean;
@@ -83,7 +83,8 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
     }
 
     // Dataset label warning
-    if (!ds.label || typeof ds.label !== 'string' || ds.label.trim() === '') {
+    const dsDisplayLabel = datasetLabel(ds);
+    if (!dsDisplayLabel || dsDisplayLabel.trim() === '') {
       warnings.push(`${dsLabel}: missing "label" — graph display will use technical name`);
     }
 
@@ -107,7 +108,7 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
         fixedIssues.push(`${fieldLabel}: auto-fixed empty expression dialects`);
       } else {
         // Validate dialect values
-        const validDialects = new Set(['ANSI_SQL', 'SNOWFLAKE', 'MDX', 'TABLEAU', 'DATABRICKS']);
+        const validDialects = new Set(['ANSI_SQL', 'SNOWFLAKE', 'MDX', 'TABLEAU', 'DATABRICKS', 'MAQL']);
         for (const de of field.expression.dialects) {
           if (!validDialects.has(de.dialect)) {
             warnings.push(`${fieldLabel}: unrecognized dialect "${de.dialect}"`);
@@ -129,9 +130,9 @@ export function validateAndFixModel(model: Record<string, unknown>): ValidationR
         }
       }
 
-      // Check for data_type in ai_context (quality warning, not fatal)
+      // Check for data_type (Knecta extension, or ai_context before SMQ.4): quality warning, not fatal
       if (field.ai_context && typeof field.ai_context === 'object' && !Array.isArray(field.ai_context)) {
-        if (!(field.ai_context as any).data_type) {
+        if (!knectaValue(field, 'data_type')) {
           warnings.push(`${fieldLabel}: ai_context missing "data_type" — SQL generation may be less accurate`);
         }
       }

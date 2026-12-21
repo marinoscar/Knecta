@@ -125,8 +125,16 @@ export class SemanticModelsController {
   @Post('validate')
   @HttpCode(HttpStatus.OK)
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
-  @ApiOperation({ summary: 'Validate a semantic model structure' })
-  @ApiResponse({ status: 200, description: 'Validation result' })
+  @ApiOperation({
+    summary: 'Validate a semantic model structure and its Ossie conformance',
+    description:
+      'Runs the structural checks, normalizes the document (root version, Knecta values into custom_extensions) and validates it against the vendored official Ossie 0.1.1 JSON Schema. Nothing is saved.',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      '{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems: [{ pointer (JSON Pointer), message }], truncated, normalization }',
+  })
   async validate(
     @Body() dto: ValidateModelDto,
   ) {
@@ -137,7 +145,11 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'Get semantic model by ID' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'Model found' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Model found, with specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)',
+  })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
     @Param('id', ParseUUIDPipe) id: string,
@@ -152,7 +164,11 @@ export class SemanticModelsController {
   @ApiResponse({ status: 200, description: 'Model updated' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
-  @ApiResponse({ status: 422, description: 'Model validation failed' })
+  @ApiResponse({
+    status: 422,
+    description:
+      'Model validation failed: structural fatalIssues, or code OSSIE_SCHEMA_INVALID with details.problems = [{ pointer, message }]',
+  })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateModelDto,
@@ -179,7 +195,10 @@ export class SemanticModelsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({ summary: 'Export semantic model as YAML' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 200, description: 'YAML exported' })
+  @ApiResponse({
+    status: 200,
+    description: '{ yaml, name, specVersion, specValid, problems }: the normalized Ossie document and its schema result',
+  })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'No model data to export' })
   async exportYaml(

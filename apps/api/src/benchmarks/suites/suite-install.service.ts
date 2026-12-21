@@ -38,6 +38,11 @@ import { EmbeddingService } from '../../embedding/embedding.service';
 import { VerifiedQueriesController } from '../../ontologies/verified-queries/verified-queries.controller';
 import { computeModelStats } from '../../semantic-models/utils/compute-model-stats';
 import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/utils/semantic-model-hash';
+import {
+  checkOssieDocument,
+  ossieSpecColumns,
+  type CheckedOssieDocument,
+} from '../../semantic-models/agent/osi/ossie-document';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from './suite-registry';
@@ -451,9 +456,18 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     // Gold model back in place (same row, same id)
     const gold = manifest.buildSemanticModel();
     const stats = computeModelStats(gold as unknown as Record<string, unknown>);
+    // Stored as a conforming Ossie document (SMQ.4); the hash and the
+    // factory comparison do not see the normalization.
+    const checked = this.checkGold(manifest.key, gold);
     await this.prisma.semanticModel.update({
       where: { id: semanticModelId },
-      data: { model: gold as any, status: 'ready', description: gold.semantic_model[0].description, ...stats },
+      data: {
+        model: checked.document as any,
+        status: 'ready',
+        description: gold.semantic_model[0].description,
+        ...stats,
+        ...ossieSpecColumns(checked),
+      },
     });
 
     // Data from the pack, grants again (the tables are new)
@@ -530,6 +544,15 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     return created.id;
   }
 
+  /** The gold model normalized and checked against the Ossie schema (SMQ.4). */
+  private checkGold(suiteKey: string, gold: unknown): CheckedOssieDocument {
+    const checked = checkOssieDocument(gold);
+    if (!checked.schema.valid) {
+      this.logger.warn(`Benchmark suite ${suiteKey}: gold model has ${checked.schema.problems.length} Ossie schema problem(s)`);
+    }
+    return checked;
+  }
+
   private async ensureGoldModel(
     suite: LoadedSuite,
     rowId: string,
@@ -540,14 +563,16 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     const gold = suite.manifest.buildSemanticModel();
     const def = gold.semantic_model[0];
     const stats = computeModelStats(gold as unknown as Record<string, unknown>);
+    const checked = this.checkGold(suite.manifest.key, gold);
     const data = {
       name: `Benchmark: ${suite.manifest.title}`,
       description: def.description,
       connectionId,
       databaseName,
       status: 'ready' as const,
-      model: gold as any,
+      model: checked.document as any,
       ...stats,
+      ...ossieSpecColumns(checked),
     };
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { id: rowId } });
     if (row?.semanticModelId) {

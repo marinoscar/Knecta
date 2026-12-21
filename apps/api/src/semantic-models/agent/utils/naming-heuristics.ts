@@ -2,9 +2,10 @@
 // Naming Heuristics Utility for FK Candidate Generation
 // ==========================================
 
-import { OSIDataset, OSIField, OSIAIContext } from '../osi/types';
+import { OSIDataset, OSIField } from '../osi/types';
 import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate } from '../types/relationship-candidate';
+import { knectaValue } from '../osi/knecta-extensions';
 
 // ==========================================
 // Type Definitions
@@ -263,32 +264,15 @@ function parseSource(source: string): { schema: string; table: string } {
  * Get data type from field
  */
 function getFieldDataType(field: OSIField): string | null {
-  if (!field.ai_context) {
-    return null;
-  }
-
-  if (typeof field.ai_context === 'string') {
-    return null;
-  }
-
-  const context = field.ai_context as OSIAIContext;
-  return (context.data_type as string) || null;
+  const v = knectaValue(field, 'data_type');
+  return typeof v === 'string' && v ? v : null;
 }
 
 /**
  * Check if field is a primary key
  */
 function isFieldPrimaryKey(field: OSIField): boolean {
-  if (!field.ai_context) {
-    return false;
-  }
-
-  if (typeof field.ai_context === 'string') {
-    return false;
-  }
-
-  const context = field.ai_context as OSIAIContext;
-  return context.is_primary_key === true;
+  return knectaValue(field, 'is_primary_key') === true;
 }
 
 /**

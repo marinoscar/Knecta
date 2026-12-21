@@ -81,6 +81,16 @@ export const AgentState = Annotation.Root({
     reducer: (_, next) => next,
     default: () => null,
   }),
+  // Ossie schema result of the stored document (SMQ.4), set by validate_model
+  specValidation: Annotation<{
+    specVersion: string;
+    valid: boolean;
+    problems: Array<{ pointer: string; message: string }>;
+    validatedAt: string;
+  } | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
   error: Annotation<string | null>({
     reducer: (_, next) => next,
     default: () => null,

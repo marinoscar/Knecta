@@ -5,6 +5,8 @@ import { SemanticModelsService } from '../../semantic-models.service';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { buildQualityReviewPrompt } from '../prompts/validate-prompt';
 import { extractTokenUsage } from '../utils';
+import { checkOssieDocument } from '../osi/ossie-document';
+import { summarizeOssieProblems } from '../osi/ossie-schema-validator';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('ValidateModel');
@@ -84,10 +86,34 @@ export function createValidateModelNode(
       steps: [],
     }).catch(() => {});
 
+    // Step 3: Ossie conformance (SMQ.4). Knecta-only values move into the
+    // extensions block, the root gets its version, and the document must match
+    // the vendored official schema. A failure is fatal: the model is not saved.
+    const checked = checkOssieDocument(state.semanticModel);
+    const { normalization } = checked;
+    if (normalization.versionAdded || normalization.knectaValuesMoved.values > 0) {
+      logger.log(
+        `Ossie normalization: versionAdded=${normalization.versionAdded}, ` +
+          `knectaValuesMoved=${normalization.knectaValuesMoved.values} on ${normalization.knectaValuesMoved.elements} elements`,
+      );
+    }
+    if (!checked.schema.valid) {
+      logger.error(`Ossie schema validation failed with ${checked.schema.problems.length} problem(s)`);
+      throw new Error(
+        `The generated model does not match the Ossie ${checked.schema.specVersion} schema: ${summarizeOssieProblems(checked.schema)}`,
+      );
+    }
+
     logger.log('Validation complete');
 
     return {
-      semanticModel: state.semanticModel,
+      semanticModel: checked.document,
+      specValidation: {
+        specVersion: checked.schema.specVersion,
+        valid: true,
+        problems: [],
+        validatedAt: new Date().toISOString(),
+      },
       tokensUsed,
     };
   };
