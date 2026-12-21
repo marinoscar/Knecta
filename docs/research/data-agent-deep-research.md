@@ -10,7 +10,7 @@ This file is the single record for epic #333 (https://github.com/marinoscar/knec
 |---|---|
 | Study date | 2026-12-21 |
 | Knecta code audited | commit `23c5e6a` on `main`. File paths below are for that commit. |
-| Epic | #333, with children #334 (DA4.1) to #357 (DA4.23) |
+| Epic | #333, with children #334 (DA4.1) to #357 (DA4.23), and #363 (DA4.24) |
 | Comparable data agents and research assistants | public documentation, read 2026-12-21; no product was used hands-on |
 | One open-source ontology agent project | source read, not run |
 | Apache Ossie | `github.com/apache/ossie`, spec `0.3.0.dev0`, cloned and read, not run |
@@ -22,7 +22,7 @@ This file is the single record for epic #333 (https://github.com/marinoscar/knec
 - **Deep research works like a research project.** It scopes the question on the business ontology, locates the data through concept mappings, investigates one sub-question at a time, corroborates each finding and reports the answer with evidence per finding.
 - **Split the navigation rule by layer.** The agent may navigate the business layer (meaning) in Deep research mode only. Code keeps structure: datasets, fields, joins and SQL. This is the rule change made in issue #334 (`AGENTS.md`, "Data Agent rules").
 - **Give Standard mode an evidence receipt built in code.** Today the justification of an answer is prose a model wrote (findings T2 to T4). The receipt is derived from the SQL that ran. It is the cheapest change and helps both modes.
-- **Add a compiler from a semantic query to SQL**, so that metric formulas and joins are applied by code. Keep model-written SQL as a fallback.
+- **Keep model-written SQL, grounded and validated.** Check each metric against its definition in the evidence receipt (#337). The semantic query compiler is deferred (section 9).
 - **Keep DuckDB** for data lake sources and for combining complete results, under three rules (section 8). Do not make it the centre of the analytical tier.
 - **Standard mode does not change.** It stays at 2 model calls and 6.9 s at the median. Research is estimated at 10 to 30 model calls and 1 to 4 minutes. That figure is an estimate, not a measurement.
 - **Experience audit result.** The Insights panel and the charts stay. The answer itself, the progress feed, suggested questions and the phone layout are rebuilt in #355 to #357 (section 5.4).
@@ -41,6 +41,8 @@ Decisions made on 2026-12-21:
 | No automatic escalation | A router that misroutes would make the whole product feel slow, so the user chooses. |
 | Navigation rule | The agent may navigate the business layer (meaning). Code keeps structure (datasets, joins, SQL). |
 | DuckDB | Its ability to aggregate several datasets is a core capability and stays. The owner asked for pushback where it is not the right choice. Section 8 gives it. |
+| Compiler deferred | Model-written SQL stays, grounded and validated, as Data Agent v2 decided. The receipt checks each metric against its definition (#337). #339 and #340 are deferred. |
+| Order | Trust and experience in Standard mode first, then deep research. |
 | Toggle order | The toggle is built last. It switches nothing until the pipeline exists. |
 | Mode behaviour | Standard is the default and the selection returns to Standard after each question. The control sits in the question box. Each answer shows which mode produced it. A Standard answer offers "Investigate further", which reruns the question in Deep research. With `dataAgent.research.enabled` off the control is not shown. MCP `ask_question` and a benchmark arm take the same `mode`. |
 | Queries stay copyable | Users rely on the Insights panel to copy each query and run it on their own database. Every executed query stays visible and copyable in both modes (#353). |
@@ -120,7 +122,7 @@ The business ontology (epic #202) holds concepts, relationships with verbalizati
 | T6 | No audit event when a question is asked or answered in the web chat. MCP calls are audited. | No audit service use in `apps/api/src/data-agent/` |
 | T7 | With web search on, the Explainer may add external context to a data answer without marking which sentences came from the web. | `prompts/explainer.prompt.ts` (web search section) |
 | T8 | The two checks that protect the answer's content (`requirementsCheck`, `answerNumbers`) are off by default and unmeasured. | `docs/specs/DATA_AGENT.md` sections 1 and 14 |
-| T9 | The Insights panel's SQL Queries section is filled from the LLM traces, not from the statements that ran. SQL produced by code (compiled, corroboration, combine) would not appear, and users copy these queries to run on their own database. | `apps/web/src/components/data-agent/traceInsightsParser.ts` (`extractSqlQueriesFromTraces`), `AgentInsightsPanel.tsx` |
+| T9 | The Insights panel's SQL Queries section is filled from the LLM traces, not from the statements that ran. SQL produced by code (corroboration, combination; and a later compiler) would not appear, and users copy these queries to run on their own database. | `apps/web/src/components/data-agent/traceInsightsParser.ts` (`extractSqlQueriesFromTraces`), `AgentInsightsPanel.tsx` |
 
 ### 5.3 DuckDB
 
@@ -246,7 +248,7 @@ The target is a proposal. Nothing in it is built.
 | Understanding the question | One model call reads the question and a pre-built pack and picks a route. The interpretation is implicit in the SQL. | A research brief: concepts, population, sub-questions. Shown to the user. Alternatives when ambiguous. |
 | Using the ontology | Code retrieves datasets once. No model navigates. Business concepts are off by default. | The agent explores the business layer with bounded read-only tools. Code maps concepts to data. |
 | Finding data and joins | Join path resolver, declared relationships only. | Unchanged. New input from concept mappings. |
-| Writing the query | The model writes SQL. Code checks the declared joins, columns and a dry run. One repair. | The model writes a semantic query. Code compiles SQL. Model SQL is the fallback. |
+| Writing the query | The model writes SQL. Code checks the declared joins, columns and a dry run. One repair. | Unchanged: the model writes SQL, code checks it. New: the receipt checks each metric against its definition (#337). |
 | Investigating | One query for most questions. Harder ones are planned entirely up front. | One sub-question at a time. The result is read before the next. Caps and "Answer now". |
 | Combining results | Earlier results as text (first 100 rows). Model-written Python. | One statement in the warehouse when possible. Otherwise DuckDB over complete results. Truncated inputs refuse. |
 | Checking | Code checks after the run. Two content checks are off. | The same checks per finding, a total check and a second route. A status per finding. |
@@ -267,6 +269,12 @@ flowchart TD
     C --> R["5 Report<br/>LLM writes text around value slots; code places numbers and builds evidence"]
 ```
 
+Guardrails in the stages:
+
+- **Scope.** Code proposes the starting concepts by business search (one embedding call, no chat model). The model only expands from them, and tool calls are capped (#342).
+- **Locate.** Every part of the brief is consumed by a later stage, and a test asserts it (#343).
+- **Combine.** Aggregate in the warehouse first. `research.intermediateRowCap` defaults to 10000 (#345).
+
 ### Speed and cost
 
 | Question | Today | Target |
@@ -276,12 +284,12 @@ flowchart TD
 
 - **Basis of the estimate.** Knecta's own earlier measurements: 54 s for 7 model calls in the old pipeline and 39 s for 4 on the planner-first path. That is about 8 to 10 s per reasoning-heavy call run one after another.
 - **Cost.** A research run costs roughly 5 to 15 times a Standard answer in model calls (estimate). A per-run budget ships with it (`dataAgent.research.budgetUsd`, `maxQueries`, `maxLlmCalls`, `maxDurationSeconds`).
-- **Keeping it from feeling slow.** Independent sub-questions run in parallel (`maxParallel`). Each finding streams as it lands. "Answer now" and hard caps end a run early. Cheaper and faster models serve small steps through the per-phase model settings. Compiled SQL removes repair rounds. The Standard answer comes first and "Investigate further" deepens it.
+- **Keeping it from feeling slow.** Independent sub-questions run in parallel (`maxParallel`). Each finding streams as it lands. "Answer now" and hard caps end a run early. Cheaper and faster models serve small steps through the per-phase model settings. The Standard answer comes first and "Investigate further" deepens it.
 - **Why the user chooses the mode.** A router that sent simple questions to research would make the whole product feel slow.
 
 ### Design mocks
 
-These are dark-theme design mocks, not product screenshots. The content is invented (an asset maintenance ontology). Product screenshots live in `docs/ux/screenshots` and are regenerated by `scripts/ux-screens`. The mocks were captured at 2x in a headful browser under `xvfb-run`. Each element is labelled Kept, Changed or New. The files are in `docs/ux/mocks/data-agent/`. The headings below name the issues each image informs.
+These are dark-theme design mocks, not product screenshots. The content is invented (an asset maintenance ontology). Product screenshots live in `docs/ux/screenshots` and are regenerated by `scripts/ux-screens`. The mocks were captured at 2x in a headful browser under `xvfb-run`. Each element is labelled Kept, Changed or New. The files are in `docs/ux/mocks/data-agent/`. The headings below name the issues each image informs. In the epic and issues some mocks appear as links to these files rather than inline images; this file shows all four.
 
 **Standard answer (#355, #356, #357, #338, #351, #353)**
 
@@ -305,10 +313,10 @@ These are dark-theme design mocks, not product screenshots. The content is inven
 |---|---|---|
 | Split the navigation rule by layer. The model may navigate the business layer in Deep research mode. Code keeps structure. | Drop the rule. Let the model navigate the physical graph as another open-source agent does. | The rule protects against invented joins and datasets. Meaning is where a model helps. Structure is where code is exact. |
 | The user chooses the mode. | Automatic escalation from Standard. | A router that misroutes makes the whole product feel slow. |
-| Keep model-written SQL as a fallback. | Drop it once the compiler exists. | Window functions and other shapes the semantic query cannot express. |
+| Keep model-written SQL, grounded and validated; defer the compiler. | Build the compiler now. | No benchmark evidence that written SQL fails; six dialects; benefits covered by the metric check and by split-and-combine. |
 | Toggle built last. | Toggle first. | It would switch nothing until the pipeline exists. |
 | Evidence built in code from the parsed SQL. | Evidence written by a model. | Today's lineage is the model's plan (T2). |
-| Every statement sent to the warehouse or DuckDB for an answer is recorded in `metadata.executedQueries` with the exact text that ran, and stays visible and copyable in the Insights panel (#353). A DuckDB combine query gets a standalone statement runnable on the warehouse where possible. | Keep filling the panel from the LLM traces. | The owner called this critical on 2026-12-21: users copy these queries to run on their own database (T9). Code-produced SQL (compiled, corroboration, combine) never appears in a trace. |
+| Every statement sent to the warehouse or DuckDB for an answer is recorded in `metadata.executedQueries` with the exact text that ran, and stays visible and copyable in the Insights panel (#353). A DuckDB combine query gets a standalone statement runnable on the warehouse where possible. | Keep filling the panel from the LLM traces. | The owner called this critical on 2026-12-21: users copy these queries to run on their own database (T9). Code-produced SQL (corroboration, combine) never appears in a trace. |
 
 **DuckDB.** The owner likes DuckDB and asked for pushback where it is not right. The role is narrower than "the centre of the analytical tier".
 
@@ -323,11 +331,42 @@ Three rules:
 2. **Complete inputs or refuse.** A step whose input is truncated or over `research.intermediateRowCap` is refused, not computed on partial rows.
 3. **Across sources, only aggregates** (a later epic). Joining across connections is out of scope here.
 
-DuckDB runs in the API process, so it needs memory and thread limits (`DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS`). It is plumbing, not what makes hard questions accurate. Accuracy comes from the business layer, the mappings and the checks.
+DuckDB runs in the API process, so it needs memory and thread limits (`DUCKDB_MEMORY_LIMIT`, `DUCKDB_THREADS`). Inputs are capped at 10000 rows (`research.intermediateRowCap`). It is plumbing, not what makes hard questions accurate. Accuracy comes from the business layer, the mappings and the checks.
 
 Findings D1 and D2 are fixed in DA4.12 before DuckDB carries more load.
 
-## 9. Data contracts and settings
+## 9. Relation to Data Agent v2
+
+Decision of the owner, 2026-12-21: the semantic query compiler (DA4.6, #339 and DA4.7, #340) is **deferred**. Model-written SQL stays, grounded and validated, as [data-agent-v2.md](data-agent-v2.md) decided. Trust and experience work in Standard mode is built first, then deep research.
+
+**What agrees with v2**
+
+- One query by default, with multi-step work as a separate tier.
+- Joins come from declared relationships and are resolved in code.
+- Charts and checks are built in code.
+- What v2 said must be kept stays: clarification, preferences, lineage, traces, read-only execution, sharing and MCP `ask_question`.
+- LangGraph and Neo4j stay. The Standard pipeline is unchanged.
+
+**Three tensions**
+
+| v2 decision or finding | What epic #333 planned | Resolution |
+|---|---|---|
+| "Keep LLM-written SQL". A compiler can follow once metrics are first-class and "the benchmark shows where written SQL fails". | A compiler (DA4.6, DA4.7). | **Deferred.** The final v2 run scored 100% in every SQL category (`single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `follow_up`). Its failures were `ambiguous_join` (62.5%) and `cannot_answer` (0%). The benchmark gives no evidence that a compiler raises accuracy, and it is the most expensive item (six SQL dialects). Its two benefits are covered at lower cost: the evidence receipt checks that each metric was applied as defined (#337), and Deep research answers a multi-fact question by splitting it into single-fact sub-questions and combining the results (#344, #345). |
+| v2 removed the Navigator: 2 to 8 model calls whose output no prompt read (finding F1), 8.4 s at the median in the baseline. | A model explores again, the business layer only, Deep research only, capped. | Code proposes the starting concepts by business search (one embedding call, no chat model). The model only expands from them. Tool calls are capped. A test asserts every part of the brief is consumed by a later stage (#342, #343). |
+| v2 pushed the row limit into the warehouse because whole results were transferred (finding F21). | A combine step with a large input cap (fifty thousand rows). | Aggregate in the warehouse first. `research.intermediateRowCap` defaults to 10000. DuckDB gets memory and thread limits (#345). |
+
+**Conditions to revive the compiler**
+
+- The receipt's count of metrics "not applied as defined" is material in real use (reported in #352), or
+- a benchmark run shows model-written SQL failing in a category.
+
+**A correction.** Offline specs use stubbed model output. They test Knecta's code and cannot show whether model-written SQL fails on hard questions. Only a paid run can.
+
+**Metric conformance.** The receipt marks each metric a query uses as `verbatim` or `adapted` (#337). The guard `dataAgent.guards.metricConformance.enabled` (default true) is detection only: no model call, no change to the SQL. It adds the caveat "<metric> was not applied as defined" and records the outcome in message metadata. An unparsed statement is `checked: false`, never a pass. `dataAgent.guards.metricConformance.repair` (default false, because it changes answers and is unmeasured) sends such a query back once. The trade-off: a metric is checked after the query is written, not enforced by construction.
+
+**Known gap this epic does not close.** In the v2 final run the agent's weak spot was knowing when to refuse or ask (`cannot_answer` 0%, `ambiguous_join` 62.5%). The epic #166 guards target it and are unmeasured (#174 is open). Evidence on a wrong answer does not make it right. A paid run limited to those two categories is about 15 questions. #352 estimates it first and the owner decides.
+
+## 10. Data contracts and settings
 
 These are proposals for DA4.2 (`docs/specs/DATA_AGENT_RESEARCH.md`). The other children assume them.
 
@@ -390,20 +429,23 @@ Settings (block `dataAgent`, defaults in `apps/api/src/common/schemas/settings.s
 | `research.maxDurationSeconds` | 300 | Wall time. Reaching it ends with a partial report. |
 | `research.maxParallel` | 3 | Independent sub-questions run at once |
 | `research.budgetUsd` | 2 | Spend cap per run, priced with `llm/pricing.ts` |
-| `research.intermediateRowCap` | 50000 | Rows of a result that feeds another step. Over it the step is refused. |
-| `semanticQuery.enabled` | `false` | The compiler path (DA4.6) |
+| `research.intermediateRowCap` | 10000 | Rows of a result that feeds another step. Over it the step is refused. |
+| `guards.metricConformance.enabled` | `true` | Detection only, no model call, no change to the SQL. Adds the caveat "<metric> was not applied as defined" and records the outcome in message metadata. An unparsed statement is `checked: false`, never a pass. |
+| `guards.metricConformance.repair` | `false` | Sends such a query back once. Off because it changes answers and is unmeasured. |
 
-With `research.enabled` and `semanticQuery.enabled` off, the context pack and every prompt of Standard mode stay byte-identical, and a snapshot test proves it.
+With `research.enabled` off, the context pack and every prompt of Standard mode stay byte-identical, and a snapshot test proves it.
 
-## 10. Risks
+## 11. Risks
 
 - **The business layer decides the ceiling.** Concepts are seeded as drafts from the semantic model and largely mirror the tables. Exploring them adds little until people curate concepts, relationships and rules. Epics #308 (semantic model quality) and #167 (business knowledge layer) raise it, so they are prerequisites in practice. `dataAgent.businessOntology.enabled` is off and unmeasured. A community test of a vendor's auto-derived ontology, recorded in [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), points the same way: an auto-derived ontology barely beat none, and curated rules did much better.
-- **Latency and cost.** Unmeasured. The 1 to 4 minute and 10 to 30 call figures are estimates. DA4.19 measures them. The caps in section 9 bound the worst case.
+- **Latency and cost.** Unmeasured. The 1 to 4 minute and 10 to 30 call figures are estimates. DA4.19 measures them. The caps in section 10 bound the worst case.
 - **Unmeasured accuracy.** Nothing since Data Agent v2 has a benchmark run (#174 is open). The same will hold here unless the owner provides for a run.
-- **Ossie 0.3.0.dev0 is unreleased and mutable.** The compiler follows its draft query layer in spirit. It does not depend on the draft syntax.
+- **Ossie 0.3.0.dev0 is unreleased and mutable.** Nothing in the active plan depends on its draft query layer. The deferred compiler would follow it in spirit only.
+- **A metric is checked, not enforced.** The receipt checks a metric after the query is written; it does not enforce it by construction. A wrong metric is flagged, and fixed only if `guards.metricConformance.repair` is on.
+- **Known gap.** The weak spot of the v2 final run was knowing when to refuse or ask (section 9). The epic #166 guards target it and are unmeasured.
 - **A rule change.** Allowing a model to navigate the business layer is a deliberate exception. It is bounded by tool design (names, definitions and sentences only), scope in code, per-run caps, and an architecture test planned in DA4.8.
 
-## 11. Plan
+## 12. Plan
 
 | Issue | Number | Title | Track |
 |---|---|---|---|
@@ -412,8 +454,8 @@ With `research.enabled` and `semanticQuery.enabled` off, the context pack and ev
 | DA4.3 | #336 | Parse the SQL that ran: joins, columns and filters from the statement | A |
 | DA4.4 | #337 | Build the evidence receipt in code and return it with every data answer | A |
 | DA4.5 | #338 | Show caveats and the evidence receipt in the web chat | A |
-| DA4.6 | #339 | Compile a semantic query to SQL for single-fact questions | B |
-| DA4.7 | #340 | Compile multi-fact questions with one branch per metric | B |
+| DA4.6 | #339 | Compile a semantic query to SQL for single-fact questions | deferred |
+| DA4.7 | #340 | Compile multi-fact questions with one branch per metric | deferred |
 | DA4.8 | #341 | Add bounded read-only concept tools for the research scope | C |
 | DA4.9 | #342 | Scope a question on the business ontology into a research brief | C |
 | DA4.10 | #343 | Locate the data of each sub-question from concept mappings | C |
@@ -423,24 +465,25 @@ With `research.enabled` and `semanticQuery.enabled` off, the context pack and ev
 | DA4.14 | #347 | Write the research report with numbers placed by code | C |
 | DA4.15 | #348 | Add the mode to the API, the stream and MCP, and assemble the research graph | C |
 | DA4.16 | #349 | Add the Standard and Deep research toggle and the report view | C |
-| DA4.17 | #350 | Add research questions to the benchmark | measure |
+| DA4.17 | #350 | Add research questions to the benchmark | measure. Build before DA4.11 |
 | DA4.18 | #351 | Record feedback on answers and audit each answer | A |
 | DA4.19 | #352 | Measure, decide the defaults and update the documentation | all |
 | DA4.20 | #353 | Keep every executed query visible and copyable in the Insights panel | A (built right after DA4.4, #337) |
 | DA4.21 | #355 | Rebuild the answer as a card: headline, how the question was read, chart, table, actions | A. Findings U1, U2, U5, U6. Prerequisites #337, #338 |
 | DA4.22 | #356 | Suggest starter questions and follow-up questions built in code | A. Finding U8. Prerequisite #337. No model call, no prompt change |
 | DA4.23 | #357 | Fix the progress feed, reorder the Insights panel and fix the phone layout | A. Findings U9, U10, U11. Prerequisite #353 |
+| DA4.24 | #363 | Record the deferral of the semantic query compiler and the relation to Data Agent v2 | docs |
 
-Order: DA4.1, then DA4.2, then three tracks that can run in parallel sessions. Track A is evidence in Standard mode (DA4.3, DA4.4, DA4.5). Track B is the semantic query compiler (DA4.6, DA4.7). Track C is deep research (DA4.8 to DA4.16). DA4.17 follows DA4.2. DA4.18 follows DA4.4. DA4.20 (#353) is built right after DA4.4 (#337). DA4.21 to DA4.23 are track A experience work that can run alongside tracks B and C once their prerequisites merge. DA4.19 (#352, measure and decide defaults) is last.
+Order: DA4.1, then DA4.2. Then track A, trust and experience in Standard mode, first: DA4.3, DA4.4, DA4.20, DA4.5, DA4.21, DA4.23, DA4.22, DA4.18. None of it changes an answer, so none needs a benchmark. Then track C, deep research: DA4.8, DA4.9, DA4.10, DA4.17, DA4.11, DA4.12, DA4.13, DA4.14, DA4.15, DA4.16. DA4.19 (#352) is last. DA4.6 and DA4.7 are deferred.
 
-## 12. Open questions for the owner
+## 13. Open questions for the owner
 
-1. **Default caps.** Are the values in section 9 right (8 sub-questions, 20 queries, 40 model calls, 300 s, USD 2)? DA4.19 can tune them once there is a measurement.
+1. **Default caps.** Are the values in section 10 right (8 sub-questions, 20 queries, 40 model calls, 300 s, USD 2)? DA4.19 can tune them once there is a measurement.
 2. **The brief.** Does the run wait for the user to confirm the research brief, or does it show the brief and continue?
 3. **"Investigate further".** Should a Standard answer offer a button that starts Deep research and reuses the Standard answer as a first finding?
 4. **A paid benchmark run.** Will the owner provide an LLM key and budget for the answer benchmark? Without it, every child states "answer benchmark not run" and the effect on accuracy and latency stays unmeasured.
 
-## 13. References
+## 14. References
 
 1. Apache Ossie: https://github.com/apache/ossie (`core-spec/spec_layers.md`, `core-spec/wide_table_semantics.md`, `ontology/ontology.md`)
 2. Knecta, `docs/research/data-agent-v2.md`, `docs/research/ontology-landscape-2026-12.md`
