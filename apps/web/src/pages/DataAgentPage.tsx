@@ -148,7 +148,7 @@ export default function DataAgentPage() {
   }, []);
 
   const handleOntologySelect = useCallback(
-    async (ontologyId: string, ontologyName: string) => {
+    async (ontologyId: string, ontologyName: string, initialQuestion?: string) => {
       try {
         const timestamp = new Date().toLocaleString('en-US', {
           month: 'short',
@@ -165,7 +165,9 @@ export default function DataAgentPage() {
           llmProvider: defaultProvider,
         });
 
-        navigate(`/agent/${newChat.id}`);
+        // A starter question (DA4.22) is sent by the initial-question effect above,
+        // through the normal send path, once the new chat has loaded.
+        navigate(`/agent/${newChat.id}`, initialQuestion ? { state: { initialQuestion } } : undefined);
 
         if (isMobile) {
           setSidebarOpen(false);
@@ -353,6 +355,7 @@ export default function DataAgentPage() {
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
+              onFollowUp={ontologyUnavailable ? undefined : sendMessage}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
             />

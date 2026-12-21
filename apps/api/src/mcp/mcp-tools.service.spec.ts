@@ -516,6 +516,35 @@ describe('McpToolsService', () => {
       expect(result.structuredContent).toEqual(expect.objectContaining({ truncated: true, lineage: expect.any(Object) }));
     });
 
+    it('returns the follow-up questions of a data answer and declares them in the output schema (DA4.22)', async () => {
+      const handlers = register();
+      expect(handlers.ask_question.config.outputSchema).toHaveProperty('followUps');
+      const followUps = [
+        { text: 'Net revenue by segment for 2024', kind: 'drill' },
+        { text: 'Net revenue for 2023', kind: 'compare' },
+      ];
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'Net revenue is 10.',
+          metadata: { followUps: [...followUps, { text: 'x', kind: 'invented' }] },
+        });
+      });
+      const result = await handlers.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Net revenue?' }, {});
+      expect(result.structuredContent.followUps).toEqual(followUps);
+      expect(result.content[0].text).toContain('Follow-up questions: Net revenue by segment for 2024 | Net revenue for 2023');
+
+      // None stored (setting off, or nothing to build from): no followUps; never on a cannot-answer
+      for (const metadata of [{}, { cannotAnswer: { reason: 'no_matching_data' }, followUps }]) {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata });
+        });
+        const none = await handlers.ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+        expect(none.structuredContent).not.toHaveProperty('followUps');
+      }
+    });
+
     it('returns no evidence on a cannot-answer or a clarification (DA4.4)', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({ type: 'message_complete', status: 'complete', content: 'Cannot answer.', metadata: { cannotAnswer: { reason: 'no_matching_data' } } });
