@@ -401,6 +401,7 @@ export class DataAgentAgentService {
         llmCallCount: traces.length,
         discovery: discoveryResult,
         routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
+        ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
