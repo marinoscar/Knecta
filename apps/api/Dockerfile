@@ -31,8 +31,9 @@ RUN DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy" npx prisma gene
 # -----------------------------------------------------------------------------
 # Development stage
 # -----------------------------------------------------------------------------
-FROM base AS development
-COPY --from=deps /app/node_modules ./node_modules
+# Every later stage starts from deps, so node_modules exists in one layer only.
+# Copying it into each stage took ~20 s per copy and tripled the cache export.
+FROM deps AS development
 COPY . .
 EXPOSE 3000
 CMD ["npm", "run", "start:dev"]
@@ -40,8 +41,7 @@ CMD ["npm", "run", "start:dev"]
 # -----------------------------------------------------------------------------
 # Build stage
 # -----------------------------------------------------------------------------
-FROM base AS build
-COPY --from=deps /app/node_modules ./node_modules
+FROM deps AS build
 COPY . .
 # The build copies the benchmark pack files (.sql, .yaml) into dist
 # (nest-cli.json assets); the check fails the image if any is missing.
@@ -50,12 +50,9 @@ RUN npm run build && node scripts/verify-benchmark-packs.js
 # -----------------------------------------------------------------------------
 # Production stage
 # -----------------------------------------------------------------------------
-FROM base AS production
+# deps already holds node_modules, package*.json, prisma/ and scripts/.
+FROM deps AS production
 COPY --from=build /app/dist ./dist
-COPY --from=deps /app/node_modules ./node_modules
-COPY package*.json ./
-COPY prisma ./prisma/
-COPY scripts ./scripts/
 # Build-time source commit (the git commit is the version). Declared last so a
 # new commit never invalidates the cached npm install layers above.
 ARG GIT_SHA=""

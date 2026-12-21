@@ -4,7 +4,19 @@ module.exports = {
   rootDir: '..',
   testRegex: '.*\\.spec\\.ts$',
   transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
+    '^.+\\.(t|j)s$': [
+      '@swc/jest',
+      {
+        jsc: {
+          parser: { syntax: 'typescript', decorators: true },
+          transform: { legacyDecorator: true, decoratorMetadata: true },
+          target: 'es2022',
+          keepClassNames: true,
+        },
+        module: { type: 'commonjs' },
+        sourceMaps: 'inline',
+      },
+    ],
   },
   collectCoverageFrom: [
     'src/**/*.ts',
@@ -23,9 +35,4 @@ module.exports = {
   globalTeardown: '<rootDir>/test/teardown.ts',
   testTimeout: 30000,
   verbose: true,
-  globals: {
-    'ts-jest': {
-      isolatedModules: true,
-    },
-  },
 };

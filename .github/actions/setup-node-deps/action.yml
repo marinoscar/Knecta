@@ -1,7 +1,8 @@
 name: Setup Node and dependencies
 description: >
   Install Node and the workspace dependencies. node_modules is cached on the
-  lockfile hash, so `npm ci` runs only when package-lock.json changes.
+  lockfile hash, so `npm ci` runs only when package-lock.json changes, and then
+  it installs from npm's cached downloads where it can.
 
 inputs:
   node-version:
@@ -27,7 +28,18 @@ runs:
           tools/*/node_modules
         key: node-modules-${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-${{ hashFiles('package-lock.json') }}
 
+    # Only on a node_modules miss: the packages npm downloaded for an earlier
+    # lockfile, so the install fetches only what changed.
+    - name: Restore npm download cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache@v4
+      with:
+        path: ~/.npm
+        key: npm-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+        restore-keys: |
+          npm-downloads-${{ runner.os }}-${{ runner.arch }}-
+
     - name: Install dependencies
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: npm ci
+      run: npm ci --prefer-offline
