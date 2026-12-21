@@ -505,6 +505,17 @@ The **Deep research** card in Administration (`/admin/settings/deep-research`; D
 
 PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Every cap is read once at the start of a research run (`research/budget.ts`, #348) and recorded at `metadata.research.limits`; `maxConceptToolCalls` also bounds the concept tools of the scope stage (#341). Defaults, as decided in #352: **every switch stays at its current default because its effect on answers is unmeasured** (`research.enabled` `false`, `guards.metricConformance.repair` `false`, `evidence.inPrompt` `false`; `metricConformance.enabled` and `suggestions.enabled` `true` because neither changes a prompt or the SQL), and the caps are the design values above, not tuned. No paid benchmark has run ([DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#defaults-decided-in-352)).
 
+### Activity and model call time limit (`dataAgent.activity`, `dataAgent.llm`, DA5.1, #471)
+
+What the Data Agent shows while it works, and how long one model call may take. Every key has a default, so stored settings without these blocks keep working; PATCH merges key by key (`reasoningSummary` too). Behaviour: [DATA_AGENT.md](DATA_AGENT.md) section 11.
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `activity.enabled` | `true` | | `activity` events, streamed structured calls and `metadata.activity`. Off: no event, no streaming, calls made exactly as before |
+| `activity.slowCallSeconds` | `30` | 5-600 | Silence of a model call after which `llm_slow` is sent (then again every period) |
+| `activity.reasoningSummary.enabled` | `false` | | Ask the provider for a reasoning summary where it offers one ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#reasoning-summaries-and-the-call-time-limit-da51)): `llm_thinking` events and the trace's `reasoningSummary`. Off until its cost and latency are measured |
+| `llm.callTimeoutSeconds` | `120` | 0, or 10-1800 | Time limit of one Data Agent model call, passed to the provider client and enforced between streamed fragments; 0 means none. The last attempt past it fails the step (`llm_timeout`) |
+
 ### Benchmarks settings (`benchmarks`, epic #237)
 
 The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) configures the Benchmarks feature ([BENCHMARKS.md](BENCHMARKS.md) section 13). Every key has a default, so rows saved before the block existed still parse; an invalid stored block falls back to the defaults (`resolveBenchmarksSettings`). PATCH merges the block shallowly: a patch of one key keeps the others (`prices` is replaced as a whole).
