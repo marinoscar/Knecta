@@ -682,6 +682,8 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NA
 
 CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
 
+`apps/api/test/research-e2e.pg.integration.spec.ts` (DRD.4, #450) proves a Deep research answer the same way, with the same gate and the same job: 409 `RESEARCH_DISABLED` while off, the switch on through system settings, a streamed run on the fixture warehouse (report, findings, evidence, executed queries with rows, budget, caveats), `GET /chats/:id`, the `data_agent.answer_completed` audit with the mode, "Answer now" (202, report still written), MCP `ask_question` with `mode: deep_research`, and no question or SQL text in any log line. Run it with `research-e2e.pg` in place of `benchmarks-e2e.pg` in the command above.
+
 ### Generation replay (semantic model quality)
 
 The generation replay (SMQ.10, [#318](https://github.com/marinoscar/Knecta/issues/318)) runs the whole semantic model generation graph on the built-in `knecta-fixture` suite with recorded model answers, then scores the result with the `semantic_model_vs_gold` code ([specs/BENCHMARKS.md](specs/BENCHMARKS.md), section 7). It makes no model call and needs no key. It measures the deterministic pipeline (profiling, relationship proof, metric checks, validators, merge rules), not model quality. Files: `apps/api/test/benchmark/generation-replay/`, spec `apps/api/test/benchmark/__tests__/generation-replay.spec.ts`.

@@ -167,7 +167,7 @@ export class DataAgentService {
       },
     });
 
-    this.logger.log(`Chat ${chat.name} created by user ${userId}`);
+    this.logger.log(`Chat ${chat.id} created by user ${userId}`);
     return chat;
   }
 
@@ -324,7 +324,7 @@ export class DataAgentService {
       where: { id },
     });
 
-    this.logger.log(`Chat ${chat.name} deleted by user ${userId}`);
+    this.logger.log(`Chat ${chat.id} deleted by user ${userId}`);
   }
 
   /**
