@@ -1,0 +1,151 @@
+/**
+ * Generation runs of a semantic model as the run screens use them (SMQ.14):
+ * the run with its report (SMQ.2), its live progress, cancel, and the LLM
+ * traces of its model calls (SMQ.3). The API is the authority; these are its
+ * shapes as the web reads them.
+ */
+import { api } from './api';
+import type { LlmTraceRecord, SemanticModelRun } from '../types';
+
+export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed';
+export type RunPhaseStatus = 'done' | 'partial' | 'skipped' | 'failed';
+
+export interface RunPhaseReport {
+  name: string;
+  status: RunPhaseStatus;
+  llmCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  warehouseQueries: number;
+  ms: number;
+}
+
+/** What a regeneration run covers (SMQ.16). */
+export type RegenerationScope = 'datasets' | 'failed_tables' | 'new_tables';
+
+/** `report.regeneration` of a regeneration run (SMQ.16): scope, merge counts and element ids per outcome. */
+export interface RegenerationReport {
+  semanticModelId: string;
+  scope: RegenerationScope;
+  datasets: string[];
+  tables: string[];
+  includeMetrics: boolean;
+  baseModelVersion: number;
+  modelVersion: number;
+  merge: {
+    replaced: number;
+    unchanged: number;
+    added: number;
+    keptProtected: number;
+    proposals: number;
+    keptRejected: number;
+    noLongerGenerated: number;
+    columnMissing: number;
+    notRegenerated: number;
+    renamed: number;
+  };
+  /** Element ids `kind:key` per outcome; a capped list ends with "+N more elements not listed". */
+  items: Partial<Record<'added' | 'replaced' | 'unchanged' | 'proposals' | 'keptRejected' | 'noLongerGenerated' | 'columnMissing' | 'notRegenerated', string[]>>;
+  renamed: { from: string; to: string }[];
+  outOfDateOntologies: { id: string; name: string }[];
+}
+
+/** `semantic_model_runs.report`, version 1 (docs/research/semantic-model-quality.md §5.4). Counts, names and reason codes; never a value. */
+export interface SemanticModelRunReport {
+  version: 1;
+  outcome: RunReportOutcome;
+  datasets: { selected: number; generated: number; failed: { table: string; reasonCode: string; message: string }[] };
+  relationships: {
+    kept: number;
+    rejected: number;
+    proofEnabled?: boolean;
+    checks?: { passed: number; inconclusive: number; failed: number; notChecked: number };
+    reasons?: Record<string, number>;
+  };
+  metrics: {
+    kept: number;
+    rejected: number;
+    proposed?: number;
+    answer?: 'proposed' | 'empty' | 'failed' | 'skipped';
+    answerReason?: string;
+    inconclusive?: number;
+    rejectedByReason?: Record<string, number>;
+    items?: { name: string; status: 'kept' | 'rejected'; checkStatus: string; reasonCode?: string }[];
+  };
+  validation: { fatal: string[]; warnings: string[]; autoFixes: string[] };
+  review: { ran: boolean; skippedReason?: string; findings: { elementKey?: string; message: string }[] };
+  phases: RunPhaseReport[];
+  /** Only on a regeneration run (SMQ.16). */
+  regeneration?: RegenerationReport;
+}
+
+/** What the run row carries while it runs (written by the agent as it goes). */
+export interface RunLiveProgress {
+  currentStep?: string | null;
+  currentStepLabel?: string | null;
+  completedTables?: number;
+  totalTables?: number;
+  failedTables?: string[];
+  percentComplete?: number;
+  tokensUsed?: { prompt: number; completion: number; total: number };
+}
+
+/** A run as `GET /semantic-models/runs/:runId` and `GET /semantic-models/:id/runs` return it. */
+export interface RunWithReport extends Omit<SemanticModelRun, 'progress' | 'report'> {
+  progress: RunLiveProgress | null;
+  report?: SemanticModelRunReport | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  llmCalls?: number | null;
+}
+
+/** Statuses of a run that is still going. */
+export const LIVE_RUN_STATUSES = ['pending', 'planning', 'executing'] as const;
+
+export function isRunLive(status: string): boolean {
+  return (LIVE_RUN_STATUSES as readonly string[]).includes(status);
+}
+
+/** Every run of one model, newest first (a model has few runs; the API lists them in one answer). */
+export function listModelRuns(modelId: string): Promise<RunWithReport[]> {
+  return api.get<RunWithReport[]>(`/semantic-models/${modelId}/runs`);
+}
+
+export function getRun(runId: string): Promise<RunWithReport> {
+  return api.get<RunWithReport>(`/semantic-models/runs/${runId}`);
+}
+
+/** `POST /semantic-models/runs/:runId/cancel`: the run becomes `cancelled` and its graph stops; no model is saved. */
+export function cancelRun(runId: string): Promise<RunWithReport> {
+  return api.post<RunWithReport>(`/semantic-models/runs/${runId}/cancel`);
+}
+
+/** The LLM traces of a run, in call order. Prompts can hold warehouse samples: shown, never logged. */
+export async function getRunTraces(runId: string): Promise<LlmTraceRecord[]> {
+  const res = await api.get<{ data: LlmTraceRecord[] }>(`/semantic-models/runs/${runId}/traces`);
+  return res.data;
+}
+
+/** What the wizard needs to start a run again: the same source, tables, name and instructions. */
+export interface RetryRun {
+  connectionId: string;
+  databaseName: string;
+  selectedSchemas: string[];
+  selectedTables: string[];
+  name: string | null;
+  instructions: string | null;
+}
+
+/** Router state for `/semantic-models/new` that retries a run (read by NewSemanticModelPage). */
+export function retryRunState(run: Pick<SemanticModelRun, 'connectionId' | 'databaseName' | 'selectedSchemas' | 'selectedTables' | 'name' | 'instructions'>): { retryRun: RetryRun } {
+  return {
+    retryRun: {
+      connectionId: run.connectionId,
+      databaseName: run.databaseName,
+      selectedSchemas: run.selectedSchemas,
+      selectedTables: run.selectedTables,
+      name: run.name ?? null,
+      instructions: run.instructions ?? null,
+    },
+  };
+}

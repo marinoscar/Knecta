@@ -106,11 +106,14 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   permission_denied: 'Knecta may not read this table.',
   timeout: 'The warehouse did not answer in time.',
   unknown_error: 'Something went wrong; the run log has the details.',
+  // Failed tables and the metrics answer of a run report (SMQ.2, SMQ.8; shown by SMQ.14)
+  // Also the schema drift code for a schema or table the catalog did not list (SMQ.16)
+  discovery_failed: 'Reading from the warehouse failed, so it could not be checked.',
+  llm_error: 'The model call failed (a provider error or a timeout).',
+  invalid_response: 'The model did not answer in the expected shape, even after one retry.',
   // Fields (SMQ.6, SMQ.12)
   all_empty: 'The column is empty in every profiled row.',
   not_described: 'The model gave no description for this column.',
-  // Schema drift (SMQ.16)
-  discovery_failed: 'The database catalog could not be listed, so this was not checked.',
   // Review
   referenced: 'Other elements of the model use it.',
 };

@@ -594,23 +594,26 @@ render(
 | Job | Runs when these change | What it runs |
 |-----|------------------------|--------------|
 | Agent Instructions Sync and Script Tests | `AGENTS.md`, `CLAUDE.md`, `scripts/**` | `node scripts/check-agent-sync.mjs`, `npm run test:scripts` |
-| API Typecheck and Tests | `apps/api/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate, API typecheck, API Jest tests |
-| Web Tests (1/3 to 3/3) | `apps/web/**` and the same root files | Vitest in 3 shards; the web typecheck runs on shard 1 |
+| Typecheck | `apps/api/**`, `apps/web/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate and the API typecheck when the API paths changed; the web typecheck when the web paths changed. No test shard runs a typecheck |
+| API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
+| Benchmarks End to End (fake model) | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
+| Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
 | CI Result | Always | Fails if any job failed or was cancelled |
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
 - There is no separate lint or build job. The Docker image builds are the build check.
-- `node_modules` is cached on the hash of `package-lock.json`. `npm ci` runs only on a cache miss.
+- `node_modules` is cached on the hash of `package-lock.json`. On a miss, npm's download cache (`~/.npm`) is restored and `npm ci --prefer-offline` runs.
 - The Docker layer cache has one scope per image (`api`, `web`). Only pushes to `main` write it; pull requests read it. `deploy.yml` uses the same scopes.
 - A pull-request run is cancelled by a newer push. A run on `main` is never cancelled.
 - "CI Result" is the single check to require in branch protection. A job skipped by the path filter counts as passed.
 
-Run one web shard locally:
+Run one shard locally:
 
 ```bash
-npm run test:run --workspace=web -- --shard=1/3
+npm run test:run --workspace=web -- --shard=1/4
+npm test --workspace=api -- --shard=1/2
 ```
 
 To add a job:
@@ -927,7 +930,19 @@ module.exports = {
   rootDir: '..',
   testRegex: '.*\\.spec\\.ts$',
   transform: {
-    '^.+\\.(t|j)s$': 'ts-jest',
+    '^.+\\.(t|j)s$': [
+      '@swc/jest',
+      {
+        jsc: {
+          parser: { syntax: 'typescript', decorators: true },
+          transform: { legacyDecorator: true, decoratorMetadata: true },
+          target: 'es2022',
+          keepClassNames: true,
+        },
+        module: { type: 'commonjs' },
+        sourceMaps: 'inline',
+      },
+    ],
   },
   collectCoverageFrom: [
     'src/**/*.ts',

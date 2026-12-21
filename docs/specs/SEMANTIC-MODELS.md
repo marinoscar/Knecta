@@ -29,7 +29,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
 - **Multi-Provider LLM Support**: Pluggable architecture supports OpenAI, Anthropic, and Azure OpenAI
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
-- **YAML Export**: Models can be exported in standard YAML format
+- **Import, export and validate**: Ossie 0.1.1 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
 - **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
 
@@ -55,7 +55,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                       Frontend Layer                        │
 │  React + Material UI                                        │
 │                                                               │
-│  NewSemanticModelPage (4-step wizard)                       │
+│  NewSemanticModelPage (3- or 4-step wizard)                 │
 │         ↓                                                    │
 │  AgentLog (log-style progress view)                         │
 │         ↓                                                    │
@@ -113,7 +113,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 ### Layer Responsibilities
 
 #### Frontend
-- **NewSemanticModelPage**: 4-step wizard (Select Connection → Select Database → Select Tables → Generate with AI)
+- **NewSemanticModelPage**: wizard of 4 steps for a database connection (Select Source → Select Database → Select Tables → Generate Model) or 3 for a data import (Select Source → Select Tables → Generate Model)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
 - **SemanticModelDetailPage**: 5-tab view (Overview, Datasets, Relationships, Metrics, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
@@ -436,24 +436,9 @@ GET /api/semantic-models/:id/yaml
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** `{ yaml, name, specVersion, specValid, problems }`. The YAML is the normalized document (root `version: "0.1.1"`, Knecta values in `custom_extensions`). An export is not refused when the stored model does not conform: the web editor loads a model through it to fix it, so `specValid: false` and `problems` say so instead.
-```yaml
-version: "1.0"
-datasets:
-  - name: customers
-    description: Customer information
-    table: public.customers
-    fields:
-      - name: customer_id
-        type: integer
-        description: Unique customer identifier
-        primary_key: true
-# ... full OSI YAML structure
-```
+**Response (200):** `{ yaml, name, specVersion, specValid, problems }`: the YAML editor's read. It delegates to the export code (`SemanticModelsService.exportDocument`, `format=yaml`, `spec=0.1.1`), so the YAML is byte for byte the downloaded file: the normalized document (root `version: "0.1.1"`, Knecta values in `custom_extensions`). An export is not refused when the stored model does not conform: the web editor loads a model through it to fix it, so `specValid: false` and `problems` say so instead. Not audited (downloads use `GET /:id/export`, audited `semantic_model.exported`).
 
-**Content-Type:** `application/x-yaml`
-
-**Response (404):** Model not found or model has no generated content
+**Response (404):** Model not found. **Response (400):** the model has no document.
 
 ---
 
@@ -519,6 +504,39 @@ Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `
 **Tracking upstream.** What to watch in `apache/ossie`: the dated list of spec changes (changelog) and the roadmap in the repository, tags (the next release is `0.3.0-incubating`; no tag carries `0.3.0.dev0`), and any change to `core-spec/ossie-schema.json` on `main`. Because 0.3.0.dev0 is mutable, a schema change can make the export invalid without any Knecta change; the pin keeps CI stable and a re-pin shows the difference. The business layer (`docs/specs/ONTOLOGY.md`) follows the same development version at an earlier commit; the two pins are independent and are moved on purpose.
 
 **Rule.** Storage moves to 0.3 only after a **tagged release**, in its own epic (migration of stored models, validator and generation agent). Importing 0.3 is out of scope here.
+
+### Import, export and validate (SMQ.15)
+
+Issue [#323](https://github.com/marinoscar/knecta/issues/323), epic #308. The semantic model is an Ossie 0.1.1 document that can be brought in safely, taken out as YAML or JSON, and checked on demand. Request and response shapes: [`docs/API.md`](../API.md#post-semantic-modelsidimport).
+
+```
+POST /api/semantic-models/:id/import      (semantic_models:write; If-Match to apply)
+POST /api/semantic-models/:id/validate    (semantic_models:write)
+GET  /api/semantic-models/:id/export      (semantic_models:read; audited semantic_model.exported)
+```
+
+**Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, merge, diff, sources) and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
+
+**Import pipeline.**
+1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` is refused with `OSSIE_VERSION_UNSUPPORTED`: importing the 0.3 shape is a later decision.
+2. **Check.** The same steps as a PATCH: the structural validator on a copy (auto-fixes recorded in `fixedIssues`), normalization, then the pinned Ossie 0.1.1 schema. Structural messages are turned into JSON Pointers (`Dataset[i].fields[j]` → `/semantic_model/0/datasets/i/fields/j`); every problem carries the element it falls in, so a screen can jump to it.
+3. **Merge** (mode `merge`). The imported document must pass the schema on its own; it is merged into the stored (normalized) document by name and the result must pass both checks. Merge never removes an element: model-level and dataset properties given replace the stored ones and those left out stay; fields, dataset metrics, relationships and model metrics are replaced whole by name; new names are appended in import order.
+4. **Diff.** Per kind (`dataset`, `field`, `relationship`, `metric`) the added, changed and removed element keys, with the same keys and content comparison as the element rows (SMQ.5; Knecta values compared in one shape, key order ignored), plus `modelChanged` (model-level properties) and `documentChanged`.
+5. **Sources.** Each dataset `source` is looked up on the model's connection through the discovery service (catalog listing, read-only, one call per database and schema, at most 20). Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
+6. **Apply** (not on a dry run; `If-Match` required). In one transaction the version is compared and set (409 when another write came first), the document, stats and Ossie columns are stored, and `syncElements` reconciles the rows (origin `imported` for new rows; renames keep their row). Rows of added and changed elements are then reset to `origin: imported`, `needs_review`, `not_checked`, with evidence and decision cleared. A no-op import writes nothing and keeps the version.
+
+**Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema, with its version) and `knecta` (structural and reference checks and the sources).
+
+**Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec, counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
+
+**Web** (`apps/web/src/components/semantic-models/interchange/`, service `apps/web/src/services/semanticModelInterchange.ts`):
+- **Import** (`ImportModelDialog`, full screen below `sm`): choose a file (or drop one; `.yaml`, `.yml`, `.json`, at most 1 MB, the format follows the extension) or paste the text; format YAML or JSON; mode **Merge** (the default; the label says merge never removes an element) or **Replace**. **Dry run** sends `dryRun: true` and shows the totals, a table of added, changed and removed per kind with the element keys, the source check (all found, N not found, *inconclusive* or *not checked*: never shown as passed), the warnings, the auto-fixes and the problems. **Apply import** is enabled only after a valid dry run of the same text, format and mode that changes something; it sends `If-Match: <modelVersion>`. A 409 offers **Reload**; a 422 shows the API's message and `details.problems`. Afterwards the page reloads the model and the review counts.
+- **Problems** (`ProblemList`) show the check that found each one (Ossie schema, Knecta, parse), the pointer, the line in the text (pasted or chosen YAML, through `yamlPointer.ts`) and, where the element is on the model page, a link to its tab: `/semantic-models/:id/<datasets|relationships|metrics>?element=<key>`. In the import dialog an element the import would add has no link.
+- **Validate against Ossie** (`OssieValidationDialog`) calls `POST /validate` without a body, shows the two results (Ossie schema with its version; Knecta problems, warnings, auto-fixes and the source check), and the page reloads so the header chips show the stored result.
+- **Export** is a header menu: YAML or JSON, Ossie 0.1.1 or Ossie 0.3 (marked development, export only). It downloads `GET /export?format=&spec=` and reads its headers: a development version, `X-Ossie-Lossy-Mappings` above 0 or `X-Ossie-Schema-Valid: false` turn the confirmation into a warning that says so.
+- Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
+
+**Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
 
 ---
 
@@ -629,6 +647,8 @@ POST /api/semantic-models/runs/:runId/cancel
 **Response (404):** Run not found
 
 **Response (400):** Run already completed or failed
+
+**What cancel does (SMQ.14).** The run becomes `cancelled` at once. The SSE controller reads the run status every 2 seconds while the graph runs (`CANCEL_POLL_MS`, `agent/run-cancellation.ts`) and aborts the graph through its `AbortSignal` (in-flight model calls stop too); the stream then sends `run_cancelled` and ends. The end nodes check again: `persist_model` reads the status inside its transaction and saves no model when the run is cancelled (`RunCancelledError` rolls it back), `fail_run` does not overwrite it, and `updateRunStatus(..., 'failed')` keeps a cancelled run cancelled. Token usage is still recorded. A cancelled run has no report.
 
 ---
 
@@ -859,6 +879,7 @@ POST /api/semantic-models/runs/:runId/stream
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
 | `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
 | `run_error` | `{ message, report? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved |
+| `run_cancelled` | `{ message }` | The run was cancelled (SMQ.14); no model was saved |
 
 **Error Responses:**
 - **409 Conflict** - Run already executing (claimRun failed)
@@ -956,7 +977,7 @@ Keys are **never** exposed to frontend or logged.
 
 The agent executes autonomously with read-only access and safety guardrails:
 
-1. User selects connection, database, and tables via 4-step wizard
+1. User selects connection, database, and tables via the wizard (4 steps; 3 for a data import)
 2. Agent executes table-by-table discovery and generation automatically
 3. All queries are read-only with timeouts, row limits, and keyword blocking
 4. Real-time progress is streamed via SSE to the AgentLog component
@@ -2099,36 +2120,35 @@ const {
 
 File: `apps/web/src/pages/NewSemanticModelPage.tsx`
 
-**Purpose:** 4-step wizard for creating semantic models
+**Purpose:** wizard for creating semantic models: 4 steps from a database connection, 3 from a data import (the "Select Database" step is skipped)
 
 **Steps:**
 
-#### Step 1: Select Connection
-- Dropdown list of user's database connections
-- Shows connection name, database type, host
-- Filters to only show connections with discovery support (PostgreSQL, Snowflake, S3 and Azure Blob today)
+#### Step 1: Select Source
+- Toggle: Database Connection or Data Import
+- A connection: dropdown of tested connections (name, database type)
+- A data import: dropdown of ready imports
 
-#### Step 2: Select Database
-- Dropdown list of databases from selected connection
+#### Step 2: Select Database (connection only)
+- Dropdown list of databases (bucket, container) from the selected connection
 - Fetched via `/api/connections/:id/databases`
 
 #### Step 3: Select Tables
-- Tree view of schemas and tables
-- Checkboxes for multi-selection
-- Shows table row counts
-- Search/filter tables by name
+- Tables grouped by schema, checkboxes for multi-selection, row counts
+- **Search tables** (SMQ.14): filters by table name or `schema.table`; "Select All" selects the tables that match the search; no match says so
 
 #### Step 4: Generate Model
-- Summary of selections
-- "Start Generation" button
-- Opens agent UI with real-time progress
+- Summary of selections, model name (required) and instructions for the agent (optional)
+- "Start Agent" button opens the run view (`AgentLog`) with real-time progress
 
-**Agent UI:**
+**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the same connection, database and tables, **and the model name and the instructions**. It goes straight to the last step. The selections survive the effects that reset them when the connection or the database changes.
+
+**Agent UI** (`AgentLog`):
 - Linear progress bar showing percentage completion
-- Elapsed timer (mm:ss format)
+- Elapsed timer (mm:ss format) and tokens split into prompt and completion (`1,500 in · 800 out`)
 - Per-table status list (discovering → generating → complete/failed)
-- Failed tables warning on completion
-- Auto-redirect to detail page on success
+- **Cancel run** while the run is running (needs `semantic_models:generate`): asks first, then `POST /semantic-models/runs/:runId/cancel`; the view shows "The run was cancelled. No model was saved." (also on the `run_cancelled` event)
+- On completion with a model it goes to the model's **Run report** tab (`/semantic-models/:id/run-report`) instead of a success line
 
 ---
 
@@ -2174,7 +2194,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
-**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import** (disabled until SMQ.15), **Schema changes** (SMQ.16, opens the drift dialog), **Export YAML**, **Delete** (the write actions need `semantic_models:write`).
+**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import**, **Schema changes** (SMQ.16, opens the drift dialog), **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
@@ -2183,8 +2203,32 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Datasets**: the dataset and field editor below (SMQ.12).
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
-- **Run report** (`RunReportSummary`): outcome and counts of the last run, from the run `report` (see "Run report").
-- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
+- **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
+- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
+
+#### Run report tab (`RunReportTab`, SMQ.14, #322)
+
+Components in `apps/web/src/components/semantic-models/runs/`. It reads the model's runs (`GET /semantic-models/:id/runs`, newest first, each with its `report`) and shows the newest, or the run named by `?run=<id>`; a **Run** selector lists older runs when there are more than one. A run that is still going shows its live progress instead (see "Reopening a run").
+
+`RunReportView`, in the order of mock 4:
+- **Header**: "Run of <day month, time>", duration, tables selected, "Kept with the model, so you can open it again at any time." and the outcome chip (`Completed`, `Finished with warnings`, `Failed`).
+- **Merge report** (SMQ.16): a regeneration run's report carries a `regeneration` block, shown under the header as `RegenerationSummary` (see "Regenerating part of a model: web"). A first generation run has none and shows nothing here.
+- **Four tiles**: Datasets (generated of selected; failed count), Relationships (kept; proven, not proven, not checked, rejected from `relationships.checks`), Metrics (kept; rejected by checks, or "No usable answer from the model"), Ossie schema (Valid or the problem count; spec version of the stored model on the newest run, errors and warnings of the report).
+- **Review these first**: the fatal issues of a failed run; one row per failed table (reason sentence; **Retry this table** opens the page's regeneration flow with `{ scope: 'failed_tables', tables: [table] }`, and is hidden without `semantic_models:generate` or once a later run recovered the table, that is when it is no longer in the model's outstanding `failedTables`); the unproven relationships (`checks.inconclusive`, up to three named from `GET /elements?kind=relationship&check=inconclusive&status=needs_review`) with "Open relationships" (`/relationships?check=inconclusive`); metrics waiting for a decision with "Review metrics" (`/metrics?status=needs_review`), or "No metrics were proposed" when the metrics answer failed.
+- **Rejected by checks**: Kind, Element, Reason, 10 per page. For the newest run the rows are the model's elements rejected by a check (`GET /elements?status=rejected&check=failed`, paged by the API); for an older run, the rejected metrics of its report (its rejected relationships are only counted). A table on desktop, cards on a phone.
+- **Steps of the run**: the report phases grouped as a person reads them (Profile the tables; Describe datasets and fields; Find and prove relationships; Propose and check metrics; Assemble the model; Verify and validate against Ossie), each `Done`, `Partly done` (`12 of 13` for profile and describe), `Skipped`, `Failed` or `Not reached`. An unknown phase is listed by its name, never dropped.
+- **Cost of the run**: model calls, tokens in and out, warehouse queries ("all read-only"), and "Open the trace of each model call" (`RunTracesDialog`, `GET /semantic-models/runs/:runId/traces`, full screen on a phone) for a person with `semantic_models:read`.
+- A run recorded before reports existed shows the empty state "No report for this run"; a cancelled run shows "This run was cancelled".
+
+#### Reopening a run (SMQ.14)
+
+- **Runs list** (`SemanticModelsPage`, Runs tab): every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
+- **Run page**: a run that is still going shows `RunProgressView`: the current step, percent, tables done, tokens in and out, and **Cancel run**. It polls `GET /semantic-models/runs/:runId` every 3 seconds (`RUN_POLL_MS`) and never calls the SSE stream, which starts the run. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run shows its report here with **Retry**.
+- **Cancel** (run view, run page): `POST /semantic-models/runs/:runId/cancel` after a confirmation ("Cancel this run?"); needs `semantic_models:generate`.
+
+**Endpoints used:** `GET /semantic-models/:id/runs`, `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel`, `GET /semantic-models/runs/:runId/traces`, `GET /semantic-models/:id/elements` (rejected and unproven elements of the newest run).
+
+**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-live-*.png` (a reopened run still going), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's table step with its search) and `web-semantic-model-run-view-*.png` (the run view with **Cancel run**).
 
 #### Metrics review screen (`MetricsReviewTab`)
 
@@ -2230,8 +2274,8 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 
 - **One flow** (`useRegenerationFlow`), owned by the page: every entry point (Regenerate this dataset, Retry this table, Retry failed tables, Add the new tables, Regenerate the datasets whose columns changed) opens the same confirm dialog.
 - **Confirm dialog** (`RegenerateDialog`; full screen on a phone): what the run covers, and what happens to the review: accepted or edited elements are kept and a different new version waits as a proposal; unedited elements still waiting for review are replaced; rejected elements stay rejected; nothing is deleted (an element no longer generated, or a field whose column is gone, stays flagged). Optional instructions (at most 2,000 characters, counted) and **Propose metrics again** (`includeMetrics`, off by default). For failed tables, each outstanding table with its reason sentence and a checkbox (all ticked). It sends `POST /semantic-models/:id/runs` with `If-Match: <modelVersion>`; a refusal is shown in words by code (`RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`, `NO_FAILED_TABLES`, `TABLES_IN_MODEL`, `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES`, `MODEL_EMPTY`) and the dialog stays open.
-- **Run view** (`RegenerationRunDialog`): the existing `AgentLog` streams `POST /semantic-models/runs/:runId/stream` (new optional props `onFinished`, `onViewModel`, `viewModelLabel`, so it stays on the model page). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Closing before the end says the run keeps working on the server; closing reloads the model and the counts.
-- **Merge report** (`RegenerationSummary`): scope and version (`base → new`), counts per outcome (added, replaced, unchanged, new versions to compare, kept rejected, no longer generated, column missing, not regenerated), a "Needs your attention" list for the outcomes that ask for it, renamed datasets, the ontologies now out of date (links), and the element ids of each outcome on demand. The Run report tab will render the same component once the full report screen (SMQ.14) lands.
+- **Run view** (`RegenerationRunDialog`): the existing `AgentLog` streams `POST /semantic-models/runs/:runId/stream` (new optional props `onFinished`, called with `completed`, `error` or `cancelled`, `onViewModel` and `viewModelLabel`; with `onViewModel` it stays on the model page instead of moving to the Run report tab, and a cancelled run says the model was not changed). When the run ends, `GET /semantic-models/runs/:runId` gives the report and its `regeneration` block is shown as `RegenerationSummary`. Closing before the end says the run keeps working on the server; closing reloads the model and the counts.
+- **Merge report** (`RegenerationSummary`): scope and version (`base → new`), counts per outcome (added, replaced, unchanged, new versions to compare, kept rejected, no longer generated, column missing, not regenerated), a "Needs your attention" list for the outcomes that ask for it, renamed datasets, the ontologies now out of date (links), and the element ids of each outcome on demand. The Run report tab renders the same component for a regeneration run.
 - **Schema changes** (`SchemaDriftDialog`, from the header and the Overview card): `GET /semantic-models/:id/drift`. A headline that never says "No changes found" unless `status` is `checked`; `inconclusive` reads "Could not check the database", `partial` says the changes cover only what was read; a **Not checked** list names each schema or table that could not be read with its reason sentence. Then new tables (checkboxes, "Failed in an earlier run" chip, **Add the new tables** → scope `new_tables`), tables no longer in the database, column changes (new, removed, changed type) with **Regenerate** for the datasets they touch (scope `datasets`), and the count of computed fields not compared. Add and Regenerate need `semantic_models:generate`.
 - **Proposals**: a list row whose element has `regeneratedProposal` carries the chip **New version available** (dataset list, fields, relationships, metrics). The dataset detail, the field panel, the relationship panel and the metric panel show a notice with **Compare** (`ProposalNotice`). The compare dialog (`ProposalCompareDialog`; full screen on a phone) reads `GET /elements/:elementId` and shows the current fragment and the regenerated one as YAML side by side from `md` (one under the other on a phone); changed lines carry a sign (− / +), a tint and screen-reader words, never colour alone (`fragmentDiff.ts`, a line LCS). **Apply new version** / **Keep current** send `POST .../proposal` with `If-Match` set to the version the compare view was read at; 409 `MODEL_VERSION_STALE` or `NO_PROPOSAL` offers Reload, 422 lists the problems, `ELEMENT_CONFLICT` says to edit by hand. Without `semantic_models:write` the compare is read-only.
 
@@ -2894,7 +2938,7 @@ apps/web/
     │   └── useDiscovery.ts                     # Schema discovery hook
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
-    │   ├── NewSemanticModelPage.tsx            # 4-step wizard
+    │   ├── NewSemanticModelPage.tsx            # 3- or 4-step wizard
     │   └── SemanticModelDetailPage.tsx         # 5-tab detail view
     ├── services/
     │   └── api.ts                              # API functions (modified)

@@ -8,12 +8,14 @@ import NewSemanticModelPage from '../../pages/NewSemanticModelPage';
 
 // Mock useNavigate and useLocation
 const mockNavigate = vi.fn();
+/** Router state of the page (a retried run sets `retryRun`). */
+let mockLocationState: unknown = null;
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom');
   return {
     ...actual,
     useNavigate: () => mockNavigate,
-    useLocation: () => ({ state: null, pathname: '/semantic-models/new', search: '', hash: '' }),
+    useLocation: () => ({ state: mockLocationState, pathname: '/semantic-models/new', search: '', hash: '' }),
   };
 });
 
@@ -135,6 +137,7 @@ const emptyImportsResponse = {
 describe('NewSemanticModelPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockLocationState = null;
 
     // Default: both lists empty so we can control per-test
     server.use(
@@ -413,6 +416,19 @@ describe('NewSemanticModelPage', () => {
       });
     });
 
+    it('filters the tables with the search box (SMQ.14)', async () => {
+      const user = await advanceToImportTablesStep();
+      await user.type(screen.getByRole('searchbox', { name: 'Search tables' }), 'prod');
+      await waitFor(() => expect(screen.queryByText('sales')).not.toBeInTheDocument());
+      expect(screen.getByText('products')).toBeInTheDocument();
+      // Select All takes only the matching tables
+      await user.click(screen.getByRole('button', { name: 'Select All' }));
+      expect(screen.getByText(/Selected: 1 table\(s\)/)).toBeInTheDocument();
+      await user.clear(screen.getByRole('searchbox', { name: 'Search tables' }));
+      await user.type(screen.getByRole('searchbox', { name: 'Search tables' }), 'zzz');
+      expect(await screen.findByText('No table matches “zzz”.')).toBeInTheDocument();
+    });
+
     it('allows selecting a table by clicking its list item button', async () => {
       const user = await advanceToImportTablesStep();
 
@@ -658,6 +674,37 @@ describe('NewSemanticModelPage', () => {
   // ================================================================
   // Permission check
   // ================================================================
+
+  describe('Retry of a run (SMQ.14)', () => {
+    it('keeps the source, the tables, the model name and the instructions', async () => {
+      mockLocationState = {
+        retryRun: {
+          connectionId: 'conn-tested',
+          databaseName: 'retail',
+          selectedSchemas: ['public'],
+          selectedTables: ['public.orders', 'public.customers'],
+          name: 'Retail sales',
+          instructions: 'Amounts are in cents.',
+        },
+      };
+      server.use(
+        http.get('*/api/connections', () =>
+          HttpResponse.json({ data: { items: [buildConnectionItem()], total: 1, page: 1, pageSize: 100, totalPages: 1 } }),
+        ),
+        http.get('*/api/connections/:id/databases', () => HttpResponse.json({ data: [{ name: 'retail' }] })),
+        http.get('*/api/connections/:id/databases/:db/schemas', () => HttpResponse.json({ data: [{ name: 'public', database: 'retail' }] })),
+        http.get('*/api/connections/:id/databases/:db/schemas/:schema/tables', () =>
+          HttpResponse.json({ data: [{ name: 'orders', schema: 'public', database: 'retail', type: 'TABLE' }] }),
+        ),
+      );
+      render(<NewSemanticModelPage />);
+
+      expect(await screen.findByRole('textbox', { name: /model name/i })).toHaveValue('Retail sales');
+      expect(screen.getByRole('textbox', { name: /instructions for the agent/i })).toHaveValue('Amounts are in cents.');
+      await waitFor(() => expect(screen.getByText('• 2 table(s)')).toBeInTheDocument());
+      expect(screen.getByText('retail')).toBeInTheDocument();
+    });
+  });
 
   describe('Permission guard', () => {
     it('shows permission error when user lacks semantic_models:generate', async () => {

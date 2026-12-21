@@ -12,9 +12,10 @@
  */
 import { api, ApiError } from './api';
 import type { SemanticModelRun } from '../types';
+import type { RegenerationReport, RegenerationScope, SemanticModelRunReport } from './semanticModelRuns';
 import type { ModelElement } from './semanticModelElements';
 
-export type RegenerationScope = 'datasets' | 'failed_tables' | 'new_tables';
+export type { RegenerationScope } from './semanticModelRuns';
 
 export interface RegenerationRequest {
   scope: RegenerationScope;
@@ -102,36 +103,12 @@ export function resolveProposal(modelId: string, elementId: string, action: Prop
 
 // ---------------------------------------------------------------- run report
 
-/** `report.regeneration` of a regeneration run (SMQ.16). */
-export interface RegenerationReport {
-  semanticModelId: string;
-  scope: RegenerationScope;
-  datasets: string[];
-  tables: string[];
-  includeMetrics: boolean;
-  baseModelVersion: number;
-  modelVersion: number;
-  merge: {
-    replaced: number;
-    unchanged: number;
-    added: number;
-    keptProtected: number;
-    proposals: number;
-    keptRejected: number;
-    noLongerGenerated: number;
-    columnMissing: number;
-    notRegenerated: number;
-    renamed: number;
-  };
-  /** Element ids `kind:key` per outcome; a capped list ends with "+N more elements not listed". */
-  items: Partial<Record<'added' | 'replaced' | 'unchanged' | 'proposals' | 'keptRejected' | 'noLongerGenerated' | 'columnMissing' | 'notRegenerated', string[]>>;
-  renamed: { from: string; to: string }[];
-  outOfDateOntologies: { id: string; name: string }[];
-}
+/** `report.regeneration` of a regeneration run: one type, kept with the run report's own types. */
+export type { RegenerationReport } from './semanticModelRuns';
 
 /** The regeneration block of a run's report, when the run is a regeneration. */
 export function regenerationOf(run: { report?: unknown } | null | undefined): RegenerationReport | null {
-  const r = (run?.report as { regeneration?: RegenerationReport } | null | undefined)?.regeneration;
+  const r = (run?.report as Pick<SemanticModelRunReport, 'regeneration'> | null | undefined)?.regeneration;
   return r && typeof r === 'object' && r.merge ? r : null;
 }
 

@@ -1,0 +1,190 @@
+/**
+ * SMQ.15 (#323): a semantic model as an Ossie document. Import with a dry
+ * run, validate on demand (Ossie schema and Knecta's checks), and export as
+ * YAML or JSON in the stored 0.1.1 shape or the Ossie 0.3 development shape.
+ *
+ * Applying an import sends `If-Match` with the model version the page loaded;
+ * the API answers 409 `MODEL_VERSION_STALE` when it is no longer current.
+ */
+import { api } from './api';
+import type { ElementKind } from './semanticModelElements';
+
+export type InterchangeFormat = 'yaml' | 'json';
+export type ImportMode = 'replace' | 'merge';
+/** `0.1.1` is the stored shape; `0.3` is Ossie 0.3.0.dev0, development and export only. */
+export type ExportSpec = '0.1.1' | '0.3';
+
+/** One located problem. Messages name elements and keys, never document text. */
+export interface LocatedProblem {
+  source: 'ossie' | 'knecta' | 'parse';
+  severity: 'error' | 'warning';
+  /** JSON Pointer (RFC 6901) into the document; '' for the root or when unknown. */
+  pointer: string;
+  message: string;
+  code?: string;
+  /** The dataset, field, relationship or metric the pointer falls in. */
+  element?: { kind: ElementKind; key: string } | null;
+  /** Merge only: the pointer is into the imported document or the merged result. */
+  document?: 'imported' | 'result';
+  /** 1-based, for a parse error of the text. */
+  line?: number;
+  column?: number;
+}
+
+export interface KindDiff {
+  added: string[];
+  changed: string[];
+  removed: string[];
+}
+
+export interface DiffCounts {
+  added: number;
+  changed: number;
+  removed: number;
+}
+
+export const ELEMENT_KINDS: ElementKind[] = ['dataset', 'field', 'relationship', 'metric'];
+
+/** Whether every dataset `source` names a table or view on the model's connection. */
+export interface SourceCheck {
+  /** `checked`: every source was looked up; `inconclusive`: some could not be; `skipped`: no lookup ran. */
+  status: 'checked' | 'inconclusive' | 'skipped';
+  checked: number;
+  missing: { dataset: string; source: string; pointer: string }[];
+  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'listing_failed' | 'limit' }[];
+  reason?: 'discovery_unavailable' | 'no_datasets';
+}
+
+export interface ImportBody {
+  document: string | Record<string, unknown>;
+  format?: InterchangeFormat;
+  mode: ImportMode;
+  dryRun?: boolean;
+}
+
+export interface ImportResult {
+  dryRun: boolean;
+  mode: ImportMode;
+  valid: boolean;
+  problems: LocatedProblem[];
+  warnings: LocatedProblem[];
+  fixedIssues: string[];
+  diff: Record<ElementKind, KindDiff> | null;
+  counts: (Record<ElementKind, DiffCounts> & { total: DiffCounts }) | null;
+  modelChanged: boolean;
+  documentChanged: boolean;
+  sources: SourceCheck;
+  specVersion: string;
+  modelVersion: number;
+  elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
+}
+
+export interface ValidateResult {
+  /** True when the stored model was checked and its Ossie columns updated. */
+  stored: boolean;
+  modelVersion: number;
+  validatedAt: string;
+  ossie: { specVersion: string; valid: boolean; problems: LocatedProblem[]; truncated: boolean };
+  knecta: {
+    valid: boolean;
+    problems: LocatedProblem[];
+    warnings: LocatedProblem[];
+    fixedIssues: string[];
+    sources: SourceCheck;
+  };
+}
+
+export interface ExportedModelFile {
+  text: string;
+  fileName: string;
+  contentType: string;
+  specVersion: string | null;
+  /** `development` for Ossie 0.3 (an unreleased, mutable upstream version). */
+  specStatus: 'released' | 'development' | null;
+  /** Against the pinned JSON Schema of that version; null when the header is absent. */
+  schemaValid: boolean | null;
+  /** 0.3 only: mappings that could not carry information portably. */
+  lossyMappings: number | null;
+}
+
+/**
+ * `POST /semantic-models/:id/import`. A dry run needs no version; applying
+ * sends `If-Match: "<modelVersion>"`.
+ */
+export function importSemanticModel(modelId: string, body: ImportBody, modelVersion?: number): Promise<ImportResult> {
+  return api.post<ImportResult>(
+    `/semantic-models/${modelId}/import`,
+    body,
+    modelVersion !== undefined ? { headers: { 'If-Match': `"${modelVersion}"` } } : undefined,
+  );
+}
+
+/**
+ * `POST /semantic-models/:id/validate`. Without a document the stored model
+ * is checked and its Ossie result stored; with one (the YAML tab's unsaved
+ * text) that text is checked and nothing is stored.
+ */
+export function validateSemanticModelDocument(
+  modelId: string,
+  body?: { document: string | Record<string, unknown>; format?: InterchangeFormat },
+): Promise<ValidateResult> {
+  return api.post<ValidateResult>(`/semantic-models/${modelId}/validate`, body ?? {});
+}
+
+function attachmentName(header: string | null, fallback: string): string {
+  const match = header ? /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header) : null;
+  return match ? decodeURIComponent(match[1]) : fallback;
+}
+
+/** `GET /semantic-models/:id/export?format=&spec=`: the document and what its headers say. */
+export async function exportSemanticModel(modelId: string, format: InterchangeFormat, spec: ExportSpec): Promise<ExportedModelFile> {
+  const response = await api.getRaw(`/semantic-models/${modelId}/export?format=${format}&spec=${spec}`);
+  const h = response.headers;
+  const valid = h.get('X-Ossie-Schema-Valid');
+  const lossy = h.get('X-Ossie-Lossy-Mappings');
+  const status = h.get('X-Ossie-Spec-Status');
+  return {
+    text: await response.text(),
+    fileName: attachmentName(h.get('Content-Disposition'), `semantic_model.${format}`),
+    contentType: h.get('Content-Type') ?? (format === 'json' ? 'application/json' : 'application/yaml'),
+    specVersion: h.get('X-Ossie-Spec-Version'),
+    specStatus: status === 'released' || status === 'development' ? status : null,
+    schemaValid: valid === 'true' ? true : valid === 'false' ? false : null,
+    lossyMappings: lossy !== null && lossy !== '' && Number.isFinite(Number(lossy)) ? Number(lossy) : null,
+  };
+}
+
+/** The tab of the model page where an element kind is reviewed. */
+export function elementTab(kind: ElementKind): 'datasets' | 'relationships' | 'metrics' {
+  if (kind === 'relationship') return 'relationships';
+  if (kind === 'metric') return 'metrics';
+  return 'datasets';
+}
+
+/** A link to an element on the model page: its tab, with `?element=<key>`. */
+export function elementLink(modelId: string, element: { kind: ElementKind; key: string }): string {
+  return `/semantic-models/${modelId}/${elementTab(element.kind)}?element=${encodeURIComponent(element.key)}`;
+}
+
+/** Words for the source check: never "passed" unless every source was looked up and found. */
+export function sourceCheckSentence(s: SourceCheck): { severity: 'success' | 'warning' | 'info'; text: string } {
+  const n = (k: number, word: string) => `${k.toLocaleString('en-US')} ${word}${k === 1 ? '' : 's'}`;
+  if (s.status === 'skipped') {
+    const why =
+      s.reason === 'no_datasets'
+        ? 'the document has no datasets'
+        : s.reason === 'discovery_unavailable'
+          ? 'the connection could not be reached'
+          : 'the structure is not valid';
+    return { severity: 'info', text: `Dataset sources were not checked: ${why}.` };
+  }
+  if (s.status === 'inconclusive') {
+    const found = s.checked - s.missing.length;
+    return {
+      severity: 'warning',
+      text: `Source check inconclusive: ${n(s.unchecked.length, 'source')} could not be looked up${s.missing.length ? `, ${n(s.missing.length, 'source')} not found` : ''}${found > 0 ? `, ${found.toLocaleString('en-US')} found` : ''}.`,
+    };
+  }
+  if (s.missing.length > 0) return { severity: 'warning', text: `${n(s.missing.length, 'dataset source')} not found on the connection.` };
+  return { severity: 'success', text: `All ${n(s.checked, 'dataset source')} found on the connection.` };
+}

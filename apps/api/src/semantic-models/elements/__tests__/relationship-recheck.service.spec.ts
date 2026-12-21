@@ -93,7 +93,12 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
     expect(Object.keys(audit.meta).sort()).toEqual(
       ['checkStatus', 'documentChanged', 'elementId', 'key', 'modelVersion', 'ms', 'reasonCode', 'semanticModelId', 'warehouseQueries'].sort(),
     );
-    expect(JSON.stringify(audit.meta)).not.toMatch(/c1|zz|North|SELECT/i);
+    // Random UUIDs (semanticModelId, elementId) can contain hex like "c1": strip them first.
+    const metaWithoutUuids = JSON.stringify(audit.meta).replace(
+      /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+      '',
+    );
+    expect(metaWithoutUuids).not.toMatch(/c1|zz|North|SELECT/i);
   });
 
   it('a statement that cannot run is inconclusive, never passed', async () => {

@@ -6,26 +6,21 @@
  * `/semantic-models/:id/<overview|datasets|relationships|metrics|run-report|yaml>`.
  *
  * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12 and
- * the Relationships tab is SMQ.13; the Run report shows the last run's
- * outcome until SMQ.14. Write controls need `semantic_models:write`.
+ * the Relationships tab is SMQ.13; the Run report tab is SMQ.14. Write
+ * controls need `semantic_models:write`.
  * SMQ.16: "Schema changes" (drift), "Keep the model up to date" on Overview
- * and regeneration of datasets or failed tables (`semantic_models:generate`).
+ * and regeneration of datasets or failed tables (`semantic_models:generate`),
+ * also "Retry this table" on the Run report.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
-  AlertTitle,
   Box,
-  Button,
   Card,
   CardContent,
   Chip,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Divider,
   Snackbar,
   Tab,
@@ -42,16 +37,20 @@ import {
   Sync as DriftIcon,
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
-import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel, validateSemanticModel } from '../services/api';
+import { getSemanticModel, exportSemanticModelYaml, deleteSemanticModel } from '../services/api';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
-import type { SemanticModel, SemanticModelValidation } from '../types';
+import type { SemanticModel } from '../types';
+import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
+import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
+import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
+import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
 import { usePermissions } from '../hooks/usePermissions';
 import { YamlEditor } from '../components/semantic-models/YamlEditor';
 import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
 import { MetricsReviewTab } from '../components/semantic-models/review/MetricsReviewTab';
+import { RunReportTab } from '../components/semantic-models/runs/RunReportTab';
 import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
-import { RunReportSummary } from '../components/semantic-models/review/RunReportSummary';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
@@ -80,19 +79,6 @@ function asTab(segment: string | undefined): ModelTab {
 /** The address of a tab of a model. */
 export function modelTabPath(id: string, tab: ModelTab): string {
   return tab === 'overview' ? `/semantic-models/${id}` : `/semantic-models/${id}/${tab}`;
-}
-
-/** Saves text as a file through a temporary object URL. */
-function downloadText(text: string, fileName: string) {
-  const blob = new Blob([text], { type: 'text/yaml' });
-  const url = window.URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.URL.revokeObjectURL(url);
 }
 
 /** The Ossie chips of the header: spec version, schema result, edit version. */
@@ -162,55 +148,6 @@ function OverviewTab({ model }: { model: SemanticModel }) {
   );
 }
 
-/** The result of "Validate against Ossie". */
-function ValidationDialog({ result, onClose }: { result: SemanticModelValidation | null; onClose: () => void }) {
-  const problems = result?.problems ?? [];
-  const fatal = result?.fatalIssues ?? [];
-  return (
-    <Dialog open={result !== null} onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="ossie-validation-title">
-      <DialogTitle id="ossie-validation-title">Validate against Ossie</DialogTitle>
-      <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        {result?.isValid ? (
-          <Alert severity="success">{result.specVersion ? `The model is valid against the Ossie ${result.specVersion} schema.` : 'The model is valid against the Ossie schema.'}</Alert>
-        ) : (
-          <Alert severity="error">
-            <AlertTitle>{`${(problems.length + fatal.length).toLocaleString('en-US')} ${problems.length + fatal.length === 1 ? 'problem' : 'problems'}`}</AlertTitle>
-            <Box component="ul" sx={{ m: 0, pl: 2 }}>
-              {fatal.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-              {problems.map((p) => (
-                <li key={`${p.pointer}:${p.message}`}>
-                  <Box component="code" sx={{ fontFamily: 'monospace' }}>{p.pointer || '/'}</Box>: {p.message}
-                </li>
-              ))}
-            </Box>
-            {result?.truncated && <Typography variant="body2" sx={{ mt: 1 }}>Only the first problems are listed.</Typography>}
-          </Alert>
-        )}
-        {(result?.warnings.length ?? 0) > 0 && (
-          <Alert severity="warning">
-            <AlertTitle>Warnings</AlertTitle>
-            <Box component="ul" sx={{ m: 0, pl: 2 }}>
-              {result!.warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </Box>
-          </Alert>
-        )}
-        <Typography variant="body2" color="text.secondary">
-          Nothing was saved. The check ran on the stored model.
-        </Typography>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} sx={{ minHeight: 44 }}>
-          Close
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
-
 export default function SemanticModelDetailPage() {
   const { id, tab: tabSegment } = useParams<{ id: string; tab?: string }>();
   const tab = asTab(tabSegment);
@@ -224,8 +161,9 @@ export default function SemanticModelDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [validating, setValidating] = useState(false);
-  const [validation, setValidation] = useState<SemanticModelValidation | null>(null);
-  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
+  const [validation, setValidation] = useState<ValidateResult | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'success' | 'warning' | 'error' }>({
     open: false,
     message: '',
     severity: 'success',
@@ -319,27 +257,38 @@ export default function SemanticModelDetailPage() {
     [id, loadSummary],
   );
 
-  const handleExport = async () => {
+  const handleExport = async (choice: ExportChoice) => {
     if (!model) return;
     try {
-      const result = yaml ? { yaml } : await exportSemanticModelYaml(model.id);
-      downloadText(result.yaml, `${model.name.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.yaml`);
-      setSnackbar({ open: true, message: 'YAML exported successfully', severity: 'success' });
+      const { severity, message } = await downloadModelExport(model.id, choice);
+      setSnackbar({ open: true, message, severity });
     } catch (err) {
-      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to export YAML', severity: 'error' });
+      setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Failed to export the model', severity: 'error' });
     }
   };
 
+  /** "Validate against Ossie": checks the stored model and stores its Ossie result (the header chips). */
   const handleValidate = async () => {
     if (!model?.model) return;
     setValidating(true);
     try {
-      setValidation(await validateSemanticModel(model.model));
+      setValidation(await validateSemanticModelDocument(model.id));
+      void refresh();
     } catch (err) {
       setSnackbar({ open: true, message: err instanceof Error ? err.message : 'Validation failed to run', severity: 'error' });
     } finally {
       setValidating(false);
     }
+  };
+
+  const handleImported = (result: ImportResult) => {
+    const t = result.counts?.total;
+    setSnackbar({
+      open: true,
+      message: t ? `Imported: ${t.added} added, ${t.changed} changed, ${t.removed} removed. Imported elements need review.` : 'Imported.',
+      severity: 'success',
+    });
+    void refresh();
   };
 
   const handleDelete = async () => {
@@ -404,12 +353,17 @@ export default function SemanticModelDetailPage() {
             key: 'import',
             label: 'Import',
             Icon: ImportIcon,
-            disabled: true,
+            onClick: () => setImportOpen(true),
             hidden: !canWrite,
-            tooltip: 'Importing an Ossie document is coming soon',
           },
           { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model },
-          { key: 'export', label: 'Export YAML', Icon: DownloadIcon, onClick: () => void handleExport(), disabled: !model.model },
+          {
+            key: 'export',
+            label: 'Export',
+            Icon: DownloadIcon,
+            disabled: !model.model,
+            menu: EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
+          },
           { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void handleDelete(), hidden: !canDelete },
         ]}
       >
@@ -489,7 +443,16 @@ export default function SemanticModelDetailPage() {
             onReload={() => void refresh()}
           />
         )}
-        {tab === 'run-report' && <RunReportSummary lastRun={model.lastRun} />}
+        {tab === 'run-report' && (
+          <RunReportTab
+            key={model.modelVersion}
+            model={model}
+            metricCounts={summary?.byKind.metric ?? null}
+            canWrite={canWrite}
+            onRetryTable={canGenerate ? (table) => regeneration.start({ scope: 'failed_tables', tables: [table] }) : undefined}
+            retryableTables={failedTables.map((t) => t.table)}
+          />
+        )}
         {tab === 'yaml' &&
           (isLoadingYaml ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
@@ -508,7 +471,21 @@ export default function SemanticModelDetailPage() {
           ))}
       </Box>
 
-      <ValidationDialog result={validation} onClose={() => setValidation(null)} />
+      <OssieValidationDialog
+        result={validation}
+        onClose={() => setValidation(null)}
+        linkFor={(p) => (p.element ? elementLink(model.id, p.element) : null)}
+      />
+      {canWrite && (
+        <ImportModelDialog
+          open={importOpen}
+          modelId={model.id}
+          modelVersion={model.modelVersion}
+          onClose={() => setImportOpen(false)}
+          onImported={handleImported}
+          onReload={() => void refresh()}
+        />
+      )}
       <SchemaDriftDialog open={driftOpen} modelId={model.id} canGenerate={canGenerate} onClose={() => setDriftOpen(false)} onRegenerate={regeneration.start} />
       {regeneration.dialogs}
 

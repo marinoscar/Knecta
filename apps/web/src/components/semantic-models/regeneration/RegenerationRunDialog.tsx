@@ -21,12 +21,12 @@ export interface RegenerationRunDialogProps {
 
 export function RegenerationRunDialog({ runId, title, onClose }: RegenerationRunDialogProps) {
   const { isPhone } = useBreakpoint();
-  const [ended, setEnded] = useState<'completed' | 'error' | null>(null);
+  const [ended, setEnded] = useState<'completed' | 'error' | 'cancelled' | null>(null);
   const [report, setReport] = useState<RegenerationReport | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
 
   const onFinished = useCallback(
-    (outcome: 'completed' | 'error') => {
+    (outcome: 'completed' | 'error' | 'cancelled') => {
       setEnded(outcome);
       if (outcome !== 'completed' || !runId) return;
       getSemanticModelRun(runId)
