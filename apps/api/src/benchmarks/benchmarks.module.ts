@@ -14,6 +14,8 @@ import { BenchmarkChecksController } from './benchmark-checks.controller';
 import { BenchmarksService } from './runner/benchmarks.service';
 import { LlmModule } from '../llm/llm.module';
 import { ControlArmService } from './control/control-arm.service';
+import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
+import { GeneratedSemanticsService } from './generated/generated-semantics.service';
 
 /**
  * Benchmarks (epic #237, docs/specs/BENCHMARKS.md). Suites: registry of the
@@ -30,6 +32,7 @@ import { ControlArmService } from './control/control-arm.service';
     DiscoveryModule,
     SettingsModule,
     LlmModule,
+    SemanticModelsModule,
   ],
   controllers: [BenchmarkSuitesController, BenchmarkChecksController],
   providers: [
@@ -39,7 +42,8 @@ import { ControlArmService } from './control/control-arm.service';
     BenchmarksService,
     ComponentChecksService,
     ControlArmService,
+    GeneratedSemanticsService,
   ],
-  exports: [SuiteRegistry, SuiteInstallService, TrialExecutor, BenchmarksService],
+  exports: [SuiteRegistry, SuiteInstallService, TrialExecutor, BenchmarksService, GeneratedSemanticsService],
 })
 export class BenchmarksModule {}

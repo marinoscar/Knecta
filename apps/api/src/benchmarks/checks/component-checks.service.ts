@@ -8,7 +8,11 @@
  * - join paths: `JoinPathResolverService.resolve` against the joins of each
  *   multi-table reference SQL, oriented by the gold relationships;
  * - value index matches: `ValueIndexService.matchQuestion` against the pack's
- *   labelled value phrases.
+ *   labelled value phrases;
+ * - semantic model against gold (BM.19): the cached generated semantic model
+ *   (`generated/`) scored against the gold one; `skipped` when the suite has
+ *   no generated variant. It calls no model: generation is a separate,
+ *   explicit step (`POST /api/benchmarks/suites/:key/generated`).
  *
  * A run is an in-process background task (as `ValueIndexService` builds its
  * index) whose state lives in its `benchmark_check_runs` row; a run cut off
@@ -24,6 +28,7 @@ import {
   Logger,
   NotFoundException,
   OnApplicationBootstrap,
+  Optional,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import type { BenchmarkCheckRun, BenchmarkSuiteInstall } from '@prisma/client';
@@ -38,7 +43,7 @@ import { benchmarkCheckRunResultsSchema, type BenchmarkCheckRunResults } from '.
 import { extractReferenceTables, tableKey } from '../grading/retrieval';
 import { SuiteRegistry } from '../suites/suite-registry';
 import type { LoadedSuite } from '../suites/suite.types';
-import { CHECK_NAMES, type CheckQuestionResult, type CheckResult, inconclusiveCheck } from './check-types';
+import { CHECK_NAMES, type CheckQuestionResult, type CheckResult, checkOutcome, inconclusiveCheck } from './check-types';
 import { gradeContextPackQuestion, summarizeContextPackRecall } from './context-pack-recall';
 import {
   deriveExpectedJoins,
@@ -49,6 +54,8 @@ import {
   treeToTableKeys,
 } from './join-paths';
 import { gradeValuePhrase, summarizeValueMatches } from './value-matches';
+import { DiscoveryService } from '../../discovery/discovery.service';
+import { scoreSemanticModel, type ElementScore, type MetricScore } from '../generated/semantic-model-score';
 
 export type CheckRunStatus = 'running' | 'completed' | 'failed';
 export const INTERRUPTED_MESSAGE = 'Interrupted by an API restart. Start the checks again.';
@@ -76,6 +83,7 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     private readonly joinPaths: JoinPathResolverService,
     private readonly valueIndex: ValueIndexService,
     private readonly embeddings: EmbeddingService,
+    @Optional() private readonly discovery?: DiscoveryService,
   ) {}
 
   /** A run that was going when the API stopped cannot finish: mark it failed. */
@@ -203,6 +211,7 @@ export class ComponentChecksService implements OnApplicationBootstrap {
           inconclusiveCheck(CHECK_NAMES.contextPackRecall, blocker.reason),
           inconclusiveCheck(CHECK_NAMES.joinPaths, blocker.reason),
           inconclusiveCheck(CHECK_NAMES.valueIndexMatches, blocker.reason),
+          inconclusiveCheck(CHECK_NAMES.semanticModelVsGold, blocker.reason),
         ],
       };
     }
@@ -214,6 +223,7 @@ export class ComponentChecksService implements OnApplicationBootstrap {
         await this.contextPackCheck(ctx.suite, id),
         await this.joinPathCheck(ctx.suite, id, datasetTables),
         await this.valueIndexCheck(ctx.suite, id),
+        await this.semanticModelCheck(ctx),
       ],
     };
   }
@@ -369,6 +379,93 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       }
     }
     return summarizeValueMatches(perQuestion, Date.now() - started);
+  }
+
+  // ─── Semantic model against gold (BM.19) ──────────────────────────────────
+
+  /**
+   * The suite's generated semantic model scored against the gold one. One
+   * entry per element kind (`relationships`, `metrics`, `primary_keys`):
+   * passed when its F1 is 1, failed below, inconclusive when the metrics
+   * could not be evaluated. Metric values are never stored.
+   */
+  async semanticModelCheck(ctx: RunContext): Promise<CheckResult> {
+    const started = Date.now();
+    const name = CHECK_NAMES.semanticModelVsGold;
+    const install = ctx.install;
+    if (!install?.generatedSemanticModelId || install.generatedStatus !== 'ready') {
+      return {
+        ...inconclusiveCheck(name, 'no_generated_semantics: generate the suite semantic model first (it spends tokens)'),
+        outcome: 'skipped',
+      };
+    }
+    if (!install.connectionId || !this.discovery) {
+      return inconclusiveCheck(name, 'no_connection: the suite has no warehouse connection to evaluate metrics on');
+    }
+    const generated = await this.prisma.semanticModel.findUnique({
+      where: { id: install.generatedSemanticModelId },
+      select: { model: true },
+    });
+    if (!generated?.model) return inconclusiveCheck(name, 'generated_model_missing: the generated semantic model was deleted');
+    const discovery = this.discovery;
+    const connectionId = install.connectionId;
+    const databaseName = install.databaseName ?? undefined;
+    let score: Awaited<ReturnType<typeof scoreSemanticModel>>;
+    try {
+      score = await scoreSemanticModel(ctx.suite.manifest.buildSemanticModel(), generated.model, async (sql) => {
+        const { data } = await discovery.executeQuery(connectionId, sql, 1, databaseName);
+        return data.rows[0]?.[0] ?? null;
+      });
+    } catch (error) {
+      return inconclusiveCheck(name, `score_failed: ${errorText(error)}`.slice(0, 500));
+    }
+    const entry = (questionId: string, s: ElementScore | MetricScore): CheckQuestionResult => {
+      const metric = 'status' in s ? s : null;
+      const outcome = metric?.status === 'inconclusive' ? 'inconclusive' : s.f1 === 1 ? 'passed' : 'failed';
+      return {
+        questionId,
+        outcome,
+        detail:
+          metric?.status === 'inconclusive'
+            ? metric.reason
+            : `${s.matched} of ${s.gold} gold matched; ${s.generated} generated (precision ${s.precision ?? 'n/a'}, recall ${s.recall ?? 'n/a'}, F1 ${s.f1 ?? 'n/a'})`,
+        data: {
+          gold: s.gold,
+          generated: s.generated,
+          matched: s.matched,
+          precision: s.precision,
+          recall: s.recall,
+          f1: s.f1,
+          missed: s.missed,
+          extra: s.extra,
+          ...(metric ? { unevaluated: metric.unevaluated, pairs: metric.pairs } : {}),
+        },
+      };
+    };
+    const perQuestion = [
+      entry('relationships', score.relationships),
+      entry('metrics', score.metrics),
+      entry('primary_keys', score.primaryKeys),
+    ];
+    return {
+      name,
+      outcome: checkOutcome(perQuestion),
+      total: perQuestion.length,
+      passed: perQuestion.filter((q) => q.outcome === 'passed').length,
+      metrics: {
+        relationshipsPrecision: score.relationships.precision,
+        relationshipsRecall: score.relationships.recall,
+        relationshipsF1: score.relationships.f1,
+        metricsPrecision: score.metrics.precision,
+        metricsRecall: score.metrics.recall,
+        metricsF1: score.metrics.f1,
+        primaryKeysPrecision: score.primaryKeys.precision,
+        primaryKeysRecall: score.primaryKeys.recall,
+        primaryKeysF1: score.primaryKeys.f1,
+      },
+      durationMs: Date.now() - started,
+      perQuestion,
+    };
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
