@@ -111,7 +111,17 @@ The parameters are stored in each hash. A hash made with other parameters is rec
 
 Every failure of steps 3-6 is the same 401 `INVALID_CREDENTIALS` ("The email or password is not correct.") and costs one Argon2 verification. A success resets the counter. Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reason`: `unknown_email`, `not_allowlisted`, `disabled`, `no_password`, `wrong_password`), `auth.password_locked`; rows hold the user id (or `unknown`, with no email) and codes, never the email, the password or a hash.
 
-**Must change.** When the credential is marked "must change at next sign-in", the response has `passwordChangeRequired: true` and the access token carries the claim `pcr: true` (also after `POST /api/auth/refresh` while the mark is set). The JWT strategy exposes it as `passwordChangeRequired` on the request user; AUTH.6 limits such a session to the change route.
+**Must change.** When the credential is marked "must change at next sign-in", the response has `passwordChangeRequired: true` and the access token carries the claim `pcr: true` (also after `POST /api/auth/refresh` while the mark is set). The JWT strategy exposes it as `passwordChangeRequired` on the request user. A single sign-on session of a user whose password is marked gets `pcr: true` too.
+
+### Changing a password and the forced change (AUTH.6)
+
+**Forced change.** `JwtAuthGuard` lets a session whose token carries `pcr: true` reach only the routes marked `@AllowDuringPasswordChange()` (`GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/auth/password/change`) and the public `POST /api/auth/refresh` and `GET /api/auth/providers`; everything else is 403 `PASSWORD_CHANGE_REQUIRED`. A personal access token never carries `pcr`, so the guard looks up the owner's credential on every PAT request and refuses the token with the same 403 while the mark is set. A mark set by an administrator during a live session takes effect at the next refresh (at most one access-token lifetime, 15 minutes).
+
+**Change route** (`POST /api/auth/password/change`, `PasswordChangeService`). Web session only: a personal access token is refused with 403 `WEB_SESSION_REQUIRED`, as the OAuth consent decision does. With a password, `currentPassword` is verified; a wrong one is 401 `INVALID_CURRENT_PASSWORD` and counts toward the same lockout as sign-in (5 failures, 15 minutes, 423), so a stolen session cannot guess the password. The new password passes the policy and must differ from the current one (`same_as_current`). The write goes through `CredentialService` (clears "must change" and the lock), then every other refresh token of the user is revoked and the caller's (from the `refresh_token` cookie, hashed as at sign-in) is kept. Audit `auth.password_changed` or `auth.password_set`, ids and counts only.
+
+**Fresh session.** `currentPassword` may be left out only when the user has no password yet or the password must change, and only when the session signed in less than 10 minutes ago; otherwise 401 `REAUTH_REQUIRED`. The sign-in time is the access token's `auth_time` claim (seconds). It is set when a session starts (single sign-on, password, device code) and stored as the session's refresh-token `created_at`; a refresh copies that time to the rotated row and into the new token, so refreshing never makes a session fresh again. A token without `auth_time` (issued before AUTH.6) is never fresh.
+
+**Sign out everywhere else.** `POST /api/auth/logout-others` revokes every refresh token of the user except the caller's (web session only; 401 without the refresh cookie, so it never signs out the caller by accident). Audit `auth.sessions_revoked` with the count.
 
 ### First administrator (`INITIAL_ADMIN_AUTH`)
 
