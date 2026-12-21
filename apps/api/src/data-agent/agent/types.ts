@@ -223,7 +223,19 @@ export interface StepResult {
     truncated?: boolean;
     /** The row cap the full query ran with */
     rowCap?: number;
+    /**
+     * The first `STATE_ROW_LIMIT` (100) rows as JSON-safe cells (DA4.21, #355):
+     * the rows the result table of the answer card shows, copies and downloads.
+     * Absent on older messages (they render the answer's Markdown table).
+     */
+    rows?: Array<Array<string | number | boolean | null>>;
   };
+  /**
+   * The result columns with their business label (DA4.21, #355): the field's
+   * `label` from the context pack YAML, else the column name; `type` inferred
+   * from the stored rows. Absent on older messages and steps without a result.
+   */
+  columns?: ResultColumn[];
   pythonResult?: {
     stdout: string;
     charts: string[];
@@ -269,6 +281,15 @@ export interface StepResultData {
   truncated: boolean;
 }
 
+/** A result column of a step (DA4.21, #355). */
+export interface ResultColumn {
+  /** Column name as the query returned it. */
+  name: string;
+  /** Business label of the field from the semantic model; the name when none matched. */
+  label: string;
+  type: 'number' | 'date' | 'boolean' | 'string';
+}
+
 // ─── Chart Specification Types ───
 
 export interface ChartSeries {
@@ -297,6 +318,12 @@ export interface ChartSpec {
   slices?: ChartSlice[] | null;
   points?: ChartPoint[] | null;
   layout?: 'vertical' | 'horizontal' | null;
+  /**
+   * Chart types the same spec can be drawn as without a new query (DA4.21,
+   * #355), the spec's own type included. The web switches between them in the
+   * browser. Absent on older messages.
+   */
+  alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
 }
 
 // ─── Verifier Artifacts ───
