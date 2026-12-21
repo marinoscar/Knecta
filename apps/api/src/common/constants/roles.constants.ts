@@ -74,6 +74,10 @@ export const PERMISSIONS = {
   // OAuth clients (MCP hosted clients)
   OAUTH_CLIENTS_READ: 'oauth_clients:read',
   OAUTH_CLIENTS_WRITE: 'oauth_clients:write',
+
+  // Benchmarks (Admin only; running one spends LLM budget)
+  BENCHMARKS_READ: 'benchmarks:read',
+  BENCHMARKS_RUN: 'benchmarks:run',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
