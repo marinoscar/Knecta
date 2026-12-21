@@ -27,6 +27,14 @@ import {
   isOntologyAvailableForAgent,
 } from './ontology-availability';
 
+/**
+ * Options of `createChat`. `benchmarkId` marks a chat the benchmark runner
+ * creates (BM.8): such a chat never appears in a chat list or its counts.
+ */
+export interface CreateChatOptions extends OntologyAvailabilityOptions {
+  benchmarkId?: string;
+}
+
 @Injectable()
 export class DataAgentService {
   private readonly logger = new Logger(DataAgentService.name);
@@ -70,7 +78,7 @@ export class DataAgentService {
   async createChat(
     data: CreateChatDto,
     userId: string,
-    options: OntologyAvailabilityOptions = {},
+    options: CreateChatOptions = {},
   ): Promise<DataChat> {
     // System-level ontology, no ownership check
     const ontology = await this.assertOntologyAvailableForAgent(
@@ -90,6 +98,7 @@ export class DataAgentService {
         ownerId: userId,
         llmProvider: data.llmProvider || null,
         ...(data.webSearchEnabled !== undefined && { webSearchEnabled: data.webSearchEnabled }),
+        ...(options.benchmarkId ? { benchmarkId: options.benchmarkId } : {}),
       },
     });
 
@@ -104,9 +113,10 @@ export class DataAgentService {
     const { page, pageSize, search, ontologyId, sortBy, sortOrder } = query;
     const skip = (page - 1) * pageSize;
 
-    // Build where clause
+    // Build where clause. Benchmark chats (BM.8) are never listed or counted.
     const where: any = {
       ownerId: userId,
+      benchmarkId: null,
     };
 
     if (search) {
