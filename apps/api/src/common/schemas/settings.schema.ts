@@ -103,6 +103,44 @@ export function resolveMcpSettings(raw: unknown): McpSettings {
 }
 
 /**
+ * Benchmark settings (epic #237, docs/specs/BENCHMARKS.md section 13). Optional
+ * block with defaults so settings rows written before it existed still parse.
+ */
+export const benchmarkPriceSchema = z.object({
+  provider: z.string().trim().min(1).max(50),
+  model: z.string().trim().min(1).max(100),
+  /** USD per million tokens. */
+  inputPerMTok: z.number().min(0).max(100000),
+  cachedInputPerMTok: z.number().min(0).max(100000).optional(),
+  outputPerMTok: z.number().min(0).max(100000),
+});
+
+export type BenchmarkPrice = z.infer<typeof benchmarkPriceSchema>;
+
+export const benchmarksSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  defaultTrials: z.number().int().min(1).max(10).default(3),
+  defaultBudgetUsd: z.number().min(0).max(100000).default(20),
+  trialTimeoutSeconds: z.number().int().min(10).max(3600).default(180),
+  /** Share of errored trials above which a run is reported unhealthy (0 to 1). */
+  healthMaxErrorRate: z.number().min(0).max(1).default(0.05),
+  maxArms: z.number().int().min(1).max(20).default(6),
+  /** Price overrides; the built-in price table covers the rest. */
+  prices: z.array(benchmarkPriceSchema).max(200).optional(),
+});
+
+export type BenchmarksSettings = z.infer<typeof benchmarksSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const benchmarksSettingsPatchSchema = benchmarksSettingsSchema.partial();
+
+/** Resolve a stored (possibly missing or partial) `benchmarks` block to full settings. */
+export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
+  const parsed = benchmarksSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : benchmarksSettingsSchema.parse({});
+}
+
+/**
  * Data Agent settings (epic #108). `grounding` tunes how the context pack is
  * built (DA2.6): how many retrieved datasets become candidates and the token
  * budget for their schemas before they are trimmed.
@@ -283,6 +321,7 @@ export const systemSettingsSchema = z.object({
     .optional(),
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
+  benchmarks: benchmarksSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

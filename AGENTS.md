@@ -563,6 +563,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `data_imports:read/write/delete` - Data import management
 - `llm_providers:read/write/delete` - LLM provider management
 - `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
+- `benchmarks:read/run` - View benchmarks and suites; start and manage them (Admin only; `run` because a benchmark spends LLM budget)
 
 ## Database Tables
 
@@ -600,6 +601,10 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `oauth_grants` - A user's approved scopes per client (one row per user and client)
 - `oauth_refresh_tokens` - Hashed, rotating refresh tokens per grant
 - `mcp_sessions` - MCP sessions (user, client, grant, idle expiry)
+- `benchmark_suite_installs` - One row per installed benchmark suite (status, links to connection, semantic model and ontology, factory hashes)
+- `benchmarks` - One benchmark (config, status, settings snapshot, spend, cached scorecard, baseline)
+- `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
+- `benchmark_check_runs` - Component-check runs (per check and per question results)
 
 ## MCP and OAuth rules
 
@@ -726,6 +731,9 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 Both OAuth variables are passed to the API container by `infra/compose/base.compose.yml`.
 
 `APP_URL` is also the OAuth issuer for MCP clients: it must be the exact public address. MCP settings (on/off, dynamic registration, client documents, redirect host allowlist, session idle, ask-question timeout) live in the `mcp` block of system settings.
+
+**Benchmarks:**
+- `BENCHMARK_DB_NAME` - Database on the PostgreSQL server that holds the built-in benchmark suite's data (default: knecta_benchmark; passed to the API container by `base.compose.yml`). Settings are in the `benchmarks` block of system settings (`docs/specs/SETTINGS.md`)
 
 **Encryption:**
 - `ENCRYPTION_KEY` - 32-byte key for AES-256-GCM encryption of connection credentials

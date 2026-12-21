@@ -15,6 +15,7 @@ import {
   systemSettingsSchema,
   resolveMcpSettings,
   resolveDataAgentSettings,
+  resolveBenchmarksSettings,
   mergeGuardSettings,
 } from '../../common/schemas/settings.schema';
 
@@ -65,6 +66,7 @@ export class SystemSettingsService {
       notifications: value.notifications,
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
+      benchmarks: resolveBenchmarksSettings(value.benchmarks),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -115,6 +117,7 @@ export class SystemSettingsService {
       notifications: value.notifications,
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
+      benchmarks: resolveBenchmarksSettings(value.benchmarks),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -211,6 +214,13 @@ export class SystemSettingsService {
       merged.dataAgent = current.dataAgent;
     }
 
+    // Benchmarks block: shallow merge over the current (resolved) values
+    if (dto.benchmarks) {
+      merged.benchmarks = { ...current.benchmarks, ...dto.benchmarks };
+    } else if (current.benchmarks) {
+      merged.benchmarks = current.benchmarks;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -246,6 +256,7 @@ export class SystemSettingsService {
       notifications: value.notifications,
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
+      benchmarks: resolveBenchmarksSettings(value.benchmarks),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
