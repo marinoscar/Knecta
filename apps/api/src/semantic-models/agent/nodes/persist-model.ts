@@ -1,6 +1,19 @@
+import { Logger } from '@nestjs/common';
 import { AgentStateType } from '../state';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
+import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
+
+const logger = new Logger('PersistModel');
+
+/**
+ * Store the run report on the run row, keeping fields of a stored report that
+ * this version does not know (later issues add fields).
+ */
+export async function readStoredReport(prisma: PrismaService, runId: string): Promise<unknown> {
+  const existing = await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { report: true } });
+  return existing?.report ?? null;
+}
 
 export function createPersistNode(prisma: PrismaService) {
   return async (state: AgentStateType) => {
@@ -32,16 +45,22 @@ export function createPersistNode(prisma: PrismaService) {
       },
     });
 
-    // Update the run
+    // Update the run, with its report (SMQ.2)
     if (state.runId) {
+      const report: SemanticModelRunReport = buildRunReport(state);
+      const stored = await readStoredReport(prisma, state.runId);
       await prisma.semanticModelRun.update({
         where: { id: state.runId },
         data: {
           status: 'completed',
           semanticModelId: semanticModel.id,
           completedAt: new Date(),
+          report: mergeRunReport(stored, report) as any,
         },
       });
+      logger.log(
+        `Run ${state.runId} completed (${report.outcome}): ${report.datasets.generated}/${report.datasets.selected} datasets, ${report.datasets.failed.length} failed tables`,
+      );
     }
 
     return {

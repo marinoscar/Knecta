@@ -410,6 +410,8 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
           .catch((e) => this.logger.warn(`Could not record the usage of run ${run.id}: ${errorText(e)}`));
       }
       const done = await this.semanticModels.getRun(run.id);
+      // SMQ.2: a model with a fatal structural issue fails the run and is not saved
+      if (done.status === 'failed') throw new Error(`The semantic-model agent failed: ${done.errorMessage ?? 'run failed'}`);
       semanticModelId = done.semanticModelId ?? null;
       if (!semanticModelId) throw new Error('The semantic-model agent produced no model');
       const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
