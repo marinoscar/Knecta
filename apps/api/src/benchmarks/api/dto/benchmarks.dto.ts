@@ -108,3 +108,14 @@ export class BenchmarkIdParamDto extends createZodDto(benchmarkIdParamSchema) {}
 
 export const trialIdParamSchema = z.object({ id: z.string().uuid(), trialId: z.string().uuid() });
 export class TrialIdParamDto extends createZodDto(trialIdParamSchema) {}
+
+// ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
+
+/** `GET /api/benchmarks/:id/compare?baseline=`. Omitted: the benchmark's stored baseline. */
+export const compareQuerySchema = z.object({ baseline: z.string().uuid().optional() });
+export class CompareQueryDto extends createZodDto(compareQuerySchema) {}
+
+/** `PATCH /api/benchmarks/:id`: set (or, with null, clear) the remembered baseline. */
+export const updateBenchmarkBodySchema = z.object({ baselineId: z.string().uuid().nullable() }).strict();
+export class UpdateBenchmarkDto extends createZodDto(updateBenchmarkBodySchema) {}
+export type UpdateBenchmarkBody = z.infer<typeof updateBenchmarkBodySchema>;

@@ -50,6 +50,7 @@ import {
 } from './estimate';
 import { scorecardToCsv } from './scorecard-csv';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
+import { compareBenchmarks, sameSuite, type BenchmarkComparison, type CompareSideInput } from '../compare';
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown): number => {
@@ -58,6 +59,8 @@ const num = (v: unknown): number => {
 };
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const TRIAL_VERDICT_SET = new Set<string>(['pass', 'fail', 'error', 'skipped']);
 
 /** How many recent completed benchmarks of a suite the estimate looks at for a usable profile. */
 const ESTIMATE_LOOKBACK = 5;
@@ -223,6 +226,94 @@ export class BenchmarksApiService {
       trials: scorecard.progress.total,
     });
     return file;
+  }
+
+  // ─── Compare with a baseline (BM.12, #249; §10) ───────────────────────────
+
+  /**
+   * Compare a benchmark with a baseline: the given one, else the benchmark's
+   * stored `baselineId`. 404 for either unknown; 400 `NO_BASELINE` with none,
+   * `INVALID_BASELINE` for itself; 409 `BENCHMARK_SUITE_MISMATCH` across
+   * suite keys or versions.
+   */
+  async compare(id: string, baselineId: string | undefined): Promise<BenchmarkComparison> {
+    const row = await this.findBenchmark(id);
+    const otherId = baselineId ?? row.baselineId;
+    if (!otherId) {
+      throw new BadRequestException({ code: 'NO_BASELINE', message: `Benchmark ${id} has no baseline: pass ?baseline=` });
+    }
+    if (otherId === id) {
+      throw new BadRequestException({ code: 'INVALID_BASELINE', message: 'A benchmark cannot be its own baseline' });
+    }
+    const other = await this.findBenchmark(otherId);
+    this.assertSameSuite(row, other);
+    const [current, baseline] = await Promise.all([this.compareSide(row), this.compareSide(other)]);
+    return compareBenchmarks({ current, baseline });
+  }
+
+  /** `PATCH /api/benchmarks/:id { baselineId }`: remember (or, with null, forget) the baseline. Audited with ids only. */
+  async setBaseline(id: string, baselineId: string | null, caller: Caller): Promise<BenchmarkDetailView> {
+    const row = await this.findBenchmark(id);
+    if (baselineId !== null) {
+      if (baselineId === id) {
+        throw new BadRequestException({ code: 'INVALID_BASELINE', message: 'A benchmark cannot be its own baseline' });
+      }
+      const other = await this.prisma.benchmark.findUnique({ where: { id: baselineId } });
+      if (!other) {
+        throw new BadRequestException({ code: 'INVALID_BASELINE', message: `Baseline benchmark ${baselineId} not found` });
+      }
+      this.assertSameSuite(row, other);
+    }
+    await this.prisma.benchmark.updateMany({ where: { id }, data: { baselineId } });
+    await this.audit(caller.id, 'benchmark.baseline_set', id, { baselineId, previousBaselineId: row.baselineId });
+    return this.get(id);
+  }
+
+  private assertSameSuite(row: Benchmark, other: Benchmark): void {
+    if (!sameSuite(row, other)) {
+      throw new ConflictException({
+        code: 'BENCHMARK_SUITE_MISMATCH',
+        message: 'Benchmarks of different suites or suite versions cannot be compared',
+        details: {
+          current: { suiteKey: row.suiteKey, suiteVersion: row.suiteVersion },
+          baseline: { suiteKey: other.suiteKey, suiteVersion: other.suiteVersion },
+        },
+      });
+    }
+  }
+
+  private async compareSide(row: Benchmark): Promise<CompareSideInput> {
+    const [scorecard, trials] = await Promise.all([
+      this.runner.getScorecard(row.id),
+      this.prisma.benchmarkTrial.findMany({
+        where: { benchmarkId: row.id },
+        orderBy: [{ slot: 'asc' }],
+        select: { id: true, questionId: true, armRef: true, trialIndex: true, verdict: true },
+      }),
+    ]);
+    return {
+      benchmark: {
+        id: row.id,
+        name: row.name,
+        status: row.status,
+        suiteKey: row.suiteKey,
+        suiteVersion: row.suiteVersion,
+        commit: row.commit,
+        semanticsState: row.semanticsState,
+        semanticsFingerprint: row.semanticsFingerprint,
+        settingsSnapshot: row.settingsSnapshot ?? null,
+        startedAt: iso(row.startedAt),
+        completedAt: iso(row.completedAt),
+      },
+      scorecard,
+      trials: trials.map((t) => ({
+        id: t.id,
+        questionId: t.questionId,
+        armRef: t.armRef,
+        trialIndex: t.trialIndex,
+        verdict: (TRIAL_VERDICT_SET.has(t.verdict ?? '') ? t.verdict : null) as CompareSideInput['trials'][number]['verdict'],
+      })),
+    };
   }
 
   // ─── Trials ───────────────────────────────────────────────────────────────
