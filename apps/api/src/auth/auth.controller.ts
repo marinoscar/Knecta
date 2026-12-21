@@ -31,8 +31,9 @@ import { MicrosoftProfile } from './strategies/microsoft.strategy';
 import { AuthProvidersResponseDto } from './dto/auth-provider.dto';
 import { CurrentUserDto } from './dto/auth-user.dto';
 
-const REFRESH_TOKEN_COOKIE = 'refresh_token';
-const COOKIE_OPTIONS = {
+export const REFRESH_TOKEN_COOKIE = 'refresh_token';
+/** Refresh cookie options, shared by single sign-on and password sign-in. */
+export const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
   sameSite: 'lax' as const,

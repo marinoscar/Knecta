@@ -189,9 +189,13 @@ describe('sign-in methods', () => {
       expect(config.get('auth.initialAdmin.password')).toBe('x');
     });
 
-    it('treats an unknown INITIAL_ADMIN_AUTH as sso', () => {
-      const config = configFor({ INITIAL_ADMIN_AUTH: 'magic' });
-      expect(config.get('auth.initialAdmin.method')).toBe('sso');
+    it('keeps an unknown INITIAL_ADMIN_AUTH so the bootstrap can refuse it', () => {
+      const config = configFor({ INITIAL_ADMIN_AUTH: ' Magic ' });
+      expect(config.get('auth.initialAdmin.method')).toBe('magic');
+    });
+
+    it('defaults INITIAL_ADMIN_AUTH to sso when unset or empty', () => {
+      expect(configFor({ INITIAL_ADMIN_AUTH: '' }).get('auth.initialAdmin.method')).toBe('sso');
     });
   });
 

@@ -13,6 +13,16 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { TokenCleanupTask } from './tasks/token-cleanup.task';
 import { isOAuthProviderEnabled } from './sign-in-methods';
 import { PasswordSettingsService } from './password/password-settings.service';
+import { PasswordHasher } from './password/password-hasher';
+import { PasswordPolicy } from './password/password-policy';
+import { PasswordGenerator } from './password/password-generator';
+import { CredentialService } from './password/credential.service';
+import { UnknownLoginAttempts } from './password/login-attempts';
+import { LoginRateLimiter, LoginRateLimitGuard } from './password/login-rate-limit.guard';
+import { PasswordEnabledGuard } from './password/password-enabled.guard';
+import { PasswordLoginService } from './password/password-login.service';
+import { PasswordAuthController } from './password/password-auth.controller';
+import { InitialAdminPasswordBootstrap } from './password/initial-admin-bootstrap.service';
 
 @Module({
   imports: [
@@ -39,7 +49,7 @@ import { PasswordSettingsService } from './password/password-settings.service';
     // System settings: the auth.password block (AUTH.8)
     SettingsModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, PasswordAuthController],
   providers: [
     AuthService,
     // Each OAuth strategy is registered only when its client id and secret are
@@ -60,7 +70,26 @@ import { PasswordSettingsService } from './password/password-settings.service';
     JwtStrategy,
     TokenCleanupTask,
     PasswordSettingsService,
+    // Email and password sign-in (AUTH.4)
+    PasswordHasher,
+    PasswordPolicy,
+    PasswordGenerator,
+    CredentialService,
+    UnknownLoginAttempts,
+    LoginRateLimiter,
+    LoginRateLimitGuard,
+    PasswordEnabledGuard,
+    PasswordLoginService,
+    InitialAdminPasswordBootstrap,
   ],
-  exports: [AuthService, JwtModule, PasswordSettingsService],
+  exports: [
+    AuthService,
+    JwtModule,
+    PasswordSettingsService,
+    PasswordPolicy,
+    PasswordGenerator,
+    CredentialService,
+    PasswordEnabledGuard,
+  ],
 })
 export class AuthModule {}

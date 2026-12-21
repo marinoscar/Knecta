@@ -374,6 +374,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `GET /api/auth/google/callback` - OAuth callback
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 unless `AUTH_PASSWORD_ENABLED=true`; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices

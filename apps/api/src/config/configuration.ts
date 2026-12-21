@@ -72,8 +72,9 @@ export default () => {
       enabled: parsePasswordEnabled(process.env.AUTH_PASSWORD_ENABLED),
     },
     initialAdmin: {
-      // 'sso' (default) or 'password'
-      method: process.env.INITIAL_ADMIN_AUTH?.trim().toLowerCase() === 'password' ? 'password' : 'sso',
+      // 'sso' (default) or 'password'. Kept raw (trimmed, lower case) so that
+      // an unknown value stops the start with a message (AUTH.4 bootstrap).
+      method: process.env.INITIAL_ADMIN_AUTH?.trim().toLowerCase() || 'sso',
       // Never logged or returned
       password: process.env.INITIAL_ADMIN_PASSWORD || undefined,
     },

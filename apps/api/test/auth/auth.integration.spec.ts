@@ -161,7 +161,9 @@ describe('Auth Controller (Integration)', () => {
     const savedGoogle: Record<string, string | undefined> = {};
 
     beforeAll(async () => {
-      for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']) {
+      // INITIAL_ADMIN_EMAIL is unset too: with INITIAL_ADMIN_AUTH=sso and no
+      // provider, a missing first administrator would stop the start (AUTH.4).
+      for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'INITIAL_ADMIN_EMAIL']) {
         savedGoogle[key] = process.env[key];
         delete process.env[key];
       }
