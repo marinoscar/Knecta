@@ -24,9 +24,13 @@ export const NODE_TEXT: Record<ElementKind, { size: number; weight: number; minW
   dataset: { size: 12, weight: 600, minWidth: 96 },
   metric: { size: 11, weight: 500, minWidth: 80 },
   field: { size: 10.5, weight: 400, minWidth: 56 },
+  metricGroup: { size: 11, weight: 500, minWidth: 80 },
 };
 
-const NODE_BORDER: Record<ElementKind, number> = { dataset: 2, metric: 2, field: 1 };
+/** Text of an open dataset card (its fields listed inside). */
+export const OPEN_CARD = { size: 11, weight: 500, lineHeight: 1.35, maxTextWidth: 260 } as const;
+
+const NODE_BORDER: Record<ElementKind, number> = { dataset: 2, metric: 2, field: 1, metricGroup: 2 };
 
 export function graphFontFamily(theme: Theme): string {
   return String(theme.typography.fontFamily ?? 'sans-serif');
@@ -45,7 +49,7 @@ function cardMetrics(kind: ElementKind): CardMetrics {
 
 function nodeKindOf(el: GraphElement): ElementKind {
   const kind = el.data.kind;
-  return kind === 'metric' || kind === 'field' ? kind : 'dataset';
+  return kind === 'metric' || kind === 'field' || kind === 'metricGroup' ? kind : 'dataset';
 }
 
 /**
@@ -63,6 +67,21 @@ export function toCardElements(
       return { group: 'edges', data: el.data as ElementDefinition['data'], classes: el.classes };
     }
     const kind = nodeKindOf(el);
+    if (el.data.open) {
+      // An open dataset card: one line per field, left aligned, in a smaller font.
+      const measure = measureFor(`${OPEN_CARD.weight} ${OPEN_CARD.size}px ${fontFamily}`, OPEN_CARD.size);
+      const lines = ((el.data.cardLines as string[] | undefined) ?? []).map((text) => ({ text, maxLines: 1 }));
+      const card = fitCardText(
+        lines,
+        { fontSize: OPEN_CARD.size, lineHeight: OPEN_CARD.lineHeight, padding: CARD_PADDING, maxTextWidth: OPEN_CARD.maxTextWidth, minWidth: 140 },
+        measure,
+      );
+      return {
+        group: 'nodes',
+        data: { ...(el.data as ElementDefinition['data']), label: card.label, cardWidth: card.width, cardHeight: card.height },
+        classes: el.classes,
+      };
+    }
     const text = NODE_TEXT[kind];
     const measure = measureFor(`${text.weight} ${text.size}px ${fontFamily}`, text.size);
     const name = String(el.data.name ?? '');
@@ -91,6 +110,7 @@ export function graphPalette(theme: Theme) {
       dataset: p.primary.main,
       metric: p.secondary.main,
       field: p.divider,
+      metricGroup: p.secondary.main,
     } as Record<ElementKind, string>,
     edge: {
       base: p.text.disabled,
@@ -169,6 +189,27 @@ export function buildGraphStylesheet(theme: Theme): StylesheetJson {
       },
     },
     {
+      selector: 'node.dataset.open',
+      style: {
+        'text-justify': 'left',
+        'font-size': OPEN_CARD.size,
+        'font-weight': OPEN_CARD.weight,
+        'line-height': OPEN_CARD.lineHeight,
+        'text-max-width': `${OPEN_CARD.maxTextWidth + 8}px`,
+      },
+    },
+    {
+      selector: 'node.metricGroup',
+      style: {
+        shape: 'cut-rectangle',
+        'font-size': NODE_TEXT.metricGroup.size,
+        'font-weight': NODE_TEXT.metricGroup.weight,
+        'border-width': NODE_BORDER.metricGroup,
+        'border-style': 'dashed',
+        'border-color': c.node.metricGroup,
+      },
+    },
+    {
       selector: 'node:selected',
       style: {
         'border-width': 3.5,
@@ -195,7 +236,24 @@ export function buildGraphStylesheet(theme: Theme): StylesheetJson {
     },
     {
       selector: 'edge.relates',
-      style: { 'line-color': c.edge.relates, 'target-arrow-color': c.edge.relates },
+      style: {
+        'line-color': c.edge.relates,
+        'target-arrow-color': c.edge.relates,
+        label: 'data(label)',
+        'font-family': font,
+        'font-size': 10,
+        color: c.text,
+        'text-rotation': 'autorotate',
+        'text-background-color': c.card,
+        'text-background-opacity': 0.9,
+        'text-background-padding': '2px',
+        // A zoomed-out large graph is not a wall of text.
+        'min-zoomed-font-size': 8,
+      },
+    },
+    {
+      selector: 'edge.relates:loop',
+      style: { 'text-rotation': 'none' },
     },
     {
       selector: 'edge.uses',
@@ -220,6 +278,7 @@ export function buildGraphLegend(entries: LegendEntry[], theme: Theme): GraphLeg
     dataset: { type: 'node', shape: 'round', borderColor: c.node.dataset, borderWidth: NODE_BORDER.dataset, fill },
     metric: { type: 'node', shape: 'cut', borderColor: c.node.metric, borderWidth: NODE_BORDER.metric, fill },
     field: { type: 'node', shape: 'round', borderColor: c.node.field, borderWidth: NODE_BORDER.field, fill },
+    metricGroup: { type: 'node', shape: 'cut', borderColor: c.node.metricGroup, borderWidth: NODE_BORDER.metricGroup, fill, dashed: true },
     relates: { type: 'edge', color: c.edge.relates, arrow: true },
     uses: { type: 'edge', color: c.edge.uses, dashed: true, arrow: true },
     hasField: { type: 'edge', color: c.edge.hasField },
