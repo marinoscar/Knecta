@@ -1,5 +1,7 @@
 import {
   DEFAULT_GUARD_SETTINGS,
+  DEFAULT_RESEARCH_SETTINGS,
+  researchSettingsSchema,
   DEFAULT_VALUE_INDEX_DENY_PATTERNS,
   guardsSettingsSchema,
   mergeGuardSettings,
@@ -66,6 +68,55 @@ const guards = {
   information: { enabled: true },
 };
 
+const research = {
+  enabled: false,
+  maxSubQuestions: 8,
+  maxQueries: 20,
+  maxLlmCalls: 40,
+  maxConceptToolCalls: 15,
+  maxDurationSeconds: 300,
+  maxParallel: 3,
+  budgetUsd: 2,
+  intermediateRowCap: 10000,
+};
+
+describe('dataAgent research settings (epic #333, DA4.8)', () => {
+  it('defaults every key, off by default', () => {
+    expect(researchSettingsSchema.parse({})).toEqual(research);
+    expect(DEFAULT_RESEARCH_SETTINGS).toEqual(research);
+    expect(resolveDataAgentSettings(undefined).research).toEqual(research);
+    expect(resolveDataAgentSettings({ research: { maxConceptToolCalls: 0 } }).research).toEqual({
+      ...research,
+      maxConceptToolCalls: 0,
+    });
+  });
+
+  it.each([
+    ['maxSubQuestions', 0, 21],
+    ['maxQueries', 0, 101],
+    ['maxLlmCalls', 4, 201],
+    ['maxConceptToolCalls', -1, 51],
+    ['maxDurationSeconds', 29, 1801],
+    ['maxParallel', 0, 9],
+    ['budgetUsd', 0.04, 100.01],
+    ['intermediateRowCap', 99, 50001],
+  ])('refuses %s outside its range', (key, below, above) => {
+    expect(researchSettingsSchema.safeParse({ [key]: below }).success).toBe(false);
+    expect(researchSettingsSchema.safeParse({ [key]: above }).success).toBe(false);
+    expect(dataAgentSettingsPatchSchema.safeParse({ research: { [key]: above } }).success).toBe(false);
+  });
+
+  it('accepts the range ends; integers stay integers', () => {
+    expect(researchSettingsSchema.safeParse({ maxSubQuestions: 1, maxLlmCalls: 200, budgetUsd: 0.05, intermediateRowCap: 50000 }).success).toBe(true);
+    expect(researchSettingsSchema.safeParse({ maxQueries: 2.5 }).success).toBe(false);
+    expect(researchSettingsSchema.safeParse({ enabled: 'yes' }).success).toBe(false);
+  });
+
+  it('the patch schema accepts one key without filling defaults', () => {
+    expect(dataAgentSettingsPatchSchema.parse({ research: { enabled: true } }).research).toEqual({ enabled: true });
+  });
+});
+
 describe('dataAgent settings schema (DA2.6)', () => {
   const valueIndex = {
     enabled: true,
@@ -81,6 +132,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     fastPath: { enabled: true },
     guards,
     businessOntology: { enabled: false },
+    research,
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -93,6 +145,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       fastPath: { enabled: true },
       guards,
       businessOntology: { enabled: false },
+      research,
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -116,6 +169,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       fastPath: { enabled: true },
       guards,
       businessOntology: { enabled: false },
+      research,
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();

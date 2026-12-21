@@ -211,6 +211,8 @@ export class SystemSettingsService {
         guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
         // Business ontology in the Data Agent (BO.13)
         businessOntology: { ...current.dataAgent.businessOntology, ...(dto.dataAgent.businessOntology ?? {}) },
+        // Deep research (epic #333, DA4.8): a patch of one cap keeps the others
+        research: { ...current.dataAgent.research, ...(dto.dataAgent.research ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;
