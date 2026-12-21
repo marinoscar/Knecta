@@ -8,12 +8,14 @@ import {
   conceptCoverageCaveats,
   conceptCoverageInfo,
   MAX_RELATED_DATASETS,
+  NO_DATA_YET,
   NO_MATCHING_DATA,
   noMatchingDataArtifact,
   normalizeRequiredConcepts,
   phraseMatchesTerm,
   relatedDatasets,
 } from '../concept-coverage';
+import { noDataYetCaveats } from '../result-caveats';
 import type { ContextPack } from '../../../../ontologies/grounding/grounding.types';
 import type { RequiredConcept } from '../../types';
 
@@ -221,5 +223,66 @@ describe('no_matching_data refusal (DA3.1)', () => {
     expect(conceptCoverageCaveats({ checked: true, missing: [] })).toEqual([]);
     expect(conceptCoverageCaveats(null)).toEqual([]);
     expect(conceptCoverageCaveats({ checked: false, missing: [] })).toHaveLength(1);
+  });
+});
+
+describe('business concepts in coverage (BO.13)', () => {
+  const supplier = {
+    name: 'Supplier',
+    displayName: 'Supplier',
+    description: 'A company we buy goods from.',
+    synonyms: ['vendor'],
+    status: 'none' as const,
+    mapsTo: [],
+    matchedBy: 'lexical' as const,
+  };
+  const client = { ...supplier, name: 'Customer', displayName: 'Customer', synonyms: ['client'], status: 'mapped' as const, mapsTo: ['customers'] };
+
+  it('a phrase naming a concept with status none is missing and recorded as no data yet', () => {
+    const p = pack({ concepts: [supplier] });
+    const r = checkConceptCoverage([c('vendors', 'entity')], p);
+    expect(r.missing.map((m) => m.phrase)).toEqual(['vendors']);
+    expect(r.noDataYet).toEqual([{ phrase: 'vendors', concept: supplier }]);
+    expect(conceptCoverageInfo(r)).toEqual({ checked: true, missing: ['vendors'], noDataYet: ['Supplier'] });
+    const a = noMatchingDataArtifact(r, p);
+    expect(a).toMatchObject({
+      reason: NO_DATA_YET,
+      detail: 'The business model defines Supplier, but no data is mapped to it yet.',
+      missingConcepts: ['vendors'],
+      concepts: [{ name: 'Supplier', displayName: 'Supplier', definition: 'A company we buy goods from.' }],
+    });
+    const answer = buildNoMatchingDataAnswer(a, p);
+    expect(answer.narrative).toContain('The business model defines Supplier, but no data is mapped to it yet.');
+    expect(answer.narrative).toContain('**Supplier** (business model): A company we buy goods from.');
+    expect(answer.caveats).toEqual(noDataYetCaveats(a));
+  });
+
+  it('one missing concept with no data and one that matches nothing: no_matching_data that still names the concept', () => {
+    const p = pack({ concepts: [supplier] });
+    const a = noMatchingDataArtifact(checkConceptCoverage([c('suppliers', 'entity'), c('warehouses', 'entity')], p), p);
+    expect(a.reason).toBe(NO_MATCHING_DATA);
+    expect(a.concepts?.map((x) => x.name)).toEqual(['Supplier']);
+    const answer = buildNoMatchingDataAnswer(a, p);
+    expect(answer.caveats).toHaveLength(2);
+    expect(answer.narrative).toContain('"warehouses"');
+    expect(answer.narrative).toContain('The business model defines Supplier');
+  });
+
+  it('a mapped concept whose dataset is in the pack covers its synonyms', () => {
+    const r = checkConceptCoverage([c('clients', 'entity')], pack({ concepts: [client] }));
+    expect(r.covered).toEqual([expect.objectContaining({ phrase: 'clients', coveredBy: 'concept', object: 'customers' })]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it('a definition question is covered by any matched concept, whatever its status', () => {
+    const r = checkConceptCoverage([c('suppliers', 'entity')], pack({ concepts: [supplier] }), undefined, { definitionsOnly: true });
+    expect(r.covered).toEqual([expect.objectContaining({ coveredBy: 'concept', object: 'Supplier' })]);
+    expect(r.missing).toEqual([]);
+  });
+
+  it('without concepts in the pack (switch off) the result is unchanged', () => {
+    const r = checkConceptCoverage([c('vendors', 'entity')], pack());
+    expect(r.noDataYet).toBeUndefined();
+    expect(noMatchingDataArtifact(r, pack())).not.toHaveProperty('concepts');
   });
 });

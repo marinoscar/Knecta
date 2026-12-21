@@ -406,6 +406,31 @@ describe('McpToolsService', () => {
       expect(result.content[0].text).toContain('loyalty program');
     });
 
+    it('carries the no_data_yet reason of a business concept without data (BO.13); missingConcepts unchanged', async () => {
+      agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+        onEvent({
+          type: 'message_complete',
+          status: 'complete',
+          content: 'I cannot answer this question yet. The business model defines Supplier, but no data is mapped to it yet. No query was run.',
+          metadata: {
+            cannotAnswer: {
+              reason: 'no_data_yet',
+              missingConcepts: ['suppliers'],
+              availableDatasets: ['orders'],
+              concepts: [{ name: 'Supplier', displayName: 'Supplier', definition: 'A company we buy from.' }],
+            },
+            caveats: ['The business model defines Supplier, but no data is mapped to it yet; no query was run.'],
+          },
+        });
+      });
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'How many suppliers do we have?' }, {});
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(
+        expect.objectContaining({ status: 'cannot_answer', reason: 'no_data_yet', missingConcepts: ['suppliers'] }),
+      );
+      expect(result.content[0].text).toContain('The business model defines Supplier');
+    });
+
     it('returns an information answer (DA3.6) as a normal complete answer with no rows', async () => {
       agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
         onEvent({
