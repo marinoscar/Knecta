@@ -1,11 +1,13 @@
 // "Benchmarks on this suite" (issue #251, docs/specs/BENCHMARKS.md §5): each
 // benchmark run on the suite with the semantics it ran on (factory or
 // modified), its status, top accuracy and start time.
-import { Box, Paper, Stack, Typography } from '@mui/material';
+import { Box, Link, Paper, Stack, Typography } from '@mui/material';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
 import type { BenchmarkListItem } from '../../../types/benchmarks';
 import { ResponsiveList, StatusChip, type Column } from '../../../ui';
 import { benchmarkStatusChip } from '../BenchmarksTable';
+import { benchmarkPath } from '../paths';
 import { formatInterval, formatShare, formatStarted } from '../format';
 
 /** The semantics a benchmark ran on, as a chip: Factory, Modified, or Not recorded. */
@@ -33,14 +35,15 @@ export interface SuiteBenchmarksListProps {
 }
 
 export function SuiteBenchmarksList({ items }: SuiteBenchmarksListProps) {
+  const navigate = useNavigate();
   const columns: Column<BenchmarkListItem>[] = [
     {
       key: 'name',
       header: 'Name',
       render: (b) => (
-        <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
+        <Link component={RouterLink} to={benchmarkPath(b.id)} variant="body2" underline="hover" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
           {b.name}
-        </Typography>
+        </Link>
       ),
     },
     { key: 'semantics', header: 'Semantics', render: (b) => <SemanticsChip state={b.semanticsState} />, width: 140 },
@@ -62,7 +65,9 @@ export function SuiteBenchmarksList({ items }: SuiteBenchmarksListProps) {
     return (
       <Paper variant="outlined" sx={{ p: 2, minWidth: 0 }}>
         <Typography variant="subtitle2" component="h3" sx={{ overflowWrap: 'anywhere', mb: 1 }}>
-          {b.name}
+          <Link component={RouterLink} to={benchmarkPath(b.id)} underline="hover" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+            {b.name}
+          </Link>
         </Typography>
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mb: 1 }}>
           <SemanticsChip state={b.semanticsState} />
@@ -82,5 +87,5 @@ export function SuiteBenchmarksList({ items }: SuiteBenchmarksListProps) {
     );
   };
 
-  return <ResponsiveList items={items} columns={columns} renderCard={renderCard} getKey={(b) => b.id} aria-label="Benchmarks on this suite" />;
+  return <ResponsiveList items={items} columns={columns} renderCard={renderCard} getKey={(b) => b.id} onRowClick={(b) => navigate(benchmarkPath(b.id))} aria-label="Benchmarks on this suite" />;
 }
