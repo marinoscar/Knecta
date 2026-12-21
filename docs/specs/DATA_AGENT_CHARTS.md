@@ -437,7 +437,7 @@ export interface StepResult {
   "@mui/icons-material": "^5.x",
   "@emotion/react": "^11.x",
   "@emotion/styled": "^11.x",
-  "react-force-graph-2d": "^1.x"  // For ontology graphs only
+  "cytoscape": "^3.x"  // For ontology graphs only
 }
 ```
 

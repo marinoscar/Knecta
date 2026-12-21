@@ -58,7 +58,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                       Frontend Layer                        │
-│  React + Material UI + react-force-graph-2d                 │
+│  React + Material UI + Cytoscape (cytoscape-dagre)          │
 │                                                               │
 │  OntologiesPage (list view)                                 │
 │         ↓                                                    │
@@ -108,7 +108,7 @@ The feature uses a dual-database architecture with PostgreSQL for metadata and N
 - **OntologiesPage**: List page with table view
 - **CreateOntologyDialog**: Modal for selecting semantic model and creating ontology
 - **OntologyDetailPage**: Main visualization page with graph and inspector
-- **OntologyGraph**: Interactive graph component (react-force-graph-2d)
+- **OntologyGraph**: Interactive graph component (Cytoscape cards, layered layout)
 - **NodeInspector**: Side panel showing YAML details for selected node
 
 #### Database Layer
@@ -664,7 +664,7 @@ GET /api/ontologies/:id/graph
 
 **Response (404):** Ontology not found
 
-**Note:** Returns graph data formatted for react-force-graph-2d visualization.
+**Note:** Returns graph data (nodes and edges) that the web graph view turns into Cytoscape elements.
 
 ---
 
@@ -1015,7 +1015,7 @@ async list(
    ↓
 5. Transform Cypher results to graph format (nodes + edges)
    ↓
-6. Frontend renders graph with react-force-graph-2d
+6. Frontend renders graph with Cytoscape (cards, layered layout)
    ↓
 7. User clicks node → NodeInspector displays YAML from node.yaml property
 ```
@@ -1125,7 +1125,7 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 ├────────────────────────────┬───────────────────────────┤
 │                            │                           │
 │  OntologyGraph             │  NodeInspector            │
-│  (react-force-graph-2d viz)│  (YAML detail panel)      │
+│  (Cytoscape card graph)    │  (YAML detail panel)      │
 │                            │                           │
 │  - Datasets as big nodes   │  - Selected node name     │
 │  - Fields as small nodes   │  - Node type (Dataset/Field)
@@ -1147,54 +1147,25 @@ const [selectedNode, setSelectedNode] = useState<Node | null>(null);
 
 ### 4. OntologyGraph
 
-File: `apps/web/src/components/ontologies/OntologyGraph.tsx`
+File: `apps/web/src/components/ontologies/OntologyGraph.tsx` (props: `graph`, `onNodeClick`, `showFields`, `showMetrics`)
 
-**Purpose:** Interactive graph component using react-force-graph-2d
+**Purpose:** The dataset (physical) graph: datasets and metrics drawn as labelled cards in a layered layout, with Cytoscape (`cytoscape` + `cytoscape-dagre`). It is a thin view over view-agnostic parts in `apps/web/src/components/ontologies/graph/`:
 
-**Key Features:**
-- Dataset nodes styled as blue circles
-- Field nodes styled as smaller gray circles (toggleable visibility)
-- HAS_FIELD relationships as lines
-- RELATES_TO relationships as directed arrows with labels
-- Interactive controls:
-  - Zoom in/out with mouse wheel
-  - Pan with drag
-  - Click node to select
-  - Toggle Field nodes visibility
-- Force-directed layout
-- Click node → emit `onNodeClick(node)` event
-- Responsive sizing
+| File | Role |
+|---|---|
+| `graphModel.ts` | Pure view model: which nodes and edges are drawn, labels, counts, legend entries |
+| `GraphCanvas.tsx` | Owns the Cytoscape instance and knows nothing about datasets or concepts. Props: `elements`, `stylesheet`, `layout(cy, aspect)`, `legend`, `onNodeTap(data)`, `onBackgroundTap()`, `selectedId?`, `emptyState`, `ariaLabel?`. Creates the instance once, destroys it on unmount, replaces elements in a batch, fits (52 px padding) on first render, when nodes are added and on resize until the user pans or zooms, restyles on theme change, draws the legend overlay and shows `emptyState` when there are no nodes |
+| `graphStyle.ts` | `buildGraphStylesheet(theme)`, `toCardElements` (card text and size per node), `buildGraphLegend`; colours from theme tokens only |
+| `graphLabel.ts` | Pure card text fitting: word wrap and clamp lines to a pixel width, size the card (`fitCardText`) |
+| `graphLayout.ts` | `runSchemaLayout(cy, aspect)`: dagre (`TB`, nodeSep 36, rankSep 90, edgeSep 14) per connected component, then shelf-packing of the components (`packComponents`, pure) into rows that follow the canvas aspect |
 
-**Node Rendering:**
-```typescript
-const datasetNode = {
-  id: dataset.name,
-  name: dataset.name,
-  label: 'Dataset',
-  color: '#2196f3', // Blue for datasets
-  val: 10, // Size multiplier
-  properties: {
-    name: dataset.name,
-    source: dataset.source,
-    description: dataset.description,
-    yaml: dataset.yaml,
-  },
-};
-
-const fieldNode = {
-  id: `${dataset.name}.${field.name}`,
-  name: field.name,
-  label: 'Field',
-  color: '#9e9e9e', // Gray for fields
-  val: 3, // Smaller size
-  properties: {
-    name: field.name,
-    datasetName: field.datasetName,
-    isTime: field.isTime,
-    yaml: field.yaml,
-  },
-};
-```
+**Behaviour:**
+- Datasets: rounded cards, `primary.main` border. Metrics: cut-corner cards, `secondary.main` border. Fields (with `showFields`): small cards, `divider` border.
+- Joins (`RELATES_TO`): solid arrows; metric uses (`USES`): dashed arrows; `HAS_FIELD`: thin lines.
+- The same graph gives the same layout on every load. Tap a card → `onNodeClick(graphNode)`. Cards can be dragged.
+- The library is a separate chunk: `OntologyDetailPage` and the Data Agent `JoinGraphDialog` import `OntologyGraph` with `React.lazy`.
+- A business view supplies its own elements and stylesheet to `GraphCanvas` and reuses `runSchemaLayout` and `fitCardText`.
+- Tests mock the library with `apps/web/src/__tests__/helpers/cytoscapeMock.ts`.
 
 ---
 
@@ -1549,7 +1520,8 @@ Added to `apps/web/package.json`:
 ```json
 {
   "dependencies": {
-    "react-force-graph-2d": "^1.25.4",
+    "cytoscape": "^3.35.1",
+    "cytoscape-dagre": "^2.5.0",
     "react-syntax-highlighter": "^15.5.0"
   },
   "devDependencies": {
@@ -1603,7 +1575,7 @@ The Ontology feature provides a graph-based visualization layer on top of semant
 
 - **Dual-database architecture** with PostgreSQL for metadata and Neo4j for graph storage
 - **Namespace isolation** for multi-tenancy in graph database
-- **Interactive graph visualization** using react-force-graph-2d
+- **Interactive graph visualization** using Cytoscape (cards, layered layout)
 - **YAML integration** for node-level detail inspection
 - **Consistent RBAC** enforcement across PostgreSQL and Neo4j
 - **Synchronous graph creation** with status tracking
