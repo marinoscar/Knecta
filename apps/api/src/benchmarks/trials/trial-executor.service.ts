@@ -20,8 +20,10 @@
  * (`allowDisabled`): suite ontologies install switched off
  * (`test/architecture/ontology-availability.spec.ts`).
  *
- * Out of scope here (next issue): queueing, budget, order and the
- * schema-only arm.
+ * Queueing, order, budget and cancel are the runner's
+ * (`runner/benchmarks.service.ts`): it claims the trial (`pending` →
+ * `running`) before calling `run`, and the executor's writes are conditional
+ * on that status. The schema-only arm is out of scope here.
  */
 import { Injectable, Logger } from '@nestjs/common';
 import type { BenchmarkTrial } from '@prisma/client';
@@ -160,10 +162,13 @@ export class TrialExecutor {
         allowDisabled: true,
       });
       messageId = assistantMessage.id;
-      await this.prisma.benchmarkTrial.update({
-        where: { id: trial.id },
+      // Conditional: the runner claims the trial (pending → running) and may
+      // stop it (cancel, timeout guard); a stopped trial is never revived.
+      const started = await this.prisma.benchmarkTrial.updateMany({
+        where: { id: trial.id, status: { in: ['pending', 'running'] } },
         data: { status: 'running', startedAt: startedAtDate, chatId, messageId },
       });
+      if (started.count === 0) throw new Error('the trial was stopped before it started');
     } catch (err) {
       this.logger.warn(`Trial ${trial.id} could not start: ${messageOf(err)}`);
       const grade = gradeTrial({
@@ -435,8 +440,10 @@ export class TrialExecutor {
     const m = r.metrics;
     const costUsd = r.cost?.usd ?? 0;
     const costKnown = r.cost?.known ?? true;
-    await this.prisma.benchmarkTrial.update({
-      where: { id: trialId },
+    // Conditional on `running`: the result of a trial the runner stopped
+    // (cancelled, or recorded as a timeout) is discarded, never written over it.
+    const saved = await this.prisma.benchmarkTrial.updateMany({
+      where: { id: trialId, status: 'running' },
       data: {
         status: 'completed',
         verdict: r.grade.verdict,
@@ -465,6 +472,9 @@ export class TrialExecutor {
         completedAt: new Date(),
       },
     });
+    if (saved.count === 0) {
+      this.logger.warn(`Trial ${trialId}: no longer running (stopped by the runner); result discarded`);
+    }
     // Ids, verdict and reason only: never the question, SQL or a value.
     this.logger.log(`Trial ${trialId}: ${r.grade.verdict}${r.grade.failureReason ? ` (${r.grade.failureReason})` : ''}`);
     return {

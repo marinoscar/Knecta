@@ -179,6 +179,8 @@ Checks of the stages that feed the agent. They are cheap enough to run on demand
 
 `POST /api/benchmarks/checks` starts an in-process run (the mechanism of §4.2) for a suite; `GET /api/benchmarks/checks/latest?suite=` returns the last one. Results are stored in `benchmark_check_runs` with per-question detail, so a failing question can be opened.
 
+Implementation (BM.7, `apps/api/src/benchmarks/checks/`): three pure graders and `ComponentChecksService`. The reference SQL does not say which side of a join is the many side, so each reference join is matched, by tables and columns, to a relationship of the suite's gold model, which gives its direction; the resolver's edges must equal that oriented set (an `ambiguous` resolution passes when one alternative equals it). Questions whose reference SQL joins through a CTE or subquery, or joins one table twice in different roles, are `skipped`. A value-phrase question passes when the labelled dataset, field and value is among the matches; precision is correct matches over all matches. A check passes only when every graded question passed; a check or question that cannot run is `inconclusive` with a reason.
+
 ## 8. Answer benchmarks
 
 ### 8.1 Trials
@@ -231,6 +233,18 @@ Result rows of a customer suite are compared in memory and never stored; the tri
 - A trial that exceeds `trialTimeoutSeconds` is stopped and is an `error`.
 - **Health gate:** when more than 5% of trials (setting `benchmarks.healthMaxErrorRate`) are `error`, the scorecard is marked `headlineWithheld` with the reason, and every surface shows "Headline withheld" in place of an accuracy figure.
 - The runner is crash-safe: state is in the database, every write is conditional, and an interrupted benchmark resumes when the API starts (an `onApplicationBootstrap` hook; no queue library is installed). Token counts come from `llm_traces` (`promptTokens`, `completionTokens`, `totalTokens`).
+
+How the runner (`apps/api/src/benchmarks/runner/benchmarks.service.ts`) applies these rules:
+
+- **Order.** `planTrialOrder` (`runner/trial-order.ts`) runs attempt 1 of every question, then attempt 2, and so on; within an attempt the questions are shuffled with the seed. Each question runs for every arm in turn (a block); the arm order of a block is a seeded permutation rotated by one per block, so each arm takes each position equally often. A follow-up runs directly after its parent in the same arm and attempt. `config.orderSeed` rebuilds the same order. Selecting a follow-up also selects its parent.
+- **One at a time.** A trial is claimed (`pending` → `running`, conditional) before it runs, so it runs at most once. `start` takes a PostgreSQL advisory lock while it checks that no benchmark is `queued` or `running` (409 `BENCHMARK_RUNNING`). The runner assumes one API process.
+- **Crash.** A trial found `running` when the loop resumes was cut off by a stop or crash. It is recorded as an `error` with reason `interrupted` and is **not** run again, because its model calls may already have been paid for. It counts toward the error rate and the five-in-a-row stop like any other error.
+- **Spend.** `spent_usd` is recomputed as the sum of the trial costs after each trial, so a repeated pass cannot count a trial twice. The cost of a trial cut off by a crash or cancel is not known and is not counted.
+- **Timeout.** The trial executor stops waiting at `trialTimeoutSeconds` (`error`, `timeout`). The runner also stops waiting 60 seconds later, for a trial stuck outside the agent call, and records the same error. `executeAgent` takes no abort signal: the agent call may finish in the background, and its late result is discarded (the executor writes only while the trial is still `running`).
+- **Cancel.** The benchmark becomes `cancelled`, and the running and pending trials become `skipped` (reason `cancelled`). Budget stops skip with reason `budget_reached`, and the error stop with `error_limit`.
+- **End.** The scorecard is computed from the trial rows and cached in `summary`. `getScorecard` computes it live while the benchmark is live, and recomputes a cached one of another `SCORECARD_VERSION`. At API start, an ended benchmark without a cached scorecard gets one.
+- **Settings snapshot.** `settings_snapshot` holds `dataAgent`, `agentConfigs.dataAgent`, and `benchmarks.prices` and `benchmarks.healthMaxErrorRate`, so the cost and the health gate of a benchmark do not change when the settings do later. `semantics_fingerprint` is a SHA-256 of the suite key and version, the current semantic-model and verified-example hashes, and the data fingerprint.
+- **Telemetry.** Meter `knecta.benchmarks`: counters `app.benchmarks.started` and `app.benchmarks.trials` (attribute `verdict`: `pass`, `fail`, `error`, `skipped`).
 
 ## 9. Scorecard
 
