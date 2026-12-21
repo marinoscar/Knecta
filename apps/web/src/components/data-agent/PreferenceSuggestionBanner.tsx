@@ -5,11 +5,13 @@ export interface PreferenceSuggestion {
   key: string;
   value: string;
   question: string;
+  /** 'auto_captured' for an answer the user gave, 'auto_assumed' for a default they proceeded with. */
+  source?: 'auto_captured' | 'auto_assumed';
 }
 
 interface PreferenceSuggestionBannerProps {
   suggestions: PreferenceSuggestion[];
-  onAccept: (key: string, value: string) => void;
+  onAccept: (key: string, value: string, source?: 'auto_captured' | 'auto_assumed') => void;
   onDismiss: () => void;
 }
 
@@ -54,7 +56,7 @@ export function PreferenceSuggestionBanner({
           >
             {s.value}
           </Typography>
-          <Button size="small" onClick={() => onAccept(s.key, s.value)}>
+          <Button size="small" onClick={() => onAccept(s.key, s.value, s.source)}>
             Save
           </Button>
         </Box>

@@ -248,12 +248,12 @@ export default function DataAgentPage() {
   );
 
   const handleAcceptSuggestion = useCallback(
-    async (key: string, value: string) => {
+    async (key: string, value: string, source?: 'auto_captured' | 'auto_assumed') => {
       await addPreference({
         ontologyId: chat?.ontologyId ?? null,
         key,
         value,
-        source: 'auto_captured',
+        source: source ?? 'auto_captured',
       });
       // Remove this suggestion from the list
       clearPreferenceSuggestions();

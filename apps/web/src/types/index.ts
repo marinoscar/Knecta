@@ -848,8 +848,13 @@ export interface DataAgentStreamEvent {
   durationMs?: number;
   // Clarification / preference fields
   questions?: Array<{ question: string; assumption: string }>;
-  suggestions?: Array<{ key: string; value: string; question: string }>;
-  preferences?: Array<{ key: string; value: string }>;
+  suggestions?: Array<{
+    key: string;
+    value: string;
+    question: string;
+    source?: 'auto_captured' | 'auto_assumed';
+  }>;
+  preferences?: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
   status?: string;
   // Early result fields (step_result): first rows of a SQL step, max 50
   columns?: string[];
