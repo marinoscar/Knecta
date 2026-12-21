@@ -3,6 +3,7 @@ import { AgentStateType } from '../state';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { buildRunReport, mergeRunReport } from '../report/run-report';
 import { readStoredReport } from './persist-model';
+import { isRunCancelled } from '../run-cancellation';
 
 const logger = new Logger('FailRun');
 
@@ -22,6 +23,12 @@ export function createFailRunNode(prisma: PrismaService) {
       state.error ||
       `The generated model has ${fatalCount} fatal issue(s) and was not saved`
     ).slice(0, MAX_ERROR_MESSAGE);
+
+    // SMQ.14: a cancelled run stays cancelled
+    if (state.runId && (await isRunCancelled(prisma, state.runId))) {
+      logger.warn(`Run ${state.runId} was cancelled: not marked failed`);
+      return { semanticModelId: null, error: summary };
+    }
 
     if (state.runId) {
       const stored = await readStoredReport(prisma, state.runId);

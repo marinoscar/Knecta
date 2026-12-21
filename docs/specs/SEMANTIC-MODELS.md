@@ -55,7 +55,7 @@ The feature follows a sophisticated agent-based architecture with real-time SSE 
 │                       Frontend Layer                        │
 │  React + Material UI                                        │
 │                                                               │
-│  NewSemanticModelPage (4-step wizard)                       │
+│  NewSemanticModelPage (3- or 4-step wizard)                 │
 │         ↓                                                    │
 │  AgentLog (log-style progress view)                         │
 │         ↓                                                    │
@@ -113,7 +113,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 ### Layer Responsibilities
 
 #### Frontend
-- **NewSemanticModelPage**: 4-step wizard (Select Connection → Select Database → Select Tables → Generate with AI)
+- **NewSemanticModelPage**: wizard of 4 steps for a database connection (Select Source → Select Database → Select Tables → Generate Model) or 3 for a data import (Select Source → Select Tables → Generate Model)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
 - **SemanticModelDetailPage**: 5-tab view (Overview, Datasets, Relationships, Metrics, YAML)
 - **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
@@ -630,6 +630,8 @@ POST /api/semantic-models/runs/:runId/cancel
 
 **Response (400):** Run already completed or failed
 
+**What cancel does (SMQ.14).** The run becomes `cancelled` at once. The SSE controller reads the run status every 2 seconds while the graph runs (`CANCEL_POLL_MS`, `agent/run-cancellation.ts`) and aborts the graph through its `AbortSignal` (in-flight model calls stop too); the stream then sends `run_cancelled` and ends. The end nodes check again: `persist_model` reads the status inside its transaction and saves no model when the run is cancelled (`RunCancelledError` rolls it back), `fail_run` does not overwrite it, and `updateRunStatus(..., 'failed')` keeps a cancelled run cancelled. Token usage is still recorded. A cancelled run has no report.
+
 ---
 
 ### Discovery Endpoints
@@ -859,6 +861,7 @@ POST /api/semantic-models/runs/:runId/stream
 | `token_update` | `{ tokensUsed: { prompt, completion, total } }` | Cumulative token usage update |
 | `run_complete` | `{ semanticModelId, tokensUsed, failedTables, report, duration }` | Agent execution completed (with or without warnings); `failedTables` lists table names, `report` is the run report |
 | `run_error` | `{ message, report? }` | Agent execution failed; `report` (outcome `failed`) is present when the generated model failed validation and was not saved |
+| `run_cancelled` | `{ message }` | The run was cancelled (SMQ.14); no model was saved |
 
 **Error Responses:**
 - **409 Conflict** - Run already executing (claimRun failed)
@@ -956,7 +959,7 @@ Keys are **never** exposed to frontend or logged.
 
 The agent executes autonomously with read-only access and safety guardrails:
 
-1. User selects connection, database, and tables via 4-step wizard
+1. User selects connection, database, and tables via the wizard (4 steps; 3 for a data import)
 2. Agent executes table-by-table discovery and generation automatically
 3. All queries are read-only with timeouts, row limits, and keyword blocking
 4. Real-time progress is streamed via SSE to the AgentLog component
@@ -2012,36 +2015,35 @@ const {
 
 File: `apps/web/src/pages/NewSemanticModelPage.tsx`
 
-**Purpose:** 4-step wizard for creating semantic models
+**Purpose:** wizard for creating semantic models: 4 steps from a database connection, 3 from a data import (the "Select Database" step is skipped)
 
 **Steps:**
 
-#### Step 1: Select Connection
-- Dropdown list of user's database connections
-- Shows connection name, database type, host
-- Filters to only show connections with discovery support (PostgreSQL, Snowflake, S3 and Azure Blob today)
+#### Step 1: Select Source
+- Toggle: Database Connection or Data Import
+- A connection: dropdown of tested connections (name, database type)
+- A data import: dropdown of ready imports
 
-#### Step 2: Select Database
-- Dropdown list of databases from selected connection
+#### Step 2: Select Database (connection only)
+- Dropdown list of databases (bucket, container) from the selected connection
 - Fetched via `/api/connections/:id/databases`
 
 #### Step 3: Select Tables
-- Tree view of schemas and tables
-- Checkboxes for multi-selection
-- Shows table row counts
-- Search/filter tables by name
+- Tables grouped by schema, checkboxes for multi-selection, row counts
+- **Search tables** (SMQ.14): filters by table name or `schema.table`; "Select All" selects the tables that match the search; no match says so
 
 #### Step 4: Generate Model
-- Summary of selections
-- "Start Generation" button
-- Opens agent UI with real-time progress
+- Summary of selections, model name (required) and instructions for the agent (optional)
+- "Start Agent" button opens the run view (`AgentLog`) with real-time progress
 
-**Agent UI:**
+**Retry (SMQ.14).** Retry on the Runs list or on a run page opens the wizard with router state `retryRun` (`retryRunState` in `services/semanticModelRuns.ts`): the same connection, database and tables, **and the model name and the instructions**. It goes straight to the last step. The selections survive the effects that reset them when the connection or the database changes.
+
+**Agent UI** (`AgentLog`):
 - Linear progress bar showing percentage completion
-- Elapsed timer (mm:ss format)
+- Elapsed timer (mm:ss format) and tokens split into prompt and completion (`1,500 in · 800 out`)
 - Per-table status list (discovering → generating → complete/failed)
-- Failed tables warning on completion
-- Auto-redirect to detail page on success
+- **Cancel run** while the run is running (needs `semantic_models:generate`): asks first, then `POST /semantic-models/runs/:runId/cancel`; the view shows "The run was cancelled. No model was saved." (also on the `run_cancelled` event)
+- On completion with a model it goes to the model's **Run report** tab (`/semantic-models/:id/run-report`) instead of a success line
 
 ---
 
@@ -2096,8 +2098,31 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Datasets**: the dataset and field editor below (SMQ.12).
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
-- **Run report** (`RunReportSummary`): outcome and counts of the last run, from the run `report` (see "Run report").
+- **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
+
+#### Run report tab (`RunReportTab`, SMQ.14, #322)
+
+Components in `apps/web/src/components/semantic-models/runs/`. It reads the model's runs (`GET /semantic-models/:id/runs`, newest first, each with its `report`) and shows the newest, or the run named by `?run=<id>`; a **Run** selector lists older runs when there are more than one. A run that is still going shows its live progress instead (see "Reopening a run").
+
+`RunReportView`, in the order of mock 4:
+- **Header**: "Run of <day month, time>", duration, tables selected, "Kept with the model, so you can open it again at any time." and the outcome chip (`Completed`, `Finished with warnings`, `Failed`).
+- **Four tiles**: Datasets (generated of selected; failed count), Relationships (kept; proven, not proven, not checked, rejected from `relationships.checks`), Metrics (kept; rejected by checks, or "No usable answer from the model"), Ossie schema (Valid or the problem count; spec version of the stored model on the newest run, errors and warnings of the report).
+- **Review these first**: the fatal issues of a failed run; one row per failed table (reason sentence; "Retry this table" is shown disabled until SMQ.16 and hidden without `semantic_models:write`); the unproven relationships (`checks.inconclusive`, up to three named from `GET /elements?kind=relationship&check=inconclusive&status=needs_review`) with "Open relationships" (`/relationships?check=inconclusive`); metrics waiting for a decision with "Review metrics" (`/metrics?status=needs_review`), or "No metrics were proposed" when the metrics answer failed.
+- **Rejected by checks**: Kind, Element, Reason, 10 per page. For the newest run the rows are the model's elements rejected by a check (`GET /elements?status=rejected&check=failed`, paged by the API); for an older run, the rejected metrics of its report (its rejected relationships are only counted). A table on desktop, cards on a phone.
+- **Steps of the run**: the report phases grouped as a person reads them (Profile the tables; Describe datasets and fields; Find and prove relationships; Propose and check metrics; Assemble the model; Verify and validate against Ossie), each `Done`, `Partly done` (`12 of 13` for profile and describe), `Skipped`, `Failed` or `Not reached`. An unknown phase is listed by its name, never dropped.
+- **Cost of the run**: model calls, tokens in and out, warehouse queries ("all read-only"), and "Open the trace of each model call" (`RunTracesDialog`, `GET /semantic-models/runs/:runId/traces`, full screen on a phone) for a person with `semantic_models:read`.
+- A run recorded before reports existed shows the empty state "No report for this run"; a cancelled run shows "This run was cancelled".
+
+#### Reopening a run (SMQ.14)
+
+- **Runs list** (`SemanticModelsPage`, Runs tab): every run has an open action (and a row click on desktop). A completed run with a model opens `/semantic-models/:id/run-report?run=<runId>`; any other run opens the run page `/semantic-models/runs/:runId` (`SemanticModelRunPage`).
+- **Run page**: a run that is still going shows `RunProgressView`: the current step, percent, tables done, tokens in and out, and **Cancel run**. It polls `GET /semantic-models/runs/:runId` every 3 seconds (`RUN_POLL_MS`) and never calls the SSE stream, which starts the run. When the run completes with a model the page moves to that model's Run report tab; a failed or cancelled run shows its report here with **Retry**.
+- **Cancel** (run view, run page): `POST /semantic-models/runs/:runId/cancel` after a confirmation ("Cancel this run?"); needs `semantic_models:generate`.
+
+**Endpoints used:** `GET /semantic-models/:id/runs`, `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel`, `GET /semantic-models/runs/:runId/traces`, `GET /semantic-models/:id/elements` (rejected and unproven elements of the newest run).
+
+**Screenshots** (dark and light, desktop and phone, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-run-report-*.png` (the tab, mock 4), `web-semantic-model-run-live-*.png` (a reopened run still going), `web-semantic-model-runs-*.png` (the Runs list), `web-semantic-model-wizard-tables-*.png` (the wizard's table step with its search) and `web-semantic-model-run-view-*.png` (the run view with **Cancel run**).
 
 #### Metrics review screen (`MetricsReviewTab`)
 
@@ -2794,7 +2819,7 @@ apps/web/
     │   └── useDiscovery.ts                     # Schema discovery hook
     ├── pages/
     │   ├── SemanticModelsPage.tsx              # List page
-    │   ├── NewSemanticModelPage.tsx            # 4-step wizard
+    │   ├── NewSemanticModelPage.tsx            # 3- or 4-step wizard
     │   └── SemanticModelDetailPage.tsx         # 5-tab detail view
     ├── services/
     │   └── api.ts                              # API functions (modified)
