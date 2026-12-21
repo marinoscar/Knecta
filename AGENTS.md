@@ -749,7 +749,7 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 `APP_URL` is also the OAuth issuer for MCP clients: it must be the exact public address. MCP settings (on/off, dynamic registration, client documents, redirect host allowlist, session idle, ask-question timeout) live in the `mcp` block of system settings.
 
 **Benchmarks:**
-- `BENCHMARK_DB_NAME` - Database on the PostgreSQL server that holds the built-in benchmark suite's data (default: knecta_benchmark; passed to the API container by `base.compose.yml`). Settings are in the `benchmarks` block of system settings (`docs/specs/SETTINGS.md`)
+- `BENCHMARK_DB_NAME` - Database on the PostgreSQL server that holds the built-in fixture suite's data (default: knecta_benchmark; passed to the API container by `base.compose.yml`); the scale suite uses `<BENCHMARK_DB_NAME>_scale`. Settings are in the `benchmarks` block of system settings (`docs/specs/SETTINGS.md`)
 
 **Encryption:**
 - `ENCRYPTION_KEY` - 32-byte key for AES-256-GCM encryption of connection credentials
