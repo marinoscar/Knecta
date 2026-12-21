@@ -145,6 +145,22 @@ describe('computeRunMetrics warehouse time (DA2.11)', () => {
     expect(m.phaseDurationsMs.warehouse).toBe(14);
   });
 
+  it('adds the empty-result probe time and takes the repaired query as the final SQL (DA3.2)', () => {
+    const events: TimedEvent[] = [
+      ev(0, { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: "SELECT COUNT(*) FROM t WHERE c = 'A'" } }),
+      ev(10, { type: 'tool_start', phase: 'executor', stepId: 1, name: 'empty_result_probe', args: {} }),
+      ev(20, { type: 'tool_end', phase: 'executor', stepId: 1, name: 'empty_result_probe', result: 'repaired: 1 filter(s) probed, 1 matched no rows' }),
+      ev(30, { type: 'tool_start', phase: 'executor', stepId: 1, name: 'query_database', args: { sql: "SELECT COUNT(*) FROM t WHERE c = 'a'" } }),
+      ev(40, {
+        type: 'tool_end', phase: 'executor', stepId: 1, name: 'query_database', result: '1 rows returned',
+        warehouse: { validateMs: 2, connectMs: 0, executeMs: 3, probeMs: 11 },
+      }),
+    ];
+    const m = computeRunMetrics({ events, startedAt: T0, endedAt: T0 + 100 });
+    expect(m.phaseDurationsMs.warehouse).toBe(16);
+    expect(extractFinalSql(events)).toBe("SELECT COUNT(*) FROM t WHERE c = 'a'");
+  });
+
   it('has no warehouse phase when no step reported timings', () => {
     const m = computeRunMetrics({ events: happyPath(), startedAt: T0, endedAt: T0 + 5000 });
     expect(m.phaseDurationsMs.warehouse).toBeUndefined();
