@@ -41,7 +41,7 @@ function fakeNeo(options: { priorNeighbours?: string[]; failWrite?: boolean } = 
       if (cypher === PROJECTION_CYPHER.priorNeighbours) {
         return { records: [{ get: () => options.priorNeighbours ?? [] }] };
       }
-      if (cypher === PROJECTION_CYPHER.existingHashes) {
+      if (cypher === PROJECTION_CYPHER.existingHashes || cypher === PROJECTION_CYPHER.existingHashesOf) {
         return {
           records: [...hashes.entries()].map(([id, hash]) => ({ get: (k: string) => (k === 'id' ? id : hash) })),
         };
@@ -175,6 +175,49 @@ describe('BusinessProjectionService', () => {
     expect(result!.embedded).toBe(0);
     expect(neoVector.ensureVectorIndex).not.toHaveBeenCalled();
     expect(rowsOf(dataRuns(neo.writes), PROJECTION_CYPHER.upsertConcepts).every((r: any) => r.action === 'keep')).toBe(true);
+  });
+
+  it('folds the embedding change into the SET map: a vector when set, null (removed) when embedding fails', async () => {
+    const { service, neo } = setup({ layer: layerOf('people') });
+    await service.refresh(ONTOLOGY_ID);
+    const employee = rowsOf(dataRuns(neo.writes), PROJECTION_CYPHER.upsertConcepts).find((r: any) => r.name === 'Employee');
+    expect(employee.props).toMatchObject({ embedding: [0.1, 0.2, 0.3], embeddingHash: employee.embeddingHash });
+
+    const failing = setup({ layer: layerOf('people') });
+    failing.generateEmbeddings.mockRejectedValue(new Error('provider down'));
+    await failing.service.refresh(ONTOLOGY_ID);
+    const rows = rowsOf(dataRuns(failing.neo.writes), PROJECTION_CYPHER.upsertConcepts);
+    expect(rows.every((r: any) => r.action === 'clear' && r.props.embedding === null && r.props.embeddingHash === null)).toBe(true);
+  });
+
+  it('sends the statements of a refresh without waiting for each result, and fails the refresh when one fails', async () => {
+    const { service, neo, prisma } = setup({ layer: layerOf('people') });
+    await service.refresh(ONTOLOGY_ID); // indexes ensured
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    neo.neoGraph.writeTransaction.mockImplementationOnce(async (work: (t: any) => Promise<unknown>) =>
+      work({
+        run: (cypher: string) => {
+          order.push(cypher);
+          // Nothing resolves until every statement was sent; one of them fails.
+          return gate.then(() => {
+            if (cypher === PROJECTION_CYPHER.createPlays) throw new Error('constraint');
+            return { records: [] };
+          });
+        },
+      }),
+    );
+    const pending = service.refresh(ONTOLOGY_ID, ['Department']);
+    await new Promise((r) => setTimeout(r, 10));
+    // Every statement is out before any result came back, in the order they run.
+    expect(order).toEqual(
+      expect.arrayContaining([PROJECTION_CYPHER.removePlays, PROJECTION_CYPHER.upsertConcepts, PROJECTION_CYPHER.createPlays, PROJECTION_CYPHER.createMapsTo]),
+    );
+    expect(order.indexOf(PROJECTION_CYPHER.removePlays)).toBeLessThan(order.indexOf(PROJECTION_CYPHER.createPlays));
+    release();
+    await expect(pending).rejects.toThrow('constraint');
+    expect(prisma.$executeRaw.mock.calls.at(-1)!.slice(1)).toEqual([true, ONTOLOGY_ID]);
   });
 
   it('a failed refresh marks the projection stale and rethrows', async () => {
