@@ -259,6 +259,13 @@ describe('Semantic Models (Integration)', () => {
   // ==========================================================================
 
   describe('PATCH /api/semantic-models/:id', () => {
+    beforeEach(() => {
+      // SMQ.5: a new document reconciles the element rows
+      context.prismaMock.semanticModelElement.count.mockResolvedValue(0);
+      context.prismaMock.semanticModelElement.findMany.mockResolvedValue([]);
+      context.prismaMock.semanticModelElement.createMany.mockImplementation(async ({ data }: any) => ({ count: data.length }));
+    });
+
     it('should return 401 if not authenticated', async () => {
       await request(context.app.getHttpServer())
         .patch('/api/semantic-models/123e4567-e89b-12d3-a456-426614174011')
@@ -448,6 +455,32 @@ describe('Semantic Models (Integration)', () => {
       expect(response.body.data).toHaveProperty('relationshipCount', 1);
       expect(response.body.data).toHaveProperty('metricCount', 1);
       expect(response.body.data.model).toBeDefined();
+
+      // SMQ.5: one element row per element of the new document, origin user
+      const created = context.prismaMock.semanticModelElement.createMany.mock.calls.flatMap((c: any[]) => c[0].data);
+      expect(created.map((r: any) => `${r.kind}:${r.key}`)).toEqual(
+        expect.arrayContaining(['dataset:orders', 'metric:total_revenue']),
+      );
+      expect(created.find((r: any) => r.key === 'total_revenue')).toMatchObject({ origin: 'user', reviewStatus: 'needs_review' });
+    });
+
+    it('should answer 409 MODEL_VERSION_STALE when If-Match names an old version', async () => {
+      const contributor = await createMockContributorUser(context);
+      context.prismaMock.semanticModel.findUnique.mockResolvedValue(
+        createMockSemanticModel({
+          id: '123e4567-e89b-12d3-a456-426614174011',
+          connectionId: '123e4567-e89b-12d3-a456-426614174001',
+          modelVersion: 4,
+        }),
+      );
+      const response = await request(context.app.getHttpServer())
+        .patch('/api/semantic-models/123e4567-e89b-12d3-a456-426614174011')
+        .set(authHeader(contributor.accessToken))
+        .set('If-Match', '3')
+        .send({ name: 'x' })
+        .expect(409);
+      expect(response.body.code).toBe('MODEL_VERSION_STALE');
+      expect(context.prismaMock.semanticModel.update).not.toHaveBeenCalled();
     });
 
     it('should return 422 when model has fatal validation issues', async () => {
