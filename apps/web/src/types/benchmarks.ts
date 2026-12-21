@@ -389,3 +389,8 @@ export function isBenchmarkLive(status: BenchmarkStatus): boolean {
 export function isCheckRunLive(status: BenchmarkCheckRunStatus): boolean {
   return status === 'running';
 }
+
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/** One LLM call of a trial: the same record as the Data Agent traces route. */
+export type BenchmarkTrialTrace = import('./index').LlmTraceRecord;

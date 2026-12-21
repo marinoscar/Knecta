@@ -13,6 +13,7 @@ import type {
   BenchmarkSuiteDetail,
   BenchmarkSuiteOperationResponse,
   BenchmarkSuiteQuestions,
+  BenchmarkTrialTrace,
   CreateBenchmarkBody,
 } from '../types/benchmarks';
 
@@ -118,4 +119,16 @@ export function cancelBenchmark(id: string): Promise<BenchmarkDetail> {
 /** Delete a benchmark (409 while live); `deleteChats` also removes its trial chats. */
 export function deleteBenchmark(id: string, options?: { deleteChats?: boolean }): Promise<void> {
   return api.delete<void>(`/benchmarks/${enc(id)}${options?.deleteChats ? '?deleteChats=true' : ''}`);
+}
+
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/**
+ * The full LLM trace of one trial (`benchmarks:read` and `data_agent:read`):
+ * the same records as the Data Agent traces route, which is owner-only and so
+ * cannot serve benchmark chats. 404 when the trial has no chat. Prompts can
+ * hold value-index values: never log them.
+ */
+export function getBenchmarkTrialTraces(id: string, trialId: string): Promise<BenchmarkTrialTrace[]> {
+  return api.get<BenchmarkTrialTrace[]>(`/benchmarks/${enc(id)}/trials/${enc(trialId)}/traces`);
 }
