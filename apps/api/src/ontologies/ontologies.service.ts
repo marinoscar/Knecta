@@ -17,6 +17,7 @@ import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
+import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 
 @Injectable()
 export class OntologiesService {
@@ -160,13 +161,15 @@ export class OntologiesService {
           semanticModel.model,
         );
 
-      // Update PG record with success
+      // Update PG record with success. The model hash marks what the graph
+      // was built from ("ontology out of date" when the model changes, BM.6).
       ontology = await this.prisma.ontology.update({
         where: { id: ontology.id },
         data: {
           status: 'ready',
           nodeCount,
           relationshipCount,
+          sourceModelHash: hashSemanticModel(semanticModel.model),
         },
         include: {
           semanticModel: {
@@ -377,6 +380,7 @@ export class OntologiesService {
           nodeCount,
           relationshipCount,
           errorMessage: null,
+          sourceModelHash: hashSemanticModel(semanticModel.model),
         },
         include,
       });

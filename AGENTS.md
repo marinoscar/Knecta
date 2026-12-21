@@ -535,6 +535,18 @@ MCP (MCP access token only, not a web JWT):
 
 Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide).
 
+### Benchmarks
+- `GET /api/benchmarks/suites` - Built-in suites with install status and state (`benchmarks:read`)
+- `GET /api/benchmarks/suites/:key` - Layers, counts, install, factory or modified, ontology out of date, value index counts (`benchmarks:read`)
+- `GET /api/benchmarks/suites/:key/changes` - Differences from factory per model property, dataset, field, relationship, metric or verified example, plus "ontology out of date" (`benchmarks:read`)
+- `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
+- `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
+- `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; 409 while a benchmark is live)
+- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
+- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology; benchmark rows kept
+
+Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
+
 ### System
 - `GET /api/admin/about` - Deployed source commit (the git commit is the version), API start time and uptime, Node version, environment, latest database migration, repository links (`system_settings:read`). Shown at `/admin/settings/about`.
 
@@ -584,7 +596,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress)
-- `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`)
+- `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)

@@ -2366,6 +2366,94 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 ---
 
+### Benchmarks
+
+Specification: [`docs/specs/BENCHMARKS.md`](specs/BENCHMARKS.md). Reads need `benchmarks:read`; operations need `benchmarks:run` (Admin by default). Install, reload-data and restore also need `ontologies:write`, because they write the suite's verified examples and rebuild its value index as the signed-in user (403 otherwise).
+
+#### Suites
+
+A suite is installed once per deployment. Its state is one of `not_installed`, `installing`, `reloading`, `restoring`, `failed`, `factory` (semantics as shipped) or `modified`.
+
+##### GET /benchmarks/suites
+Built-in suites with their install and state.
+
+**Response (200):**
+```json
+{
+  "data": [
+    {
+      "key": "knecta-fixture",
+      "version": 1,
+      "title": "Knecta fixture",
+      "description": "...",
+      "kind": "built_in",
+      "counts": { "questions": 83, "categories": 12, "verifiedQueries": 8, "tables": 13, "rows": 3700, "datasets": 13, "relationships": 18, "metrics": 7, "valuePhrases": 16 },
+      "changelog": [{ "version": 1, "date": "2026-12-21", "changes": "..." }],
+      "install": null,
+      "state": "not_installed"
+    }
+  ]
+}
+```
+
+##### GET /benchmarks/suites/:key
+The suite's layers, counts, install and state. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt` and `restoredAt`. `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack.
+
+**Error Cases:** 400 malformed key (lower-case letters, digits and hyphens); 404 unknown suite.
+
+##### GET /benchmarks/suites/:key/changes
+Differences from factory settings, one entry per differing element. Elements are matched by name (verified examples by question) and compared as canonical JSON, so key order and the order of unordered lists never count.
+
+**Response (200):**
+```json
+{
+  "data": {
+    "key": "knecta-fixture",
+    "state": "modified",
+    "ontologyOutOfDate": true,
+    "ontologyOutOfDateReason": "model_changed",
+    "changes": [
+      { "kind": "dataset", "name": "orders", "change": "changed", "factory": { "name": "orders", "description": "..." }, "current": { "name": "orders", "description": "Edited" } },
+      { "kind": "metric", "name": "total_revenue", "change": "removed", "factory": { "name": "total_revenue" }, "current": null },
+      { "kind": "verified_example", "name": "How many orders were placed?", "change": "changed", "factory": { "status": "active" }, "current": { "status": "disabled" } }
+    ]
+  }
+}
+```
+`kind` is `model` (model-level name, description or AI context), `dataset` (without its fields), `field` (named `dataset.field`), `relationship`, `metric` or `verified_example`; `change` is `added`, `removed` or `changed`.
+
+**Error Cases:** 404 unknown or not installed suite.
+
+##### GET /benchmarks/suites/:key/questions
+Questions, categories and reference SQL of the pack: `{ key, version, categories, total, questions: [{ id, question, category, referenceSql, expect, followUpOf, orderMatters, tolerance }] }`.
+
+##### POST /benchmarks/suites/:key/install
+Starts the install in the background and answers **202** with `{ key, status, install }`; poll `GET /benchmarks/suites/:key`. Steps (spec §4.2): create the database `BENCHMARK_DB_NAME`, run `schema.sql`, load the data and record its fingerprint; create a read-only login and a system connection that uses it; insert the gold semantic model (`ready`); create the ontology through the ontology service and switch it off in the Data Agent; wait for the value index; sync the verified examples; write the factory hashes. Audited as `benchmark.suite_installed` (ids and outcome).
+
+- Idempotent: on a `ready` suite it changes nothing; on a `failed` one it runs again (Retry).
+- If the Knecta database user may not create the database or the login, nothing is created and the install ends `failed` with `adminSql`. There is no fallback to a read-write login.
+- Without an embedding provider the install ends `failed` with the reason (the ontology and verified examples need embeddings); it never reports `ready` with missing embeddings. A value index that indexes no field also fails it.
+- An install interrupted by an API restart is marked `failed` with a Retry at startup.
+
+**Error Cases:** 403 missing `benchmarks:run` or `ontologies:write`; 404 unknown suite; 409 `SUITE_BUSY`.
+
+##### POST /benchmarks/suites/:key/reload-data
+**202.** Re-creates schema and data from the pack, re-grants the read-only login, records the data fingerprint and rebuilds the value index. Semantics are not touched.
+
+**Error Cases:** 403; 404 not installed; 409 `BENCHMARK_RUNNING` (a benchmark on the suite is queued or running) or `SUITE_BUSY`.
+
+##### POST /benchmarks/suites/:key/restore
+**202.** Restore factory settings: the gold semantic model and the pack's verified examples replace the current ones, the data is reloaded, the ontology is rebuilt in place (same id; past benchmarks stay linked) and the value index rebuilt. The **Available in the Data Agent** switch is left as set. Nothing outside the suite changes. Audited as `benchmark.suite_restored`.
+
+**Error Cases:** 403; 404 not installed; 409 `BENCHMARK_RUNNING`, `SUITE_BUSY` or `SUITE_INCOMPLETE` (the install never finished: Retry the install).
+
+##### DELETE /benchmarks/suites/:key
+Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontology (Neo4j graph included), the semantic model and the connection, drops the suite database and its read-only login, and removes the install row. Benchmark rows are kept. Audited as `benchmark.suite_uninstalled`.
+
+**Error Cases:** 403 missing `benchmarks:run`; 404 not installed; 409 `BENCHMARK_RUNNING` or `SUITE_BUSY`.
+
+---
+
 ### Health
 
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.
@@ -2497,6 +2585,8 @@ Deployed version information. The git commit is the version; there is no product
 | `CONFLICT` | 409 | Resource already exists or version mismatch |
 | `NOT_AUTHORIZED` | 403 | Email not in allowlist |
 | `VERSION_MISMATCH` | 409 | Optimistic concurrency conflict (If-Match header) |
+| `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
+| `SUITE_BUSY` | 409 | The benchmark suite is being installed, reloaded or restored |
 
 ---
 

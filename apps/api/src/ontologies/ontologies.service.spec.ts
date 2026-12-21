@@ -142,3 +142,40 @@ describe('OntologiesService value index (DA2.14)', () => {
     expect(valueIndex.scheduleRefresh).not.toHaveBeenCalled();
   });
 });
+
+describe('OntologiesService model hash (BM.6, "ontology out of date")', () => {
+  const ontologyId = 'ont-1';
+  const model = { semantic_model: [{ name: 'M', datasets: [{ name: 'a', source: 'db.s.a' }] }] };
+
+  function setup(createGraph: jest.Mock) {
+    const prisma: any = {
+      ontology: {
+        findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
+        create: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', status: 'creating' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockImplementation(async ({ data }: any) => ({ id: ontologyId, name: 'O', ...data })),
+      },
+      semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'sm-1', status: 'ready', model }) },
+      auditEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const neo: any = { deleteGraph: jest.fn().mockResolvedValue(undefined), createGraph };
+    return { prisma, service: new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any) };
+  }
+
+  it('stores the hash of the model the graph was built from on create and rebuild', async () => {
+    const { hashSemanticModel } = await import('../semantic-models/utils/semantic-model-hash');
+    const { prisma, service } = setup(jest.fn().mockResolvedValue({ nodeCount: 1, relationshipCount: 0 }));
+    await service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
+    await service.rebuild(ontologyId, 'user-1');
+    const ready = prisma.ontology.update.mock.calls.filter((c: any) => c[0].data.status === 'ready');
+    expect(ready).toHaveLength(2);
+    for (const c of ready) expect(c[0].data.sourceModelHash).toBe(hashSemanticModel(model));
+  });
+
+  it('does not store one when the build failed', async () => {
+    const { prisma, service } = setup(jest.fn().mockRejectedValue(new Error('down')));
+    await service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
+    await service.rebuild(ontologyId, 'user-1');
+    for (const c of prisma.ontology.update.mock.calls) expect(c[0].data.sourceModelHash).toBeUndefined();
+  });
+});
