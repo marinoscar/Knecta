@@ -596,7 +596,7 @@ The Data Agent benchmark (epic #108) measures accuracy, LLM call count and laten
 | `fixture/schema.sql` | 13 tables: two fact tables sharing dimensions (`order_items`, `inventory`), a bridge table (`product_promotions`), two relationships between `orders` and `dim_date` (order date, ship date) and between `stores` and `employees` (works at, manages), state codes stored as `CA` |
 | `fixture/data.ts` | Deterministic seed data (fixed-seed generator, about 3,700 rows, loads in seconds) |
 | `fixture/osi-model.ts` | Hand-written OSI semantic model: synonyms, relationships (many side to one side), 7 metrics. It goes through the normal ontology creation path |
-| `questions.yaml` | 76 questions in 10 categories (at least 6 each) with `referenceSql` |
+| `questions.yaml` | 83 questions in 12 categories with `referenceSql` (76 in the first 10 categories, at least 6 each; `empty_result` has 3 and `information` has 4) |
 | `lib/` | Result comparator, metrics from events and `LlmTrace`, grading, report and comparison, CLI parsing |
 | `run.ts` | The runner |
 
@@ -645,6 +645,17 @@ The manual GitHub workflow "Data Agent benchmark" (`.github/workflows/data-agent
 - The runner calls `DataAgentAgentService.executeAgent`, takes the SQL behind the final answer from the event stream (the last full `query_database` call that succeeded; for multi-step plans, the last step), runs it on the fixture and compares it to `referenceSql`.
 - Comparison ignores column names and column order (columns are matched by their values) and row order unless `orderMatters`. Numbers match within 1e-6 (relative above 1), or the question's `tolerance`. The agent may return extra columns. Empty results match only empty results.
 - `expect: cannot_answer` and `expect: clarification` check the outcome type instead of rows.
+- `expect: information` (category `information`) is graded on the outcome `information`: `routing.tier` or `plan.complexity` is `information`, there is no `cannotAnswer`, `finalSql` is null and there were 0 `query_database` calls.
+- Warehouse time in a report includes the empty-result probe (`probeMs`). The runner does not record `metadata.requirements`.
+
+### New categories (epic #166)
+
+| Category | Questions | What it checks |
+|---|---|---|
+| `empty_result` | 3: `er_promo_code_uppercase` (promotion code `HOLIDAY24`; `promotions.promo_code` is a unique key and not value-indexed), `er_postal_code_number` (postal code `2108`; `customers.postal_code` is zero-padded and skipped by the index as non-text), `er_genuinely_empty` (cancelled orders from Corporate customers in Florida; the count is 0) | The empty-result probe repairs a literal that matches nothing, and reports a genuinely empty result as such |
+| `information` | 4: `info_net_revenue_meaning`, `info_customer_datasets`, `info_orders_stores_link`, `info_aov_definition` | The information route answers from the ontology with no query |
+
+The fixture data is otherwise unchanged, but the model fingerprint changes, so the next run rebuilds the benchmark ontology. The minimum is 6 questions per category, except `information` (4) and `empty_result` (3).
 - Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
 - Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `lib/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
 
@@ -663,11 +674,27 @@ GROUNDING_NEO4J_URL=bolt://localhost:7687 GROUNDING_NEO4J_USER=neo4j GROUNDING_N
 1. Add an entry to `apps/api/test/benchmark/questions.yaml` (fields are documented at the top of the file). Use only invented data; reference SQL must run unchanged on PostgreSQL and DuckDB, with tables written as `knecta_bench.<table>`.
 2. Avoid ties where a question asks for "top N" or "the highest", and say "rounded to 2 decimals" (or set `tolerance`) where rounding could differ.
 3. For a follow-up, set `category: follow_up` and `followUpOf` to an earlier question's id.
-4. Run `npm test -- test/benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category.
+4. Run `npm test -- test/benchmark`. The unit tests check the file against its schema, run every `referenceSql` against an in-memory DuckDB copy of the fixture (so it must execute and return rows) and require at least 60 questions with at least 6 per category (4 for `information`, 3 for `empty_result`).
 
 To change the fixture, edit `fixture/schema.sql`, `fixture/data.ts` and `fixture/osi-model.ts` together; a test checks the model against the schema columns and relationships. Changing the model changes its fingerprint, so the next run rebuilds the ontology.
 
-The benchmark tests (`npm test -- test/benchmark`) need no database, Neo4j or LLM key.
+The benchmark tests (`npm test -- test/benchmark`) need no database, Neo4j or LLM key. They include `test/benchmark/__tests__/ambiguous-date.spec.ts` (#147): an offline regression that feeds every benchmark question, with its reference SQL as the router's query, to the ambiguous-date check. Only the two `expect: clarification` questions may clarify; any other question that clarifies fails the spec.
+
+### Unit specs for the answer-time guards (epic #166)
+
+All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside the code under `apps/api/src/data-agent/`.
+
+| Guard | Code under test |
+|---|---|
+| Concept coverage (DA3.1) | `utils/concept-coverage.ts`: coverage rules, ignored concepts, refusal text, routing edges |
+| Empty-result probe (DA3.2) | filter extractor, evidence queries, repair acceptance, Executor and Verifier integration |
+| Requirements check (DA3.3) | `utils/question-requirements.ts`: grounding and the SQL checks per kind |
+| Answer numbers (DA3.4) | `utils/answer-numbers.ts`: cited and supported numbers, rewrite and fallback |
+| Name suggestions (DA3.5) | `utils/name-suggestions.ts`: error parsing per dialect, ranking |
+| Information route (DA3.6) | `utils/information.ts`: prompt, empty pack, routing off and on |
+| Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
+
+The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
 
 ## Test Configuration
 

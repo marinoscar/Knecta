@@ -389,7 +389,19 @@ The `dataAgent` block of system settings (`dataAgentSettingsSchema` in `apps/api
 | `guards.answerNumbers.enabled` | `false` | DA3.4, #171 | Check the numbers in the answer come from the result rows |
 | `guards.information.enabled` | `true` | DA3.6, #173 | Answer metadata questions from the context pack |
 
-A guard has an effect only once its issue is merged; the scaffold itself changes no behaviour. PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
+What each key does:
+
+| Key | When on | When off |
+|-----|---------|----------|
+| `conceptCoverage.enabled` | Router and Planner list the concepts of the question; a missing measure or entity ends in a code-written "cannot answer" with `missingConcepts`, and the model is told not to ask about missing data. No extra LLM call. Records `routing.conceptCoverage`. | Previous schemas and prompts, no check. |
+| `ambiguousDate.enabled` | A simple-tier question with a time grouping or filter and two or more candidate date fields (or two declared joins between the same datasets) gets one clarification. Records `routing.ambiguousDate`. | Today's behaviour, no `routing.ambiguousDate`. Also inactive when `fastPath.enabled` is off. |
+| `emptyResultProbe.enabled` | After an empty result, each literal filter (up to `maxFilters`) is run alone; one repair call may fix a literal that matches nothing. Adds warehouse queries and at most one LLM call. Reads `dataAgent.valueIndex.denyPatterns`: a denied field shows no values. | No probe. |
+| `emptyResultProbe.maxFilters` | Most filters probed per step, 1 to 10. | n/a |
+| `requirementsCheck.enabled` | Explicit requirements (year, top N, order, ratio, ...) are extracted and checked in SQL; unmet ones feed the existing repair or regeneration and become caveats. No extra call. | Agent unchanged. |
+| `answerNumbers.enabled` | Figures in the answer text are checked against the result rows; a failure costs one rewrite call, then a fallback table. | No check. |
+| `information.enabled` | A question about what the data holds or means is answered from the context pack, with no query. | The route does not exist; today's routes, schema and prompts. |
+
+`requirementsCheck` and `answerNumbers` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers). No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
 ### Audit Trail
 

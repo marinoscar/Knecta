@@ -17,7 +17,7 @@ Once connected, the AI app can use four tools. All of them act as you, with your
 | `get_dataset_schema` | Shows the columns of one dataset: names, types, descriptions. No sample values. | See your ontologies |
 | `ask_question` | Asks the Knecta Data Agent a question in plain language. Returns an answer, charts and lineage. It creates a chat in your account. | Ask the Data Agent questions |
 
-`ask_question` is the only tool that changes anything: it creates a chat. The chat name starts with the app's name, for example `[Claude] Top customers by revenue`. A question that takes too long returns a partial result (`status: "partial"`) with the chat id. The answer then appears in that chat. If the Data Agent needs more detail, the result has `status: "clarification_needed"` and a list of `clarificationQuestions`, each with a default assumption.
+`ask_question` is the only tool that changes anything: it creates a chat. The chat name starts with the app's name, for example `[Claude] Top customers by revenue`. A question that takes too long returns a partial result (`status: "partial"`) with the chat id. The answer then appears in that chat. If the Data Agent needs more detail, the result has `status: "clarification_needed"` and a list of `clarificationQuestions`, each with a default assumption. If the ontology has no data for the question, the result has `status: "cannot_answer"`, the reason in the answer and, when known, `missingConcepts` (the words in your question the data has nothing for). A question about what the data contains or means is answered with `status: "complete"` and no rows.
 
 ## Before you start
 
