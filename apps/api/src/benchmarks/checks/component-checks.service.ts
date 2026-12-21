@@ -117,6 +117,13 @@ export class ComponentChecksService implements OnApplicationBootstrap {
    */
   async start(suiteKey: string, userId: string) {
     const suite = this.registry.load(suiteKey); // 404 for an unknown suite
+    if (suite.manifest.publicPack) {
+      // BM.21: a public pack has no gold model, gold ontology or labelled value phrases to check against
+      throw new ConflictException({
+        code: 'PUBLIC_PACK',
+        message: `Suite "${suiteKey}" is a public pack: component checks need a gold model, which it does not have`,
+      });
+    }
     if (this.jobs.has(suiteKey)) {
       throw new ConflictException({ code: 'CHECKS_RUNNING', message: `Component checks of suite "${suiteKey}" are already running` });
     }

@@ -6,6 +6,7 @@ import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import type { BenchmarkQuestion, Category } from './questions';
 import type { BenchmarkVerifiedQuery } from './verified-queries';
 import type { BenchmarkValuePhrase } from './value-phrases';
+import type { GradingRuleName } from '../grading/pack-rules';
 
 /** One table of a pack's seeded data: rows in the column order of `schema.sql`. */
 export interface PackTableData {
@@ -88,6 +89,28 @@ export interface BenchmarkPackManifest {
   tableOrder: readonly string[];
   /** The hand-written gold semantic model. */
   buildSemanticModel(): OSISemanticModel;
+  /**
+   * BM.21 (#258): set for a downloaded public pack. It has no gold model
+   * (`buildSemanticModel` throws; semantics are generated), its data is loaded
+   * by the public pack install, never by reload or restore, and its grading
+   * rule may differ from Knecta's.
+   */
+  publicPack?: PublicPackSuiteInfo;
+}
+
+/** What a registered public pack carries (BM.21, #258). */
+export interface PublicPackSuiteInfo {
+  /** The `rows` check's rule (`grading/pack-rules.ts`). */
+  gradingRule: GradingRuleName;
+  /** The pack ships per-question hints (`BenchmarkQuestion.hint`). */
+  hintsAvailable: boolean;
+  publisher: string;
+  homepage: string;
+  licence: string;
+  /** Questions in the pack, before exclusions and sampling. */
+  sourceQuestions: number;
+  /** Size of the stratified sample installed; null for all questions. */
+  sampleSize: number | null;
 }
 
 /** What `SuiteRegistry.list` returns for each suite. */
@@ -96,7 +119,8 @@ export interface SuiteSummary {
   version: number;
   title: string;
   description: string;
-  kind: 'built_in';
+  /** `public` for a downloaded public pack (BM.21). */
+  kind: 'built_in' | 'public';
   counts: PackCounts;
   changelog: PackChangelogEntry[];
 }

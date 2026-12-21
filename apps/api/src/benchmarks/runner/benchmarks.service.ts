@@ -180,7 +180,9 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     // Suite: installed, ready, same version, ontology built from the current model.
     const suite = this.registry.load(input.suiteKey);
     const view = await this.suites.get(input.suiteKey);
-    if (!view.install || view.install.status !== 'ready' || !view.semantics || !view.ontology) {
+    // A public pack (BM.21) has no gold model or ontology: its arms use generated semantics
+    const publicPack = suite.manifest.publicPack ?? null;
+    if (!view.install || view.install.status !== 'ready' || (!publicPack && (!view.semantics || !view.ontology))) {
       throw new ConflictException({
         code: 'SUITE_NOT_READY',
         message: `Benchmark suite "${input.suiteKey}" is not installed and ready (${view.state})`,
@@ -195,7 +197,18 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     // Semantics of the ontology arms (BM.19): gold (installed) or generated
     const ontologyArms = input.arms.filter((a) => (a.mode ?? 'ontology') !== 'schema_only');
     const usesGenerated = ontologyArms.some((a) => a.semantics === 'generated');
-    const usesGold = ontologyArms.some((a) => (a.semantics ?? 'gold') === 'gold') || ontologyArms.length === 0;
+    const usesGold = publicPack
+      ? false
+      : ontologyArms.some((a) => (a.semantics ?? 'gold') === 'gold') || ontologyArms.length === 0;
+    if (publicPack) {
+      const gold = ontologyArms.find((a) => (a.semantics ?? 'gold') === 'gold');
+      if (gold) {
+        throw this.invalid(`Suite "${input.suiteKey}" is a public pack with no gold semantics: arm "${gold.label}" must use semantics "generated"`);
+      }
+    }
+    if (input.hints && !publicPack?.hintsAvailable) {
+      throw this.invalid(`Suite "${input.suiteKey}" has no per-question hints`);
+    }
     for (const a of input.arms) {
       if (a.mode === 'schema_only' && a.semantics === 'generated') {
         throw this.invalid(`Arm "${a.label}" is schema_only: it has no semantics, so it cannot use "generated"`);
@@ -208,7 +221,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       }
       generatedInfo = await this.generated.requireCurrent(input.suiteKey);
     }
-    if (usesGold && view.ontology.outOfDate) {
+    if (usesGold && view.ontology?.outOfDate) {
       throw new ConflictException({
         code: 'ONTOLOGY_OUT_OF_DATE',
         message: `The ontology of suite "${input.suiteKey}" was not built from its current semantic model (${view.ontology.outOfDate}): rebuild it first`,
@@ -247,6 +260,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       budgetUsd: input.budgetUsd ?? bs.defaultBudgetUsd,
       trialTimeoutSeconds: input.trialTimeoutSeconds ?? bs.trialTimeoutSeconds,
       orderSeed: input.orderSeed ?? randomInt(0, 2147483647),
+      // BM.21: recorded only for a public pack, so built-in configs are unchanged
+      ...(publicPack ? { hints: input.hints === true, gradingRule: publicPack.gradingRule } : {}),
     });
     if (!configParse.success) {
       throw new BadRequestException({ code: 'INVALID_BENCHMARK', message: 'Invalid benchmark', details: configParse.error.flatten() });
@@ -263,8 +278,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     const semanticsFingerprint = computeSemanticsFingerprint({
       suiteKey: suite.manifest.key,
       suiteVersion: suite.manifest.version,
-      modelHash: view.semantics.currentModelHash,
-      examplesHash: view.semantics.currentExamplesHash,
+      modelHash: view.semantics?.currentModelHash ?? 'none',
+      examplesHash: view.semantics?.currentExamplesHash ?? 'none',
       dataFingerprint: view.install.dataFingerprint,
       generated: generatedInfo ? { modelHash: generatedInfo.modelHash, cacheKey: generatedInfo.cacheKey } : null,
     });
@@ -287,7 +302,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
           suiteVersion: String(suite.manifest.version),
           status: 'queued',
           config: config as any,
-          semanticsState: usesGenerated && !usesGold ? 'generated' : view.semantics!.state,
+          semanticsState: usesGenerated && !usesGold ? 'generated' : (view.semantics?.state ?? 'factory'),
           semanticsFingerprint,
           settingsSnapshot: settingsSnapshot as any,
           commit: (process.env.KNECTA_GIT_SHA ?? '').trim().slice(0, 64) || null,
@@ -403,6 +418,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       arms: arms.map((a) => ({ ref: a.ref, label: a.label, mode: a.mode, provider: a.provider, model: a.model ?? null })),
       healthMaxErrorRate: healthMaxErrorRate ?? DEFAULT_HEALTH_MAX_ERROR_RATE,
       trialsPerQuestion: config.success ? config.data.trialsPerQuestion : undefined,
+      gradingRule: config.success ? config.data.gradingRule : undefined,
+      hints: config.success ? config.data.hints : undefined,
     });
   }
 
@@ -522,6 +539,8 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         arm,
         question,
         timeoutMs,
+        hints: config.hints === true,
+        gradingRule: config.gradingRule,
       })
       .then(
         (result) => ({ kind: 'done' as const, result }),

@@ -429,8 +429,10 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
       await this.suites.assertOntologyEmbedded(created.id);
       await this.suites.waitForValueIndex(created.id, 0);
 
-      // 3. Score against gold on the suite data
-      const score = await scoreSemanticModel(manifest.buildSemanticModel(), model?.model ?? null, this.metricRunner(connectionId, databaseName));
+      // 3. Score against gold on the suite data. A public pack (BM.21) has no gold model: no score.
+      const score = manifest.publicPack
+        ? null
+        : await scoreSemanticModel(manifest.buildSemanticModel(), model?.model ?? null, this.metricRunner(connectionId, databaseName));
 
       // 4. Cost of the run, call by call
       const prices = await this.prices();
@@ -465,7 +467,7 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
           generatedRunId: run.id,
           generatedCacheKey: cacheKey,
           generatedSettings: stored as unknown as Prisma.InputJsonValue,
-          generatedScore: score as unknown as Prisma.InputJsonValue,
+          generatedScore: score === null ? Prisma.DbNull : (score as unknown as Prisma.InputJsonValue),
           generatedErrorMessage: null,
           generatedAt: new Date(),
         },
@@ -492,8 +494,10 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
         outcome: 'ready',
       });
       this.logger.log(
-        `Benchmark suite ${key}: generated semantics ready (ontology ${ontologyId}; relationships F1 ${score.relationships.f1}, ` +
-          `metrics F1 ${score.metrics.f1}, primary keys F1 ${score.primaryKeys.f1})`,
+        score
+          ? `Benchmark suite ${key}: generated semantics ready (ontology ${ontologyId}; relationships F1 ${score.relationships.f1}, ` +
+              `metrics F1 ${score.metrics.f1}, primary keys F1 ${score.primaryKeys.f1})`
+          : `Benchmark suite ${key}: generated semantics ready (ontology ${ontologyId}; public pack, no gold model to score against)`,
       );
     } catch (error) {
       // Nothing half-built stays behind; the previous variant (if any) is untouched

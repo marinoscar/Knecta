@@ -18,6 +18,8 @@ import { BenchmarksApiService } from './api/benchmarks-api.service';
 import { ControlArmService } from './control/control-arm.service';
 import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
 import { GeneratedSemanticsService } from './generated/generated-semantics.service';
+import { PublicPackService } from './public-packs/public-pack.service';
+import { PublicPacksController } from './public-packs/public-packs.controller';
 
 /**
  * Benchmarks (epic #237, docs/specs/BENCHMARKS.md). Suites: registry of the
@@ -37,7 +39,7 @@ import { GeneratedSemanticsService } from './generated/generated-semantics.servi
     LlmModule,
     SemanticModelsModule,
   ],
-  controllers: [BenchmarkSuitesController, BenchmarkChecksController, BenchmarksController],
+  controllers: [BenchmarkSuitesController, BenchmarkChecksController, BenchmarksController, PublicPacksController],
   providers: [
     SuiteRegistry,
     SuiteInstallService,
@@ -47,6 +49,7 @@ import { GeneratedSemanticsService } from './generated/generated-semantics.servi
     BenchmarksApiService,
     ControlArmService,
     GeneratedSemanticsService,
+    PublicPackService,
   ],
   exports: [SuiteRegistry, SuiteInstallService, TrialExecutor, BenchmarksService, GeneratedSemanticsService],
 })
