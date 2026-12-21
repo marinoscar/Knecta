@@ -2369,6 +2369,9 @@ Behaviour of the agent is tuned through `PUT` and `PATCH /api/system-settings` (
 | `dataAgent.verifiedQueries.threshold` | 0.75 | 0 to 1 | Cosine similarity a verified query needs to be shown |
 | `dataAgent.verifiedQueries.maxExamples` | 3 | 0 to 10 | Verified queries added to the prompt |
 | `dataAgent.businessOntology.enabled` | **false** | boolean | Business concepts in grounding, a "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13). Off, the pack and every prompt are unchanged. Stays off until the benchmark has run with it |
+| `dataAgent.guards.metricConformance.enabled` | true | boolean | Compares each ontology metric with the SQL that ran; a metric computed differently gets the caveat "`<metric>` was not applied as defined" and `metadata.guards.metricConformance` (DA4.4). Detection only |
+| `dataAgent.guards.metricConformance.repair` | **false** | boolean | With the guard on, sends a query that computes a metric differently back once through the single repair of `runValidatedQuery`; the original query runs if the repair fails |
+| `dataAgent.evidence.inPrompt` | **false** | boolean | Adds a "Definitions used" block (the metrics of the evidence receipt) to the Explainer prompt. Off, the prompt is unchanged |
 | `agentConfigs.dataAgent.<provider>.phases.<phase>` | per phase | `model`, `reasoningLevel`, `temperature` | Model and effort per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md` |
 
 PATCH merges each `dataAgent` sub-block (`grounding`, `conversation`, `valueIndex`, `verifiedQueries`) field by field, and replaces `phases` as a whole for the provider it is sent for.
@@ -2385,7 +2388,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | `step_result` | `{ stepId, columns: string[], rows: (string\|number\|boolean\|null)[][], rowCount, truncated }` | Sent as soon as a SQL step's query returns. `rows` holds at most the first 50 rows; `rowCount` is the full count and `truncated` is true when rows were cut. Values are JSON-safe (big integers and dates as strings). |
 | `message_chunk` | `{ content: string }` | A text delta of the answer as the Explainer writes it. Concatenated in order, the deltas equal the following `text`. |
 | `text` | `{ content: string }` | The full answer. Always sent, so a client that ignores `message_chunk` still works; a client that shows chunks replaces them with this (after a mid-stream fallback the deltas may be only a partial answer). |
-| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. |
+| `message_complete` | `{ content, metadata, status? }` | Final content and metadata, as stored. A data answer's `metadata.evidence` is the evidence receipt (DA4.4): metrics with fingerprint and `verbatim`/`adapted` usage, datasets, columns, declared joins, filters, time window, grain, queries, the verified query used, checks, caveats, and `source` (`parsed_sql` or `declared`). It is built in code from the SQL that ran and is absent on conversational, clarification and cannot-answer messages. `metadata.guards.metricConformance` is `{ checked, verbatim, adapted }`; see `docs/specs/DATA_AGENT.md`, sections 8 and 11. |
 
 The full list of progress events (phases, steps, tools, LLM calls) is in `docs/specs/DATA_AGENT.md`, section 11 "Events and message metadata". The stored message, shared chats and a reload show the final content only; chunks and early results are not stored.
 
@@ -2495,7 +2498,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 }
 ```
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
 
 **Stripped fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`
 
