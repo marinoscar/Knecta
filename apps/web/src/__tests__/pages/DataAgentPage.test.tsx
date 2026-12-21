@@ -148,11 +148,16 @@ describe('DataAgentPage with no chat open', () => {
     expect(await screen.findByTestId('home-page')).toBeInTheDocument();
   });
 
-  it('shows the setup guidance when no ontology is ready', async () => {
+  it('shows home\'s first-run guidance when no ontology is ready', async () => {
     vi.mocked(getHomeSummary).mockResolvedValue(summary('setup'));
     renderAt('/agent');
-    expect(await screen.findByText('Set up your data first')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Go to home' })).toHaveAttribute('href', '/');
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Three steps before you can ask' }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('home-first-run')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Setup steps' })).toBeInTheDocument();
+    // The chat rail stays beside the guidance on desktop.
+    expect(screen.getByRole('navigation', { name: 'Conversations' })).toBeInTheDocument();
     expect(screen.queryByText('Pick a chat, or ask a new question')).not.toBeInTheDocument();
   });
 
