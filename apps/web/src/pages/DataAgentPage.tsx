@@ -82,6 +82,7 @@ export default function DataAgentPage() {
     ontologyUnavailable,
     loadChat,
     sendMessage,
+    changeProvider,
     toggleWebSearch,
     cancelStream,
     clearError,
@@ -374,6 +375,11 @@ export default function DataAgentPage() {
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
                 onStop={cancelStream}
+                ontologyId={chat?.ontologyId}
+                ontologyName={chat?.ontology?.name}
+                providers={providers}
+                selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
+                onProviderChange={changeProvider}
               />
             </Box>
           </>

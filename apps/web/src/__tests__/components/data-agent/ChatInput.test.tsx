@@ -207,8 +207,12 @@ describe('ChatInput', () => {
     });
   });
 
-  describe('Web Search Toggle', () => {
-    it('does not render the web search toggle when globalWebSearchEnabled is false', () => {
+  describe('Web Search Toggle (options menu)', () => {
+    const openOptions = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole('button', { name: 'More options' }));
+    };
+
+    it('renders no options menu when globalWebSearchEnabled is false', () => {
       render(
         <ChatInput
           onSend={mockOnSend}
@@ -217,22 +221,20 @@ describe('ChatInput', () => {
         />
       );
 
-      expect(
-        screen.queryByRole('button', { name: /web search/i })
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('checkbox', { name: /web search/i })).not.toBeInTheDocument();
     });
 
-    it('does not render the web search toggle when globalWebSearchEnabled is not provided', () => {
+    it('renders no options menu when globalWebSearchEnabled is not provided', () => {
       render(
         <ChatInput onSend={mockOnSend} isStreaming={false} />
       );
 
-      expect(
-        screen.queryByRole('button', { name: /web search/i })
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
     });
 
-    it('renders the web search toggle when globalWebSearchEnabled is true', () => {
+    it('offers the web search switch in the options menu when globalWebSearchEnabled is true', async () => {
+      const user = userEvent.setup();
       render(
         <ChatInput
           onSend={mockOnSend}
@@ -241,12 +243,12 @@ describe('ChatInput', () => {
         />
       );
 
-      expect(
-        screen.getByRole('button', { name: /web search/i })
-      ).toBeInTheDocument();
+      await openOptions(user);
+      expect(screen.getByRole('checkbox', { name: 'Web search' })).toBeInTheDocument();
     });
 
-    it('toggle has aria-label "Enable web search" when webSearchEnabled is false', () => {
+    it('shows the switch off when webSearchEnabled is false', async () => {
+      const user = userEvent.setup();
       render(
         <ChatInput
           onSend={mockOnSend}
@@ -256,12 +258,12 @@ describe('ChatInput', () => {
         />
       );
 
-      expect(
-        screen.getByRole('button', { name: 'Enable web search' })
-      ).toBeInTheDocument();
+      await openOptions(user);
+      expect(screen.getByRole('checkbox', { name: 'Web search' })).not.toBeChecked();
     });
 
-    it('toggle has aria-label "Disable web search" when webSearchEnabled is true', () => {
+    it('shows the switch on when webSearchEnabled is true', async () => {
+      const user = userEvent.setup();
       render(
         <ChatInput
           onSend={mockOnSend}
@@ -271,12 +273,11 @@ describe('ChatInput', () => {
         />
       );
 
-      expect(
-        screen.getByRole('button', { name: 'Disable web search' })
-      ).toBeInTheDocument();
+      await openOptions(user);
+      expect(screen.getByRole('checkbox', { name: 'Web search' })).toBeChecked();
     });
 
-    it('calls onToggleWebSearch when the toggle button is clicked', async () => {
+    it('calls onToggleWebSearch when the switch is clicked', async () => {
       const user = userEvent.setup();
       const mockOnToggle = vi.fn();
 
@@ -290,13 +291,13 @@ describe('ChatInput', () => {
         />
       );
 
-      const toggleButton = screen.getByRole('button', { name: 'Enable web search' });
-      await user.click(toggleButton);
+      await openOptions(user);
+      await user.click(screen.getByRole('checkbox', { name: 'Web search' }));
 
       expect(mockOnToggle).toHaveBeenCalledTimes(1);
     });
 
-    it('web search toggle is disabled and onToggleWebSearch is not called when chat is disabled', async () => {
+    it('disables the options menu when the chat is disabled', () => {
       const mockOnToggle = vi.fn();
 
       render(
@@ -310,14 +311,12 @@ describe('ChatInput', () => {
         />
       );
 
-      const toggleButton = screen.getByRole('button', { name: 'Enable web search' });
-      // Button must be disabled - a disabled MUI IconButton also sets pointer-events: none
-      expect(toggleButton).toBeDisabled();
-      // onToggleWebSearch is never called because the button is disabled
+      expect(screen.getByRole('button', { name: 'More options' })).toBeDisabled();
       expect(mockOnToggle).not.toHaveBeenCalled();
     });
 
-    it('disables the web search toggle when isStreaming is true', () => {
+    it('disables the web search switch while streaming', async () => {
+      const user = userEvent.setup();
       render(
         <ChatInput
           onSend={mockOnSend}
@@ -327,44 +326,22 @@ describe('ChatInput', () => {
         />
       );
 
-      const toggleButton = screen.getByRole('button', { name: 'Enable web search' });
-      expect(toggleButton).toBeDisabled();
+      await openOptions(user);
+      expect(screen.getByRole('checkbox', { name: 'Web search' })).toBeDisabled();
     });
+  });
 
-    it('shows tooltip "Web search enabled" when webSearchEnabled is true', async () => {
-      const user = userEvent.setup();
-
+  describe('Scope and placeholder', () => {
+    it('shows the chat ontology as a fixed scope and in the placeholder', () => {
       render(
-        <ChatInput
-          onSend={mockOnSend}
-          isStreaming={false}
-          globalWebSearchEnabled={true}
-          webSearchEnabled={true}
-        />
+        <ChatInput onSend={mockOnSend} isStreaming={false} ontologyId="o1" ontologyName="Sales" />
       );
 
-      const toggleButton = screen.getByRole('button', { name: 'Disable web search' });
-      await user.hover(toggleButton);
-
-      expect(await screen.findByText('Web search enabled')).toBeInTheDocument();
-    });
-
-    it('shows tooltip "Web search" when webSearchEnabled is false', async () => {
-      const user = userEvent.setup();
-
-      render(
-        <ChatInput
-          onSend={mockOnSend}
-          isStreaming={false}
-          globalWebSearchEnabled={true}
-          webSearchEnabled={false}
-        />
-      );
-
-      const toggleButton = screen.getByRole('button', { name: 'Enable web search' });
-      await user.hover(toggleButton);
-
-      expect(await screen.findByText('Web search')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText('Ask a follow-up about Sales…')).toBeInTheDocument();
+      expect(screen.getByTestId('ask-scope-label')).toHaveTextContent('Asking Sales');
+      expect(
+        screen.queryByRole('button', { name: 'Change the data this question is asked of' })
+      ).not.toBeInTheDocument();
     });
   });
 

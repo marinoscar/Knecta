@@ -1,6 +1,10 @@
-import { useState, useRef, useEffect } from 'react';
-import { Box, OutlinedInput, IconButton, InputAdornment, Tooltip, useTheme } from '@mui/material';
-import { ArrowUpward as SendIcon, Language as LanguageIcon, StopRounded as StopIcon } from '@mui/icons-material';
+import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
+import { AskComposer } from '../ask';
+import { ModelSelector } from './ModelSelector';
+import type { LLMProviderInfo } from '../../types';
+
+/** Stands in for the chat's ontology id when the caller does not pass one: the scope is fixed anyway. */
+const CURRENT_CHAT_SCOPE = 'current-chat';
 
 interface ChatInputProps {
   onSend: (content: string) => void;
@@ -11,8 +15,16 @@ interface ChatInputProps {
   globalWebSearchEnabled?: boolean;
   /** While streaming, the send button becomes Stop and calls this. */
   onStop?: () => void;
+  /** The chat's ontology, shown as the fixed scope and in the placeholder. */
+  ontologyId?: string;
+  ontologyName?: string;
+  /** Model choice for the chat, offered in the options menu when there is more than one provider. */
+  providers?: LLMProviderInfo[];
+  selectedProvider?: string | null;
+  onProviderChange?: (provider: string) => void;
 }
 
+/** The chat's question box: the shared composer, docked, with the scope fixed to the chat's ontology. */
 export function ChatInput({
   onSend,
   isStreaming,
@@ -21,151 +33,80 @@ export function ChatInput({
   onToggleWebSearch,
   globalWebSearchEnabled = false,
   onStop,
+  ontologyId,
+  ontologyName,
+  providers,
+  selectedProvider = null,
+  onProviderChange,
 }: ChatInputProps) {
-  const theme = useTheme();
-  const [value, setValue] = useState('');
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  const handleSubmit = () => {
-    if (value.trim() && !isStreaming && !disabled) {
-      onSend(value.trim());
-      setValue('');
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
-
-  useEffect(() => {
-    // Focus input when streaming stops
-    if (!isStreaming && !disabled) {
-      inputRef.current?.focus();
-    }
-  }, [isStreaming, disabled]);
+  const scopeId = ontologyId ?? CURRENT_CHAT_SCOPE;
 
   const placeholder = isStreaming
     ? 'Agent is thinking...'
     : disabled
-    ? 'Chat is not available'
-    : 'Ask a question about your data...';
+      ? 'Chat is not available'
+      : ontologyName
+        ? `Ask a follow-up about ${ontologyName}…`
+        : 'Ask a question about your data...';
 
-  const canSend = value.trim() && !isStreaming && !disabled;
-
-  const webSearchButton = globalWebSearchEnabled ? (
-    <InputAdornment position="start">
-      <Tooltip title={webSearchEnabled ? 'Web search enabled' : 'Web search'}>
-        <IconButton
-          onClick={onToggleWebSearch}
-          size="small"
-          disabled={disabled || isStreaming}
-          aria-label={webSearchEnabled ? 'Disable web search' : 'Enable web search'}
-          sx={{
-            color: webSearchEnabled ? 'primary.main' : 'action.disabled',
-            '&:hover': {
-              color: webSearchEnabled ? 'primary.dark' : 'text.secondary',
-              bgcolor: 'transparent',
-            },
-          }}
-        >
-          <LanguageIcon fontSize="small" />
-        </IconButton>
-      </Tooltip>
-    </InputAdornment>
-  ) : undefined;
+  const showModel = !!providers && providers.length > 1 && !!onProviderChange;
+  const options =
+    globalWebSearchEnabled || showModel ? (
+      <Stack spacing={2}>
+        {showModel && (
+          <Stack spacing={0.5}>
+            <Typography variant="caption" color="text.secondary">
+              Model
+            </Typography>
+            <ModelSelector
+              providers={providers!}
+              selectedProvider={selectedProvider}
+              onChange={onProviderChange!}
+              disabled={disabled || isStreaming}
+              ariaLabel="Model"
+            />
+          </Stack>
+        )}
+        {globalWebSearchEnabled && (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={webSearchEnabled}
+                onChange={() => onToggleWebSearch?.()}
+                disabled={disabled || isStreaming}
+              />
+            }
+            label="Web search"
+            sx={{ minHeight: 44, mr: 0 }}
+          />
+        )}
+      </Stack>
+    ) : undefined;
 
   return (
-    <Box
+    <Stack
       sx={{
         px: 2,
         pt: 1.5,
         pb: 2,
-        bgcolor: (theme) =>
-          theme.palette.mode === 'dark'
-            ? 'background.default'
-            : 'grey.50',
+        bgcolor: (theme) => (theme.palette.mode === 'dark' ? 'background.default' : 'grey.50'),
       }}
     >
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'flex-end',
-          gap: 1,
-          maxWidth: 900,
-          mx: 'auto',
-        }}
-      >
-        <OutlinedInput
-          inputRef={inputRef}
-          fullWidth
-          multiline
-          maxRows={5}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={handleKeyDown}
+      <Stack sx={{ width: '100%', maxWidth: 900, mx: 'auto' }}>
+        <AskComposer
+          variant="docked"
+          scopeLocked
+          ontologies={ontologyName ? [{ id: scopeId, name: ontologyName }] : []}
+          ontologyId={scopeId}
+          onSubmit={(q) => onSend(q.text)}
+          busy={isStreaming}
+          onStop={onStop}
+          disabled={disabled}
           placeholder={placeholder}
-          disabled={isStreaming || disabled}
-          startAdornment={webSearchButton}
-          endAdornment={
-            <InputAdornment position="end">
-              {isStreaming && onStop ? (
-                <Tooltip title="Stop">
-                  <IconButton
-                    onClick={onStop}
-                    aria-label="Stop generating"
-                    sx={{
-                      bgcolor: theme.palette.primary.main,
-                      color: theme.palette.primary.contrastText,
-                      '&:hover': { bgcolor: theme.palette.primary.dark },
-                      width: 36,
-                      height: 36,
-                    }}
-                  >
-                    <StopIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              ) : (
-              <IconButton
-                onClick={handleSubmit}
-                disabled={!canSend}
-                sx={{
-                  bgcolor: canSend ? theme.palette.primary.main : theme.palette.action.disabledBackground,
-                  color: canSend ? theme.palette.primary.contrastText : theme.palette.action.disabled,
-                  '&:hover': {
-                    bgcolor: canSend ? theme.palette.primary.dark : theme.palette.action.disabledBackground,
-                  },
-                  width: 36,
-                  height: 36,
-                }}
-              >
-                <SendIcon fontSize="small" />
-              </IconButton>
-              )}
-            </InputAdornment>
-          }
-          sx={{
-            bgcolor: 'background.paper',
-            borderRadius: 3,
-            boxShadow: theme.palette.mode === 'dark'
-              ? '0 2px 12px rgba(0, 0, 0, 0.4)'
-              : '0 2px 12px rgba(0, 0, 0, 0.08)',
-            '& .MuiOutlinedInput-notchedOutline': {
-              borderRadius: 3,
-              borderColor: theme.palette.mode === 'dark'
-                ? 'rgba(255, 255, 255, 0.08)'
-                : 'rgba(0, 0, 0, 0.08)',
-            },
-            '&:hover .MuiOutlinedInput-notchedOutline': {
-              borderColor: theme.palette.mode === 'dark'
-                ? 'rgba(255, 255, 255, 0.15)'
-                : 'rgba(0, 0, 0, 0.15)',
-            },
-          }}
+          autoFocus
+          options={options}
         />
-      </Box>
-    </Box>
+      </Stack>
+    </Stack>
   );
 }
