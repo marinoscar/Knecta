@@ -85,6 +85,8 @@ Seven guards act at answer time. Each has a switch under `dataAgent.guards` (see
 | Repair suggestions (DA3.5, #172) | none (always on) | Executor and Validate repair prompts | 0 | `stepResults[].repairSuggestions`, `routing.repairSuggestions` | none |
 | Information route (DA3.6, #173) | `information.enabled`, on | Router or Planner, then the Explainer | 1 (`information_narrative`, instead of the data path) | `routing.route`/`tier` `information` | "Answered from the ontology's definitions; no data was queried." |
 
+**Business terms (BO.13, #215).** With `dataAgent.businessOntology.enabled` (default **off**; see "Business concepts" in section 3), concept coverage also knows the business layer: a blocking concept that names a business concept with status `none` ends in `cannotAnswer` with reason `no_data_yet` ("The business model defines Supplier, but no data is mapped to it yet.", the concept's display name and definition, `cannotAnswer.concepts`, `routing.conceptCoverage.noDataYet`, and the caveat "The business model defines Supplier, but no data is mapped to it yet; no query was run." from `utils/result-caveats.ts`). A phrase that matches nothing keeps `no_matching_data`; when some missing concepts have no data yet and others match nothing, the reason is `no_matching_data` and the refusal still names the concepts that exist. A concept with data in the pack covers its synonyms (`coveredBy: 'concept'`). On the information route any matched concept covers its phrase, whatever its status, so "what does Supplier mean?" is answered from its definition.
+
 Details are in the sections named under "Where it runs": routing in section 2, repair in section 5, the Executor in section 6, the Verifier in section 7, the Explainer in section 8, metadata in section 11 and caveats in section 15. Two of the guards (`requirementsCheck`, `answerNumbers`) stay off until the benchmark has measured their false alarms (section 14).
 
 ---
@@ -201,6 +203,21 @@ When the estimated YAML size (characters divided by 4) exceeds `dataAgent.ground
 
 Metrics come next: matched metrics first, then metrics whose datasets are all in the pack. A metric's expression is chosen by the connection's dialect (Snowflake, Databricks, else ANSI_SQL), falling back to ANSI_SQL and then to the first one.
 
+### Business concepts (BO.13, #215)
+
+Only with `dataAgent.businessOntology.enabled` (default **off**). Off, the pack has no `concepts` or `conceptRelationships` key, every prompt is byte-identical to before and no business query runs (snapshot test `apps/api/src/data-agent/agent/__tests__/business-terms-off.spec.ts`).
+
+On, `GroundingService` reads the business projection of BO.6 through `BusinessTermsReader` (`grounding/business-terms.reader.ts`): read-only Cypher filtered by `ontologyId` over `Concept`, `ConceptRelationship` and `MAPS_TO` (after `BusinessProjectionService.retryIfStale`), exact cosine similarity over their embeddings (top 10 each), and the matched concepts' rules (`requires`) from PostgreSQL. It never imports the write service. Matching (`grounding/business-terms.ts`, pure):
+
+- **Lexical** over each concept's name, display name and synonyms, and each relationship's sentences (verbalizations with display names filled in). A match needs a score of at least 1 (a whole word or phrase, or two words of a longer term). A relationship whose two or more role concepts all matched matches too.
+- **Vector** hits are fused with the lexical ranking by reciprocal rank fusion; a hit found only by its embedding counts when it is among the best two.
+- **Datasets.** A matched concept scores the datasets it `MAPS_TO` like a matched metric, and they join the candidates with the reason `concept:<name>` (a dataset already selected only gains the reason; at most 4 are added beyond `maxDatasets`).
+- **Joins are unchanged.** Structure comes only from the join path resolver over `RELATES_TO`. A business relationship is meaning only; it never becomes a join, so two mapped datasets with no declared path still end in `not_connected` and `cannotAnswer`.
+- **Budget.** `concepts` (name, display name, definition cut to 800 characters and then to fit, synonyms, status, `mapsTo`, `matchedBy`, rules) and `conceptRelationships` (`key`, `sentences`, `concepts`) take at most 10% of `schemaTokenBudget`; the dataset schemas are trimmed to the rest. At most 8 of each. Dropped or cut terms add the warning `business_terms_trimmed`.
+- **Failures.** `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` are pack warnings and also answer caveats (`businessTermsCaveats`); the pack is then built without the failed part.
+
+The Router, Planner and SQL Builder prompts get a **Business terms** block after the model context and metrics, starting with the sentence "These describe meaning. Use only the datasets, fields and joins listed above to write SQL." Each concept is one line (definition, "Also called", "Data: <datasets>" or "Data: none mapped yet"), each relationship one sentence. No tool lists concepts and no LLM call navigates the business layer.
+
 ### Value matches
 
 The value index ([ONTOLOGY.md](ONTOLOGY.md#value-index-da214)) holds the distinct values of low-cardinality text fields. For the question's phrases (one to three words, at most 120 characters) the pack lists matches against fields of the pack's datasets, in three kinds:
@@ -237,7 +254,9 @@ interface ContextPack {
   fieldValues?: FieldValueList[];       // every value of small indexed fields (at most 30 each)
   verifiedExamples: VerifiedExample[];  // similar approved question and SQL pairs
   preferences: GroundingPreference[];   // key, value, source
-  timings: ContextPackTimings;          // embeddingMs, retrievalMs, resolveMs, yamlFetchMs, totalMs, valuesMs?
+  concepts?: ContextPackConcept[];      // BO.13, only with dataAgent.businessOntology.enabled: matched business concepts
+  conceptRelationships?: Array<{ key: string; sentences: string[]; concepts: string[] }>;  // BO.13: matched links as sentences, never joins
+  timings: ContextPackTimings;          // embeddingMs, retrievalMs, resolveMs, yamlFetchMs, totalMs, valuesMs?, conceptsMs?
   retrieval: RetrievalHit[];            // top fused hits per type (datasets 15, fields 25, metrics 10)
   retrievalMode: 'fields' | 'datasets' | 'lexical';
   trimming: { applied: boolean; budgetTokens: number; estimatedTokensBefore: number;
@@ -252,8 +271,19 @@ interface ContextPackDataset {
   role: 'candidate' | 'bridge';
   matchedFields: string[];              // best first
   score: number;                        // rolled-up fused score
-  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge'>;
+  reasons: Array<'retrieved' | 'metric' | 'lineage' | 'value' | 'verified' | 'bridge' | `concept:${string}`>;
   trimmed: boolean;
+}
+
+interface ContextPackConcept {         // BO.13
+  name: string; displayName: string | null;
+  description: string | null;           // the business definition, trimmed to the budget
+  descriptionTrimmed?: boolean;
+  synonyms: string[];
+  status: 'none' | 'partial' | 'conflicting' | 'mapped' | null;   // none: no data mapped yet
+  mapsTo: string[];                     // datasets of the semantic model (MAPS_TO)
+  matchedBy: 'vector' | 'lexical' | 'both';
+  rules?: string[];                     // Ossie `requires`; quoted by the information route only
 }
 
 interface ContextPackJoins {
@@ -274,7 +304,7 @@ interface RetrievalHit {
 }
 ```
 
-(The authoritative definition is `apps/api/src/ontologies/grounding/grounding.types.ts`.) The warnings the service can add are `field_embeddings_missing`, `question_embedding_failed`, `vector_search_failed`, `schemas_trimmed`, `value_match_failed` and `verified_queries_failed`. They are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to the answer's caveats (see section 15).
+(The authoritative definition is `apps/api/src/ontologies/grounding/grounding.types.ts`.) The warnings the service can add are `field_embeddings_missing`, `question_embedding_failed`, `vector_search_failed`, `schemas_trimmed`, `value_match_failed` and `verified_queries_failed`, and with the business layer on `business_terms_trimmed`, `business_terms_failed`, `business_terms_unavailable`, `business_vector_search_failed` and `business_rules_failed` (the last four are also answer caveats). They are recorded in `metadata.discovery.warnings` and shown in the Insights panel; they are not added to the answer's caveats (see section 15).
 
 The pack is passed to the Planner. The `discovery_complete` event and `metadata.discovery` carry a summary (counts, timings, retrieval mode and hits, pack datasets with role and trimmed flag, join status, warnings) but no YAML and no values.
 
@@ -288,6 +318,7 @@ The pack is passed to the Planner. The `discovery_complete` event and `metadata.
 | `dataAgent.verifiedQueries.maxExamples` | 3 | Examples per prompt; 0 turns them off |
 | `dataAgent.valueIndex.*` | see [ONTOLOGY.md](ONTOLOGY.md) | Value index |
 | `dataAgent.fastPath.enabled` | true | Start at the Router (section 2); off starts at the Planner |
+| `dataAgent.businessOntology.enabled` | **false** | Business concepts in grounding, the Business terms prompt block, `no_data_yet` and concept definitions on the information route (BO.13). Stays off until the benchmark has run with it |
 
 ---
 
@@ -473,13 +504,15 @@ The Explainer (`nodes/explainer.node.ts`) writes the answer. It has four cases:
 | Conversational plan | One LLM call (`conversational_narrative`) from the conversation and preferences; no data. |
 | `cannotAnswer` from `sql_generation_failed` | A fixed text, no LLM call. |
 | Any other `cannotAnswer` | A template that states the reason and lists the available datasets (at most 200); no LLM call. |
-| Concept coverage refusal | Written in code, no LLM call: the missing concepts in the user's words, up to 5 related datasets with their descriptions and a suggestion (DA3.1). |
+| Concept coverage refusal | Written in code, no LLM call: the missing concepts in the user's words, up to 5 related datasets with their descriptions and a suggestion (DA3.1). For `no_data_yet` (BO.13): "The business model defines Supplier, but no data is mapped to it yet.", the concept's definition (business model), the related data and the suggestion to map the concept. |
 | Information plan or route | One streamed call (`information_narrative`, no web search) over a prompt built in code from the context pack only (DA3.6); see below. |
 | Data answer | One LLM call (`narrative`) over the plan, the step results, the verification report, the conversation and the preferences. |
 
 For a data answer the prompt starts with a "Limitations" block that the model **must** state: `buildResultCaveats` (`utils/result-caveats.ts`) produces one line for each of a repaired step, a result truncated at the row cap (500), a step of which only the first 100 rows were used, and a verification that failed, was skipped or was inconclusive. The same lines, followed by `Assumption: ...` for each plan ambiguity, `Step N error: ...` for each failed step and the chart notes, are stored as `metadata.caveats`.
 
-**Information answers (DA3.6).** `buildInformationPrompt` (`utils/information.ts`) takes the model context, every pack dataset (candidates first) with table, description, label, synonyms, matched fields and up to 40 other field names, the matched metrics with expressions and up to 10 others, the declared relationships between pack datasets (or a line saying no declared path exists), the value-index values of pack datasets and, for a follow-up, the conversation. The instructions say: state when nothing relevant exists, never invent, give no warehouse values other than those listed, write no SQL. The caveat is "Answered from the ontology's definitions; no data was queried." The lineage has the datasets and joins, `rowCount` null and no steps; no `turnSummary` is stored. An empty pack (no dataset and no metric) is a `cannotAnswer` (`no_matching_data`, `missingConcepts` `[]`) in code.
+**Information answers (DA3.6).** `buildInformationPrompt` (`utils/information.ts`) takes the model context, every pack dataset (candidates first) with table, description, label, synonyms, matched fields and up to 40 other field names, the matched metrics with expressions and up to 10 others, the declared relationships between pack datasets (or a line saying no declared path exists), the value-index values of pack datasets and, for a follow-up, the conversation. The instructions say: state when nothing relevant exists, never invent, give no warehouse values other than those listed, write no SQL. The caveat is "Answered from the ontology's definitions; no data was queried." The lineage has the datasets and joins, `rowCount` null and no steps; no `turnSummary` is stored. An empty pack (no dataset, no metric and no business concept or relationship) is a `cannotAnswer` (`no_matching_data`, `missingConcepts` `[]`) in code.
+
+With `dataAgent.businessOntology.enabled` (BO.13) the prompt adds "Business definitions (source: business model)": each matched concept with its definition, synonyms, rules (`requires`) and data status ("no data is mapped to this concept yet" for status `none`), and each matched relationship's sentences, every item labelled with its source. A further instruction tells the model to say where each definition comes from (business model or semantic model).
 
 **Answer numbers (DA3.4, #171, off by default).** With `dataAgent.guards.answerNumbers.enabled` on, after the stream ends for a data answer `checkAnswerNumbers` (`utils/answer-numbers.ts`, pure code, ported from NVIDIA `answer_numbers.py`) compares the figures the text cites with the full result rows (up to 500, not the 100 of the prompt). Years, dates, times, ordinals, list numbers, integers 0 to 10 and numbers that appear in the question, SQL or caveats are ignored. A figure is supported when it is a cell, the row count, a column sum, minimum, maximum or average, or (up to 20 rows) a difference, ratio, percent change or share of the total, rounded to the written precision or within 1%. The check fails only when the rows hold numbers, the answer cites at least one, and none is supported. Then one non-streamed call (`narrative_rewrite`) rewrites the answer from the rows and the result is rechecked; if it fails again, the answer is replaced by "Result of the query:" and up to 10 rows. The final `text` event replaces the streamed chunks. Outcome `not_applicable` covers no data steps, no numeric rows, a truncated result or more than 24,000 characters of rows.
 
@@ -722,6 +755,8 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 |---|---|---|
 | Accuracy, total time, LLM calls | see above | Not run (no LLM secret) |
 | `cannot_answer`, `ambiguous_join`, `empty_result`, `information` | 0.0%, 62.5%, n/a, n/a | Not run |
+
+**Business ontology (BO.13, #215): not measured.** The benchmark was **not run** with `dataAgent.businessOntology.enabled`: no LLM API key is available to the benchmark workflow. The switch therefore ships **off**, and with it off the context pack and every prompt are byte-identical to before (snapshot test), so the last accepted run still stands. Offline evidence: grounding unit tests (`ontologies/grounding/business-terms.spec.ts`) and graph tests with a stub model (`data-agent/agent/__tests__/business-terms.spec.ts`). Turning the default on is a separate decision after a run.
 
 **Two categories are below the baseline** with the fast path on: `ambiguous_join` (62.5% against 75.0%) and `cannot_answer` (0.0% against 14.3%). The failures are questions that expect a clarification or a refusal and get an answer, plus one result mismatch (`aj_orders_shipped_by_month_2024`). The rule above ("no category may fall below the last accepted run without an explanation") is therefore not met; these are known gaps, not explained away (section 15). Epic #166 targets both (concept coverage, ambiguous date), but that is not yet shown by a run. The p90 durations include runs that stalled on the network for more than 290 s (2 in the final run), so the p50 values describe the typical question better.
 

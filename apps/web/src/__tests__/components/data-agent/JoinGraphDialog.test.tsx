@@ -1,13 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
-import { screen, fireEvent } from '@testing-library/react';
+import { screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { render } from '../../utils/test-utils';
 import { JoinGraphDialog } from '../../../components/data-agent/JoinGraphDialog';
 import type { JoinPlanData } from '../../../components/data-agent/insightsUtils';
+import { cyInstances, lastCy, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
 
-// Mock react-force-graph-2d
-vi.mock('react-force-graph-2d', () => ({
-  default: vi.fn(() => null),
-}));
+// The graph draws on a canvas: use the shared fake Cytoscape.
+vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
+vi.mock('cytoscape-dagre', () => import('../../helpers/cytoscapeMock').then((m) => m.dagreModule()));
 
 // Mock CodeMirror
 vi.mock('@uiw/react-codemirror', () => ({
@@ -116,7 +116,6 @@ describe('JoinGraphDialog', () => {
     );
 
     // The component should render the graph data
-    // Since we mocked react-force-graph-2d, we verify by checking the title is present
     expect(screen.getByText('Join Graph')).toBeInTheDocument();
 
     // Verify it's not showing empty state
@@ -124,5 +123,20 @@ describe('JoinGraphDialog', () => {
 
     // Verify the dialog is rendered
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('draws the join plan as a lazily loaded graph and opens the detail pane on a node tap', async () => {
+    resetCytoscapeMock();
+    render(<JoinGraphDialog joinPlan={sampleJoinPlan} open={true} onClose={() => {}} />);
+
+    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0));
+    const cy = lastCy();
+    await waitFor(() => expect(cy.nodeIds()).toHaveLength(2));
+    // fitted to the view on first render
+    expect(cy.calls.fit.length).toBeGreaterThan(0);
+
+    const ordersId = cy.store.find((el) => el.group === 'nodes' && el.data.name === 'orders')!.data.id as string;
+    act(() => cy.tapNode(ordersId));
+    expect(await screen.findByText('Customer orders')).toBeInTheDocument();
   });
 });

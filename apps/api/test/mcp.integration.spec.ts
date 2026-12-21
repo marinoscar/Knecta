@@ -134,14 +134,16 @@ describe('MCP Integration', () => {
     };
 
     describe('tools/list (MCP.7)', () => {
-      it('returns the four tools with schemas, titles, annotations and securitySchemes', async () => {
+      it('returns the six tools with schemas, titles, annotations and securitySchemes', async () => {
         const { client } = await open(token('all'));
         const { tools } = await client.listTools();
 
         expect(tools.map((tool) => tool.name).sort()).toEqual([
           'ask_question',
+          'get_concept',
           'get_dataset_schema',
           'get_ontology',
+          'list_concepts',
           'list_ontologies',
         ]);
         for (const tool of tools) {
@@ -157,6 +159,14 @@ describe('MCP Integration', () => {
         const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
         expect(byName.ask_question.annotations?.readOnlyHint).toBe(false);
         expect(byName.list_ontologies.annotations?.readOnlyHint).toBe(true);
+        for (const name of ['list_concepts', 'get_concept']) {
+          expect(byName[name].annotations).toEqual(
+            expect.objectContaining({ readOnlyHint: true, destructiveHint: false, openWorldHint: false }),
+          );
+          expect((byName[name]._meta as any).securitySchemes).toEqual([
+            { type: 'oauth2', scopes: ['ontologies:read'] },
+          ]);
+        }
         expect((byName.ask_question._meta as any).securitySchemes).toEqual([
           { type: 'oauth2', scopes: ['data_agent:write'] },
         ]);
@@ -168,7 +178,7 @@ describe('MCP Integration', () => {
       it('lists every tool even when the token cannot use them (for step-up)', async () => {
         const { client } = await open(token('none', { scopes: [], permissions: [] }));
         const { tools } = await client.listTools();
-        expect(tools).toHaveLength(4);
+        expect(tools).toHaveLength(6);
       });
     });
 
@@ -177,6 +187,8 @@ describe('MCP Integration', () => {
         ['list_ontologies', 'ontologies:read', {}],
         ['get_ontology', 'ontologies:read', { ontologyId: ONTOLOGY_ID }],
         ['get_dataset_schema', 'ontologies:read', { ontologyId: ONTOLOGY_ID, dataset: 'orders' }],
+        ['list_concepts', 'ontologies:read', { ontologyId: ONTOLOGY_ID }],
+        ['get_concept', 'ontologies:read', { ontologyId: ONTOLOGY_ID, name: 'Customer' }],
         ['ask_question', 'data_agent:write', { ontologyId: ONTOLOGY_ID, question: 'Total sales?' }],
       ])('%s refuses without %s', async (name, scope, args) => {
         const granted = ALL_SCOPES.filter((s) => s !== scope);
@@ -550,7 +562,7 @@ describe('MCP Integration', () => {
         expect(sessionRows.has(sessionId)).toBe(true);
         const resumed = await connect(second.mcpUrl, bearer, sessionId);
         const { tools } = await resumed.client.listTools();
-        expect(tools).toHaveLength(4);
+        expect(tools).toHaveLength(6);
         expect(resumed.transport.sessionId).toBe(sessionId);
         await resumed.client.close();
       } finally {

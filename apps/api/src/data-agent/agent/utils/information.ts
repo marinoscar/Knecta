@@ -18,6 +18,8 @@
 import * as yaml from 'js-yaml';
 import type {
   ContextPack,
+  ContextPackConcept,
+  ContextPackConceptRelationship,
   ContextPackDataset,
   ContextPackMetric,
 } from '../../../ontologies/grounding/grounding.types';
@@ -146,10 +148,16 @@ export function describedRelationships(pack: ContextPack | null | undefined): To
 
 /**
  * True when the pack holds nothing an information answer could describe:
- * no dataset and no metric. Then the `no_matching_data` refusal answers.
+ * no dataset, no metric and no business concept or relationship (BO.13).
+ * Then the `no_matching_data` refusal answers.
  */
 export function informationPackIsEmpty(pack: ContextPack | null | undefined): boolean {
-  return (pack?.datasets?.length ?? 0) === 0 && (pack?.metrics?.length ?? 0) === 0;
+  return (
+    (pack?.datasets?.length ?? 0) === 0 &&
+    (pack?.metrics?.length ?? 0) === 0 &&
+    (pack?.concepts?.length ?? 0) === 0 &&
+    (pack?.conceptRelationships?.length ?? 0) === 0
+  );
 }
 
 /** The `no_matching_data` artifact of an information question whose pack is empty (DA3.1's refusal). */
@@ -222,6 +230,44 @@ function joinStatusLine(pack: ContextPack): string {
   return '';
 }
 
+/** Label of everything quoted from the business layer (BO.13). */
+export const BUSINESS_MODEL_SOURCE = 'business model';
+/** Label of dataset, field, metric and relationship definitions of the semantic model. */
+export const SEMANTIC_MODEL_SOURCE = 'semantic model';
+
+function conceptEntry(c: ContextPackConcept): string {
+  const title = c.displayName && c.displayName !== c.name ? `${oneLine(c.displayName)} (\`${c.name}\`)` : `\`${c.name}\``;
+  const lines = [`### ${title}`, `Source: ${BUSINESS_MODEL_SOURCE}, concept ${c.name}`];
+  lines.push(`Definition: ${c.description ? oneLine(c.description) : 'No definition recorded.'}${c.descriptionTrimmed ? ' (shortened)' : ''}`);
+  if (c.synonyms.length) lines.push(`Synonyms: ${c.synonyms.map(oneLine).join(', ')}`);
+  if (c.rules?.length) lines.push(`Rules (source: ${BUSINESS_MODEL_SOURCE}): ${c.rules.map(oneLine).join('; ')}`);
+  lines.push(
+    c.status === 'none' || c.mapsTo.length === 0
+      ? 'Data: no data is mapped to this concept yet.'
+      : `Data: mapped to ${c.mapsTo.join(', ')}${c.status && c.status !== 'mapped' ? ` (mapping ${c.status})` : ''}.`,
+  );
+  return lines.join('\n');
+}
+
+function conceptRelationshipLines(r: ContextPackConceptRelationship): string[] {
+  return r.sentences.map((s) => `- ${oneLine(s)} (source: ${BUSINESS_MODEL_SOURCE}, relationship ${r.key})`);
+}
+
+/**
+ * The business definitions section (BO.13): matched concepts with their
+ * definition, synonyms, rules and data status, and matched relationships as
+ * sentences, each labelled with its source. Empty when the pack has none.
+ */
+export function buildBusinessDefinitionsSection(pack: ContextPack | null | undefined): string {
+  const concepts = pack?.concepts ?? [];
+  const relationships = pack?.conceptRelationships ?? [];
+  if (concepts.length === 0 && relationships.length === 0) return '';
+  const parts = ['## Business definitions (source: business model)'];
+  if (concepts.length) parts.push(concepts.map(conceptEntry).join('\n\n'));
+  if (relationships.length) parts.push(`Business relationships (meaning only, not joins):\n${relationships.flatMap(conceptRelationshipLines).join('\n')}`);
+  return parts.join('\n\n');
+}
+
 export interface InformationPromptInput {
   userQuestion: string;
   pack: ContextPack | null | undefined;
@@ -258,6 +304,9 @@ export function buildInformationPrompt(input: InformationPromptInput): string {
   sections.push(
     `## Relationships among these datasets\n${relationships.length ? relationships.map(relationshipLine).join('\n') : 'None declared among these datasets.'}${pack ? joinStatusLine(pack) : ''}`,
   );
+  // Business definitions (BO.13): only while dataAgent.businessOntology.enabled puts concepts in the pack
+  const business = buildBusinessDefinitionsSection(pack);
+  if (business) sections.push(business);
   if (fieldValues.length) {
     sections.push(
       '## Stored values of small fields\n' +
@@ -284,7 +333,12 @@ ${sections.join('\n\n')}
 4. Do not write a SQL query. You may quote a metric's expression as defined.
 5. Do not use general knowledge to define a term the ontology defines differently; the ontology's definition wins.
 6. End with one short sentence saying the answer comes from the ontology's definitions and no data was queried.
-7. Be concise. Use a short list or table when it helps.
+7. Be concise. Use a short list or table when it helps.${
+    business
+      ? `
+8. Say where each definition comes from: a concept's definition, rules and relationship sentences come from the ${BUSINESS_MODEL_SOURCE} (for example "In the business model, ..."); dataset, field and metric descriptions come from the ${SEMANTIC_MODEL_SOURCE}. When a concept has no data mapped yet, say so.`
+      : ''
+  }
 
 ## Previous Conversation
 ${input.conversationContext || 'This is the start of the conversation.'}`;

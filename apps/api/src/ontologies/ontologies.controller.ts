@@ -177,7 +177,11 @@ export class OntologiesController {
 
   @Get(':id/graph')
   @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
-  @ApiOperation({ summary: 'Get graph representation for visualization' })
+  @ApiOperation({
+    summary: 'Get graph representation for visualization',
+    description:
+      'Dataset, Field and Metric nodes and their edges with their stored properties, except embedding vectors, which never leave the API.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'Graph data retrieved' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })

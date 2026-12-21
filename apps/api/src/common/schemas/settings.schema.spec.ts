@@ -80,6 +80,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     verifiedQueries: { threshold: 0.75, maxExamples: 3 },
     fastPath: { enabled: true },
     guards,
+    businessOntology: { enabled: false },
   };
 
   it('fills defaults, and old settings rows without dataAgent still parse', () => {
@@ -91,6 +92,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       verifiedQueries: defaults.verifiedQueries,
       fastPath: { enabled: true },
       guards,
+      businessOntology: { enabled: false },
     });
     expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).dataAgent).toBeUndefined();
   });
@@ -113,9 +115,16 @@ describe('dataAgent settings schema (DA2.6)', () => {
       verifiedQueries: defaults.verifiedQueries,
       fastPath: { enabled: true },
       guards,
+      businessOntology: { enabled: false },
     });
     expect(() => dataAgentSettingsSchema.parse({ grounding: { maxDatasets: 51 } })).toThrow();
     expect(() => dataAgentSettingsSchema.parse({ verifiedQueries: { threshold: 1.5 } })).toThrow();
+  });
+
+  it('holds the business ontology switch, off by default (BO.13)', () => {
+    expect(resolveDataAgentSettings(undefined).businessOntology.enabled).toBe(false);
+    expect(resolveDataAgentSettings({ businessOntology: { enabled: true } }).businessOntology.enabled).toBe(true);
+    expect(() => dataAgentSettingsSchema.parse({ businessOntology: { enabled: 'yes' } })).toThrow();
   });
 
   it('holds the fast path switch, on by default (DA2.13)', () => {
