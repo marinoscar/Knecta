@@ -240,6 +240,27 @@ app auth test-login user@test.local -r contributor
 
 The sync feature uses a local SQLite database (sync.db) to track file state and detect changes.
 
+### Benchmarks
+
+Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs `benchmarks:read`; the other commands need `benchmarks:run` (install and restore also `ontologies:write`). The CLI prints what the API returns; it computes no figure.
+
+| Command | Description |
+|---------|-------------|
+| `app benchmarks suites` | List suites with their install state |
+| `app benchmarks install [suite]` | Install a suite (default `knecta-fixture`) |
+| `app benchmarks restore [suite]` | Restore factory settings (`--remove-generated` also deletes the generated variant) |
+| `app benchmarks checks [suite]` | Run the component checks (no chat-model call); `--latest` shows the last run |
+| `app benchmarks list` | List benchmarks with their headline |
+| `app benchmarks run --arm <spec>` | Start a benchmark (spends LLM budget); `--estimate` only prints trials, spend and time |
+| `app benchmarks show <id>` | Status, progress, spend and scorecard |
+| `app benchmarks compare <id>` | Compare with a baseline (`--baseline <id>`, default the stored one) |
+| `app benchmarks export <id>` | Download the scorecard (`--format json\|csv`, `-o <file>` or `-o -` for stdout) |
+| `app benchmarks cancel <id>` | Cancel a queued or running benchmark |
+
+**`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
+
+`install`, `restore` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
+
 ## Configuration
 
 The CLI can be configured to work with any deployed instance of the application, not just localhost.

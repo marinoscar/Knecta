@@ -1,7 +1,12 @@
 name: Data Agent benchmark
 
-# Manual only: the benchmark calls a real LLM (cost, and it needs a secret), so
-# it never runs in the default CI job. See docs/TESTING.md, "Data Agent benchmark".
+# Manual only (workflow_dispatch): the developer runner calls a real LLM (it
+# costs money and needs a provider key in the repository secrets), so it never
+# runs in the default CI job, on a push or on a schedule. Without the key the
+# run ends with a "Not run" job summary, never with a failed step that could be
+# read as a result. The product feature (Administration > Benchmarks, or
+# `app benchmarks`) is the main way to benchmark; see docs/TESTING.md,
+# "Benchmarks".
 on:
   workflow_dispatch:
     inputs:
@@ -14,8 +19,12 @@ on:
         required: false
         default: ''
       provider:
-        description: 'LLM provider (openai, anthropic)'
+        description: 'LLM provider'
         required: false
+        type: choice
+        options:
+          - openai
+          - anthropic
         default: 'openai'
       model:
         description: 'Model name (empty = the provider default)'
@@ -73,41 +82,90 @@ jobs:
       BENCHMARK_LLM_MODEL: ${{ inputs.model }}
       BENCHMARK_LLM_TEMPERATURE: '0'
     steps:
+      # Before anything else: without the provider key (and the OpenAI key the
+      # embeddings use) nothing is run and the summary says so. The step only
+      # tests whether the secrets are set; it never prints them.
+      - name: Check the provider key
+        id: key
+        env:
+          PROVIDER: ${{ inputs.provider }}
+        run: |
+          missing=""
+          case "$PROVIDER" in
+            openai) [ -n "$OPENAI_API_KEY" ] || missing="OPENAI_API_KEY" ;;
+            anthropic)
+              [ -n "$ANTHROPIC_API_KEY" ] || missing="ANTHROPIC_API_KEY"
+              [ -n "$OPENAI_API_KEY" ] || missing="${missing:+$missing, }OPENAI_API_KEY (embeddings)" ;;
+            *) missing="a supported provider (got '$PROVIDER')" ;;
+          esac
+          if [ -n "$missing" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Data Agent benchmark: not run"
+              echo ""
+              echo "No benchmark ran, so there is **no result**: this is neither a pass nor a fail."
+              echo ""
+              echo "- Provider: \`$PROVIDER\`"
+              echo "- Missing repository secret: $missing"
+              echo ""
+              echo "Add the secret (Settings > Secrets and variables > Actions) to run the paid answer benchmark,"
+              echo "or run the component checks, which call no chat model, from Administration > Benchmarks or \`app benchmarks checks\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Benchmark not run::Missing $missing; see the job summary."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout
+        if: steps.key.outputs.ready == 'true'
         uses: actions/checkout@v4
 
       - name: Setup Node.js
+        if: steps.key.outputs.ready == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.key.outputs.ready == 'true'
         run: npm ci
 
       - name: Generate Prisma client
+        if: steps.key.outputs.ready == 'true'
         run: npm run prisma:generate
         working-directory: apps/api
 
       - name: Apply migrations
+        if: steps.key.outputs.ready == 'true'
         run: npm run prisma:migrate
         working-directory: apps/api
 
+      # Inputs reach the script through the environment, never pasted into it.
       - name: Run benchmark
+        if: steps.key.outputs.ready == 'true'
         working-directory: apps/api
+        env:
+          RUNS: ${{ inputs.runs }}
+          CATEGORY: ${{ inputs.category }}
+          LIMIT: ${{ inputs.limit }}
         run: |
-          args="--runs ${{ inputs.runs }} --out ../../benchmark-results"
-          if [ -n "${{ inputs.category }}" ]; then args="$args --category ${{ inputs.category }}"; fi
-          if [ -n "${{ inputs.limit }}" ]; then args="$args --limit ${{ inputs.limit }}"; fi
-          npm run benchmark:data-agent -- $args
+          args=(--runs "$RUNS" --out ../../benchmark-results)
+          if [ -n "$CATEGORY" ]; then args+=(--category "$CATEGORY"); fi
+          if [ -n "$LIMIT" ]; then args+=(--limit "$LIMIT"); fi
+          npm run benchmark:data-agent -- "${args[@]}"
 
       - name: Publish summary
-        if: always()
+        if: always() && steps.key.outputs.ready == 'true'
         run: |
-          if [ -f benchmark-results/benchmark-report.md ]; then cat benchmark-results/benchmark-report.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f benchmark-results/benchmark-report.md ]; then
+            cat benchmark-results/benchmark-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Data Agent benchmark: no report (the run failed before writing one; see the Run benchmark step)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload report
-        if: always()
+        if: always() && steps.key.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: data-agent-benchmark-report

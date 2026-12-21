@@ -541,7 +541,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/suites/:key/changes` - Differences from factory per model property, dataset, field, relationship, metric or verified example, plus "ontology out of date" (`benchmarks:read`)
 - `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
-- `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; 409 while a benchmark is live)
+- `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; `benchmarks:run` and `ontologies:write`; 409 while a benchmark is live)
 - `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
 - `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept
 - `GET /api/benchmarks/suites/:key/generated` - Generated semantics variant: status, run tokens, cost, stale, score against gold (`benchmarks:read`)
@@ -671,17 +671,36 @@ Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/dat
 - **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
 - **The benchmark's schema-only control arm is benchmark-only** (`apps/api/src/benchmarks/control/`, `docs/specs/BENCHMARKS.md` §14): one model call on the question and the suite's frozen schema dump (no tools, ontology, semantic model, verified examples or value index), its SQL through `runValidatedQuery`, traces in `llm_traces`; only the trial executor calls it, and no chat, SSE route or MCP tool reaches it (`apps/api/test/architecture/benchmark-control-arm.spec.ts`). Output rules shared with the agent live in `prompts/output-rules.prompt.ts`.
 - **Charts are built in code** from the result rows (`charts/build-chart-spec.ts`). The model chooses a chart type and columns; it never re-types numbers.
-- **A change to prompts, routing, grounding or verification runs the benchmark before merge** and the PR states the result (accuracy by category, LLM calls, latency). No category may fall below the last accepted run without an explanation.
+- **A change to prompts, routing, grounding or verification is measured before merge, and the PR says how.** The component checks (no chat-model call: `app benchmarks checks --wait`, or Administration > Benchmarks) and the offline specs (`apps/api/test/benchmark/__tests__/`) always run, and the PR gives their result. A paid answer benchmark runs when the owner provides for it (an LLM key and budget); the PR then states accuracy by category, LLM calls and latency, and no category may fall below the last accepted run without an explanation. Otherwise the PR states that the answer benchmark was **not run** and why; it never implies a result.
 
-Benchmark (needs a running PostgreSQL and Neo4j, and an LLM key; it spends tokens; details in `docs/TESTING.md`, "Data Agent Benchmark"):
+## Benchmarks rules
+
+Read `docs/specs/BENCHMARKS.md` before changing anything under `apps/api/src/benchmarks/`, the developer runner (`apps/api/test/benchmark/`), `app benchmarks` (`tools/app/src/commands/benchmarks.ts`) or the benchmark screens.
+
+- **Grading is deterministic.** A trial passes when its named checks pass (`outcome`, `rows`, `no_sql`, `declared_joins`; `grading/trial-grade.ts`): outcome, result rows compared with the reference SQL's, declared joins. **No model judges another model's answer**; do not add an LLM call to grading, the scorecard or compare.
+- **No MCP tool** starts, reads or changes a benchmark or a suite: it spends money and is an administrator's feature (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
+- **The schema-only control path is benchmark-only** (see the Data Agent rules): only the trial executor reaches it.
+- **No values in logs or audit.** Logs and audit meta hold ids, names, counts, outcomes and timings: never a result row, a value-index value, a prompt, SQL or a customer suite's question text. Check results name `dataset.field`, never the value; a trial's `resultSummary` has row counts and the mismatch kind only.
+- **The headline is withheld on an unhealthy run.** When more than `benchmarks.healthMaxErrorRate` of trials are `error`, the scorecard sets `headlineWithheld` and every surface (web, export, CLI, runner report) shows "Headline withheld" in place of an accuracy figure. A trial that cannot be graded is an `error`, never a pass.
+- **One scorecard code.** Figures come only from the pure functions in `apps/api/src/benchmarks/scorecard/` (the API, and the developer runner for its report). The web, the export and the CLI render the object the API returns; none recomputes a figure.
+- **A suite change raises its version.** Any change to a pack that can change a result (a question, a reference answer, the data, the schema dump, the grading rule) raises the pack's `version`, adds a changelog line and stores the new fingerprint (`src/benchmarks/suites/pack-fingerprint.spec.ts` fails otherwise). Benchmarks compare only within one suite key and version.
+
+Two ways to run it (details in `docs/TESTING.md`, "Benchmarks"):
 
 ```bash
+# The product feature: a running API, an admin session (`app auth login`), benchmarks:run
+app benchmarks install --wait                      # install the built-in suite (knecta-fixture)
+app benchmarks checks --wait                       # component checks: no chat-model call, no spend
+app benchmarks run --arm openai --control --estimate   # trials, spend range and time; starts nothing
+app benchmarks run --arm openai --category join_2 --wait   # spends tokens; exit 1 if it fails or is cancelled
+
+# The developer runner: no running API; PostgreSQL, Neo4j and an LLM key; spends tokens
 cd apps/api
-npm run benchmark:fixture                                   # load the fixture warehouse (the runner also does it)
-npm run benchmark:data-agent -- --runs 1                    # all 83 questions, once (default is 3 runs)
-npm run benchmark:data-agent -- --runs 1 --category join_2  # one category (--id and --limit also narrow)
+npm run benchmark:data-agent -- --runs 1 --category join_2  # report JSON gains the product scorecard object
 npm run benchmark:data-agent -- --compare test/benchmark/reports/baseline/benchmark-report.json
 ```
+
+The `Data Agent benchmark` GitHub workflow runs the developer runner on `workflow_dispatch` only; without the provider key it ends with a "Not run" summary.
 
 ## Access Control: Email Allowlist
 
@@ -797,6 +816,12 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
+
+**Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
+- `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`
+- `benchmarks.defaultTrials` (3, 1-10), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180, 10-3600), `maxArms` (6, 1-20) - Start defaults and limits
+- `benchmarks.healthMaxErrorRate` (0.05) - Error share above which the headline is withheld
+- `benchmarks.prices` - Price overrides for models the built-in table (`apps/api/src/llm/pricing.ts`) lacks or prices differently
 
 **Build info (build args, not runtime env):**
 - `GIT_SHA` / `GIT_REF` / `BUILD_TIME` - Docker build args set by `infra/deploy/update.sh` and CI; the API image exposes them as `KNECTA_GIT_SHA` / `KNECTA_GIT_REF` / `KNECTA_BUILD_TIME`, the web build as `VITE_GIT_SHA` / `VITE_GIT_REF` / `VITE_BUILD_TIME`. They feed the About page and the user menu commit line; unset shows "Not recorded".

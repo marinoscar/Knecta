@@ -12,6 +12,7 @@ import { registerHealthCommands } from './commands/health.js';
 import { registerConfigCommands } from './commands/config.js';
 import { registerStorageCommands } from './commands/storage.js';
 import { registerSyncCommands } from './commands/sync.js';
+import { registerBenchmarkCommands } from './commands/benchmarks.js';
 import { showMainMenu } from './interactive/main-menu.js';
 import { helpBanner, isColorEnabled, isTopLevelHelp } from './utils/brand.js';
 import { cliVersion } from './utils/output.js';
@@ -49,6 +50,7 @@ registerHealthCommands(program);
 registerConfigCommands(program);
 registerStorageCommands(program);
 registerSyncCommands(program);
+registerBenchmarkCommands(program);
 
 // Add help examples
 program.addHelpText(
@@ -98,6 +100,16 @@ Examples:
     $ app sync run ./folder  # Sync files to cloud
     $ app sync status ./folder # Check sync status
     $ app sync reset ./folder  # Reset sync state
+
+  Benchmarks:
+    $ app benchmarks suites  # List suites and their state
+    $ app benchmarks install --wait          # Install the built-in suite
+    $ app benchmarks checks --wait           # Component checks (no chat model)
+    $ app benchmarks run --arm openai --control --estimate
+    $ app benchmarks run --arm openai --category join_2 --wait
+    $ app benchmarks show <id>               # Status and scorecard
+    $ app benchmarks compare <id> --baseline <id>
+    $ app benchmarks export <id> --format csv
 
   Interactive:
     $ app                    # Launch interactive menu
