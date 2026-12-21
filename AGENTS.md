@@ -251,6 +251,7 @@ Screenshots, UI checks and E2E tests run a real, headful browser. A headless bro
 The web UI and the CLI follow **`docs/UX-DESIGN-SYSTEM.md`** (Petrol & Copper). Read it before changing how anything looks or behaves.
 
 - **Web pages** compose the kit in `apps/web/src/ui` (`PageContainer` → `PageHeader` → content; `ResponsiveList`, `StatusChip`, `EmptyState`, `ErrorBanner`, skeletons, `useConfirm`). No hex colours in components: use the theme (`apps/web/src/theme/brand.ts`).
+- **Questions:** `AskComposer` (`apps/web/src/components/ask`) is the only question box; no screen builds its own.
 - **Navigation** lives in one table, `NAVIGATION` in `apps/web/src/components/shell/navigation.ts`. Add destinations there only.
 - **Settings and admin cards** are declared in `apps/web/src/config/userSettingsSections.ts` and `apps/web/src/config/adminSections.ts` (the hub, console rail, drill-down title and route guard all read them). Add a card there, add its page and route; use the permission the API enforces. See §7.5 of the design doc.
 - **CLI** output uses `tools/app/src/utils/brand.ts` (tokens, banner, colour rules) and `tools/app/src/utils/output.ts` (helpers); menus use `tools/app/src/interactive/prompt-theme.ts`. Never colour with chalk or ANSI codes directly.
@@ -524,7 +525,7 @@ A verified query is created or changed only by a signed-in user with `ontologies
 - `POST /api/llm/providers/:id/test` - Test provider connection (Admin)
 
 ### Data Agent
-- `GET /api/data-agent/chats` - List chats (paginated)
+- `GET /api/data-agent/chats` - List chats (paginated; `?mode=deep_research` keeps the chats whose last answer is Deep research)
 - `POST /api/data-agent/chats` - Create chat
 - `GET /api/data-agent/chats/:id` - Get chat with messages
 - `PATCH /api/data-agent/chats/:id` - Update chat name

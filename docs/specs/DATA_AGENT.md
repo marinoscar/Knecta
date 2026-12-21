@@ -604,9 +604,9 @@ The `chart` key in the per-phase model settings remains in the schema but nothin
 
 ### Suggested questions (DA4.22, #356)
 
-A user who does not know what to ask gets questions the ontology can answer: starter questions for a new chat and up to three follow-up questions under a data answer. Both are built in code: no model call, no prompt change, no new value in a prompt. `test/architecture/suggestions-no-model.spec.ts` checks that the builders and everything they import reach no LLM or embedding service. Switch: `dataAgent.suggestions.enabled` (default on; [SETTINGS.md](SETTINGS.md)). Off, the endpoint returns an empty list and no `followUps` is stored; answers and prompts are the same either way, so no benchmark is needed.
+A user who does not know what to ask gets questions the ontology can answer: starter questions on home and up to three follow-up questions under a data answer in the chat. Both are built in code: no model call, no prompt change, no new value in a prompt. `test/architecture/suggestions-no-model.spec.ts` checks that the builders and everything they import reach no LLM or embedding service. Switch: `dataAgent.suggestions.enabled` (default on; [SETTINGS.md](SETTINGS.md)). Off, the endpoint returns an empty list and no `followUps` is stored; answers and prompts are the same either way, so no benchmark is needed.
 
-**Starter questions.** `GET /api/data-agent/ontologies/:id/starter-questions` (`data_agent:read`; 404 for an unknown ontology, 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent) returns `{ ontologyId, questions: [{ text, source }] }`, at most 6 (`StarterQuestionsService`, `ontologies/suggestions/`):
+**Starter questions.** Home shows them under the status line as "Questions {ontology} answers well": at most 4, with a Verified label on those from a verified query; choosing one fills the composer and never sends (`apps/web/src/components/home/StarterQuestions.tsx`). The chat shows none. `GET /api/data-agent/ontologies/:id/starter-questions` (`data_agent:read`; 404 for an unknown ontology, 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent) returns `{ ontologyId, questions: [{ text, source }] }`, at most 6 (`StarterQuestionsService`, `ontologies/suggestions/`):
 
 1. `source: "verified_query"`: the question text of the ontology's active verified queries, most recently validated first (never validated last). Read through `VerifiedQueriesService.listActiveQuestions`, a read with no SQL or embedding; `test/architecture/verified-queries.spec.ts` checks the service calls nothing else.
 2. `source: "template"`, while fewer than 6: one "{Metric} by {dimension}" per metric of the semantic model, in model order (`templateQuestions`, `starter-questions.ts`). The metric label is its name in words (`gross_revenue` → "Gross revenue"); the dimension is the metric's first dimension (`firstDimensionOfMetric`, `dimensions.ts`): of the datasets its expression reads, then of the datasets those reach through one declared relationship, the best field by rank (a declared non-time dimension, then a `*_name` field, then a categorical-looking field such as `status`, `segment` or `category`), shown by its label. Keys, identifiers, time fields and fields that a value-index deny pattern matches (`dataAgent.valueIndex.denyPatterns`: email, phone, a person's name and so on) are never a dimension. A metric without one is skipped.
@@ -997,7 +997,10 @@ Components in `apps/web/src/components/data-agent/`:
 
 | Component | Role |
 |---|---|
-| `ChatView`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `WelcomeScreen`, `NewChatDialog`, `ModelSelector` | The chat |
+| `ChatView`, `ChatHeader`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `ModelSelector` | The chat frame: header, thread, docked composer (`components/ask/AskComposer`) and chat list |
+| `pages/ChatsPage.tsx` | The history of chats at `/agent`. A chat is started from home's `AskComposer`, not here |
+| `PhaseIndicator` | Phase progress (still knows `navigator` for old messages) |
+| `FollowUpSuggestions` | Follow-up questions under a data answer in the chat (section 8). Starter questions are on home (`components/home/StarterQuestions.tsx`) |
 | `AgentProgressFeed`, `progressFeed.ts` | The progress feed: steps that ran, timed, folded once answered (section 13) |
 | `StepResultPreview` | Live table from `step_result` |
 | `DataTable`, `ChartRenderer` | Result table and chart from `chartSpec` |
