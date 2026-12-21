@@ -26,6 +26,7 @@ import {
 import type { Benchmark, BenchmarkTrial } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { LlmService, type LLMProviderInfo } from '../../llm/llm.service';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { SuiteRegistry } from '../suites/suite-registry';
@@ -51,6 +52,9 @@ import {
   type BenchmarkEstimateResult,
   type EstimateArm,
   type EstimateBasis,
+  type ResearchCaps,
+  type ResearchEstimateBasis,
+  researchProfileFromCaps,
 } from './estimate';
 import { scorecardToCsv } from './scorecard-csv';
 import { trialGrounding } from './trial-grounding';
@@ -88,6 +92,8 @@ export interface BenchmarkArmView {
   semantics: 'gold' | 'generated' | null;
   /** DA4.15: present only for a deep_research arm; absent means standard. */
   agentMode?: 'deep_research';
+  /** DRD.2: the effective per-trial timeout of a deep_research arm, when recorded at start. */
+  trialTimeoutSeconds?: number;
 }
 
 export interface BenchmarkListItemView {
@@ -467,8 +473,13 @@ export class BenchmarksApiService {
         model,
         mode: arm.mode,
         semantics: armSemantics(arm),
+        ...(arm.agentMode === 'deep_research' && arm.mode !== 'schema_only' ? { agentMode: 'deep_research' as const } : {}),
       };
     });
+    // DRD.2 (#448): Deep research arms are priced from research history or the research caps
+    const researchCaps = arms.some((a) => a.agentMode === 'deep_research')
+      ? resolveDataAgentSettings((settings as { dataAgent?: unknown }).dataAgent).research
+      : null;
     // Generated semantics (BM.19): a separate line, not part of the trial spend
     const wantsGenerated = arms.some((a) => a.semantics === 'generated');
     if (wantsGenerated && isOntologySuiteKey(suiteKey)) {
@@ -486,31 +497,55 @@ export class BenchmarksApiService {
       questions: questions.length,
       trialsPerQuestion: body.trialsPerQuestion ?? bs.defaultTrials,
       arms,
-      basis: await this.estimateBasis(suiteKey),
+      basis: await this.estimateBasis(suiteKey, researchCaps),
       overrides: bs.prices ?? [],
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
       generation,
     });
   }
 
-  private async estimateBasis(suiteKey: string): Promise<EstimateBasis> {
+  private async estimateBasis(suiteKey: string, researchCaps: ResearchCaps | null = null): Promise<EstimateBasis> {
     const recent = await this.prisma.benchmark.findMany({
       where: { suiteKey, status: 'completed' },
       orderBy: [{ completedAt: 'desc' }, { createdAt: 'desc' }],
       take: ESTIMATE_LOOKBACK,
       select: { id: true, name: true, completedAt: true, config: true },
     });
+    let basis: EstimateBasis | null = null;
+    let research: ResearchEstimateBasis | null = null;
     for (const b of recent) {
+      if (basis && (research || !researchCaps)) break;
       const trials = await this.prisma.benchmarkTrial.findMany({
         where: { benchmarkId: b.id, status: 'completed', verdict: { in: ['pass', 'fail', 'error'] } },
         select: { armRef: true, promptTokens: true, completionTokens: true, llmCalls: true, durationMs: true },
       });
       const config = benchmarkConfigSchema.safeParse(b.config);
-      const schemaOnly = new Set(config.success ? config.data.arms.filter((a) => a.mode === 'schema_only').map((a) => a.ref) : []);
-      const profile = profileFromTrials(trials.filter((t) => !schemaOnly.has(t.armRef)));
+      const configArms = config.success ? config.data.arms : [];
+      const schemaOnly = new Set(configArms.filter((a) => a.mode === 'schema_only').map((a) => a.ref));
+      // DRD.2: research-arm trials are priced on their own, never mixed into the Standard profile
+      const researchRefs = new Set(configArms.filter((a) => a.agentMode === 'deep_research').map((a) => a.ref));
+      if (researchCaps && !research && researchRefs.size > 0) {
+        const researchProfile = profileFromTrials(trials.filter((t) => researchRefs.has(t.armRef)));
+        if (researchProfile) {
+          research = {
+            source: 'last_benchmark',
+            benchmarkId: b.id,
+            benchmarkName: b.name,
+            completedAt: iso(b.completedAt),
+            description:
+              `Deep research arms: median and 90th percentile per trial of ${researchProfile.sampleTrials} research trials ` +
+              `of the last completed benchmark on this suite with a research arm ("${b.name}"), ` +
+              `each trial at most the research budget (${researchCaps.budgetUsd} USD)`,
+            profile: researchProfile,
+            spendCeilingUsd: researchCaps.budgetUsd,
+          };
+        }
+      }
+      if (basis) continue;
+      const profile = profileFromTrials(trials.filter((t) => !schemaOnly.has(t.armRef) && !researchRefs.has(t.armRef)));
       if (!profile) continue;
       const schemaOnlyProfile = schemaOnly.size > 0 ? profileFromTrials(trials.filter((t) => schemaOnly.has(t.armRef))) : null;
-      return {
+      basis = {
         source: 'last_benchmark',
         benchmarkId: b.id,
         benchmarkName: b.name,
@@ -520,7 +555,7 @@ export class BenchmarksApiService {
         schemaOnlyProfile,
       };
     }
-    return {
+    basis ??= {
       source: 'pack_defaults',
       benchmarkId: null,
       benchmarkName: null,
@@ -529,6 +564,22 @@ export class BenchmarksApiService {
       profile: PACK_TRIAL_PROFILES[suiteKey] ?? DEFAULT_TRIAL_PROFILE,
       schemaOnlyProfile: null,
     };
+    if (researchCaps) {
+      research ??= {
+        source: 'research_caps',
+        benchmarkId: null,
+        benchmarkName: null,
+        completedAt: null,
+        description:
+          'Deep research arms: no completed benchmark on this suite has research trials, so the research caps: ' +
+          `low end the Standard median, high end ${researchCaps.maxLlmCalls} model calls (maxLlmCalls) and ` +
+          `${researchCaps.maxDurationSeconds} s (maxDurationSeconds) per trial, each trial at most ${researchCaps.budgetUsd} USD (budgetUsd)`,
+        profile: researchProfileFromCaps(basis.profile, researchCaps),
+        spendCeilingUsd: researchCaps.budgetUsd,
+      };
+      basis = { ...basis, research };
+    }
+    return basis;
   }
 
   // ─── Ontology suites (BM.20) ──────────────────────────────────────────────
@@ -637,6 +688,9 @@ export class BenchmarksApiService {
       mode: arm.mode,
       semantics: armSemantics(arm),
       ...(arm.agentMode === 'deep_research' ? { agentMode: 'deep_research' as const } : {}),
+      ...(arm.agentMode === 'deep_research' && typeof arm.trialTimeoutSeconds === 'number'
+        ? { trialTimeoutSeconds: arm.trialTimeoutSeconds }
+        : {}),
     };
   }
 
