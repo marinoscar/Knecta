@@ -2163,6 +2163,66 @@ A verified query is a question and the SQL that answers it, approved for one ont
 - 404 Not Found - Ontology or verified query not found
 - 502 Bad Gateway - The question could not be embedded
 
+#### Business layer (BO.4)
+
+Concepts, their relationships and mappings, in the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping shapes (draft `0.3.0.dev0`; see [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md#business-layer)). All under `/ontologies/:id/business`, with a web JWT or a personal access token. Reads need `ontologies:read`, writes `ontologies:write`. They are changed only through these endpoints, by a signed-in user; no agent, MCP tool or job writes them (`apps/api/test/architecture/business-ontology.spec.ts`).
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | `/ontologies/:id/business` | `ontologies:read` | `{ ontologyId, exists, name, description, aiContext, prefixes, requires, annotations, specVersion, version, counts: { concepts, entityTypes, valueTypes, relationships, mappings }, updatedAt }`. Before the first write: `exists: false`, `version: 0`, counts 0 |
+| POST | `/ontologies/:id/business/concepts` | `ontologies:write` | Body: an Ossie concept. 201 `{ concept, warnings, layerVersion }`, `ETag` = concept version; 409 when the name exists |
+| GET | `/ontologies/:id/business/concepts/:name` | `ontologies:read` | `{ name, type, version, origin, reviewStatus, displayName, domain, synonyms, calculated, document, attributes, links, flags, rules, kindOf, subtypes, inherited, referencedBy, hasMapping, updatedAt }`; `ETag` = version |
+| PUT | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | Replace; `If-Match: "<version>"` required (428 without, 409 when stale). A body `name` different from the path renames and rewrites references. 200 `{ concept, warnings, layerVersion, renamedFrom?, rewritten }` |
+| DELETE | `/ontologies/:id/business/concepts/:name` | `ontologies:write` | 204; 409 `details: { reason: "referenced", concepts, references }` while referenced; `If-Match` optional |
+| GET | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:read` | `{ concept, version, mapping }` (`mapping` null when none) |
+| PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version |
+| POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing |
+| GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... |
+| GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
+| POST | `/ontologies/:id/business/import` | `ontologies:write` | `{ mode: "replace" \| "merge", dryRun?, ontology, mapping? }` (documents as JSON objects or YAML/JSON text) → 200 `{ dryRun, added, changed, removed, problems, valid, layerVersion }`; `If-Match` (layer version) optional |
+
+**Every write validates the whole resulting model**, not only the concept sent: any error answers 422 and nothing is saved; warnings come back with the 200/201.
+
+```json
+{
+  "statusCode": 422,
+  "code": "UNPROCESSABLE_ENTITY",
+  "message": "The business model is not valid: 1 error",
+  "details": {
+    "problems": [
+      {
+        "severity": "error",
+        "code": "unknown_reference",
+        "message": "The role of \"Well.belongs_to\" is played by \"Feild\", which is not a declared or built-in concept. Did you mean \"Field\"?",
+        "path": "/concepts/1/relationships/0/roles/0/concept",
+        "document": "ontology",
+        "suggestion": "Field",
+        "concept": "Well",
+        "conceptPath": "/relationships/0/roles/0/concept"
+      }
+    ]
+  }
+}
+```
+
+`path` points into the whole ontology (or mapping) document; `concept` and `conceptPath` locate it in the one concept (or concept mapping) an editor shows.
+
+**Concurrency.** Each concept has a `version`, incremented when its document or mapping changes (also when a rename of another concept rewrites it). `PUT` needs `If-Match` with it. The layer version (`GET /business`) increases on every write; two writes at the same moment cannot both pass (409 `concurrent_write`).
+
+**Rename** rewrites, in the same transaction: `extends`, role concepts, `{Concept}` and `{Concept:role}` placeholders, the name as an identifier in `requires` and `derived_by` (concepts, relationships and the ontology; string literals and `X.Name` members untouched), and in the mapping the concept mapping, object mapping concepts and `Concept.relationship` names.
+
+**Import.** `replace` makes the document the layer (without a mapping document, the mappings of concepts that remain are kept); `merge` adds or replaces concepts and concept mappings by name, keeps the rest and the current name, merges `prefixes` and `annotations` key by key and unions `requires`. A dry run returns 200 with the diff and every problem (errors included) and writes nothing. Added concepts get `origin: import`. The export writes `version: 0.3.0.dev0`; the mapping document is named `<ontology>_mapping` with `semantic_model_ref` the Knecta semantic model's name (the imported mapping's own name and description are not stored). Unknown annotation keys survive the round trip.
+
+**Audit** (`targetType: ontology`): `ontology.concept_created`, `ontology.concept_updated` (with `renamedFrom`, `referencesRewritten`), `ontology.concept_deleted`, `ontology.mapping_updated` (mapping counts), `ontology.business_imported` (`mode`, added/changed/removed counts). Ids, names and counts only; never descriptions, expressions or documents.
+
+**Error Cases:**
+- 400 Bad Request - Invalid envelope (import mode, export query), unreadable `If-Match`
+- 403 Forbidden - Missing `ontologies:write` (writes) or `ontologies:read` (reads)
+- 404 Not Found - Ontology or concept not found
+- 409 Conflict - Name exists, stale version, referenced concept, or a concurrent write (`details.reason`: `exists`, `stale`, `referenced`, `concurrent_write`)
+- 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
+- 428 Precondition Required - `PUT /concepts/:name` without `If-Match`
+
 ---
 
 ### Data Agent
@@ -2453,6 +2513,8 @@ Deployed version information. The git commit is the version; there is no product
 | 404 | Not Found - Resource not found |
 | 409 | Conflict - Resource already exists or version mismatch (optimistic concurrency) |
 | 410 | Gone - Resource no longer available (e.g., revoked or expired share link) |
+| 422 | Unprocessable Entity - The request is well formed but the resulting document is invalid (business layer `details.problems`) |
+| 428 | Precondition Required - `If-Match` is required (business concept `PUT`) |
 | 500 | Internal Server Error - Server error occurred |
 | 503 | Service Unavailable - Service temporarily unavailable |
 
@@ -2471,6 +2533,8 @@ Deployed version information. The git commit is the version; there is no product
 | `CONFLICT` | 409 | Resource already exists or version mismatch |
 | `NOT_AUTHORIZED` | 403 | Email not in allowlist |
 | `VERSION_MISMATCH` | 409 | Optimistic concurrency conflict (If-Match header) |
+| `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
+| `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 
 ---
 
