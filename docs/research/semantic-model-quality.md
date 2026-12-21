@@ -2,9 +2,9 @@
 
 **Date:** 2026-12-21. **Status:** research and plan (epic [#308](https://github.com/marinoscar/knecta/issues/308)). Nothing here is built yet.
 
-This is the reference for epic #308. It records what a review of the semantic model generation agent found, what other systems do, the design the epic will build, the four UI mocks, the order of work, and the decisions the owner still has to confirm. It is a record and a plan, not a specification: how the agent behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md). It follows the shape of [data-agent-v2.md](data-agent-v2.md). It extends [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), which sketched a smaller "SMQ" epic (its section 12, row 4) and read NVIDIA auto-ontology at an earlier commit; where the two differ, this document wins.
+This is the reference for epic #308. It records what a review of the semantic model generation agent found, what other systems do, the design the epic will build, the five UI mocks, the order of work, and the decisions the owner still has to confirm. It is a record and a plan, not a specification: how the agent behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md). It follows the shape of [data-agent-v2.md](data-agent-v2.md). It extends [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), which sketched a smaller "SMQ" epic (its section 12, row 4) and read an open-source ontology builder at an earlier commit; where the two differ, this document wins.
 
-**Summary.** The generation agent needs improvement, and the owner's three observations hold. Generation is a straight line of six steps with no loop and no proof: a model with fatal validation issues is still saved as `ready`, joins and metrics are never checked against the data, and the quality review is logged and thrown away. The "useless metrics" come straight from the prompt, which orders an aggregate for every numeric, categorical and status column and never allows zero. Ossie conformance is unproven: the official JSON Schema is fetched by one method that nothing calls. The web page shows a fraction of the Ossie content and edits only through raw YAML. The fix is the approach the Data Agent already uses: evidence first, deterministic proof before an element enters the model, one bounded repair, a measured score, and a review workflow where a person has the last word. The epic has 17 issues in 9 phases. No paid benchmark run is needed to accept any of them.
+**Summary.** The generation agent needs improvement, and the owner's three observations hold. Generation is a straight line of six steps with no loop and no proof: a model with fatal validation issues is still saved as `ready`, joins and metrics are never checked against the data, and the quality review is logged and thrown away. The "useless metrics" come straight from the prompt, which orders an aggregate for every numeric, categorical and status column and never allows zero. Ossie conformance is unproven: the official JSON Schema is fetched by one method that nothing calls. The web page shows a fraction of the Ossie content and edits only through raw YAML. The fix is the approach the Data Agent already uses: evidence first, deterministic proof before an element enters the model, one bounded repair, a measured score, and a review workflow where a person has the last word. **Domains were added to the scope on 2026-12-21**, after the owner generated a model from the AdventureWorks sample database and saw no domains. Ossie has no domain concept; in Knecta a domain is an annotation on a business concept, nothing sets it at generation time, and the web app cannot edit it. Generation will now suggest domains, and the UI will let a person edit them (section 3.5, section 5.8, section 6.5). The epic has 21 issues in 10 phases. No paid benchmark run is needed to accept any of them.
 
 **What each date and commit refers to**
 
@@ -12,19 +12,19 @@ This is the reference for epic #308. It records what a review of the semantic mo
 |---|---|
 | Knecta code review | Branch `claude/nifty-bell-vu65fc`, 2026-12-21. File paths below are for that checkout. |
 | Apache Ossie | `github.com/apache/ossie`, commit `ac32edb`, read 2026-12-21. |
-| NVIDIA auto-ontology | `github.com/NVIDIA/auto-ontology`, commit `e756b26`, read 2026-12-21. |
-| Other papers and products | Search snippets only (section 4.3). |
-| Mocks | `docs/semantic-models/mocks/` and `docs/semantic-models/screens/`. Invented model `retail_sales`, invented numbers. |
+| Open-source ontology builder | One public repository, read 2026-12-21 (section 4.2). |
+| Other published work and tools | Search snippets only (section 4.3). |
+| Mocks | `docs/semantic-models/mocks/` and `docs/semantic-models/screens/`. Mocks 1 to 4 use an invented model `retail_sales`; mock 5 uses the AdventureWorks sample database. All numbers and statuses are invented. |
 
 ## 1. How this was done and what was not verified
 
 - **Code review.** The generation agent (`apps/api/src/semantic-models/agent/`: `graph.ts`, `nodes/`, `prompts/`, `validation/`, `osi/`, `agent.service.ts`), the gold score (`apps/api/src/benchmarks/generated/semantic-model-score.ts`) and the web page (`apps/web/src/pages/SemanticModelDetailPage.tsx`, `apps/web/src/components/semantic-models/`) were read, and the claims below were checked against them.
-- **External reading.** The two repositories were read at the commits above. Ossie `main` is `0.3.0.dev0`; the Ossie claims here are about that commit, not about a release.
+- **External reading.** The two outside repositories were read on the date above. Ossie `main` is `0.3.0.dev0`; the Ossie claims here are about that commit, not about a release.
 - **Not done.**
   - The agent was **not run**. No generation run happened and no model was produced for this review.
   - No benchmark was executed, and no figure in this document is a measured result. Quality numbers appear only as thresholds to be set (section 8).
-  - The mocks show an invented model and invented numbers. They show layout and wording, not output.
-  - The two repositories' popularity figures and leaderboard claims were not verified.
+  - The mocks show invented numbers and statuses. They show layout and wording, not output.
+  - The outside repository's popularity figures and leaderboard claims were not verified.
 - **Trigger.** The owner reported that generation felt less rigorous than the Data Agent, that it produced "a bunch of useless metrics", and that Ossie conformance was unproven.
 
 ## 2. Why the semantic model matters
@@ -146,6 +146,27 @@ Gaps:
 
 The business ontology screens already have import, export and dry-run (`ImportBusinessDialog.tsx`, `DownloadMenu.tsx`, the `business/import` and `business/export` endpoints). The semantic model page has none of them, so SMQ.15 follows the pattern that exists.
 
+### 3.5 Domains
+
+**What Ossie says.** Ossie has no domain concept, in the semantic model spec or in the ontology layer. Version 0.3 has `group_labels` on fields and metrics, which groups fields for display. It is not a domain, and Knecta does not use it for this.
+
+**What Knecta does today.** A domain is the annotation `knecta:domain` on a business concept (`KNECTA_ANNOTATION.domain`, `apps/api/src/ontologies/business/business.types.ts`, line 151; read by `knectaAnnotations` in `business-validator.ts`, line 1003). It flows like this:
+
+| Step | Where |
+|---|---|
+| Annotation `knecta:domain` on the concept | `ontology_concepts.annotations` (JSON) |
+| Read copy | `ontology_concepts.domain`, indexed with `ontology_id` |
+| Projection | `(:Concept).domain` in Neo4j |
+| Slice endpoints | `GET /business/summary` (domains with counts and attention, links between domains) and `GET /business/overview` (domain index per concept) (`business-slices.ts`) |
+| Screens | Domains view, Overview, Browse and the concept drawer. A concept with no domain is shown as "Unassigned" (`UNASSIGNED_DOMAIN`). |
+
+Annotations are stored whole, so `knecta:domain` survives Ossie export and import. The spec is `docs/specs/ONTOLOGY.md` ("Business layer", the `ontology_concepts` row and the annotations paragraph).
+
+**Two gaps.**
+
+1. **The seed assigns no domain.** `business-seed.ts` (lines 456 to 474) writes only `knecta:display_name` and `knecta:synonyms`. A model generated from a sample database such as AdventureWorks therefore has every concept under "Unassigned", and the Domains view is a single bubble. This is what the owner saw.
+2. **The web app shows the domain read-only.** `ConceptDrawer.tsx` (line 320) and `ConceptOverviewTab.tsx` (line 86) display it. The only way to set one is to edit the concept YAML.
+
 ## 4. What others do
 
 ### 4.1 Apache Ossie (reference A)
@@ -158,9 +179,9 @@ What it is: the interchange specification Knecta follows, formerly "Open Semanti
 | The validator's extra checks (references, key declarations, relationship arity, metric scoping) as the model for Knecta's structural checks (SMQ.2). | Tracking `main` as it moves. The pin is updated by a deliberate PR. |
 | The 0.3 concepts that give our new data a home: `datatype`, `cardinality`, `display_name`, `default_aggregation`, `nonportable_extensions` (SMQ.17 export mapping). | Vendor data inside `ai_context` (moved out in SMQ.4). |
 
-### 4.2 NVIDIA auto-ontology (reference B)
+### 4.2 An open-source ontology builder (reference B)
 
-What it is: Python and FastAPI, Apache-2.0. It is **not multi-agent**: it runs thread pools of single structured-output calls at temperature 0. It drafts an ontology from a database and exports three Ossie files. It does several things well, and Knecta adopts them as techniques, not code.
+What it is: a Python and FastAPI service under a permissive licence. It is **not multi-agent**: it runs thread pools of single structured-output calls at temperature 0. It drafts an ontology from a database and exports three Ossie files. It does several things well, and Knecta adopts them as techniques, not code.
 
 | What it does | Knecta adopts | Issue |
 |---|---|---|
@@ -177,14 +198,14 @@ Unverified: its popularity figures and leaderboard claims.
 
 ### 4.3 Other references (search snippets only)
 
-These were not read in full; each row rests on a search snippet and should be read before it is cited elsewhere.
+These were not read in full; each row rests on a search snippet and should be read before it is relied on. Sources are not named, by project rule.
 
 | Source | Idea | Adopt | Do not adopt |
 |---|---|---|---|
-| Shkapenyuk et al., "Automatic Metadata Extraction for Text-to-SQL" ([arXiv 2505.19988](https://arxiv.org/abs/2505.19988)) | Profile statistics in the prompt | Profile statistics as prompt evidence (SMQ.6) | n/a |
-| Snowflake Semantic View Autopilot | Mining query history for relationships and verified queries | Noted for a later epic | Query-history mining now: it needs a SQL parser and access to warehouse logs (out of scope) |
-| Gao and Luo, "Automatic database description generation for Text-to-SQL" ([arXiv 2502.20657](https://arxiv.org/abs/2502.20657)) | Coarse-to-fine description | Table summary first, then fields in batches (SMQ.6) | n/a |
-| Wretblad et al., "Synthetic SQL Column Descriptions" ([arXiv 2408.04691](https://arxiv.org/abs/2408.04691)) | Descriptions help most for uninformative column names; an LLM judge aligned poorly with humans | Spend description effort on opaque names; grade deterministically, which matches the repository rule that no model judges another model's answer | An LLM judge for description quality |
+| Published work on metadata extraction for text-to-SQL | Profile statistics in the prompt | Profile statistics as prompt evidence (SMQ.6) | n/a |
+| A cloud data warehouse vendor's semantic-view tooling | Mining query history for relationships and verified queries | Noted for a later epic | Query-history mining now: it needs a SQL parser and access to warehouse logs (out of scope) |
+| Published work on database description generation for text-to-SQL | Coarse-to-fine description | Table summary first, then fields in batches (SMQ.6) | n/a |
+| Published work on synthetic column descriptions | Descriptions help most for uninformative column names; an LLM judge aligned poorly with humans | Spend description effort on opaque names; grade deterministically, which matches the repository rule that no model judges another model's answer | An LLM judge for description quality |
 
 ## 5. Target design
 
@@ -271,7 +292,7 @@ interface SemanticModelRunReport {
 
 Later issues add fields (for example `repairs`, SMQ.9); unknown fields are kept when a report is rewritten.
 
-**Settings.** A `semanticModel` block in system settings, and per-phase models under `agentConfigs.semanticModel.<provider>.phases.<describe|relationships|metrics|verifier|repair>`.
+**Settings.** A `semanticModel` block in system settings, and per-phase models under `agentConfigs.semanticModel.<provider>.phases.<describe|relationships|metrics|verifier|repair|domains>`.
 
 | Setting | Default | Issue |
 |---|---|---|
@@ -283,8 +304,10 @@ Later issues add fields (for example `repairs`, SMQ.9); unknown fields are kept 
 | `semanticModel.metrics.dryRun.enabled` | true | SMQ.8 |
 | `semanticModel.verifier.enabled` | true | SMQ.9 |
 | `semanticModel.verifier.tokenBudget` | 30000 | SMQ.9 |
+| `semanticModel.domains.enabled` | true | SMQ.19 |
+| `semanticModel.domains.max` | 12 | SMQ.19 |
 
-The per-phase keys need a schema change that the epic text did not name: `agentPhasesSchema` is built from `DATA_AGENT_PHASES` (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`, `chart`; `apps/api/src/common/types/agent-phases.ts`), so `describe`, `relationships` and `metrics` do not validate today. SMQ.3 extends the schema for the semantic model block (section 9, open point 5).
+The per-phase keys need a schema change that the epic text did not name: `agentPhasesSchema` is built from `DATA_AGENT_PHASES` (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`, `chart`; `apps/api/src/common/types/agent-phases.ts`), so `describe`, `relationships`, `metrics` and `domains` do not validate today. SMQ.3 extends the schema for the semantic model block (section 9, open point 5).
 
 ### 5.5 Where traces and tokens go
 
@@ -320,11 +343,37 @@ Each step runs on all columns of a composite key (SMQ.7).
 
 Outcome: `passed` is kept (as `accepted` only if declared and fully matching, otherwise `needs_review`), `inconclusive` is kept as `needs_review` with the reason, `failed` is not in the model and is stored as a rejected proposal. Cardinality comes from the proof: `from` unique gives one-to-one, otherwise many-to-one. A check that cannot run is `inconclusive`, never `passed`.
 
+### 5.8 Domains
+
+Added on 2026-12-21 (issues SMQ.19 to SMQ.21). The aim: generation suggests a domain for every dataset, a person can edit them, and the existing business ontology machinery shows them.
+
+**Suggestion at generation (SMQ.19).**
+
+1. **Step 1, deterministic.** Each business schema of the database is a candidate domain. Technical tables (migrations, audit, staging, logs) are left unassigned.
+2. **Step 2, one structured-output call** in a phase named `domains`. The model may keep a schema domain, rename it, split it by meaning, merge two, or leave a dataset unassigned. The result has from 2 to `semanticModel.domains.max` (12) domains and a short reason per dataset. The prompt carries dataset names, descriptions and field names, never sample values. Code sanitises the output: every dataset must exist, names are trimmed and de-duplicated, and the count is capped. When the call fails or returns nothing valid, the schema domains from step 1 are used and the fallback is recorded on the run report.
+
+**Storage.** In the semantic model's Knecta extension data, so the Ossie document stays valid:
+
+- Model level: `domains: [{ name, description, origin: schema|ai|user, status: suggested|accepted|edited }]`.
+- Dataset level: `domain: { name, reason, confidence }`.
+
+An accepted or edited domain is never overwritten by regeneration.
+
+**Into the business ontology (SMQ.20).**
+
+- The deterministic seed copies the dataset's domain to `knecta:domain` on the seeded entity concept. There is no model call in the seed. A backfill does the same for seeded drafts that nobody has touched.
+- New business endpoints: list domains; `domains/assign` (set or clear the domain of many concepts); `domains/rename` (a merge when the target name exists); and `domains/suggest`, which returns suggestions and writes nothing.
+- The rule stays: no model output writes a concept or a domain. Only a signed-in user with `ontologies:write` through the business controller, and the deterministic seed, do (`apps/api/test/architecture/business-ontology.spec.ts`).
+
+**Semantic model API (SMQ.19).** `GET /api/semantic-models/:id/domains` and `PUT /api/semantic-models/:id/domains`.
+
+**Web (SMQ.21).** A Domains tab on the semantic model page (mock 5), a domain picker in the concept drawer, bulk "Assign domain" in Browse, rename and merge in the Domains view, and a "Suggest domains" dialog where a person reviews each suggestion before anything is saved.
+
 ## 6. Review experience
 
-The mocks are static dark-theme HTML, with screenshots at 2x. They use an invented model, `retail_sales`, and invented numbers; layout and wording are what count. Real pages compose the UI kit (`apps/web/src/ui`) and the theme, per [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md); they must work on a phone, keep 44 px touch targets, hide write controls without `semantic_models:write`, and never load more than one page of elements at a time.
+The mocks are static dark-theme HTML, with screenshots at 2x. Mocks 1 to 4 use an invented model, `retail_sales`; mock 5 uses the AdventureWorks sample database. All numbers and statuses are invented; layout and wording are what count. Real pages compose the UI kit (`apps/web/src/ui`) and the theme, per [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md); they must work on a phone, keep 44 px touch targets, hide write controls without `semantic_models:write`, and never load more than one page of elements at a time.
 
-All four share one shell, built in SMQ.11: header with model name, spec version chip, "Valid against the Ossie schema" or "N schema problems", the edit version and the description; actions "Validate against Ossie", "Import" and "Export"; a review progress card; and tabs Overview, Datasets, Relationships, Metrics, Run report and YAML, each a route segment so a link opens it.
+All five share one shell, built in SMQ.11: header with model name, spec version chip, "Valid against the Ossie schema" or "N schema problems", the edit version and the description; actions "Validate against Ossie", "Import" and "Export"; a review progress card; and tabs Overview, Datasets, Relationships, Metrics, Run report and YAML, each a route segment so a link opens it.
 
 ### 6.1 Mock 1: metrics review (SMQ.11)
 
@@ -350,15 +399,21 @@ How each join was found and the proof behind it. Filters: All, Declared in the d
 
 What was kept, what was rejected and why, the failed table, and the cost. Four tiles (Datasets, Relationships, Metrics, Ossie schema), a "Review these first" list (a failed table with "Retry this table", unproven relationship groups, metrics waiting), a "Rejected by checks" table, the steps of the run, and the cost (model calls, tokens in and out, warehouse queries, a link to traces). A run recorded before reports existed shows an empty state that says so. The same issue adds Cancel to the live run view and lets a person reopen a running or past run. Open the HTML: [04-run-report.html](../semantic-models/mocks/04-run-report.html).
 
+### 6.5 Mock 5: domains with AI suggestions (SMQ.21)
+
+![Mock 5: domains with AI suggestions](../semantic-models/screens/05-domains-suggestions.png)
+
+The Domains tab of the semantic model page. It uses the AdventureWorks sample database, with invented counts and statuses. Each domain shows its datasets, a description, its origin (from the database schema, suggested by the model, or set by a person) and a status (suggested, accepted, edited). A person can accept, rename, merge, move a dataset to another domain, or leave it unassigned. Every suggestion shows its reason. The "Suggest domains" dialog lists the proposed changes with a checkbox each and applies only the ones a person ticks. Open the HTML: [05-domains-suggestions.html](../semantic-models/mocks/05-domains-suggestions.html).
+
 ## 7. The approach
 
 ### 7.1 Phases and order
 
-Phases 1 to 5 are backend and can start at once: SMQ.2, SMQ.3 and SMQ.4 have no prerequisite and can run in parallel. Phase 6 (the web screens) starts when SMQ.5 is merged. Each child issue is one branch, one worktree and one PR; the rules are in [AGENTS.md](../../AGENTS.md) ("Issue-driven development", "Worktree-based development").
+Phase 10 (domains) starts when SMQ.4 and SMQ.6 are merged for its backend issues, and its web issue after SMQ.11. Phases 1 to 5 are backend and can start at once: SMQ.2, SMQ.3 and SMQ.4 have no prerequisite and can run in parallel. Phase 6 (the web screens) starts when SMQ.5 is merged. Each child issue is one branch, one worktree and one PR; the rules are in [AGENTS.md](../../AGENTS.md) ("Issue-driven development", "Worktree-based development").
 
 | Phase | Purpose | Issues |
 |---|---|---|
-| 0 Reference | This document and the mocks | SMQ.1 |
+| 0 Reference | This document, the mocks, and the domains addendum | SMQ.1, SMQ.18 |
 | 1 Stop the bleeding | A broken model cannot be saved; settings work; every write is validated against Ossie | SMQ.2, SMQ.3, SMQ.4 |
 | 2 Review foundation | Element state, evidence and the review API | SMQ.5 |
 | 3 Evidence | Profile before describing; grounded descriptions | SMQ.6 |
@@ -368,8 +423,9 @@ Phases 1 to 5 are backend and can start at once: SMQ.2, SMQ.3 and SMQ.4 have no 
 | 7 Interchange | Import with dry run, export, validate | SMQ.15 |
 | 8 Incremental | Regenerate one dataset without losing edits | SMQ.16 |
 | 9 Spec migration | Ossie 0.3 export and conformance in CI | SMQ.17 |
+| 10 Domains | Suggested, editable domains from semantic model to business concept | SMQ.19 to SMQ.21 |
 
-### 7.2 The 17 issues
+### 7.2 The 21 issues
 
 Domain is the main area of work; many issues also update docs.
 
@@ -392,12 +448,17 @@ Domain is the main area of work; many issues also update docs.
 | [#323](https://github.com/marinoscar/knecta/issues/323) SMQ.15 | Import with dry run, YAML or JSON export, and Validate against Ossie | 7 | SMQ.4, SMQ.11 | backend, web |
 | [#324](https://github.com/marinoscar/knecta/issues/324) SMQ.16 | Regenerate one dataset or retry a failed table without losing human edits | 8 | SMQ.5, SMQ.9 | backend, web |
 | [#325](https://github.com/marinoscar/knecta/issues/325) SMQ.17 | Ossie 0.3 export adapter and a conformance check in CI | 9 | SMQ.4 | backend |
+| [#481](https://github.com/marinoscar/knecta/issues/481) SMQ.18 | Document domains, add the domains mock and remove product names from the reference document | 0 · Reference | none | docs |
+| [#482](https://github.com/marinoscar/knecta/issues/482) SMQ.19 | Suggest domains during generation and store them in the semantic model | 10 · Domains | SMQ.4 (#312), SMQ.6 (#314) | backend |
+| [#483](https://github.com/marinoscar/knecta/issues/483) SMQ.20 | Domains in the business ontology: seed from the semantic model, assign, rename, suggest | 10 · Domains | SMQ.19 (#482) | backend |
+| [#484](https://github.com/marinoscar/knecta/issues/484) SMQ.21 | Domains in the web app: Domains tab, concept picker, bulk assign, rename and suggest review | 10 · Domains | SMQ.11 (#319), SMQ.19 (#482), SMQ.20 (#483) | web |
 
 Notes on order:
 
 - SMQ.2 adds the `report` column and SMQ.5 adds the elements table, so there are two migrations; SMQ.3 may add a third for traces (decided in its PR).
 - SMQ.7 and SMQ.8 are independent of each other and can run in parallel once SMQ.5 and SMQ.6 are merged.
 - SMQ.13 includes a small backend part (`POST .../elements/:elementId/recheck`), so it needs the backend and frontend agents in sequence.
+- SMQ.19 stores domains in the semantic model; SMQ.20 copies them to concepts and adds the business endpoints; SMQ.21 is the web part. They run in that order.
 - Under [CLAUDE.md](../../CLAUDE.md) the main session files issues and creates worktrees; subagents do the domain work.
 
 ### 7.3 What each phase changes for a user
@@ -459,15 +520,21 @@ These are the choices written into the epic. The owner can change them here befo
 | Plain single-column aggregates | Not metrics; recorded as the field's default aggregation | The Data Agent can write `SUM(amount)` itself. |
 | Where metrics are generated | Once per model, after relationships are proven | A metric is a business measure, not a property of one table. |
 | Paid benchmark | Not required for any child issue | Deterministic and replayed tests carry the proof. |
+| Many-to-many junctions | Two many-to-one relationships through the junction dataset, junction flag in Knecta extension data (SMQ.7) | Ossie 0.3 has no many-to-many. Decided in the issues; the owner can still change it. |
+| Per-phase settings schema | The semantic model block gets its own phase list (SMQ.3) | The Data Agent list does not fit. Decided in the issues. |
+| Spec version pin | Vendor the schema from the final 0.1.1 tag when one exists and is identical, else from the pinned tag, and record which (SMQ.4) | Decided in the issues. |
+| Domain storage | In the semantic model's Knecta extension data, copied to `knecta:domain` by the deterministic seed (SMQ.19, SMQ.20) | The Ossie document stays valid and no model call enters the seed. |
+| Domain suggestions | Suggest only; a model never writes a concept or a domain | Keeps the business ontology write rule. |
 
 ### 9.2 Open questions for the owner
 
 1. **Confirm the three-state review model** and the rule that a rejected element stays a proposal until deleted.
 2. **Confirm "stay on 0.1.1, export 0.3".** The alternative is to migrate storage now and accept that the standard can change under us.
-3. **Many-to-many junctions.** Discovery already detects them. Ossie 0.3 has no many-to-many cardinality. SMQ.7 keeps a junction as two many-to-one relationships through the junction dataset, each proven on its own, and records the junction flag in Knecta extension data. Confirm, or say that junction output should be dropped.
+3. **Many-to-many junctions** (decided in SMQ.7, confirm). Discovery already detects them. Ossie 0.3 has no many-to-many cardinality. SMQ.7 keeps a junction as two many-to-one relationships through the junction dataset, each proven on its own, and records the junction flag in Knecta extension data. Confirm, or say that junction output should be dropped.
 4. **Metric cap.** The default of 15 per model is a starting point with no measurement behind it. Confirm or give a number.
-5. **Per-phase settings schema.** Phase names `describe`, `relationships` and `metrics` are new and need a schema extension (section 5.4). SMQ.3 gives the semantic model block its own phase list. Confirm, or ask for the Data Agent list to be reused.
-6. **Spec version pin.** The code pins the tag `osi-0.1.1-rc1`; its content is spec version 0.1.1. SMQ.4 vendors the schema from the final 0.1.1 release tag when one exists and its schema is identical, and otherwise from the pinned tag, and records which.
+5. **Per-phase settings schema** (decided in SMQ.3, confirm). Phase names `describe`, `relationships`, `metrics` and `domains` are new and need a schema extension (section 5.4). SMQ.3 gives the semantic model block its own phase list. Confirm, or ask for the Data Agent list to be reused.
+6. **Spec version pin** (decided in SMQ.4, confirm). The code pins the tag `osi-0.1.1-rc1`; its content is spec version 0.1.1. SMQ.4 vendors the schema from the final 0.1.1 release tag when one exists and its schema is identical, and otherwise from the pinned tag, and records which.
+7. **Domains on an existing ontology.** Should domains suggested for the semantic model also be applied to an ontology that already exists, or only at seed time and on request? Default taken: only at seed time, by backfill for untouched seeded drafts, and on request through Suggest domains. Nothing overwrites a concept a person edited.
 
 ## 10. Out of scope
 
@@ -484,13 +551,9 @@ Repository files cited:
 
 - [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md), [DATA_AGENT.md](../specs/DATA_AGENT.md), [ONTOLOGY.md](../specs/ONTOLOGY.md), [BENCHMARKS.md](../specs/BENCHMARKS.md), [SETTINGS.md](../specs/SETTINGS.md), [UX-DESIGN-SYSTEM.md](../UX-DESIGN-SYSTEM.md)
 - [data-agent-v2.md](data-agent-v2.md), [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md)
-- Mocks: [01-metrics-review.html](../semantic-models/mocks/01-metrics-review.html), [02-dataset-field-editor.html](../semantic-models/mocks/02-dataset-field-editor.html), [03-relationships-evidence.html](../semantic-models/mocks/03-relationships-evidence.html), [04-run-report.html](../semantic-models/mocks/04-run-report.html)
+- Mocks: [01-metrics-review.html](../semantic-models/mocks/01-metrics-review.html), [02-dataset-field-editor.html](../semantic-models/mocks/02-dataset-field-editor.html), [03-relationships-evidence.html](../semantic-models/mocks/03-relationships-evidence.html), [04-run-report.html](../semantic-models/mocks/04-run-report.html), [05-domains-suggestions.html](../semantic-models/mocks/05-domains-suggestions.html)
+- Domains code: `apps/api/src/ontologies/business/` (`business-seed.ts`, `business-seed.service.ts`, `business.types.ts`, `business-validator.ts`, `business-slices.ts`), `apps/web/src/components/ontologies/business/` (`ConceptDrawer.tsx`, `ConceptOverviewTab.tsx`, `domainsModel.ts`)
 
 External:
 
 1. Apache Ossie: <https://github.com/apache/ossie> (commit `ac32edb`, read 2026-12-21). Upstream to track: `docs/spec_changes.md`, `ROADMAP.md`.
-2. NVIDIA auto-ontology: <https://github.com/NVIDIA/auto-ontology> (commit `e756b26`, read 2026-12-21).
-3. Shkapenyuk et al., "Automatic Metadata Extraction for Text-to-SQL": <https://arxiv.org/abs/2505.19988> (search snippet only).
-4. Gao and Luo, "Automatic database description generation for Text-to-SQL": <https://arxiv.org/abs/2502.20657> (search snippet only).
-5. Wretblad et al., "Synthetic SQL Column Descriptions": <https://arxiv.org/abs/2408.04691> (search snippet only).
-6. Snowflake Semantic View Autopilot (search snippet only; no URL recorded).

@@ -1128,6 +1128,17 @@ async function startWizardRun(p) {
   await p.waitForTimeout(600);
 }
 
+/** #467: enter full screen: the button at the end of the graph toolbar, or F where the drawer covers it. */
+async function enterFullscreen(p) {
+  const button = p.getByRole('button', { name: 'Full screen (F)' }).first();
+  try {
+    await button.click({ timeout: 2000 });
+  } catch {
+    await p.keyboard.press('f');
+  }
+  await p.waitForTimeout(1200);
+}
+
 async function editYamlWithProblem(p, vp) {
   // A phone has no editor (BO.15): the shot shows the read-only YAML with "Edit on a larger screen".
   if (vp === 'phone') return;
@@ -1441,6 +1452,12 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  // #467: the graph in full screen (only the canvas and its tools).
+  { name: 'ontology-fullscreen-domains', path: '/ontologies/o-2', phonePath: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
+  { name: 'ontology-fullscreen-drawer', path: '/ontologies/o-1?entry=explore&concept=Customer', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
+  { name: 'ontology-fullscreen-search', path: '/ontologies/o-2?entry=explore&centre=Well&q=what+do+we+produce+from+a+well', viewports: ['desktop'], modes: ['light', 'dark'], settle: 3000, action: enterFullscreen },
+  { name: 'ontology-fullscreen-physical', path: '/ontologies/o-1?view=physical', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: enterFullscreen },
+  { name: 'ontology-fullscreen-view-menu', path: '/ontologies/o-2?entry=explore&centre=Well', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await enterFullscreen(p); await p.getByRole('button', { name: /^View menu/ }).click(); await p.waitForTimeout(500); } },
   // HOME.8 (#405, mock 6): `/agent` with no chat open is the Chats history page on every
   // width (it replaces HOME.7's `agent-chats` shot of the rail and "Pick a chat").
   { name: 'chats', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
