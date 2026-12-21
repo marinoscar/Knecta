@@ -200,6 +200,55 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
   }
 
+  /** Table or view comment from the catalog (`COMMENT ON TABLE`), or null (SMQ.6). */
+  async getTableComment(params: ConnectionParams, database: string, schema: string, table: string): Promise<string | null> {
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query(
+        `SELECT obj_description(c.oid, 'pg_class') AS comment
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = $1 AND c.relname = $2
+         LIMIT 1`,
+        [schema, table],
+      );
+      const comment = result.rows[0]?.comment;
+      return typeof comment === 'string' && comment.trim() !== '' ? comment : null;
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  /** Declared UNIQUE constraints of a table, columns in key order (SMQ.6). */
+  async listUniqueConstraints(params: ConnectionParams, database: string, schema: string, table: string): Promise<string[][]> {
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query(
+        `SELECT array_agg(a.attname::text ORDER BY k.ord) AS columns
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+         WHERE con.contype = 'u' AND n.nspname = $1 AND c.relname = $2
+         GROUP BY con.oid
+         ORDER BY con.oid`,
+        [schema, table],
+      );
+      return result.rows.map((r) => r.columns as string[]);
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
   async listForeignKeys(params: ConnectionParams, database: string, schema: string): Promise<ForeignKeyInfo[]> {
     const client = await this.createClient(params, database);
     try {

@@ -1,14 +1,24 @@
 /**
+ * The whole generation graph with a stubbed chat model, a fake discovery
+ * service over in-memory tables and an in-memory Prisma. No network, no
+ * warehouse, no paid call.
+ *
  * SMQ.2 (#310): a run whose assembled model has a fatal structural issue ends
  * `failed` and saves no model; a run with one failing table completes with
- * warnings and lists the table with a reason code. The whole agent graph runs
- * with a stubbed chat model, a fake discovery service and an in-memory Prisma.
+ * warnings and lists the table with a reason code.
+ * SMQ.6 (#314): tables are profiled before they are described; the report has
+ * the profile summary and describe counters; a deny-pattern column's values
+ * reach no prompt and no value reaches the logs.
  */
+import { ConsoleLogger, Logger, LoggerService } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, BaseMessage } from '@langchain/core/messages';
 import { ChatResult } from '@langchain/core/outputs';
 import { buildAgentGraph, routeAfterValidation } from '../graph';
 import { SemanticModelRunReport } from '../report/run-report';
+import { knectaValue } from '../osi/knecta-extensions';
+import { validateOssieDocument } from '../osi/ossie-schema-validator';
+import type { ProfileColumnSpec } from '../../../discovery/table-profile-sql';
 
 type Responder = (prompt: string) => string;
 
@@ -33,15 +43,33 @@ class StubChatModel extends BaseChatModel {
   }
 }
 
+/** Values no log line, report or prompt may contain. */
+const EMAIL_SENTINEL = 'sentinel-7f3a@example.invalid';
+const SEGMENT_SENTINEL = 'SEGMENT-SENTINEL-9b2c';
+
 const COLUMNS: Record<string, { name: string; dataType: string; isPrimaryKey: boolean }[]> = {
   customers: [
     { name: 'id', dataType: 'integer', isPrimaryKey: true },
     { name: 'name', dataType: 'integer', isPrimaryKey: false },
+    { name: 'email', dataType: 'character varying', isPrimaryKey: false },
+    { name: 'segment', dataType: 'character varying', isPrimaryKey: false },
+    { name: 'legacy_flag', dataType: 'character varying', isPrimaryKey: false },
   ],
   orders: [
     { name: 'id', dataType: 'integer', isPrimaryKey: true },
     { name: 'customer_id', dataType: 'integer', isPrimaryKey: false },
   ],
+};
+
+const ROWS: Record<string, Record<string, unknown>[]> = {
+  customers: Array.from({ length: 6 }, (_, i) => ({
+    id: i + 1,
+    name: 100 + i,
+    email: `${i}${EMAIL_SENTINEL}`,
+    segment: i % 2 === 0 ? SEGMENT_SENTINEL : 'Retail',
+    legacy_flag: null,
+  })),
+  orders: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, customer_id: (i % 3) + 1 })),
 };
 
 function fakeDiscovery() {
@@ -53,12 +81,29 @@ function fakeDiscovery() {
         toSchema: 'public', toTable: 'customers', toColumns: ['id'],
       }],
     })),
+    listTables: jest.fn(async () => ({
+      data: Object.keys(COLUMNS).map((name) => ({ name, schema: 'public', database: 'mydb', type: 'TABLE', rowCountEstimate: ROWS[name].length })),
+    })),
     listColumns: jest.fn(async (_c: string, _d: string, _s: string, table: string) => ({
       data: (COLUMNS[table] ?? []).map((c) => ({ ...c, nativeType: c.dataType, isNullable: !c.isPrimaryKey })),
     })),
-    getSampleData: jest.fn(async () => ({ data: { columns: [], rows: [] } })),
-    getColumnStats: jest.fn(async () => ({ data: { distinctCount: 3, nullCount: 0, totalCount: 3, sampleValues: [] } })),
-    getDistinctColumnValues: jest.fn(async () => []),
+    getTableComment: jest.fn(async () => ({ data: null })),
+    listUniqueConstraints: jest.fn(async (_c: string, _d: string, _s: string, table: string) => ({ data: table === 'customers' ? [['email']] : [] })),
+    profileColumnStats: jest.fn(async (_c: string, _d: string, _s: string, table: string, specs: ProfileColumnSpec[]) => {
+      const rows = ROWS[table] ?? [];
+      return {
+        data: {
+          sampledRows: rows.length,
+          columns: specs.map((s) => {
+            const vals = rows.map((r) => r[s.name]).filter((v) => v !== null && v !== undefined && String(v).trim() !== '');
+            return { distinctCount: new Set(vals.map(String)).size, emptyCount: rows.length - vals.length, min: null, max: null };
+          }),
+        },
+      };
+    }),
+    getTopColumnValues: jest.fn(async (_c: string, _d: string, _s: string, table: string, column: string) => ({
+      data: [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))],
+    })),
     getColumnValueOverlap: jest.fn(async () => ({
       data: { childDistinctCount: 3, childNullCount: 0, childSampleSize: 3, parentDistinctCount: 3, overlapCount: 3, overlapRatio: 1, nullRatio: 0 },
     })),
@@ -89,51 +134,49 @@ function fakePrisma() {
   };
 }
 
-const field = (name: string) => ({
-  name,
-  expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] },
-  label: name,
-  ai_context: { synonyms: [] },
-});
+/** The column evidence section of a describe prompt (the examples below it are not columns). */
+function evidenceOf(prompt: string): string {
+  const start = prompt.indexOf('## Column evidence');
+  const end = prompt.indexOf('## Rules');
+  return start >= 0 && end > start ? prompt.slice(start, end) : prompt;
+}
 
-function datasetAnswer(table: string, primaryKey: string[]): string {
+/** A describe answer for every column listed in the prompt's evidence. */
+function describeAnswer(prompt: string, table: string): string {
+  const names = [...evidenceOf(prompt).matchAll(/^\{"name":"([^"]+)"/gm)].map((m) => m[1]);
   return JSON.stringify({
-    dataset: {
-      name: table,
-      label: table,
-      source: `mydb.public.${table}`,
-      primary_key: primaryKey,
-      fields: COLUMNS[table].map((c) => field(c.name)),
-      ai_context: { synonyms: [] },
-    },
-    metrics: [],
+    dataset: { name: table, label: table, description: `The ${table} table.`, synonyms: [], instructions: null },
+    fields: names.map((n) => ({ name: n, label: n, description: `The ${n} column.`, is_time: false, synonyms: [] })),
   });
 }
 
-const RELATIONSHIPS_ANSWER = JSON.stringify({
-  relationships: [{
-    name: 'orders_to_customers', from: 'orders', to: 'customers', from_columns: ['customer_id'], to_columns: ['id'],
-  }],
-  model_metrics: [],
-  model_ai_context: { instructions: 'Orders and customers', synonyms: [] },
-});
+function relationshipsAnswer(to: string): string {
+  return JSON.stringify({
+    relationships: [{
+      name: 'orders_to_customers', from: 'orders', to, from_columns: ['customer_id'], to_columns: ['id'],
+    }],
+    model_metrics: [],
+    model_ai_context: { instructions: 'Orders and customers', synonyms: [] },
+  });
+}
 
-function responder(opts: { customersPk?: string[]; failOrders?: boolean }): Responder {
+function responder(opts: { badRelationship?: boolean; failOrders?: boolean }): Responder {
   return (prompt) => {
     if (prompt.startsWith('Review this OSI semantic model')) return 'QUALITY_ISSUES:\n1. Field descriptions are thin';
     if (prompt.startsWith('You are finalizing an OSI semantic model')) {
       // Only offer the join when both datasets were generated
-      return prompt.includes('mydb.public.orders') ? RELATIONSHIPS_ANSWER : JSON.stringify({ relationships: [], model_metrics: [] });
+      if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ relationships: [], model_metrics: [] });
+      return relationshipsAnswer(opts.badRelationship ? 'clients' : 'customers');
     }
-    if (prompt.includes('## Table: public.orders')) {
-      return opts.failOrders ? 'I cannot do that' : datasetAnswer('orders', ['id']);
+    if (prompt.startsWith('You describe one database table')) {
+      if (prompt.includes('Table: public.orders')) return opts.failOrders ? 'I cannot do that' : describeAnswer(prompt, 'orders');
+      if (prompt.includes('Table: public.customers')) return describeAnswer(prompt, 'customers');
     }
-    if (prompt.includes('## Table: public.customers')) return datasetAnswer('customers', opts.customersPk ?? ['id']);
     throw new Error('unexpected prompt');
   };
 }
 
-async function runGraph(opts: { customersPk?: string[]; failOrders?: boolean }) {
+async function runGraph(opts: { badRelationship?: boolean; failOrders?: boolean }) {
   const llm = new StubChatModel(responder(opts));
   const discovery = fakeDiscovery();
   const prisma = fakePrisma();
@@ -147,10 +190,12 @@ async function runGraph(opts: { customersPk?: string[]; failOrders?: boolean }) 
     connectionId: 'conn-1', userId: 'user-1', databaseName: 'mydb', selectedSchemas: ['public'],
     selectedTables: tables, runId: 'run-1', modelName: 'Shop', instructions: null, osiSpecText: '',
   } as any);
-  return { final, prisma, llm, discovery, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
+  return { final, prisma, llm, discovery, semanticModelsService, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
 }
 
-describe('semantic model agent graph (SMQ.2)', () => {
+const PHASES = ['profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships', 'assemble_model', 'validate_model'];
+
+describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
   const env = process.env.SEMANTIC_MODEL_CONCURRENCY;
   beforeAll(() => { process.env.SEMANTIC_MODEL_CONCURRENCY = '1'; });
   afterAll(() => {
@@ -159,7 +204,7 @@ describe('semantic model agent graph (SMQ.2)', () => {
   });
 
   it('fails the run and saves no model when the assembled model has a fatal issue', async () => {
-    const { final, prisma, run, report } = await runGraph({ customersPk: ['customer_key'] });
+    const { final, prisma, run, report } = await runGraph({ badRelationship: true });
 
     expect(prisma.semanticModel.create).not.toHaveBeenCalled();
     expect(prisma.models).toHaveLength(0);
@@ -171,17 +216,15 @@ describe('semantic model agent graph (SMQ.2)', () => {
 
     expect(report.version).toBe(1);
     expect(report.outcome).toBe('failed');
-    expect(report.validation.fatal.some((f) => f.includes('customer_key'))).toBe(true);
+    expect(report.validation.fatal.some((f) => f.includes('clients'))).toBe(true);
     expect(report.review).toEqual({ ran: false, skippedReason: 'fatal_validation_issues', findings: [] });
     // Fields a later version wrote are kept
     expect(report.futureField).toEqual({ kept: true });
-    expect(report.phases.map((p) => p.name)).toEqual([
-      'discover_and_generate', 'discover_relationships', 'generate_relationships', 'assemble_model', 'validate_model',
-    ]);
+    expect(report.phases.map((p) => p.name)).toEqual(PHASES);
     expect(report.phases.find((p) => p.name === 'validate_model')?.status).toBe('failed');
   });
 
-  it('completes with warnings when one table fails, listing it with a reason code', async () => {
+  it('completes with warnings when one table fails after one retry, listing it with a reason code', async () => {
     const { prisma, run, report, llm } = await runGraph({ failOrders: true });
 
     expect(run.status).toBe('completed');
@@ -199,24 +242,87 @@ describe('semantic model agent graph (SMQ.2)', () => {
     expect(report.review.ran).toBe(true);
     expect(report.review.findings).toEqual([{ message: 'Field descriptions are thin' }]);
 
-    const discover = report.phases.find((p) => p.name === 'discover_and_generate')!;
-    expect(discover.status).toBe('partial');
-    expect(discover.llmCalls).toBe(2);
-    expect(discover.promptTokens).toBe(200);
-    expect(discover.completionTokens).toBe(20);
-    expect(discover.warehouseQueries).toBeGreaterThan(0);
+    const profile = report.phases.find((p) => p.name === 'profile_tables')!;
+    expect(profile).toMatchObject({ status: 'done', llmCalls: 0 });
+    expect(profile.warehouseQueries).toBeGreaterThan(0);
+
+    const describePhase = report.phases.find((p) => p.name === 'describe_datasets')!;
+    expect(describePhase.status).toBe('partial');
+    // customers once, orders twice (one retry)
+    expect(describePhase.llmCalls).toBe(3);
+    expect(describePhase.promptTokens).toBe(300);
+    expect(describePhase.completionTokens).toBe(30);
+    expect(describePhase.warehouseQueries).toBe(0);
+    expect(report.describe).toMatchObject({ calls: 3, batches: 2, retries: 1, droppedNames: 0 });
     const total = report.phases.reduce((a, p) => a + p.llmCalls, 0);
     expect(total).toBe(llm.calls.length);
   });
 
-  it('completes cleanly when every table is generated and the review ran', async () => {
+  it('completes cleanly and records the profile summary and fields to review', async () => {
     const { run, report, prisma } = await runGraph({});
     expect(run.status).toBe('completed');
     expect(prisma.models).toHaveLength(1);
     expect(report.outcome).toBe('completed');
     expect(report.datasets.failed).toEqual([]);
     expect(report.relationships.kept).toBe(1);
+    expect(report.phases.map((p) => p.name)).toEqual(PHASES);
     expect(report.phases.every((p) => p.status === 'done')).toBe(true);
+
+    expect(report.profile?.sampleRows).toBe(1000);
+    const customers = report.profile!.tables.find((t) => t.table === 'public.customers')!;
+    expect(customers).toMatchObject({
+      status: 'profiled', sampledRows: 6, columns: 5, inconclusiveColumns: 0,
+      allEmptyColumns: ['legacy_flag'], uniqueKeys: [{ columns: ['email'], basis: 'declared' }],
+    });
+    expect(report.describe?.needsReview).toEqual([{ elementKey: 'customers.legacy_flag', reasonCode: 'all_empty' }]);
+
+    const model = prisma.models[0].model as any;
+    const ds = model.semantic_model[0].datasets.find((d: any) => d.name === 'customers');
+    expect(ds.primary_key).toEqual(['id']);
+    // A declared constraint fills unique_keys; six rows are too few for sample evidence
+    expect(ds.unique_keys).toEqual([['email']]);
+    const legacy = ds.fields.find((f: any) => f.name === 'legacy_flag');
+    expect(legacy.description).toBe('No description: the column is empty in every row');
+    // Low-cardinality text keeps sample data (in the Knecta extension since SMQ.4); a deny-pattern column has none
+    const segment = ds.fields.find((f: any) => f.name === 'segment');
+    expect(segment.ai_context).not.toHaveProperty('sample_data');
+    expect(knectaValue(segment, 'sample_data')).toEqual(expect.arrayContaining(['Retail']));
+    expect(knectaValue(ds.fields.find((f: any) => f.name === 'email'), 'sample_data') ?? []).toEqual([]);
+    // The stored document matches the Ossie 0.1.1 schema (SMQ.4)
+    expect(validateOssieDocument(model).problems).toEqual([]);
+    // No per-table metrics from the describe step (SMQ.8 owns metrics)
+    expect(model.semantic_model[0].metrics).toEqual([]);
+  });
+
+  it('sends no deny-pattern value to any prompt and logs no value', async () => {
+    const lines: string[] = [];
+    const capture: LoggerService = {
+      log: (...a: unknown[]) => { lines.push(a.map(String).join(' ')); },
+      warn: (...a: unknown[]) => { lines.push(a.map(String).join(' ')); },
+      error: (...a: unknown[]) => { lines.push(a.map(String).join(' ')); },
+      debug: (...a: unknown[]) => { lines.push(a.map(String).join(' ')); },
+      verbose: (...a: unknown[]) => { lines.push(a.map(String).join(' ')); },
+    };
+    Logger.overrideLogger(capture);
+    try {
+      const { llm, report } = await runGraph({});
+      const describePrompts = llm.calls.filter((p) => p.startsWith('You describe one database table'));
+      expect(describePrompts.length).toBe(2);
+      // The deny-pattern column is in the prompt with its evidence, never its values
+      expect(describePrompts.some((p) => p.includes('{"name":"email"'))).toBe(true);
+      expect(llm.calls.join('\n')).not.toContain(EMAIL_SENTINEL);
+      // The low-cardinality column's values do reach the describe prompt...
+      expect(describePrompts.some((p) => p.includes(SEGMENT_SENTINEL))).toBe(true);
+      // ...but never a log line or the report
+      expect(lines.length).toBeGreaterThan(0);
+      const logged = lines.join('\n');
+      expect(logged).not.toContain(SEGMENT_SENTINEL);
+      expect(logged).not.toContain(EMAIL_SENTINEL);
+      expect(JSON.stringify(report)).not.toContain(SEGMENT_SENTINEL);
+      expect(JSON.stringify(report)).not.toContain(EMAIL_SENTINEL);
+    } finally {
+      Logger.overrideLogger(new ConsoleLogger());
+    }
   });
 });
 

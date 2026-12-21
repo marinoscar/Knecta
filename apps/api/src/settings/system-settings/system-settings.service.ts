@@ -16,7 +16,9 @@ import {
   resolveMcpSettings,
   resolveDataAgentSettings,
   resolveBenchmarksSettings,
+  resolveSemanticModelSettings,
   mergeGuardSettings,
+  mergeSemanticModelSettings,
 } from '../../common/schemas/settings.schema';
 
 const SETTINGS_KEY = 'global';
@@ -67,6 +69,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -118,6 +121,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -223,6 +227,13 @@ export class SystemSettingsService {
       merged.benchmarks = current.benchmarks;
     }
 
+    // Semantic model generation block (SMQ.6): merged per sub-block
+    if (dto.semanticModel) {
+      merged.semanticModel = mergeSemanticModelSettings(current.semanticModel, dto.semanticModel);
+    } else if (current.semanticModel) {
+      merged.semanticModel = current.semanticModel;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -259,6 +270,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,

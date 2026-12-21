@@ -76,8 +76,8 @@ describe('Semantic model run traces (Integration)', () => {
       createMockSemanticModelRun({ id: runId, createdByUserId: contributor.id }) as any,
     );
     const rows = [
-      trace(0, 'describe', 'discover_and_generate'),
-      trace(1, 'describe', 'discover_and_generate'),
+      trace(0, 'describe', 'describe_datasets'),
+      trace(1, 'describe', 'describe_datasets'),
       trace(2, 'relationships', 'generate_relationships'),
       trace(3, 'verifier', 'validate_model'),
     ];

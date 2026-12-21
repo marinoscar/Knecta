@@ -1,6 +1,7 @@
 import { StateGraph, END, START } from '@langchain/langgraph';
 import { AgentState, AgentStateType } from './state';
-import { createDiscoverAndGenerateNode } from './nodes/discover-and-generate';
+import { createProfileTablesNode } from './nodes/profile-tables';
+import { createDescribeDatasetsNode } from './nodes/describe-datasets';
 import { createDiscoverRelationshipsNode } from './nodes/discover-relationships';
 import { createGenerateRelationshipsNode } from './nodes/generate-relationships';
 import { createAssembleModelNode } from './nodes/assemble-model';
@@ -14,6 +15,23 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
+import { DEFAULT_VALUE_INDEX_DENY_PATTERNS, semanticModelSettingsSchema } from '../../common/schemas/settings.schema';
+
+/** Settings of the profile and describe steps (SMQ.6, #314). */
+export interface GenerationSettings {
+  sampleRows: number;
+  maxSampleValues: number;
+  columnsPerCall: number;
+  /** `dataAgent.valueIndex.denyPatterns`: matching columns get no sample values */
+  denyPatterns: string[];
+}
+
+export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
+  sampleRows: semanticModelSettingsSchema.parse({}).profiling.sampleRows,
+  maxSampleValues: semanticModelSettingsSchema.parse({}).profiling.maxSampleValues,
+  columnsPerCall: semanticModelSettingsSchema.parse({}).describe.columnsPerCall,
+  denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+};
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
 
@@ -22,7 +40,13 @@ type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Recor
  */
 export function phaseStatus(name: string, state: AgentStateType, out: Record<string, any>): RunPhaseStatus {
   switch (name) {
-    case 'discover_and_generate': {
+    case 'profile_tables': {
+      const profiles: any[] = out.tableProfiles ?? [];
+      if (profiles.length === 0 && (state.selectedTables?.length ?? 0) > 0) return 'failed';
+      const partial = (out.failedTables ?? []).length > 0 || profiles.some((p) => p.status !== 'profiled');
+      return partial ? 'partial' : 'done';
+    }
+    case 'describe_datasets': {
       const generated = (out.datasets ?? []).length;
       const failed = (out.failedTables ?? []).length;
       if (generated === 0 && (state.selectedTables?.length ?? 0) > 0) return 'failed';
@@ -59,7 +83,10 @@ export function buildAgentGraph(
   selectedTables: string[],
   runId: string,
   emitProgress: (event: object) => void,
+  /** SMQ.6: profiling and describe settings; defaults when omitted */
+  generationSettings: Partial<GenerationSettings> = {},
 ) {
+  const settings: GenerationSettings = { ...DEFAULT_GENERATION_SETTINGS, ...generationSettings };
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
   const tracker = new PhaseTracker();
   const models = resolveGenerationModels(llm);
@@ -80,8 +107,13 @@ export function buildAgentGraph(
   };
 
   const workflow = new StateGraph(AgentState)
-    .addNode('discover_and_generate', phase('discover_and_generate', createDiscoverAndGenerateNode(
-      models.describe, discovery, semanticModelsService, connectionId, userId, databaseName, runId, emitProgress,
+    .addNode('profile_tables', phase('profile_tables', createProfileTablesNode(
+      discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
+      { sampleRows: settings.sampleRows, maxSampleValues: settings.maxSampleValues, denyPatterns: settings.denyPatterns },
+    ) as NodeFn))
+    .addNode('describe_datasets', phase('describe_datasets', createDescribeDatasetsNode(
+      models.describe, semanticModelsService, databaseName, runId, emitProgress,
+      { columnsPerCall: settings.columnsPerCall },
     ) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
       discovery, connectionId, databaseName, semanticModelsService, runId, emitProgress,
@@ -97,8 +129,9 @@ export function buildAgentGraph(
     ) as NodeFn))
     .addNode('persist_model', createPersistNode(prisma))
     .addNode('fail_run', createFailRunNode(prisma))
-    .addEdge(START, 'discover_and_generate')
-    .addEdge('discover_and_generate', 'discover_relationships')
+    .addEdge(START, 'profile_tables')
+    .addEdge('profile_tables', 'describe_datasets')
+    .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'assemble_model')
     .addEdge('assemble_model', 'validate_model')

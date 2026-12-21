@@ -7,6 +7,8 @@ import {
   dataAgentSettingsPatchSchema,
   benchmarksSettingsSchema,
   benchmarksSettingsPatchSchema,
+  semanticModelSettingsSchema,
+  semanticModelSettingsPatchSchema,
   agentPhasesSchema,
   semanticModelAgentConfigSchema,
 } from '../../common/schemas/settings.schema';
@@ -46,6 +48,7 @@ export const updateSystemSettingsSchema = z.object({
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
+  semanticModel: semanticModelSettingsSchema.optional(),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -75,6 +78,7 @@ export const patchSystemSettingsSchema = z.object({
   mcp: mcpSettingsPatchSchema.optional(),
   dataAgent: dataAgentSettingsPatchSchema.optional(),
   benchmarks: benchmarksSettingsPatchSchema.optional(),
+  semanticModel: semanticModelSettingsPatchSchema.optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(

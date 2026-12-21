@@ -39,7 +39,7 @@ const phaseInfo = {
 /** A graph with the generation agent's LLM node names, each making real model calls. */
 function buildStubGraph(models: { describe: BaseChatModel; relationships: BaseChatModel; verifier: BaseChatModel }) {
   return new StateGraph(State)
-    .addNode('discover_and_generate', async () => {
+    .addNode('describe_datasets', async () => {
       // Two tables in parallel, as the node does with its concurrency pool
       await Promise.all([
         models.describe.invoke([new HumanMessage('describe table a')]),
@@ -56,8 +56,8 @@ function buildStubGraph(models: { describe: BaseChatModel; relationships: BaseCh
       await models.verifier.invoke([new HumanMessage('review')]);
       return { n: 4 };
     })
-    .addEdge(START, 'discover_and_generate')
-    .addEdge('discover_and_generate', 'discover_relationships')
+    .addEdge(START, 'describe_datasets')
+    .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'validate_model')
     .addEdge('validate_model', END)
@@ -66,7 +66,7 @@ function buildStubGraph(models: { describe: BaseChatModel; relationships: BaseCh
 
 describe('SemanticModelTracer (SMQ.3)', () => {
   it('maps graph nodes to phases', () => {
-    expect(phaseForNode('discover_and_generate')).toBe('describe');
+    expect(phaseForNode('describe_datasets')).toBe('describe');
     expect(phaseForNode('generate_relationships')).toBe('relationships');
     expect(phaseForNode('validate_model')).toBe('verifier');
     expect(phaseForNode('persist_model')).toBe('default');
@@ -109,7 +109,7 @@ describe('SemanticModelTracer (SMQ.3)', () => {
     expect(traces.map((t) => t.callIndex)).toEqual([0, 1, 2, 3]);
     expect(traces.map((t) => t.phase)).toEqual(['describe', 'describe', 'relationships', 'verifier']);
     expect(traces.map((t) => t.purpose)).toEqual([
-      'discover_and_generate', 'discover_and_generate', 'generate_relationships', 'validate_model',
+      'describe_datasets', 'describe_datasets', 'generate_relationships', 'validate_model',
     ]);
     expect(traces[2]).toMatchObject({ model: 'rel-model', temperature: 0.1, reasoningEffort: null });
     expect(traces[3]).toMatchObject({
