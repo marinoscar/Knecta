@@ -3170,6 +3170,37 @@ Deployed version information. The git commit is the version; there is no product
 - 401 Unauthorized - No valid token
 - 403 Forbidden - Missing `system_settings:read`
 
+#### GET /admin/auth-status
+The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
+
+**Requires:** `system_settings:read` permission (Admin)
+
+**Response:**
+```json
+{
+  "data": {
+    "methods": {
+      "password": { "enabled": true, "variable": "AUTH_PASSWORD_ENABLED" },
+      "google": { "enabled": true, "variable": "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET" },
+      "microsoft": { "enabled": false, "variable": "MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET" }
+    },
+    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2 },
+    "initialAdmin": { "email": "admin@example.com", "method": "password", "state": "set_up" }
+  },
+  "meta": { "timestamp": "2026-12-21T12:00:00.000Z" }
+}
+```
+
+- `methods.*.enabled`: the password method follows `AUTH_PASSWORD_ENABLED`; Google and Microsoft are on when both their client id and secret are set. `variable` names what switches each one; the methods are environment variables, not settings.
+- `users`: `total` users; `withPassword` users with a password; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
+- `initialAdmin`: `email` is `INITIAL_ADMIN_EMAIL` (lower case) or `null`; `method` is `INITIAL_ADMIN_AUTH` (`sso` or `password`); `state` is `not_created` (no user with that email yet), `temporary_password` (the user's password must still be changed) or `set_up`.
+
+Never returns a password, a hash or any credential row; counts come from the credential service.
+
+**Error Cases:**
+- 401 Unauthorized - No valid token
+- 403 Forbidden - Missing `system_settings:read`
+
 ---
 
 ## HTTP Status Codes

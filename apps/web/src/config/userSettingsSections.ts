@@ -5,6 +5,7 @@ import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
 import LinkOutlinedIcon from '@mui/icons-material/LinkOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
+import SecurityOutlinedIcon from '@mui/icons-material/SecurityOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import type { SettingsSectionDef } from '../components/settings/registry';
 
@@ -27,6 +28,14 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
         description: 'Light, dark or follow your system.',
         Icon: PaletteOutlinedIcon,
         path: '/settings/appearance',
+      },
+      {
+        // Everyone: password (when password sign-in is on), linked single sign-on
+        // accounts and sessions act only on the viewer's own account (issue #391).
+        title: 'Sign-in and security',
+        description: 'How you sign in to Knecta, and where you are signed in.',
+        Icon: SecurityOutlinedIcon,
+        path: '/settings/security',
       },
       {
         // Everyone: /api/pat acts only on the viewer's own tokens.
