@@ -173,6 +173,20 @@ describe('McpAuthGuard', () => {
     const e = await expectStatus(guard.canActivate(context), 403);
     expect(e.rawBody.error).toBe('forbidden');
   });
+
+  it.each(['list_concepts', 'get_concept'])(
+    '%s: final 403 forbidden, with no step-up challenge, when the role lacks ontologies:read (BO.14)',
+    async (name) => {
+      authService.validateJwtPayload.mockResolvedValue(userWith(['data_agent:read']));
+      const { response, context } = ctx(
+        { authorization: `Bearer ${await sign()}` },
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } },
+      );
+      const e = await expectStatus(guard.canActivate(context), 403);
+      expect(e.rawBody.error).toBe('forbidden');
+      expect(response.headers['WWW-Authenticate']).toBeUndefined();
+    },
+  );
 });
 
 describe('scopesNeededFor', () => {
@@ -180,6 +194,8 @@ describe('scopesNeededFor', () => {
     expect(scopesNeededFor({ method: 'initialize' })).toEqual([]);
     expect(scopesNeededFor({ method: 'tools/list' })).toEqual([]);
     expect(scopesNeededFor({ method: 'tools/call', params: { name: 'list_ontologies' } })).toEqual(['ontologies:read']);
+    expect(scopesNeededFor({ method: 'tools/call', params: { name: 'list_concepts' } })).toEqual(['ontologies:read']);
+    expect(scopesNeededFor({ method: 'tools/call', params: { name: 'get_concept' } })).toEqual(['ontologies:read']);
     expect(scopesNeededFor({ method: 'tools/call', params: { name: 'unknown_tool' } })).toEqual([]);
     expect(
       scopesNeededFor([

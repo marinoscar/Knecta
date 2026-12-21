@@ -48,10 +48,13 @@ describe('buildElements filters', () => {
     expect(ids(els, 'edges')).toEqual(['e1']);
   });
 
-  it('adds fields and HAS_FIELD edges when showFields only', () => {
+  it('lists fields inside the dataset cards when showFields only: no field nodes, no HAS_FIELD edges', () => {
     const els = buildElements(full, { showFields: true, showMetrics: false });
-    expect(ids(els, 'nodes')).toEqual(['d1', 'd2', 'f1', 'f2']);
-    expect(ids(els, 'edges')).toEqual(['e1', 'e2', 'e3']);
+    expect(ids(els, 'nodes')).toEqual(['d1', 'd2']);
+    expect(ids(els, 'edges')).toEqual(['e1']);
+    const d1 = els.find((e) => e.data.id === 'd1')!;
+    expect(d1.classes).toBe('dataset open');
+    expect(d1.data.cardLines).toContain('orders.id');
   });
 
   it('adds metrics and USES edges when showMetrics only', () => {
@@ -60,10 +63,10 @@ describe('buildElements filters', () => {
     expect(ids(els, 'edges')).toEqual(['e1', 'e4']);
   });
 
-  it('keeps everything when both toggles are on', () => {
+  it('keeps datasets and metrics when both toggles are on (fields inside cards)', () => {
     const els = buildElements(full, { showFields: true, showMetrics: true });
-    expect(ids(els, 'nodes')).toEqual(['d1', 'd2', 'f1', 'f2', 'm1']);
-    expect(ids(els, 'edges')).toEqual(['e1', 'e2', 'e3', 'e4']);
+    expect(ids(els, 'nodes')).toEqual(['d1', 'd2', 'm1']);
+    expect(ids(els, 'edges')).toEqual(['e1', 'e4']);
   });
 
   it('drops edges whose end is filtered out, including dangling ends', () => {
@@ -105,12 +108,15 @@ describe('buildElements ordering and ids', () => {
 
 describe('node data', () => {
   const build = (n: GraphNode) =>
-    buildElements({ nodes: [n], edges: [] }, { showFields: true, showMetrics: true })[0];
+    buildElements({ nodes: [n], edges: [] }, { showFields: false, showMetrics: true })[0];
+
+  it('never draws a field as a node', () => {
+    expect(buildElements({ nodes: [node('n', 'Field', 'nm')], edges: [] }, { showFields: true, showMetrics: true })).toEqual([]);
+  });
 
   it.each([
     ['Dataset', 'dataset'],
     ['Metric', 'metric'],
-    ['Field', 'field'],
   ] as const)('maps label %s to kind %s and classes', (label, kind) => {
     const el = build(node('n', label, 'nm'));
     expect(el.group).toBe('nodes');
@@ -256,10 +262,8 @@ describe('legendEntries', () => {
     expect(legendEntries(els)).toEqual([
       { key: 'dataset', label: 'Dataset' },
       { key: 'metric', label: 'Metric' },
-      { key: 'field', label: 'Field' },
       { key: 'relates', label: 'Join' },
       { key: 'uses', label: 'Uses' },
-      { key: 'hasField', label: 'Has field' },
     ]);
   });
 });
