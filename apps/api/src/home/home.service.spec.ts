@@ -1,0 +1,132 @@
+import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
+import { HomeService,
+  HOME_MAX_ATTENTION,
+  HOME_MAX_ONTOLOGIES,
+  HOME_MAX_RECENT_CHATS,
+  isOutOfDate,
+  pickDefaultOntology,
+  progressOf,
+} from './home.service';
+
+describe('home helpers', () => {
+  describe('limit constants', () => {
+    it('match the issue', () => {
+      expect(HOME_MAX_ONTOLOGIES).toBe(20);
+      expect(HOME_MAX_RECENT_CHATS).toBe(5);
+      expect(HOME_MAX_ATTENTION).toBe(5);
+    });
+  });
+
+  describe('isOutOfDate', () => {
+    const model = { semantic_model: [{ name: 'm', datasets: [{ name: 'a' }] }] };
+
+    it('is false when no hash was recorded', () => {
+      expect(isOutOfDate(null, model)).toBe(false);
+      expect(isOutOfDate('', model)).toBe(false);
+    });
+
+    it('is false when the hash matches the model now', () => {
+      expect(isOutOfDate(hashSemanticModel(model), model)).toBe(false);
+    });
+
+    it('is true when the hash differs', () => {
+      const changed = { semantic_model: [{ name: 'm', datasets: [{ name: 'a' }, { name: 'b' }] }] };
+      expect(isOutOfDate(hashSemanticModel(model), changed)).toBe(true);
+    });
+
+    it('is true when the model is gone but a hash was recorded', () => {
+      expect(isOutOfDate(hashSemanticModel(model), undefined)).toBe(true);
+    });
+  });
+
+  describe('progressOf', () => {
+    it('returns the stored counts', () => {
+      expect(progressOf({ completedTables: 14, totalTables: 23 })).toEqual({ done: 14, total: 23 });
+    });
+
+    it('clamps done into 0..total', () => {
+      expect(progressOf({ completedTables: 30, totalTables: 23 })).toEqual({ done: 23, total: 23 });
+      expect(progressOf({ completedTables: -2, totalTables: 5 })).toEqual({ done: 0, total: 5 });
+    });
+
+    it.each([
+      ['null', null],
+      ['undefined', undefined],
+      ['a string', 'x'],
+      ['an empty object', {}],
+      ['missing total', { completedTables: 1 }],
+      ['zero total', { completedTables: 0, totalTables: 0 }],
+      ['string counts', { completedTables: '1', totalTables: '2' }],
+      ['NaN', { completedTables: NaN, totalTables: 3 }],
+      ['Infinity', { completedTables: 1, totalTables: Infinity }],
+    ])('returns null for %s (never a made-up percentage)', (_l, value) => {
+      expect(progressOf(value)).toBeNull();
+    });
+  });
+
+  describe('pickDefaultOntology', () => {
+    const ontologies = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+    it('is null with no ontologies', () => {
+      expect(pickDefaultOntology(null, [{ ontologyId: 'a' }])).toBeNull();
+      expect(pickDefaultOntology([], [{ ontologyId: 'a' }])).toBeNull();
+    });
+
+    it('is the ontology of the most recent chat when still offered', () => {
+      expect(pickDefaultOntology(ontologies, [{ ontologyId: 'c' }, { ontologyId: 'a' }])).toBe('c');
+    });
+
+    it('falls back on the first ontology when the chat ontology is not offered', () => {
+      expect(pickDefaultOntology(ontologies, [{ ontologyId: 'gone' }])).toBe('a');
+    });
+
+    it('falls back on the first ontology without chats', () => {
+      expect(pickDefaultOntology(ontologies, [])).toBe('a');
+      expect(pickDefaultOntology(ontologies, null)).toBe('a');
+    });
+  });
+});
+
+describe('HomeService sections without permission', () => {
+  const user = (permissions: string[]) => ({ id: 'u1', email: 'u@x.io', roles: [], permissions, isActive: true });
+  const build = () => {
+    const prisma: any = {
+      dataConnection: { count: jest.fn().mockResolvedValue(1), findFirst: jest.fn().mockResolvedValue(null) },
+      ontology: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+      dataChat: { findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
+      semanticModel: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+      semanticModelRun: { findMany: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
+      ontologyConcept: { groupBy: jest.fn() },
+    };
+    const llm: any = { getEnabledProviders: jest.fn().mockResolvedValue([]) };
+    const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
+    return { prisma, llm, service: new HomeService(prisma, llm, settings) };
+  };
+
+  it('a user with no permissions gets null sections, no attention and no queries on them', async () => {
+    const { prisma, llm, service } = build();
+    const res = await service.getSummary(user([]));
+    expect(res.ontologies).toBeNull();
+    expect(res.recentChats).toBeNull();
+    expect(res.counts).toEqual({ connections: null, semanticModels: null, ontologies: null });
+    expect(res.attention).toEqual([]);
+    expect(res.defaultOntologyId).toBeNull();
+    expect(res.sectionErrors).toEqual([]);
+    expect(prisma.dataChat.findMany).not.toHaveBeenCalled();
+    expect(llm.getEnabledProviders).not.toHaveBeenCalled();
+  });
+
+  it('data_agent:read alone gives recentChats but no ontologies', async () => {
+    const { prisma, service } = build();
+    const res = await service.getSummary(user(['data_agent:read']));
+    expect(res.recentChats).toEqual([]);
+    expect(res.ontologies).toBeNull();
+    expect(prisma.dataChat.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('llm_providers:write alone gives the no_llm_provider item', async () => {
+    const { service } = build();
+    const res = await service.getSummary(user(['llm_providers:write']));
+    expect(res.attention).toEqual([{ kind: 'no_llm_provider', severity: 'error', entityId: null, entityName: null, at: null, count: null }]);
+  });
+});
