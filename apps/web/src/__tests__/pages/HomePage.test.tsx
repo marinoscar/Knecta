@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, type MockUser } from '../utils/test-utils';
 import HomePage, { HOME_ONTOLOGY_STORAGE_KEY } from '../../pages/HomePage';
+import { NotificationContext } from '../../contexts/NotificationContext';
 import type { HomeSummary } from '../../types';
 import type { UseHomeSummaryResult } from '../../hooks/useHomeSummary';
 
@@ -39,7 +40,7 @@ const builder: MockUser = {
   displayName: 'María López',
   email: 'maria.lopez@example.com',
   roles: [{ name: 'admin' }],
-  permissions: [...mockUser.permissions, 'connections:write', 'llm_providers:write', 'ontologies:write'],
+  permissions: [...mockUser.permissions, 'connections:write', 'llm_providers:write', 'ontologies:write', 'semantic_models:read', 'semantic_models:generate'],
 };
 
 function readySummary(overrides: Partial<HomeSummary> = {}): HomeSummary {
@@ -448,16 +449,20 @@ describe('HomePage, permissions and setup', () => {
     expect(screen.queryByRole('button', { name: /enable/i })).not.toBeInTheDocument();
   });
 
-  it('keeps the setup stepper for a new workspace', () => {
+  it('shows the first-run page for a new workspace, with no ready composer', () => {
     mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
     renderAs();
 
-    expect(screen.getAllByText('Connect a database').length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryByTestId('ask-composer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-first-run')).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Three steps before you can ask' })).toBeInTheDocument();
+    expect(screen.getByText('Welcome, María')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect a database' })).toHaveAttribute('href', '/connections');
+    expect(screen.queryByText('What do you want to know?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Set up Knecta' })).not.toBeInTheDocument();
   });
 
-  it('keeps the setup stepper while setup is under way', () => {
+  it('shows the first-run page while setup is under way', () => {
     mockSummary(
       readySummary({
         state: 'setup',
@@ -468,7 +473,151 @@ describe('HomePage, permissions and setup', () => {
     );
     renderAs();
 
-    expect(screen.getByRole('region', { name: 'Set up Knecta' })).toBeInTheDocument();
-    expect(screen.getAllByText('Create an ontology').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'One step left before you can ask' })).toBeInTheDocument();
+    expect(screen.getByText('Done. Warehouse.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create the ontology' })).toHaveAttribute('href', '/ontologies');
+  });
+
+  it('requests no browser permission on load of the first-run page', () => {
+    mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
+    renderAs();
+
+    expect(requestPermission()).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Notify me in this browser when it is ready' })).not.toBeChecked();
+  });
+
+  it('polls while a run is active and switches to the ready home without a reload', () => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      const running = readySummary({
+        state: 'setup',
+        ontologies: [],
+        defaultOntologyId: null,
+        setup: {
+          step: 'model',
+          connection: { id: 'c-1', name: 'Warehouse' },
+          run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: { done: 14, total: 23 } },
+        },
+      });
+      mockSummary(running, { refresh });
+      const { rerender } = renderAs();
+
+      expect(screen.getByText('14 of 23 tables described')).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      // The next summary says the workspace is ready: the same page now shows the ready home.
+      mockSummary(readySummary(), { refresh });
+      rerender(<HomePage />);
+
+      expect(screen.queryByTestId('home-first-run')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'What do you want to know?' })).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a Viewer the steps without buttons', () => {
+    mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
+    renderAs(mockUser);
+
+    expect(screen.queryByRole('link', { name: 'Connect a database' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ask an administrator to finish the setup.')).toBeInTheDocument();
+  });
+  it('polls in the background for a user who opted in, and notifies when it becomes ready', () => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      const notify = vi.fn().mockResolvedValue(undefined);
+      const notifications = { notify, browserPermission: 'granted' as const, requestBrowserPermission: vi.fn(), isSupported: true };
+      const page = () => (
+        <NotificationContext.Provider value={notifications}>
+          <HomePage />
+        </NotificationContext.Provider>
+      );
+      mockSummary(
+        readySummary({
+          state: 'setup',
+          ontologies: [],
+          defaultOntologyId: null,
+          setup: {
+            step: 'model',
+            connection: { id: 'c-1', name: 'Warehouse' },
+            run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: { done: 20, total: 23 } },
+          },
+        }),
+        { refresh },
+      );
+      const { rerender } = render(page(), { wrapperOptions: { user: builder } });
+      expect(screen.getByText('You will be notified here when it is ready.')).toBeInTheDocument();
+
+      hidden = true;
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(notify).not.toHaveBeenCalled();
+
+      // That refresh says the workspace is ready, while the tab is still hidden.
+      mockSummary(readySummary(), { refresh });
+      rerender(page());
+
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Knecta is ready', clickUrl: '/' }));
+      act(() => {
+        vi.advanceTimersByTime(180_000);
+      });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      hidden = false;
+    }
+  });
+
+  it('does not poll while hidden, nor notify, for a user who did not opt in', () => {
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      mockSummary(
+        readySummary({
+          state: 'setup',
+          ontologies: [],
+          defaultOntologyId: null,
+          setup: {
+            step: 'model',
+            connection: { id: 'c-1', name: 'Warehouse' },
+            run: { id: 'run-1', semanticModelName: 'Sales', status: 'executing', progress: null },
+          },
+        }),
+        { refresh },
+      );
+      renderAs();
+
+      hidden = true;
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      act(() => {
+        vi.advanceTimersByTime(180_000);
+      });
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      hidden = false;
+    }
   });
 });

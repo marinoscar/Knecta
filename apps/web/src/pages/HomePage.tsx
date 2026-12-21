@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { Box, Button, Grid, Skeleton, Stack, Typography } from '@mui/material';
 import { useAuth } from '../contexts/AuthContext';
@@ -7,16 +7,17 @@ import { useHomeSummary } from '../hooks/useHomeSummary';
 import { useLlmProviders } from '../hooks/useLlmProviders';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { usePermissions } from '../hooks/usePermissions';
-import type { HomeSectionName, HomeSummary } from '../types';
+import { useNotifications } from '../contexts/NotificationContext';
+import type { HomeSectionName } from '../types';
 import { AskComposer, type AskSubmission } from '../components/ask';
-import { SetupStepper } from '../components/home/SetupStepper';
+import { FirstRun } from '../components/home/FirstRun';
 import { RecentChats } from '../components/home/RecentChats';
 import { AttentionList } from '../components/home/AttentionList';
 import { OntologyStatusLine } from '../components/home/OntologyStatusLine';
 import { YourDataFooter } from '../components/home/YourDataFooter';
 import { SectionLoadError } from '../components/home/HomeSection';
 import { LLM_PROVIDERS_ADMIN_PATH } from '../components/data-agent/NoLlmProviderBanner';
-import { ErrorBanner, ListSkeleton, PageContainer, PageHeader, useBreakpoint } from '../ui';
+import { ErrorBanner, ListSkeleton, PageContainer, useBreakpoint } from '../ui';
 
 /** Where home remembers the data the user last chose to ask. */
 export const HOME_ONTOLOGY_STORAGE_KEY = 'knecta.home.ontologyId';
@@ -55,17 +56,6 @@ function storeOntologyId(id: string): void {
   }
 }
 
-/** The counts the setup stepper reads, from the summary's setup step (until #402 replaces it). */
-function setupCounts(summary: HomeSummary) {
-  const step = summary.setup?.step ?? (summary.state === 'new' ? 'connect' : 'model');
-  return {
-    connectionsTotal: summary.counts?.connections ?? (step === 'connect' ? 0 : 1),
-    readyModelsCount: step === 'ontology' ? 1 : 0,
-    readyOntologiesCount: 0,
-    chatsTotal: 0,
-  };
-}
-
 export default function HomePage() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -82,19 +72,44 @@ export default function HomePage() {
 
   const [question, setQuestion] = useState('');
   const [chosenOntologyId, setChosenOntologyId] = useState<string | null>(readStoredOntologyId);
+  // The first-run opt-in lives here so it survives the switch to the ready home.
+  const [notifyWhenReady, setNotifyWhenReady] = useState(false);
+  const { notify, browserPermission } = useNotifications();
+  const previousState = useRef(summary?.state);
+
+  // Setup ended while the page was open: the ready home renders without a reload,
+  // and a user who asked to be notified is told (the channel shows it only when the tab is hidden).
+  useEffect(() => {
+    const before = previousState.current;
+    previousState.current = summary?.state;
+    if (summary?.state === 'ready' && before && before !== 'ready' && notifyWhenReady && browserPermission === 'granted') {
+      void notify({
+        title: 'Knecta is ready',
+        body: 'Your first ontology is ready. You can ask your first question.',
+        module: 'ontologies',
+        severity: 'success',
+        clickUrl: '/',
+      });
+    }
+  }, [summary?.state, notifyWhenReady, browserPermission, notify]);
 
   const name = firstName(user?.displayName, user?.email);
   const greetingLine = name ? `${greeting()}, ${name}` : greeting();
   const retry = () => void refresh();
 
-  // --- First run or setup: today's stepper until #402 -----------------------
+  // --- First run or setup (epic #397 §3.3) -----------------------------------
   if (summary && summary.state !== 'ready') {
     return (
       <PageContainer>
-        <PageHeader title={greetingLine} subtitle="Set up your data to start asking questions." />
         <Stack spacing={{ xs: 2, sm: 3 }}>
           <ErrorBanner error={error} onRetry={retry} />
-          <SetupStepper {...setupCounts(summary)} />
+          <FirstRun
+            setup={summary.setup}
+            welcomeLine={name ? `Welcome, ${name}` : 'Welcome'}
+            onRefresh={refresh}
+            notifyWhenReady={notifyWhenReady}
+            onNotifyWhenReadyChange={setNotifyWhenReady}
+          />
         </Stack>
       </PageContainer>
     );

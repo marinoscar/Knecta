@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
 import { Add as AddIcon, ForumOutlined as ChatsIcon } from '@mui/icons-material';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -11,8 +11,10 @@ import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceS
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
-import { AgentSetupNotice } from '../components/data-agent/AgentSetupNotice';
+import { FirstRun } from '../components/home/FirstRun';
+import { useNotifications } from '../contexts/NotificationContext';
 import { getHomeSummary } from '../services/api';
+import type { HomeSetup } from '../types';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -148,22 +150,50 @@ export default function DataAgentPage() {
   // With no chat open: does the user have an ontology ready to ask? Read from the home
   // summary only (one request); while it loads nothing is shown in its place, and if it
   // fails the page falls back to the plain "pick a chat" state rather than blocking.
+  // Not ready: home's first-run guidance is shown here too (#404), polled while a run is active.
   const [setupState, setSetupState] = useState<'loading' | 'ready' | 'not_ready' | 'unknown'>('loading');
+  const [setup, setSetup] = useState<HomeSetup | null>(null);
+  const summaryRequest = useRef(0);
+  const refreshSummary = useCallback(async () => {
+    const request = ++summaryRequest.current;
+    try {
+      const summary = await getHomeSummary();
+      if (request !== summaryRequest.current) return;
+      setSetup(summary.setup);
+      setSetupState(summary.state === 'ready' ? 'ready' : 'not_ready');
+    } catch {
+      // A failed poll keeps what is shown; a failed first read falls back to the plain state.
+      if (request === summaryRequest.current) setSetupState((prev) => (prev === 'loading' ? 'unknown' : prev));
+    }
+  }, []);
   useEffect(() => {
-    if (chatId) return;
-    let cancelled = false;
+    if (chatId) return undefined;
     setSetupState('loading');
-    getHomeSummary()
-      .then((summary) => {
-        if (!cancelled) setSetupState(summary.state === 'ready' ? 'ready' : 'not_ready');
-      })
-      .catch(() => {
-        if (!cancelled) setSetupState('unknown');
-      });
+    void refreshSummary();
     return () => {
-      cancelled = true;
+      // A response for an earlier visit to `/agent` is ignored.
+      summaryRequest.current += 1;
     };
-  }, [chatId]);
+  }, [chatId, refreshSummary]);
+
+  // The "Notify me" opt-in of the first-run guidance: when setup ends while the page is
+  // open, a user who asked is told (as on home).
+  const [notifyWhenReady, setNotifyWhenReady] = useState(false);
+  const { notify, browserPermission } = useNotifications();
+  const previousSetupState = useRef(setupState);
+  useEffect(() => {
+    const before = previousSetupState.current;
+    previousSetupState.current = setupState;
+    if (setupState === 'ready' && before === 'not_ready' && notifyWhenReady && browserPermission === 'granted') {
+      void notify({
+        title: 'Knecta is ready',
+        body: 'Your first ontology is ready. You can ask your first question.',
+        module: 'ontologies',
+        severity: 'success',
+        clickUrl: '/',
+      });
+    }
+  }, [setupState, notifyWhenReady, browserPermission, notify]);
 
   const handleSelectChat = useCallback(
     (selectedChatId: string) => {
@@ -295,7 +325,15 @@ export default function DataAgentPage() {
         {/* Content */}
         {noChatOpen ? (
           needsSetup ? (
-            <AgentSetupNotice />
+            <Box data-testid="agent-setup" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: { xs: 2, sm: 3 } }}>
+              <FirstRun
+                setup={setup}
+                welcomeLine="Chats ask an ontology that is ready."
+                onRefresh={refreshSummary}
+                notifyWhenReady={notifyWhenReady}
+                onNotifyWhenReadyChange={setNotifyWhenReady}
+              />
+            </Box>
           ) : setupState === 'loading' ? null : hasRail ? (
             <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <EmptyState
