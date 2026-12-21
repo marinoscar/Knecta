@@ -3,6 +3,7 @@
  * Pure: no Nest, no Prisma, no I/O. The service maps `benchmark_trials` rows
  * to `ScorecardTrialInput` and calls `computeScorecard`.
  */
+import { gradingRuleInfo, type GradingRuleName } from '../grading/pack-rules';
 import {
   ArmMode,
   MatrixState,
@@ -72,6 +73,10 @@ export interface ComputeScorecardInput {
   /** Category order; categories not listed follow in order of first appearance. */
   categoryOrder?: readonly string[];
   now?: Date;
+  /** BM.21: the `rows` check's rule of the benchmark (`config.gradingRule`); absent is Knecta's own. */
+  gradingRule?: GradingRuleName;
+  /** BM.21: whether a public pack's per-question hints were given (`config.hints`). */
+  hints?: boolean;
 }
 
 export const DEFAULT_PROVISIONAL_BELOW = 30;
@@ -449,6 +454,8 @@ export function computeScorecard(input: ComputeScorecardInput): Scorecard {
     matrix,
     notAlwaysPassed,
     ontologyLift: computeOntologyLift(trials, [...armInfo.values()], arms),
+    gradingRule: gradingRuleInfo(input.gradingRule),
+    hints: input.hints ?? null,
   };
   return scorecardSchema.parse(scorecard);
 }

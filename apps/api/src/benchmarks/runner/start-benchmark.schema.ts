@@ -38,6 +38,11 @@ export const startBenchmarkSchema = z
     /** Seed of the run order; random when omitted. */
     orderSeed: z.number().int().min(0).max(2147483647).optional(),
     baselineId: z.string().uuid().optional(),
+    /**
+     * BM.21 (#258): give the public pack's per-question hints to every arm
+     * (true) or to none (false, the default). 400 when the suite has none.
+     */
+    hints: z.boolean().optional(),
   })
   .strict();
 

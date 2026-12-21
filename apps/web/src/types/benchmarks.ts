@@ -97,7 +97,8 @@ export interface BenchmarkSuite {
   version: number;
   title: string;
   description: string;
-  kind: 'built_in';
+  /** `public` for an installed public pack (BM.21, #258). */
+  kind: 'built_in' | 'public';
   counts: BenchmarkSuiteCounts;
   changelog: BenchmarkSuiteChangelogEntry[];
   /** Null until the suite was ever installed. */

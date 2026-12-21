@@ -61,3 +61,6 @@ nul
 
 # TypeScript incremental build cache
 *.tsbuildinfo
+
+# Downloaded benchmark public packs (BM.21, #258): never committed
+apps/api/data/benchmark-packs/
