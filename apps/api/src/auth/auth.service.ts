@@ -18,6 +18,11 @@ import { JwtPayload } from './strategies/jwt.strategy';
 import { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { TokenResponseDto } from './dto/auth-user.dto';
 import { AuthProviderDto } from './dto/auth-provider.dto';
+import {
+  OAUTH_PROVIDERS,
+  isOAuthProviderEnabled,
+  isPasswordSignInEnabled,
+} from './sign-in-methods';
 
 export interface FullTokenResponse {
   accessToken: string;
@@ -36,11 +41,6 @@ export interface OAuthProfile {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-
-  private readonly providerConfigs = [
-    { name: 'google', clientIdKey: 'google.clientId', secretKey: 'google.clientSecret' },
-    { name: 'microsoft', clientIdKey: 'microsoft.clientId', secretKey: 'microsoft.clientSecret' },
-  ];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -598,13 +598,16 @@ export class AuthService {
    * Returns list of enabled OAuth providers
    */
   async getEnabledProviders(): Promise<AuthProviderDto[]> {
-    return this.providerConfigs
-      .filter(
-        (p) =>
-          this.configService.get<string>(p.clientIdKey) &&
-          this.configService.get<string>(p.secretKey),
-      )
-      .map((p) => ({ name: p.name, enabled: true }));
+    return OAUTH_PROVIDERS.filter((p) =>
+      isOAuthProviderEnabled(this.configService, p.name),
+    ).map((p) => ({ name: p.name, enabled: true }));
+  }
+
+  /**
+   * Whether email and password sign-in is switched on (AUTH_PASSWORD_ENABLED)
+   */
+  isPasswordEnabled(): boolean {
+    return isPasswordSignInEnabled(this.configService);
   }
 
   /**

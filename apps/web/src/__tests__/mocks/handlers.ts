@@ -43,8 +43,8 @@ const mockProviders = [
 export const handlers = [
   // Auth endpoints
   http.get(`${API_BASE}/auth/providers`, () => {
-    // Real API returns { providers: [...] } which gets unwrapped by api.ts
-    return HttpResponse.json({ providers: mockProviders });
+    // Real API returns { data: { providers, password } }; api.ts unwraps data
+    return HttpResponse.json({ providers: mockProviders, password: { enabled: false } });
   }),
 
   http.get(`${API_BASE}/auth/me`, () => {

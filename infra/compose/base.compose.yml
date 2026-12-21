@@ -77,6 +77,8 @@ services:
       # MCP hosted clients (OAuth 2.1 authorization server)
       - OAUTH_REFRESH_TTL_DAYS=${OAUTH_REFRESH_TTL_DAYS:-30}
       - OAUTH_PRECONFIGURED_CLIENTS=${OAUTH_PRECONFIGURED_CLIENTS:-}
+      # Sign-in methods (every one optional; at least one must be on)
+      - AUTH_PASSWORD_ENABLED=${AUTH_PASSWORD_ENABLED:-false}
       # OAuth - Google
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
@@ -93,6 +95,8 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       # Admin bootstrap
       - INITIAL_ADMIN_EMAIL=${INITIAL_ADMIN_EMAIL}
+      - INITIAL_ADMIN_AUTH=${INITIAL_ADMIN_AUTH:-sso}
+      - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-}
       # Observability
       - OTEL_ENABLED=${OTEL_ENABLED:-false}
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT}
