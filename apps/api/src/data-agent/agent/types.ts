@@ -225,6 +225,12 @@ export interface StepResult {
    * classification is not safe and the SQL Builder supplied `reconcileSql`.
    */
   reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+  /**
+   * Closest ontology names given to the repair call (DA3.5) when the dry run
+   * failed on an unknown table or column; empty when none was similar enough.
+   * Names only. Absent when the error named no unknown table or column.
+   */
+  repairSuggestions?: string[];
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */
@@ -443,6 +449,11 @@ export interface RoutingInfo {
   violations?: string[];
   /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
   fanOut?: string;
+  /**
+   * Closest ontology names given to the simple tier's repair call (DA3.5)
+   * when the dry run failed on an unknown table or column. Names only.
+   */
+  repairSuggestions?: string[];
 }
 
 // ─── Discovery Result ───
