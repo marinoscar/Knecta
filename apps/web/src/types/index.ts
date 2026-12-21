@@ -120,7 +120,15 @@ export interface DataAgentSystemSettings {
 
 export interface AuthProvider {
   name: string;
-  authUrl: string;
+  authUrl?: string;
+  enabled?: boolean;
+}
+
+/** GET /api/auth/providers: enabled OAuth providers and the password switch. */
+export interface AuthProvidersResponse {
+  providers: AuthProvider[];
+  /** Absent on an API older than epic #381: treat as switched off. */
+  password?: { enabled: boolean };
 }
 
 export interface AllowedEmailEntry {

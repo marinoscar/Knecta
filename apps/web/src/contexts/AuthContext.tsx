@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
-import { User, AuthProvider as AuthProviderType } from '../types';
+import { User, AuthProvider as AuthProviderType, AuthProvidersResponse } from '../types';
 import { AUTH_RETURN_URL_KEY, peekReturnPath, safeReturnPath } from '../utils/returnUrl';
 
 interface AuthContextValue {
@@ -17,6 +17,8 @@ interface AuthContextValue {
   isLoading: boolean;
   isAuthenticated: boolean;
   providers: AuthProviderType[];
+  /** Email and password sign-in is switched on (AUTH_PASSWORD_ENABLED). */
+  passwordEnabled: boolean;
   login: (provider: string) => void;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -32,6 +34,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [providers, setProviders] = useState<AuthProviderType[]>([]);
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const initRef = useRef(false);
@@ -40,10 +43,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     const fetchProviders = async () => {
       try {
-        const response = await api.get<{ providers: AuthProviderType[] }>('/auth/providers', {
+        const response = await api.get<AuthProvidersResponse>('/auth/providers', {
           skipAuth: true,
         });
-        setProviders(response.providers);
+        setProviders(response.providers ?? []);
+        setPasswordEnabled(response.password?.enabled === true);
       } catch (error) {
         console.error('Failed to fetch auth providers:', error);
       }
@@ -126,6 +130,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     isLoading,
     isAuthenticated: !!user,
     providers,
+    passwordEnabled,
     login,
     logout,
     refreshUser,
