@@ -727,4 +727,69 @@ describe('SemanticModelsPage', () => {
       });
     });
   });
+
+  describe('Runs (SMQ.14)', () => {
+    const baseRun = {
+      semanticModelId: null,
+      connectionId: 'conn-1',
+      databaseName: 'retail',
+      selectedSchemas: ['public'],
+      selectedTables: ['public.orders'],
+      name: 'Retail sales',
+      instructions: 'Amounts are in cents.',
+      plan: null,
+      progress: null,
+      errorMessage: null,
+      startedAt: '2026-12-21T09:00:00Z',
+      completedAt: null,
+      createdAt: '2026-12-21T09:00:00Z',
+      updatedAt: '2026-12-21T09:00:00Z',
+    };
+
+    beforeEach(() => {
+      server.use(
+        http.get('*/api/semantic-models/runs', () =>
+          HttpResponse.json({
+            data: {
+              runs: [
+                { ...baseRun, id: 'run-live', status: 'executing' },
+                { ...baseRun, id: 'run-done', status: 'completed', semanticModelId: 'model-1', completedAt: '2026-12-21T09:05:00Z' },
+                { ...baseRun, id: 'run-failed', status: 'failed', errorMessage: 'boom' },
+              ],
+              total: 3,
+              page: 1,
+              pageSize: 20,
+            },
+          }),
+        ),
+      );
+    });
+
+    async function openRunsTab() {
+      const user = userEvent.setup();
+      render(<SemanticModelsPage />);
+      await user.click(screen.getByRole('tab', { name: 'Runs' }));
+      await screen.findByRole('button', { name: 'Follow progress' });
+      return user;
+    }
+
+    it('opens a running run to follow its progress and a completed run on its model report', async () => {
+      const user = await openRunsTab();
+      await user.click(screen.getByRole('button', { name: 'Follow progress' }));
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/runs/run-live');
+      const reports = screen.getAllByRole('button', { name: 'Open the run report' });
+      await user.click(reports[0]);
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-1/run-report?run=run-done');
+      await user.click(reports[1]);
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/runs/run-failed');
+    });
+
+    it('retries a run with its name and instructions', async () => {
+      const user = await openRunsTab();
+      await user.click(screen.getByRole('button', { name: 'Retry run' }));
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', {
+        state: { retryRun: expect.objectContaining({ name: 'Retail sales', instructions: 'Amounts are in cents.', selectedTables: ['public.orders'] }) },
+      });
+    });
+  });
 });

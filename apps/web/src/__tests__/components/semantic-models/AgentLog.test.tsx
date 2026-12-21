@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render } from '../../utils/test-utils';
+import { render, mockUser } from '../../utils/test-utils';
 import { AgentLog } from '../../../components/semantic-models/AgentLog';
 import * as apiModule from '../../../services/api';
 
@@ -240,7 +240,7 @@ describe('AgentLog', () => {
       render(<AgentLog runId="test-run-1" />);
 
       await waitFor(() => {
-        expect(screen.getByText('150 tokens')).toBeInTheDocument();
+        expect(screen.getByText('100 in · 50 out')).toBeInTheDocument();
       }, { timeout: 3000 });
     });
 
@@ -258,9 +258,9 @@ describe('AgentLog', () => {
       render(<AgentLog runId="test-run-1" />);
 
 
-      // Should show updated total
+      // Should show updated prompt and completion tokens (SMQ.14 splits them)
       await waitFor(() => {
-        expect(screen.getByText('370 tokens')).toBeInTheDocument();
+        expect(screen.getByText('250 in · 120 out')).toBeInTheDocument();
       }, { timeout: 3000 });
     });
 
@@ -280,7 +280,7 @@ describe('AgentLog', () => {
       });
 
       // Token chip should not be present
-      expect(screen.queryByText(/tokens/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/ in · /)).not.toBeInTheDocument();
     });
   });
 
@@ -352,7 +352,7 @@ describe('AgentLog', () => {
           { type: 'step_start', step: 'discover_and_generate', label: 'Discovering & Generating Datasets' },
           { type: 'progress', currentTable: 1, totalTables: 1, tableName: 'public.orders', phase: 'discover', percentComplete: 50 },
           { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 1, datasetName: 'orders' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
+          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
         ]),
       } as Response);
 
@@ -368,7 +368,7 @@ describe('AgentLog', () => {
         ok: true,
         body: createSSEStream([
           { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 12500 },
+          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 12500 },
         ]),
       } as Response);
 
@@ -379,7 +379,7 @@ describe('AgentLog', () => {
       }, { timeout: 3000 });
     });
 
-    it('should show View Semantic Model button on successful completion', async () => {
+    it('goes to the run report of the saved model on completion (SMQ.14)', async () => {
       global.fetch = vi.fn().mockResolvedValue({
         ok: true,
         body: createSSEStream([
@@ -390,27 +390,11 @@ describe('AgentLog', () => {
 
       render(<AgentLog runId="test-run-1" />);
 
-      await waitFor(() => {
-        expect(screen.getByText('View Semantic Model')).toBeInTheDocument();
-      }, { timeout: 3000 });
-    });
-
-    it('should navigate to model detail on View button click', async () => {
-      global.fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        body: createSSEStream([
-          { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
-        ]),
-      } as Response);
-
-      render(<AgentLog runId="test-run-1" />);
-
-
-      const viewButton = await screen.findByText('View Semantic Model', {}, { timeout: 3000 });
-      await userEvent.click(viewButton);
-
-      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-123');
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-123/run-report'), { timeout: 3000 });
+      expect(screen.queryByText(/Model generated successfully/)).not.toBeInTheDocument();
+      mockNavigate.mockClear();
+      await userEvent.click(screen.getByRole('button', { name: 'Open the run report' }));
+      expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-123/run-report');
     });
 
     it('should show warning for failed tables on completion', async () => {
@@ -423,7 +407,7 @@ describe('AgentLog', () => {
           { type: 'table_complete', tableName: 'public.orders', tableIndex: 0, totalTables: 2, datasetName: 'orders' },
           { type: 'progress', currentTable: 2, totalTables: 2, tableName: 'public.customers', phase: 'discover', percentComplete: 50 },
           { type: 'table_error', tableName: 'public.customers', error: 'Access denied' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: ['public.customers'], duration: 5000 },
+          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: ['public.customers'], duration: 5000 },
         ]),
       } as Response);
 
@@ -443,7 +427,7 @@ describe('AgentLog', () => {
         ok: true,
         body: createSSEStream([
           { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: ['public.customers', 'public.products', 'public.inventory'], duration: 5000 },
+          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: ['public.customers', 'public.products', 'public.inventory'], duration: 5000 },
         ]),
       } as Response);
 
@@ -465,7 +449,7 @@ describe('AgentLog', () => {
         ok: true,
         body: createSSEStream([
           { type: 'run_start' },
-          { type: 'run_complete', semanticModelId: 'model-123', tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
+          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 100, completion: 50, total: 150 }, failedTables: [], duration: 5000 },
         ]),
       } as Response);
 
@@ -721,9 +705,8 @@ describe('AgentLog', () => {
 
       // Check completion
       await waitFor(() => {
-        expect(screen.getByText('Model generated successfully in 8s')).toBeInTheDocument();
-        expect(screen.getByText('2,300 tokens')).toBeInTheDocument();
-        expect(screen.getByText('View Semantic Model')).toBeInTheDocument();
+        expect(screen.getByText('1,500 in · 800 out')).toBeInTheDocument();
+        expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-456/run-report');
       }, { timeout: 3000 });
     });
 
@@ -740,7 +723,7 @@ describe('AgentLog', () => {
           { type: 'progress', currentTable: 3, totalTables: 3, tableName: 'public.products', phase: 'discover', percentComplete: 50 },
           { type: 'table_complete', tableName: 'public.products', tableIndex: 2, totalTables: 3, datasetName: 'products' },
           { type: 'step_end', step: 'discover_and_generate' },
-          { type: 'run_complete', semanticModelId: 'model-789', tokensUsed: { prompt: 1200, completion: 600, total: 1800 }, failedTables: ['public.customers'], duration: 6500 },
+          { type: 'run_complete', semanticModelId: null, tokensUsed: { prompt: 1200, completion: 600, total: 1800 }, failedTables: ['public.customers'], duration: 6500 },
         ]),
       } as Response);
 
@@ -759,6 +742,74 @@ describe('AgentLog', () => {
         expect(screen.getByText(/1 table\(s\) failed during generation and were skipped:/)).toBeInTheDocument();
         expect(screen.getByText('Model generated successfully in 6s')).toBeInTheDocument();
       }, { timeout: 3000 });
+    });
+  });
+
+  describe('Cancel (SMQ.14)', () => {
+    const generator = { ...mockUser, permissions: [...mockUser.permissions, 'semantic_models:generate'] };
+
+    /** A stream that stays open after run_start, as a run that is still going. */
+    function openStream(): ReadableStream<Uint8Array> {
+      const encoder = new TextEncoder();
+      return new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'run_start' })}\n\n`));
+        },
+      });
+    }
+
+    it('asks, cancels the run and shows it as cancelled', async () => {
+      const user = userEvent.setup();
+      const calls: string[] = [];
+      global.fetch = vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.endsWith('/cancel')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ data: { id: 'test-run-1', status: 'cancelled' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+          );
+        }
+        return Promise.resolve({ ok: true, body: openStream() } as Response);
+      }) as typeof fetch;
+
+      render(<AgentLog runId="test-run-1" onExit={vi.fn()} />, { wrapperOptions: { user: generator } });
+
+      await user.click(await screen.findByRole('button', { name: 'Cancel run' }, { timeout: 3000 }));
+      const dialog = await screen.findByRole('dialog', { name: 'Cancel this run?' });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel run' }));
+
+      expect(await screen.findByText('The run was cancelled. No model was saved.')).toBeInTheDocument();
+      expect(calls.some((u) => u.endsWith('/semantic-models/runs/test-run-1/cancel'))).toBe(true);
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument());
+    });
+
+    it('keeps the run going when the person says no', async () => {
+      const user = userEvent.setup();
+      const fetchMock = vi.fn((_input: RequestInfo | URL) => Promise.resolve({ ok: true, body: openStream() } as Response));
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      render(<AgentLog runId="test-run-1" />, { wrapperOptions: { user: generator } });
+      await user.click(await screen.findByRole('button', { name: 'Cancel run' }, { timeout: 3000 }));
+      await user.click(await screen.findByRole('button', { name: 'Keep running' }));
+      expect(screen.queryByText('The run was cancelled. No model was saved.')).not.toBeInTheDocument();
+      expect(fetchMock.mock.calls.some((c) => String((c as unknown[])[0]).endsWith('/cancel'))).toBe(false);
+      expect(screen.getByRole('button', { name: 'Cancel run' })).toBeInTheDocument();
+    });
+
+    it('shows a run the server cancelled (run_cancelled)', async () => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        body: createSSEStream([{ type: 'run_start' }, { type: 'run_cancelled', message: 'The run was cancelled. No model was saved.' }]),
+      } as Response);
+      render(<AgentLog runId="test-run-1" />, { wrapperOptions: { user: generator } });
+      expect(await screen.findByText('The run was cancelled. No model was saved.', {}, { timeout: 3000 })).toBeInTheDocument();
+    });
+
+    it('offers no Cancel without semantic_models:generate', async () => {
+      global.fetch = vi.fn(() => Promise.resolve({ ok: true, body: openStream() } as Response)) as unknown as typeof fetch;
+      render(<AgentLog runId="test-run-1" />);
+      await waitFor(() => expect(screen.queryByText('Connecting to agent...')).not.toBeInTheDocument(), { timeout: 3000 });
+      expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
     });
   });
 });
