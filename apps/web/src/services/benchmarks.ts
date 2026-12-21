@@ -29,12 +29,12 @@ export function installBenchmarkSuite(key: string): Promise<BenchmarkSuiteOperat
 
 // ─── Component checks ────────────────────────────────────────────────────────
 
-/** Start a component-check run for a suite (202; `benchmarks:run`). */
+/** Start a component-check run for a suite (202, status `running`; 409 `CHECKS_RUNNING`; `benchmarks:run`). */
 export function startBenchmarkChecks(suite: string): Promise<BenchmarkCheckRun> {
   return api.post<BenchmarkCheckRun>('/benchmarks/checks', { suite });
 }
 
-/** The last check run of a suite, or null when it never ran (a 404 or an empty body). */
+/** The last check run of a suite, or null when it never ran (the API answers 404). */
 export async function getLatestBenchmarkChecks(suite: string): Promise<BenchmarkCheckRun | null> {
   try {
     const run = await api.get<BenchmarkCheckRun | null>(`/benchmarks/checks/latest?suite=${enc(suite)}`);

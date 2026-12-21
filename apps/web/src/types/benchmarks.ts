@@ -95,96 +95,88 @@ export interface BenchmarkSuiteOperationResponse {
 }
 
 // ─── Component checks (§7: POST /api/benchmarks/checks, GET .../checks/latest, GET .../checks/:id) ──
+// Shapes copied from the API (BM.7, #244): `view()` in
+// apps/api/src/benchmarks/checks/component-checks.service.ts and
+// `benchmarkCheckRunResultsSchema` in apps/api/src/benchmarks/benchmarks.schemas.ts.
+// `GET .../checks/latest?suite=` answers 404 when the suite never ran its checks.
 
-/** A check run's lifecycle. `queued` and `running` are live: poll. */
-export type BenchmarkCheckRunStatus = 'queued' | 'running' | 'completed' | 'failed';
+/** A check run's lifecycle. A run starts as `running` (there is no queue): poll while running. */
+export type BenchmarkCheckRunStatus = 'running' | 'completed' | 'failed';
 
 /**
- * One check's outcome. `inconclusive` means the check could not run (for
- * example, no embedding provider for the value index) and carries `reason`;
- * it is never shown as a pass.
+ * A check's (or a question's) outcome. `inconclusive` means it could not run
+ * (suite not installed, ontology not ready, no embeddings, value index off or
+ * empty) and carries `reason`: it is never shown as a pass. `skipped`
+ * questions (a single-table question in the join check, a join that cannot be
+ * derived from the reference SQL) count neither way.
  */
-export type BenchmarkCheckStatus = 'ok' | 'inconclusive';
+export type BenchmarkCheckOutcome = 'passed' | 'failed' | 'inconclusive' | 'skipped';
 
-/** Context-pack recall: are all tables of the reference SQL in the pack? */
-export interface ContextPackCheckResult {
-  status: BenchmarkCheckStatus;
-  reason?: string | null;
-  /** Mean per-question recall of the reference tables. */
-  recall: number | null;
-  /** Share of questions whose pack held every reference table. */
-  strictRecall: number | null;
-  /** Mean pack size. */
-  meanDatasets: number | null;
-  meanTokens: number | null;
-  /** Questions checked (those with reference SQL). */
-  questions: number;
-  /** Questions whose pack held every reference table (`strictRecall × questions`). */
-  fullyCovered?: number;
+/** The names of the checks the API runs today. A check of another name (a later phase) is shown generically. */
+export const BENCHMARK_CHECK_NAMES = {
+  contextPackRecall: 'context_pack_recall',
+  joinPaths: 'join_paths',
+  valueIndexMatches: 'value_index_matches',
+} as const;
+
+/**
+ * Check-level figures, by check (null when nothing was graded):
+ * - `context_pack_recall`: `questions`, `meanRecall`, `strictRecall` (share of
+ *   questions whose pack held every reference table), `meanPackDatasets`,
+ *   `meanPackTokens`, `inconclusive`.
+ * - `join_paths`: `questions`, `exactMatchRate`, `wrongDirection` (questions
+ *   with a reversed fan-out), `notDerivable` (skipped), `inconclusive`.
+ * - `value_index_matches`: `phrases`, `recall`, `precision`, `matches`,
+ *   `correctMatches`, `inconclusive`.
+ */
+export type BenchmarkCheckMetrics = Record<string, number | null>;
+
+export interface BenchmarkCheckQuestionResult {
+  questionId: string;
+  outcome: BenchmarkCheckOutcome;
+  detail?: string;
+  /** Structured detail: table names, edge keys, counts, timings (never a warehouse value). */
+  data?: Record<string, unknown>;
 }
 
-/** Join paths: does the resolver return the reference joins, with the right fan-out? */
-export interface JoinPathsCheckResult {
-  status: BenchmarkCheckStatus;
-  reason?: string | null;
-  /** Share of multi-table questions whose resolved edge set matches exactly. */
-  exactMatch: number | null;
-  /** Questions that matched. */
-  matched: number;
-  /** Multi-table questions checked. */
+export interface BenchmarkCheck {
+  name: string;
+  outcome: BenchmarkCheckOutcome;
+  /** Graded (not skipped) questions or phrases. */
   total: number;
+  passed: number;
+  /** Why the check is inconclusive. */
+  reason?: string;
+  metrics?: BenchmarkCheckMetrics;
+  durationMs?: number;
+  perQuestion: BenchmarkCheckQuestionResult[];
 }
 
-/** Value index matches of the suite's labelled phrases (`ValueIndexService.matchQuestion`). */
-export interface ValueIndexCheckResult {
-  status: BenchmarkCheckStatus;
-  reason?: string | null;
-  precision: number | null;
-  recall: number | null;
-  /** Phrases mapped to the right field and value. */
-  matched: number;
-  /** Labelled phrases checked. */
-  phrases: number;
-}
-
-/** Semantic model against gold (calls the model; a later phase). Absent until built. */
-export interface SemanticModelCheckResult {
-  status: BenchmarkCheckStatus;
-  reason?: string | null;
-  relationshipF1: number | null;
-  /** Gold relationships found. */
-  found: number;
-  /** Gold relationships. */
-  expected: number;
-  /** Relationships generated that the gold model does not have. */
-  extra: number;
-}
-
-export interface BenchmarkCheckResults {
-  contextPack: ContextPackCheckResult | null;
-  joinPaths: JoinPathsCheckResult | null;
-  valueIndex: ValueIndexCheckResult | null;
-  /** Null or absent: not part of this run (the check calls the model). */
-  semanticModel?: SemanticModelCheckResult | null;
+export interface BenchmarkCheckRunResults {
+  /** Ontology the checks ran on (null when the suite is not installed). */
+  ontologyId?: string | null;
+  /** Why the whole run failed (an unexpected error or an API restart). */
+  error?: string;
+  durationMs?: number;
+  checks: BenchmarkCheck[];
 }
 
 /** A component check run (`benchmark_check_runs`). */
 export interface BenchmarkCheckRun {
   id: string;
   suiteKey: string;
+  suiteVersion: string;
+  semanticsFingerprint: string | null;
   status: BenchmarkCheckRunStatus;
-  /** Null while queued or running. */
-  results: BenchmarkCheckResults | null;
-  /** Why the run failed (status `failed`). */
-  errorMessage?: string | null;
-  /** The commit the API ran (KNECTA_GIT_SHA), when recorded. */
-  gitSha?: string | null;
-  startedAt: string | null;
+  /** The commit the API ran (KNECTA_GIT_SHA), or null when not recorded. */
+  commit: string | null;
+  startedAt: string;
   completedAt: string | null;
-  createdAt?: string;
+  /** Null while running (or when the stored results do not parse). */
+  results: BenchmarkCheckRunResults | null;
 }
 
-/** `POST /api/benchmarks/checks` body. The response (202) is the new `BenchmarkCheckRun`. */
+/** `POST /api/benchmarks/checks` body (202, the new run; 409 `CHECKS_RUNNING` while one is going). */
 export interface StartBenchmarkChecksBody {
   suite: string;
 }
@@ -300,5 +292,5 @@ export function isBenchmarkLive(status: BenchmarkStatus): boolean {
 }
 
 export function isCheckRunLive(status: BenchmarkCheckRunStatus): boolean {
-  return status === 'queued' || status === 'running';
+  return status === 'running';
 }

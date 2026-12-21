@@ -105,18 +105,45 @@ const withheld = bench({
   ontologyLift: null,
 });
 
+// The shape of a real run from the API (#244): see check-run fixtures in the API worktree.
 const checksRun: BenchmarkCheckRun = {
   id: 'c1',
   suiteKey: 'knecta-fixture',
+  suiteVersion: '3',
+  semanticsFingerprint: 'sha256:fd3c',
   status: 'completed',
-  gitSha: '1473ff3abcdef',
+  commit: '1473ff3abcdef',
   startedAt: '2026-12-21T08:00:00.000Z',
-  completedAt: '2026-12-21T08:00:48.000Z',
+  completedAt: '2026-12-21T08:00:49.000Z',
   results: {
-    contextPack: { status: 'ok', recall: 0.99, strictRecall: 82 / 83, meanDatasets: 5.2, meanTokens: 4100, questions: 83 },
-    joinPaths: { status: 'ok', exactMatch: 49 / 51, matched: 49, total: 51 },
-    valueIndex: { status: 'inconclusive', reason: 'No embedding provider is configured.', precision: null, recall: null, matched: 0, phrases: 16 },
-    semanticModel: null,
+    ontologyId: 'o1',
+    durationMs: 48000,
+    checks: [
+      {
+        name: 'context_pack_recall',
+        outcome: 'failed',
+        total: 83,
+        passed: 82,
+        metrics: { questions: 83, meanRecall: 0.99, strictRecall: 0.988, meanPackDatasets: 12.3, meanPackTokens: 4620.4, inconclusive: 0 },
+        perQuestion: [],
+      },
+      {
+        name: 'join_paths',
+        outcome: 'failed',
+        total: 51,
+        passed: 49,
+        metrics: { questions: 51, exactMatchRate: 0.9608, wrongDirection: 1, notDerivable: 5, inconclusive: 0 },
+        perQuestion: [],
+      },
+      {
+        name: 'value_index_matches',
+        outcome: 'inconclusive',
+        total: 0,
+        passed: 0,
+        reason: 'Embeddings are not available',
+        perQuestion: [],
+      },
+    ],
   },
 };
 
@@ -163,12 +190,18 @@ describe('BenchmarksPage', () => {
     const tiles = await screen.findByRole('list', { name: 'Component checks' });
     const recall = within(tiles).getByRole('listitem', { name: 'Context-pack recall' });
     expect(within(recall).getByText('98.8%')).toBeInTheDocument();
-    expect(within(recall).getByText('82 of 83 questions had every needed dataset in the pack')).toBeInTheDocument();
-    expect(within(tiles).getByText('96.1%')).toBeInTheDocument();
+    expect(within(recall).getByText(/^82 of 83 questions had every needed dataset in the pack/)).toBeInTheDocument();
+    expect(within(recall).getByText('Failed')).toBeInTheDocument();
+    const joins = within(tiles).getByRole('listitem', { name: 'Join paths' });
+    expect(within(joins).getByText('96.1%')).toBeInTheDocument();
+    expect(joins).toHaveTextContent('49 of 51 resolved trees match the reference joins · 1 in the wrong direction · 5 not derivable');
     const value = within(tiles).getByRole('listitem', { name: 'Value index matches' });
     expect(within(value).getByText('Inconclusive')).toBeInTheDocument();
-    expect(within(value).getByText('No embedding provider is configured.')).toBeInTheDocument();
-    expect(within(tiles).getByRole('listitem', { name: 'Semantic model against gold' })).toHaveTextContent('calls the model');
+    expect(within(value).getByText('Embeddings are not available')).toBeInTheDocument();
+    expect(within(value).queryByText(/%/)).toBeNull();
+    const gold = within(tiles).getByRole('listitem', { name: 'Semantic model against gold' });
+    expect(gold).toHaveTextContent('Not part of these checks: it calls the model');
+    expect(within(gold).queryByText('Passed')).toBeNull();
     expect(screen.getByText(/last run .* on commit 1473ff3 · 48 s/)).toBeInTheDocument();
     expect(getLatestBenchmarkChecks).toHaveBeenCalledWith('knecta-fixture');
   });
@@ -237,13 +270,25 @@ describe('BenchmarksPage', () => {
 
   it('Run checks starts a run for the installed suite', async () => {
     const user = userEvent.setup();
-    vi.mocked(startBenchmarkChecks).mockResolvedValue({ ...checksRun, id: 'c2', status: 'queued', results: null, completedAt: null, startedAt: null });
+    vi.mocked(startBenchmarkChecks).mockResolvedValue({ ...checksRun, id: 'c2', status: 'running', results: null, completedAt: null });
     visit();
     const button = await screen.findByRole('button', { name: 'Run checks' });
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     expect(startBenchmarkChecks).toHaveBeenCalledWith('knecta-fixture');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Run checks' })).toBeDisabled());
+  });
+
+  it('a failed check run shows why, and its checks read "Not run"', async () => {
+    vi.mocked(getLatestBenchmarkChecks).mockResolvedValue({
+      ...checksRun,
+      status: 'failed',
+      results: { checks: [], error: 'The checks were interrupted by an API restart' },
+    });
+    visit();
+    expect(await screen.findByText('The last check run failed: The checks were interrupted by an API restart')).toBeInTheDocument();
+    const tiles = screen.getByRole('list', { name: 'Component checks' });
+    expect(within(tiles).getAllByText('Not run')).toHaveLength(3);
   });
 
   it('empty: no suite installed offers to install the built-in suite', async () => {
