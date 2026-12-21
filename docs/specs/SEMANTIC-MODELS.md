@@ -131,18 +131,19 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 #### Agent Graph Flow
 
 ```
-START → profile_tables → describe_datasets → discoverRelationships → generateRelationships → assembleModel → validateModel ─┬→ persistModel → END
+START → profile_tables → describe_datasets → discoverRelationships → generateRelationships → propose_metrics → check_metrics → assembleModel → validateModel ─┬→ persistModel → END
                                                                                                           └→ failRun (fatal issue or no model) → END
 ```
 
 1. **profile_tables** (SMQ.6, #314): deterministic evidence per table, no LLM call (see "profile_tables and describe_datasets" below)
 2. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
 3. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
-4. **generateRelationships**: LLM review of pre-validated candidates + model-level metadata
-5. **assembleModel**: Pure programmatic JSON assembly
-6. **validateModel**: Programmatic structural checks, then the Ossie schema check (SMQ.4: normalize, validate; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then the LLM quality review (skipped when anything is fatal)
-7. **persistModel**: Save model to database with statistics
-8. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+4. **generateRelationships**: LLM review of pre-validated candidates + model-level metadata (no metrics since SMQ.8)
+5. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics (see "Proven metrics" below)
+6. **assembleModel**: Pure programmatic JSON assembly
+7. **validateModel**: Programmatic structural checks, then the Ossie schema check (SMQ.4: normalize, validate; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then the LLM quality review (skipped when anything is fatal)
+8. **persistModel**: Save model to database with statistics
+9. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
 
 #### Fatal structural checks (SMQ.2)
 
@@ -874,7 +875,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "outcome": "completed | completed_with_warnings | failed",
   "datasets": { "selected": 12, "generated": 11, "failed": [{ "table": "public.orders", "reasonCode": "llm_error", "message": "..." }] },
   "relationships": { "kept": 14, "rejected": 1 },
-  "metrics": { "kept": 5, "rejected": 0 },
+  "metrics": { "kept": 5, "rejected": 2, "proposed": 7, "answer": "proposed", "dropped": 0, "truncated": 0, "inconclusive": 0, "dryRunEnabled": true, "rejectedByReason": { "plain_aggregate": 1, "no_join_path": 1 }, "defaultAggregations": ["order_items.quantity"], "items": [{ "name": "net_revenue", "status": "kept", "checkStatus": "passed" }] },
   "validation": { "fatal": [], "warnings": [], "autoFixes": [] },
   "review": { "ran": true, "skippedReason": null, "findings": [] },
   "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }] }] },
@@ -887,6 +888,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 - **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
 - **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed` or `no_rows`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed) and `needsReview` (`all_empty` or `not_described`), capped like the validation lists.
+- **metrics** (SMQ.8): `kept` and `rejected` as before, plus `proposed` (entries after dropping unusable ones and truncating), `answer` (`proposed`, `empty`, `failed`, `skipped`), `answerReason` (`llm_error`, `invalid_response`, `no_datasets`), `dropped` (no usable name, expression or question), `truncated` (over `maxPerModel`), `inconclusive` (kept metrics whose dry run could not run), `dryRunEnabled`, `rejectedByReason` (counts per reason code), `defaultAggregations` (`dataset.field` names) and `items` (name, kept or rejected, check status, reason code; capped). Names and codes only, never an expression, SQL, warehouse value or error text. A failed answer leaves a valid model with no metrics and outcome `completed_with_warnings`.
 - **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`.
 - Validation lists are capped at 200 entries with a closing count line; messages at 500 characters.
 - Later issues add fields; a rewrite keeps the fields it does not know.
@@ -1312,6 +1314,8 @@ const graph = new StateGraph<AgentState>()
   .addNode('describe_datasets', describeDatasetsNode)
   .addNode('discoverRelationships', discoverRelationshipsNode)
   .addNode('generateRelationships', generateRelationshipsNode)
+  .addNode('propose_metrics', proposeMetricsNode)
+  .addNode('check_metrics', checkMetricsNode)
   .addNode('assembleModel', assembleModelNode)
   .addNode('validateModel', validateModelNode)
   .addNode('persistModel', persistModelNode)
@@ -1319,7 +1323,9 @@ const graph = new StateGraph<AgentState>()
   .addEdge('profile_tables', 'describe_datasets')
   .addEdge('describe_datasets', 'discoverRelationships')
   .addEdge('discoverRelationships', 'generateRelationships')
-  .addEdge('generateRelationships', 'assembleModel')
+  .addEdge('generateRelationships', 'propose_metrics')
+  .addEdge('propose_metrics', 'check_metrics')
+  .addEdge('check_metrics', 'assembleModel')
   .addEdge('assembleModel', 'validateModel')
   .addEdge('validateModel', 'persistModel')
   .addEdge('persistModel', END);
@@ -1341,6 +1347,36 @@ These two nodes replace `discover_and_generate`. Design: `docs/research/semantic
 - A unique key found from the sample (not declared) needs exact uniqueness, at least 50 sampled rows, a text or integer type, and the column must not be a foreign key source.
 - The prompt says "do not guess, return null", allows zero synonyms, and carries no OSI spec text. Metrics are no longer produced here (SMQ.8).
 - Progress events and the per-table failure isolation of the old node are unchanged (`table_complete`, `table_error`).
+
+### Proven metrics (SMQ.8, #316)
+
+Metrics are no longer produced by `describe_datasets` or `generate_relationships`. Two nodes run after `generate_relationships`, before `assemble_model`. Design: `docs/research/semantic-model-quality.md` section 5.
+
+**propose_metrics** (`agent/nodes/propose-metrics.ts`, `agent/prompts/propose-metrics-prompt.ts`, `agent/metrics/propose-metrics-output.ts`; phase `metrics`):
+- One structured-output call per model, over the described datasets, their relationships and the profile evidence. A model above about 30k prompt tokens is split per connected group of datasets (one call per group).
+- At most `semanticModel.metrics.maxPerModel` metrics (default 15; 0 turns proposing off; excess entries are counted as `truncated`). Zero metrics is a valid answer.
+- Each metric carries a name, a description, an expression and a business question, stored in `ai_context.examples`. Entries without a usable name, expression or question are dropped and counted. Names are made snake_case and unique.
+- A failed call (`llm_error`, `invalid_response`) is not fatal: the model is valid with no metrics, the report says why, and the outcome is `completed_with_warnings`.
+
+**check_metrics** (`agent/nodes/check-metrics.ts`, `agent/metrics/metric-checks.ts`, `agent/metrics/metric-expression.ts`). Checks run in order; the first failure rejects the metric with its reason code:
+
+| Reason code | Meaning |
+|-------------|---------|
+| `parse_error` | The expression is not one aggregate expression. The small parser refuses subqueries, window functions, comments, `;` and nested aggregates |
+| `column_missing` | A referenced `dataset.field` does not exist |
+| `no_join_path` | The datasets used cannot be joined through declared relationships |
+| `aggregates_key` | Sums or averages a primary or foreign key |
+| `aggregates_code` | Sums or averages an identifier-like or code column |
+| `plain_aggregate` | A bare `SUM`, `AVG` or `COUNT DISTINCT` of one column adds nothing a field does not already say. `COUNT(*)` and `COUNT` or `COUNT DISTINCT` of a key are kept as metrics. For the rest the metric is rejected and the aggregate is recorded as the field's `default_aggregation` (`SUM` to `sum`, `AVG` to `avg`, `COUNT DISTINCT` to `count_distinct`) in the Knecta extension |
+| `duplicate` | Same expression as a kept metric |
+| `dry_run_failed` | The dry run raised an error |
+| `returns_null` | The dry run returned one row with a NULL value |
+
+The dry run (last) builds the SQL with `buildMetricSql` and runs it through `runValidatedQuery` (read-only validator, one row, no repair). A timeout, a permission error or the dry run being off makes the check `inconclusive`, never `passed`; the metric is kept and marked needs review. `semanticModel.metrics.dryRun.enabled` (default true) switches the dry run.
+
+**Element rows** (`elements/metric-elements.ts`): a kept metric gets an element with check status `passed` or `inconclusive` and review status `needs_review`. A rejected metric gets an element with its `proposal`, review status `rejected`, check status `failed` and the reason code. Evidence holds names and codes only: never a value, the SQL or a warehouse error text.
+
+Note: the gold `knecta-fixture` model has three plain-aggregate metrics (`gross_revenue`, `units_sold`, `units_on_hand`) that these checks reject by design (they become default aggregations). How the benchmark scores that is decided in SMQ.10.
 
 ### Graph Flow Explanation
 
@@ -1431,13 +1467,13 @@ See "profile_tables and describe_datasets" above. The text below describes the n
 - LLM accepts or rejects each candidate based on semantic understanding
 - LLM adds relationship names, descriptions, and ai_context for accepted candidates
 - LLM may suggest additional relationships missed by programmatic analysis
-- Generates model-level metrics and ai_context (same as before)
+- Generates model-level ai_context. It no longer produces metrics (SMQ.8: `propose_metrics` does)
 
 **Key Design Change:** The LLM moved from "relationship discoverer" to "relationship reviewer" — same pattern shift used when moving from ReAct to table-by-table pipeline for dataset generation.
 
 **LLM Calls:** 1 total
 
-**Output:** Relationships array, model-level metrics, model-level AI context
+**Output:** Relationships array, model-level AI context
 
 ---
 
