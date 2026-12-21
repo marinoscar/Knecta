@@ -12,6 +12,7 @@ import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceS
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
+import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
 import { focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
@@ -285,12 +286,33 @@ export default function DataAgentPage() {
     return focusInsightsSql();
   }, [sqlFocusRequest]);
 
-  // Auto-open insights panel when streaming starts (large screens only)
+  // The panel opens as the user last left it (#357), on large screens only: on
+  // a smaller screen it is a sheet over the chat, so it starts closed.
+  const insightsUserId = useInsightsUserId();
+  const savedPanelOpen = readInsightsPrefs(insightsUserId).panelOpen;
+  useEffect(() => {
+    if (isLargeScreen && savedPanelOpen !== undefined) setInsightsPanelOpen(savedPanelOpen);
+    // Read once per user and screen size; later changes are the user's own clicks
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLargeScreen, insightsUserId]);
+
+  /** Opens or closes the panel at the user's request, and remembers it. */
+  const setInsightsOpenByUser = useCallback(
+    (open: boolean) => {
+      setInsightsPanelOpen(open);
+      writeInsightsPrefs(insightsUserId, { panelOpen: open });
+    },
+    [insightsUserId],
+  );
+
+  // Auto-open insights panel when streaming starts (large screens only), unless
+  // the user chose to keep it closed
   useEffect(() => {
     if (isStreaming && isLargeScreen) {
-      setInsightsPanelOpen(true);
+      if (savedPanelOpen !== false) setInsightsPanelOpen(true);
       setSelectedMessageId(null); // Reset to latest during streaming
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isStreaming, isLargeScreen]);
 
   // Auto-close sidebar on mobile
@@ -361,7 +383,7 @@ export default function DataAgentPage() {
               onRename={handleRenameCurrentChat}
               onDelete={handleDeleteCurrentChat}
               insightsPanelOpen={insightsPanelOpen}
-              onToggleInsightsPanel={() => setInsightsPanelOpen((prev) => !prev)}
+              onToggleInsightsPanel={() => setInsightsOpenByUser(!insightsPanelOpen)}
               selectedMessageId={selectedMessageId ?? undefined}
               onMessageSelect={handleMessageSelect}
               onViewSql={handleViewSql}
@@ -416,7 +438,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
-            onClose={() => setInsightsPanelOpen(false)}
+            onClose={() => setInsightsOpenByUser(false)}
           />
         </Box>
       )}
@@ -424,9 +446,13 @@ export default function DataAgentPage() {
         <Drawer
           anchor="right"
           open={insightsPanelOpen}
-          onClose={() => setInsightsPanelOpen(false)}
+          onClose={() => setInsightsOpenByUser(false)}
           PaperProps={{
-            sx: { width: isMediumScreen ? 360 : '100vw' },
+            // A phone gets a full-height sheet over the whole screen, with its own close button
+            sx: { width: isMediumScreen ? 360 : '100vw', maxWidth: '100vw', height: '100%' },
+            role: 'dialog',
+            'aria-modal': true,
+            'aria-label': 'Insights',
             // Found by "View SQL" (DA4.21, insightsFocus.ts)
             ...({ 'data-insights-panel': true } as object),
           }}
@@ -437,7 +463,7 @@ export default function DataAgentPage() {
             isStreaming={isStreaming}
             selectedMessageId={selectedMessageId ?? undefined}
             chatId={chatId}
-            onClose={() => setInsightsPanelOpen(false)}
+            onClose={() => setInsightsOpenByUser(false)}
           />
         </Drawer>
       )}

@@ -88,7 +88,7 @@ describe('SQL queries section: Standard answer', () => {
   it('puts the section above the execution plan', () => {
     renderPanel(message({ plan: PLAN, executedQueries: STANDARD }));
     const sqlHeading = screen.getByText('SQL queries');
-    const planHeading = screen.getByText('Execution Plan');
+    const planHeading = screen.getByText('Execution plan');
     expect(sqlHeading.compareDocumentPosition(planHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

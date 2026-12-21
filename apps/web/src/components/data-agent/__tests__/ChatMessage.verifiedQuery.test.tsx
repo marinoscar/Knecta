@@ -19,7 +19,7 @@ vi.mock('react-syntax-highlighter', () => ({
   Prism: ({ children }: any) => <pre>{children}</pre>,
 }));
 vi.mock('react-syntax-highlighter/dist/esm/styles/prism', () => ({ oneDark: {} }));
-vi.mock('../PhaseIndicator', () => ({ PhaseIndicator: () => null }));
+vi.mock('../AgentProgressFeed', () => ({ AgentProgressFeed: () => null }));
 
 const SQL = 'SELECT region, SUM(amount) AS revenue FROM sales GROUP BY region';
 
