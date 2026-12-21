@@ -66,6 +66,12 @@ const benchmarkBodyShape = {
   trialTimeoutSeconds: z.number().int().min(10).max(3600).optional(),
   orderSeed: z.number().int().min(0).max(2147483647).optional(),
   baselineId: z.string().uuid().optional(),
+  /**
+   * BM.21 (#258): give a public pack's per-question hints to every arm (true)
+   * or to none (false, the default). The start refuses it (400) for a suite
+   * without hints; the estimate does not change with it.
+   */
+  hints: z.boolean().optional(),
 };
 
 const suiteGiven = (b: { suite?: string; suiteKey?: string }) =>

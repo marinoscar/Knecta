@@ -11,6 +11,8 @@
 // BM.28 (#295): the suite list also offers ontology suites (`ontology:<id>`, BM.20),
 // and each arm chooses its semantics (gold or the suite's generated variant, BM.19);
 // Generated is disabled with the reason until the variant is ready and current.
+// BM.29 (#300): a public pack with hints offers "Give every arm the pack's hints"
+// (off by default), sent as `hints` in the estimate and the start.
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import {
   Alert,
@@ -26,6 +28,7 @@ import {
   Radio,
   RadioGroup,
   Stack,
+  Switch,
   TextField,
   Typography,
 } from '@mui/material';
@@ -44,6 +47,7 @@ import {
   isOntologySuiteKey,
   isValid,
   newArm,
+  suiteHasHints,
   toCreateBody,
   toEstimateBody,
   trialsText,
@@ -250,6 +254,7 @@ export default function NewBenchmarkPage() {
         trials: String(d.defaultTrials),
         budget: String(d.defaultBudgetUsd),
         timeout: String(d.trialTimeoutSeconds),
+        hints: false,
       };
       if (source && !formRef.current) {
         const result = formFromBenchmark(source, enabled, d, suite);
@@ -360,9 +365,11 @@ export default function NewBenchmarkPage() {
   const detailReady = ontologySuite ? true : !!detail && detail.key === suiteKey;
   const suiteTitle = ontologySuite?.title ?? detail?.title ?? '';
   const questionTotal = ontologySuite ? ontologySuite.verifiedQueries : detail?.layers?.questions?.count ?? detail?.counts.questions ?? 0;
+  // A public pack with per-question hints offers the hints switch (BM.29, #300).
+  const hintsAvailable = !ontologySuite && detailReady && suiteHasHints(detail);
   const estimateBody = useMemo(
-    () => (form && errors && detailReady && isValid(errors, true) ? toEstimateBody(form, allCategories) : null),
-    [form, errors, detailReady, allCategories],
+    () => (form && errors && detailReady && isValid(errors, true) ? toEstimateBody(form, allCategories, hintsAvailable) : null),
+    [form, errors, detailReady, allCategories, hintsAvailable],
   );
   const { estimate, loading: estimating, error: estimateError } = useBenchmarkEstimate(estimateBody);
 
@@ -434,7 +441,7 @@ export default function NewBenchmarkPage() {
     if (!ok) return;
     setStarting(true);
     try {
-      const created = await createBenchmark(toCreateBody(form, allCategories));
+      const created = await createBenchmark(toCreateBody(form, allCategories, hintsAvailable));
       navigate(benchmarkPath(created.id));
     } catch (err) {
       setStartError(await explainStartError(err));
@@ -540,7 +547,8 @@ export default function NewBenchmarkPage() {
       )}
       {prefill && (
         <Alert severity={prefill.notes.length > 0 ? 'warning' : 'info'} sx={{ mb: 2, overflowWrap: 'anywhere' }} onClose={() => setPrefill(null)}>
-          Prefilled from {prefill.sourceName}: its suite, categories, arms with their semantics, trials, budget and timeout. Check them, then start.
+          Prefilled from {prefill.sourceName}: its suite, categories, arms with their semantics, trials, budget, timeout and hints. Check them, then
+          start.
           {prefill.notes.map((note) => (
             <Box component="span" key={note} sx={{ display: 'block', mt: 0.5 }}>
               {note}
@@ -597,7 +605,8 @@ export default function NewBenchmarkPage() {
                   onChange={(e) => {
                     touch('suite');
                     setStartError(null);
-                    update({ suite: e.target.value, categories: [] });
+                    // Hints are a choice per suite: off again on another suite.
+                    update({ suite: e.target.value, categories: [], hints: false });
                   }}
                   sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}
                 >
@@ -750,6 +759,26 @@ export default function NewBenchmarkPage() {
                 </FormGroup>
                 {show('categories') && errors.categories && <FormHelperText>{errors.categories}</FormHelperText>}
               </FormControl>
+            )}
+
+            {hintsAvailable && (
+              <Box sx={{ mt: 3 }}>
+                <FormControlLabel
+                  control={<Switch
+                      checked={form.hints}
+                      onChange={(e) => update({ hints: e.target.checked })}
+                      inputProps={{ role: 'switch', 'aria-describedby': 'benchmark-hints-help' }}
+                    />}
+                  label="Give every arm the pack's hints"
+                  sx={{ minHeight: 44, mr: 0 }}
+                />
+                <FormHelperText id="benchmark-hints-help" sx={{ mt: 0 }}>
+                  {form.hints
+                    ? 'Every arm, the control included, gets each question followed by its hint.'
+                    : 'No arm gets the hints: each question is asked as written.'}{' '}
+                  The scorecard records the choice.
+                </FormHelperText>
+              </Box>
             )}
           </Section>
 

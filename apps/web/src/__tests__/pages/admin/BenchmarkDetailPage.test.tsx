@@ -109,6 +109,22 @@ describe('BenchmarkDetailPage', () => {
     vi.useRealTimers();
   });
 
+  it.each([
+    [true, /3 trials each · hints given to every arm · commit 1473ff3/],
+    [false, /3 trials each · no hints · commit 1473ff3/],
+  ])('shows the hints setting the config records (%s; BM.29, #300)', async (hints, line) => {
+    setup({ ...benchmarkOf(THREE_ARMS), hints }, scorecardOf(THREE_ARMS));
+    visit();
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
+  it('says nothing about hints when the config does not record them', async () => {
+    setup({ ...benchmarkOf(THREE_ARMS), hints: null }, scorecardOf(THREE_ARMS));
+    visit();
+    expect(await screen.findByText(/3 trials each · commit 1473ff3/)).toBeInTheDocument();
+    expect(screen.queryByText(/hints/)).not.toBeInTheDocument();
+  });
+
   it('completed: header, summary strip, leaderboard, lift, charts with tables and the question lists', async () => {
     setup(benchmarkOf(THREE_ARMS), scorecardOf(THREE_ARMS));
     visit();
