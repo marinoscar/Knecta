@@ -10,9 +10,11 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelsService } from '../semantic-models.service';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
 
 export function buildAgentGraph(
-  llm: BaseChatModel,
+  /** One model for every node, or one per phase (SMQ.3). */
+  llm: BaseChatModel | SemanticModelPhaseModelMap,
   discoveryService: DiscoveryService,
   prisma: PrismaService,
   semanticModelsService: SemanticModelsService,
@@ -24,21 +26,22 @@ export function buildAgentGraph(
   runId: string,
   emitProgress: (event: object) => void,
 ) {
+  const models = resolveGenerationModels(llm);
   const workflow = new StateGraph(AgentState)
     .addNode('discover_and_generate', createDiscoverAndGenerateNode(
-      llm, discoveryService, semanticModelsService, connectionId, userId, databaseName, runId, emitProgress,
+      models.describe, discoveryService, semanticModelsService, connectionId, userId, databaseName, runId, emitProgress,
     ))
     .addNode('discover_relationships', createDiscoverRelationshipsNode(
       discoveryService, connectionId, databaseName, semanticModelsService, runId, emitProgress,
     ))
     .addNode('generate_relationships', createGenerateRelationshipsNode(
-      llm, semanticModelsService, runId, emitProgress,
+      models.relationships, semanticModelsService, runId, emitProgress,
     ))
     .addNode('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,
     ))
     .addNode('validate_model', createValidateModelNode(
-      llm, semanticModelsService, runId, emitProgress,
+      models.verifier, semanticModelsService, runId, emitProgress,
     ))
     .addNode('persist_model', createPersistNode(prisma))
     .addEdge(START, 'discover_and_generate')

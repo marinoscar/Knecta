@@ -8,6 +8,7 @@ import {
   benchmarksSettingsSchema,
   benchmarksSettingsPatchSchema,
   agentPhasesSchema,
+  semanticModelAgentConfigSchema,
 } from '../../common/schemas/settings.schema';
 
 const notificationChannelConfigSchema = z.object({
@@ -33,7 +34,7 @@ export const updateSystemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
@@ -62,7 +63,7 @@ export const patchSystemSettingsSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigSchema.optional(),
-      semanticModel: agentConfigSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   notifications: z
