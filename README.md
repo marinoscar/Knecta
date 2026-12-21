@@ -189,6 +189,7 @@ cd apps/web && npm test
 - [Ontology specification](docs/specs/ONTOLOGY.md): the graph model, embeddings, rebuild and the value index.
 - [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md): the planned business view of an ontology (epic #202), with design mocks.
 - [Research record](docs/research/data-agent-v2.md): the audit, the comparison with other products and the benchmark numbers behind Data Agent v2.
+- [Semantic model quality](docs/research/semantic-model-quality.md): the review of the semantic model generation agent, the target design, the Ossie conformance plan and the UI mocks (epic #308).
 
 ## Design and brand
 

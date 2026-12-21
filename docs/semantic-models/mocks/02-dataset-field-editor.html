@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic model: dataset and field editor (mock)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:rgba(74,222,128,.14);color:#4ade80}.wa{background:rgba(251,191,36,.14);color:#fbbf24}.er{background:rgba(248,113,113,.14);color:#f87171}.in{background:rgba(108,180,232,.16);color:#6cb4e8}.ne{background:#253047;color:#c3cbd9}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #33415c;background:#141d2e;color:#e8edf5;font:500 14px Inter,sans-serif;cursor:pointer}
+.btn.p{background:#6cb4e8;border-color:#6cb4e8;color:#0b1220;font-weight:600}
+.btn.d{color:#f87171;border-color:rgba(248,113,113,.5)}
+.tab{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;color:#a0aabb;text-decoration:none;font-weight:500;border-bottom:2px solid transparent}
+.tab:hover{color:#e8edf5}.tab.on,.tab.on:hover{color:#6cb4e8;border-bottom-color:#6cb4e8}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}
+.t th{text-align:left;font-size:12px;font-weight:600;color:#a0aabb;padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t td{padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+code,.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;overflow-wrap:anywhere}
+.card{background:#141d2e;border:1px solid #253047;border-radius:12px}
+.k{font-size:12px;color:#a0aabb;margin:0 0 4px;font-weight:500}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;letter-spacing:-.01em;margin:0}
+</style>
+</head>
+<body>
+<!-- Static design mock for epic SMQ. Not application code. -->
+<div id="top" style="background: #0b1220; color: #e8edf5; font-family: Inter, sans-serif; font-size: 14px; line-height: 1.5; min-height: 100vh; box-sizing: border-box; padding: 28px 32px 48px">
+<div style="max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="font-size: 13px; color: #a0aabb"><a href="#top">Semantic models</a> / retail_sales</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between">
+<div style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<h1 style="font-size: 30px">retail_sales</h1>
+<span class="chip in">Ossie 0.1.1</span>
+<span class="chip ok">Valid against the Ossie schema</span>
+<span class="chip ne">Version 7</span>
+</div>
+<p style="margin: 0; color: #a0aabb; max-width: 720px">Orders, order lines, customers, products and stores of the retail business. Source: PostgreSQL, database <span class="m">retail</span>.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn">Validate against Ossie</button>
+<button class="btn">Import</button>
+<button class="btn">Export YAML or JSON</button>
+</div>
+</div>
+<div class="card" style="padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+<div style="flex: 1 1 320px; min-width: 0">
+<div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px"><span style="font-weight: 600">Review progress</span><span style="color: #a0aabb">41 of 63 elements reviewed</span></div>
+<div style="height: 8px; border-radius: 4px; background: #253047"><div style="width: 65%; height: 8px; border-radius: 4px; background: #6cb4e8"></div></div>
+</div>
+<span class="chip wa">14 need review</span>
+<span class="chip er">8 rejected by checks</span>
+<span class="chip wa">1 table failed</span>
+</div>
+<nav style="display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #253047">
+<a class="tab" href="#top">Overview</a>
+<a class="tab on" href="02-dataset-field-editor.html">Datasets <span class="chip ne">12</span></a>
+<a class="tab " href="03-relationships-evidence.html">Relationships <span class="chip ne">14</span></a>
+<a class="tab " href="01-metrics-review.html">Metrics <span class="chip ne">10</span></a>
+<a class="tab " href="04-run-report.html">Run report</a>
+<a class="tab" href="#top">YAML</a>
+</nav>
+<div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+<div class="card" style="flex: 1 1 250px; min-width: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<label class="k" for="ds">Search datasets and fields</label>
+<input id="ds" type="search" placeholder="Name, synonym or description" style="min-height: 44px; box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #33415c; background: #0b1220; color: #e8edf5; padding: 0 12px; font: 14px Inter, sans-serif">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<a href="#top" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; background: rgba(108,180,232,.12); text-decoration: none; font-weight: 600">orders <span class="chip wa">2 to review</span></a>
+<a href="#top" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: #e8edf5">order_items <span class="chip ok">Reviewed</span></a>
+<a href="#top" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: #e8edf5">customers <span class="chip wa">5 to review</span></a>
+<a href="#top" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: #e8edf5">products <span class="chip ok">Reviewed</span></a>
+<a href="#top" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: #e8edf5">stores <span class="chip ok">Reviewed</span></a>
+<a href="#top" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: #e8edf5">inventory_snapshots <span class="chip er">Failed</span></a>
+</div>
+<p style="margin: 0; font-size: 13px; color: #a0aabb">Showing 6 of 12. The list is paged, so a model with hundreds of datasets stays fast.</p>
+</div>
+<div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<div class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
+<h2 style="font-size: 20px">orders</h2>
+<button class="btn">Regenerate this dataset</button>
+</div>
+<p style="margin: 0; color: #c3cbd9">One row per customer order, with its status, store and totals.</p>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+<div><p class="k">Source</p><span class="m">retail.public.orders</span></div>
+<div><p class="k">Primary key</p><span class="m">order_id</span></div>
+<div><p class="k">Unique keys</p><span class="m">order_number</span> <span class="chip ok">Proven unique</span></div>
+</div>
+<div><p class="k">Synonyms</p><span class="chip ne">purchases</span> <span class="chip ne">sales orders</span></div>
+</div>
+<div class="card" style="overflow-x: auto">
+<table class="t" style="min-width: 520px">
+<thead><tr>
+<th scope="col" style="width: 26%">Field</th>
+<th scope="col" style="width: 16%">Datatype</th>
+<th scope="col" style="width: 38%">Description</th>
+<th scope="col" style="width: 20%">Status</th>
+</tr></thead>
+<tbody>
+<tr><th scope="row" style="color: #e8edf5; font-size: 14px"><span class="m">order_id</span> <span class="chip in">Key</span></th><td>Integer</td><td>Identifier of the order.</td><td><span class="chip ok">Accepted</span></td></tr>
+<tr style="background: rgba(108,180,232,.08)"><th scope="row" style="color: #e8edf5; font-size: 14px"><span class="m">order_date</span> <span class="chip in">Time</span></th><td>Date</td><td>Day the customer placed the order.</td><td><span class="chip wa">Needs review</span></td></tr>
+<tr><th scope="row" style="color: #e8edf5; font-size: 14px"><span class="m">customer_id</span></th><td>Integer</td><td>Customer who placed the order.</td><td><span class="chip ok">Accepted</span></td></tr>
+<tr><th scope="row" style="color: #e8edf5; font-size: 14px"><span class="m">status</span></th><td>String</td><td>Stage of the order: placed, shipped, delivered or returned.</td><td><span class="chip ok">Accepted</span></td></tr>
+<tr><th scope="row" style="color: #e8edf5; font-size: 14px"><span class="m">tax_amount</span></th><td>Decimal</td><td>Tax charged on the order. Default aggregation: sum.</td><td><span class="chip ok">Accepted</span></td></tr>
+<tr><th scope="row" style="color: #e8edf5; font-size: 14px"><span class="m">legacy_flag</span></th><td>String</td><td>No description: the column is empty in every row.</td><td><span class="chip wa">Needs review</span></td></tr>
+</tbody>
+</table>
+</div>
+</div>
+<aside class="card" style="flex: 1 1 340px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between">
+<h2 class="m" style="font-size: 16px; font-family: 'JetBrains Mono', monospace">orders.order_date</h2>
+<span class="chip wa">Needs review</span>
+</div>
+<div style="display: flex; gap: 4px; border-bottom: 1px solid #253047"><a class="tab on" href="#top">Form</a><a class="tab" href="#top">YAML</a></div>
+<div><label class="k" for="f1">Display name</label>
+<input id="f1" value="Order date" style="min-height: 44px; box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #33415c; background: #0b1220; color: #e8edf5; padding: 0 12px; font: 14px Inter, sans-serif"></div>
+<div><label class="k" for="f2">Description</label>
+<textarea id="f2" rows="2" style="box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #33415c; background: #0b1220; color: #e8edf5; padding: 10px 12px; font: 14px Inter, sans-serif; resize: vertical">Day the customer placed the order.</textarea></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<div><p class="k">Datatype</p>Date</div>
+<div><p class="k">Time dimension</p>Yes, by day</div>
+</div>
+<div><p class="k">Expression</p><div class="m" style="background: #0b1220; border: 1px solid #253047; border-radius: 8px; padding: 10px 12px">order_date</div></div>
+<div><p class="k">Synonyms</p><span class="chip ne">purchase date</span> <span class="chip ne">date ordered</span> <button class="btn" style="min-height: 44px">Add</button></div>
+<div><label class="k" for="f3">Instructions for AI</label>
+<textarea id="f3" rows="2" style="box-sizing: border-box; width: 100%; border-radius: 8px; border: 1px solid #33415c; background: #0b1220; color: #e8edf5; padding: 10px 12px; font: 14px Inter, sans-serif; resize: vertical">Use this date for "when was it ordered". Use ship_date for delivery questions.</textarea></div>
+<div style="background: #0b1220; border: 1px solid #253047; border-radius: 8px; padding: 12px">
+<p class="k">Evidence from the data</p>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-size: 13px">
+<div>Distinct values: 1,096</div><div>Empty: 0%</div><div>From 2023-01-02</div><div>To 2026-01-01</div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn p">Save and accept</button>
+<button class="btn">Save</button>
+<button class="btn d">Reject</button>
+</div>
+</aside>
+</div>
+</div>
+</div>
+</body>
+</html>

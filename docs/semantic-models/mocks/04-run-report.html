@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic model: run report (mock)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:rgba(74,222,128,.14);color:#4ade80}.wa{background:rgba(251,191,36,.14);color:#fbbf24}.er{background:rgba(248,113,113,.14);color:#f87171}.in{background:rgba(108,180,232,.16);color:#6cb4e8}.ne{background:#253047;color:#c3cbd9}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #33415c;background:#141d2e;color:#e8edf5;font:500 14px Inter,sans-serif;cursor:pointer}
+.btn.p{background:#6cb4e8;border-color:#6cb4e8;color:#0b1220;font-weight:600}
+.btn.d{color:#f87171;border-color:rgba(248,113,113,.5)}
+.tab{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;color:#a0aabb;text-decoration:none;font-weight:500;border-bottom:2px solid transparent}
+.tab:hover{color:#e8edf5}.tab.on,.tab.on:hover{color:#6cb4e8;border-bottom-color:#6cb4e8}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}
+.t th{text-align:left;font-size:12px;font-weight:600;color:#a0aabb;padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t td{padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+code,.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;overflow-wrap:anywhere}
+.card{background:#141d2e;border:1px solid #253047;border-radius:12px}
+.k{font-size:12px;color:#a0aabb;margin:0 0 4px;font-weight:500}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;letter-spacing:-.01em;margin:0}
+</style>
+</head>
+<body>
+<!-- Static design mock for epic SMQ. Not application code. -->
+<div id="top" style="background: #0b1220; color: #e8edf5; font-family: Inter, sans-serif; font-size: 14px; line-height: 1.5; min-height: 100vh; box-sizing: border-box; padding: 28px 32px 48px">
+<div style="max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="font-size: 13px; color: #a0aabb"><a href="#top">Semantic models</a> / retail_sales</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between">
+<div style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<h1 style="font-size: 30px">retail_sales</h1>
+<span class="chip in">Ossie 0.1.1</span>
+<span class="chip ok">Valid against the Ossie schema</span>
+<span class="chip ne">Version 7</span>
+</div>
+<p style="margin: 0; color: #a0aabb; max-width: 720px">Orders, order lines, customers, products and stores of the retail business. Source: PostgreSQL, database <span class="m">retail</span>.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn">Validate against Ossie</button>
+<button class="btn">Import</button>
+<button class="btn">Export YAML or JSON</button>
+</div>
+</div>
+<div class="card" style="padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+<div style="flex: 1 1 320px; min-width: 0">
+<div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px"><span style="font-weight: 600">Review progress</span><span style="color: #a0aabb">41 of 63 elements reviewed</span></div>
+<div style="height: 8px; border-radius: 4px; background: #253047"><div style="width: 65%; height: 8px; border-radius: 4px; background: #6cb4e8"></div></div>
+</div>
+<span class="chip wa">14 need review</span>
+<span class="chip er">8 rejected by checks</span>
+<span class="chip wa">1 table failed</span>
+</div>
+<nav style="display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #253047">
+<a class="tab" href="#top">Overview</a>
+<a class="tab " href="02-dataset-field-editor.html">Datasets <span class="chip ne">12</span></a>
+<a class="tab " href="03-relationships-evidence.html">Relationships <span class="chip ne">14</span></a>
+<a class="tab " href="01-metrics-review.html">Metrics <span class="chip ne">10</span></a>
+<a class="tab on" href="04-run-report.html">Run report</a>
+<a class="tab" href="#top">YAML</a>
+</nav>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between">
+<div><h2 style="font-size: 20px">Run of 21 December, 09:14</h2><p style="margin: 4px 0 0; color: #a0aabb">Took 4 min 12 s. 13 tables selected. Kept with the model, so you can open it again at any time.</p></div>
+<span class="chip wa">Finished with warnings</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px">
+<div class="card" style="padding: 16px"><p class="k">Datasets</p><div style="font: 700 28px 'Space Grotesk', sans-serif">12 of 13</div><div style="color: #fbbf24; font-size: 13px">1 table failed</div></div>
+<div class="card" style="padding: 16px"><p class="k">Relationships</p><div style="font: 700 28px 'Space Grotesk', sans-serif">14 kept</div><div style="color: #a0aabb; font-size: 13px">13 proven, 1 not proven, 3 rejected</div></div>
+<div class="card" style="padding: 16px"><p class="k">Metrics</p><div style="font: 700 28px 'Space Grotesk', sans-serif">5 kept</div><div style="color: #a0aabb; font-size: 13px">5 rejected by checks</div></div>
+<div class="card" style="padding: 16px"><p class="k">Ossie schema</p><div style="font: 700 28px 'Space Grotesk', sans-serif; color: #4ade80">Valid</div><div style="color: #a0aabb; font-size: 13px">Version 0.1.1, 0 errors, 2 warnings</div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+<div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+<div class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<h3 style="font-size: 16px">Review these first</h3>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid #253047; padding-bottom: 12px">
+<div style="flex: 1 1 320px; min-width: 0"><div style="font-weight: 600"><span class="m">inventory_snapshots</span> was not generated</div><div style="color: #a0aabb">The profiling query timed out after 60 s. The model is saved without this table.</div></div>
+<button class="btn">Retry this table</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid #253047; padding-bottom: 12px">
+<div style="flex: 1 1 320px; min-width: 0"><div style="font-weight: 600">1 relationship is not proven</div><div style="color: #a0aabb"><span class="m">customers.region_id → stores.region_id</span>: the target column is not unique.</div></div>
+<a class="btn" href="03-relationships-evidence.html" style="display: inline-flex; align-items: center; text-decoration: none">Open relationships</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between">
+<div style="flex: 1 1 320px; min-width: 0"><div style="font-weight: 600">5 metrics wait for your decision</div><div style="color: #a0aabb">All five passed every check. Five more were rejected and can be deleted in one step.</div></div>
+<a class="btn p" href="01-metrics-review.html" style="display: inline-flex; align-items: center; text-decoration: none">Review metrics</a>
+</div>
+</div>
+<div class="card" style="overflow-x: auto">
+<div style="padding: 16px 18px 6px"><h3 style="font-size: 16px">Rejected by checks</h3></div>
+<table class="t" style="min-width: 560px">
+<thead><tr>
+<th scope="col" style="width: 16%">Kind</th>
+<th scope="col" style="width: 38%">Element</th>
+<th scope="col" style="width: 46%">Reason</th>
+</tr></thead>
+<tbody>
+<tr><td>Metric</td><td><span class="m">sum_store_id</span></td><td>Sums a foreign key.</td></tr>
+<tr><td>Metric</td><td><span class="m">avg_postal_code</span></td><td>Averages a code.</td></tr>
+<tr><td>Metric</td><td><span class="m">gross_margin</span></td><td>Names a column that does not exist: <span class="m">products.cost</span>.</td></tr>
+<tr><td>Metric</td><td><span class="m">count_distinct_order_id</span></td><td>Duplicate of <span class="m">order_count</span>.</td></tr>
+<tr><td>Metric</td><td><span class="m">total_tax</span></td><td>Plain sum of one column. Kept as a default aggregation.</td></tr>
+<tr><td>Relationship</td><td><span class="m">products.supplier_id → stores.store_id</span></td><td>Match no better than chance.</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+<aside style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+<div class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<h3 style="font-size: 16px">Steps of the run</h3>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Profile the tables</span><span class="chip wa">12 of 13</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Describe datasets and fields</span><span class="chip ok">Done</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Find and prove relationships</span><span class="chip ok">Done</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Propose and check metrics</span><span class="chip ok">Done</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Verify the whole model</span><span class="chip ok">1 repair</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Validate against Ossie</span><span class="chip ok">Valid</span></div>
+</div>
+<div class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<h3 style="font-size: 16px">Cost of the run</h3>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span style="color: #a0aabb">Model calls</span><span>19</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span style="color: #a0aabb">Tokens in and out</span><span>212,400 and 38,900</span></div>
+<div style="display: flex; justify-content: space-between; gap: 12px"><span style="color: #a0aabb">Warehouse queries</span><span>141, all read-only</span></div>
+<a href="#top" style="min-height: 44px; display: inline-flex; align-items: center">Open the trace of each model call</a>
+</div>
+</aside>
+</div>
+</div>
+</div>
+</body>
+</html>
