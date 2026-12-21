@@ -698,6 +698,25 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
 
+## Authentication rules
+
+Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anything under `apps/api/src/auth/`, `apps/api/src/users/` or `apps/api/src/auth-status/`, and `docs/guides/PASSWORD-SIGN-IN.md` for how deployments use it. Epic #381 rests on these rules. Do not break them.
+
+- **Never log, audit or return a password or a hash.** Audit meta holds ids, the method and the outcome; log lines hold ids only. The only response that holds a password is `POST /api/users/password/generate`, once, and nothing is stored. `apps/api/test/users-admin.integration.spec.ts` and `apps/api/test/auth/password-login.integration.spec.ts` check responses, audit rows and logs.
+- **Knecta sends no email for passwords.** No SMTP setting, mail library, link or token. An administrator sets passwords and hands them over.
+- **Only `CredentialService` touches `user_credentials`.** No route, DTO or other service reads or writes it, and no route returns a hash (`apps/api/test/architecture/password-credentials.spec.ts`).
+- **A password is set in three ways only:** by an administrator (`users:write`, web session), by the signed-in user who proves the current password (or has none, in a session under 10 minutes old), and by the first-administrator bootstrap. There is no sign-up, link or email; this is what makes linking by email safe.
+- **Sign-in never reveals whether an account exists**, by message, status code or timing: one 401 `INVALID_CREDENTIALS`, a dummy Argon2 verification for emails without a password, and unknown emails locked like real ones (`password-login.service.ts`, `password-hasher.ts`, `login-attempts.ts`).
+- **A personal access token cannot set, change or reset a password**, or add a user or invitation. These routes use `WebSessionOnlyGuard` (403 `WEB_SESSION_REQUIRED`), as OAuth consent does. A PAT of a user whose password must change is refused with 403 `PASSWORD_CHANGE_REQUIRED`.
+- **Token rules stay as they are.** A password sign-in issues the same web session (15-minute access token, `refresh_token` cookie). MCP tokens, `McpAuthGuard` and the consent API do not change. The access token carries `pcr: true` while the password must change and `auth_time` for session freshness.
+- **A forced change blocks everything else.** While `pcr` is set, `JwtAuthGuard` allows only routes marked `@AllowDuringPasswordChange()` and the public refresh and providers routes; the rest is 403 `PASSWORD_CHANGE_REQUIRED`.
+- **An existing deployment is not disrupted.** Every new variable defaults to "as before" (`AUTH_PASSWORD_ENABLED` off, `INITIAL_ADMIN_AUTH=sso`), migrations only add, and an unchanged `.env` gives the same sign-in page and routes.
+- **With `AUTH_PASSWORD_ENABLED` unset, every password route answers 404** (`PasswordEnabledGuard`) and the web shows no password field, link or card.
+- **Sign-in methods are environment variables, not settings.** A setting can be changed only by someone already signed in, so a wrong value could lock a deployment out. At least one method must be on or the API refuses to start (`assertSignInMethodConfigured`).
+- **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
+- **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
+- Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
+
 ## Business ontology rules
 
 Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under `apps/api/src/ontologies/business/` or `apps/web/src/components/ontologies/business/`, and `docs/ONTOLOGY-EXPERIENCE.md` before changing how it looks. Epic #202 rests on these rules. Do not break them.
