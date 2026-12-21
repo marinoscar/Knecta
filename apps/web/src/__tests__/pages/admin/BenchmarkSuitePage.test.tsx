@@ -1,0 +1,450 @@
+// Administration → Benchmarks → a suite (issue #251, docs/specs/BENCHMARKS.md §5, §11.6):
+// the four layers, changes from factory, benchmarks on the suite, Restore factory
+// settings, and the install, progress and failure states.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Route, Routes } from 'react-router-dom';
+import { render, mockAdminUser, type MockUser } from '../../utils/test-utils';
+import { mockViewportWidth } from '../../utils/viewport';
+import type {
+  BenchmarkListItem,
+  BenchmarkListResponse,
+  BenchmarkSuiteChange,
+  BenchmarkSuiteChanges,
+  BenchmarkSuiteDetail,
+  BenchmarkSuiteInstall,
+  BenchmarkSuiteState,
+} from '../../../types/benchmarks';
+
+vi.mock('../../../services/benchmarks', () => ({
+  getBenchmarkSuite: vi.fn(),
+  getBenchmarkSuiteChanges: vi.fn(),
+  getBenchmarkSuiteQuestions: vi.fn(),
+  getBenchmarks: vi.fn(),
+  installBenchmarkSuite: vi.fn(),
+  reloadBenchmarkSuiteData: vi.fn(),
+  restoreBenchmarkSuite: vi.fn(),
+}));
+
+vi.mock('../../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../services/api')>()),
+  getOntology: vi.fn(),
+  getSemanticModel: vi.fn(),
+  rebuildOntology: vi.fn(),
+  updateOntology: vi.fn(),
+}));
+
+import {
+  getBenchmarkSuite,
+  getBenchmarkSuiteChanges,
+  getBenchmarkSuiteQuestions,
+  getBenchmarks,
+  installBenchmarkSuite,
+  reloadBenchmarkSuiteData,
+  restoreBenchmarkSuite,
+} from '../../../services/benchmarks';
+import { getOntology, getSemanticModel, rebuildOntology, updateOntology } from '../../../services/api';
+import BenchmarkSuitePage from '../../../pages/admin/BenchmarkSuitePage';
+import { BENCHMARKS_POLL_MS } from '../../../hooks/useBenchmarksOverview';
+import { describeChange } from '../../../components/benchmarks/suite/SuiteChangesTable';
+
+const runner: MockUser = {
+  ...mockAdminUser,
+  permissions: [...mockAdminUser.permissions, 'benchmarks:read', 'benchmarks:run', 'ontologies:read', 'ontologies:write', 'semantic_models:read'],
+};
+const reader: MockUser = { ...mockAdminUser, permissions: ['system_settings:read', 'benchmarks:read'] };
+
+const counts = { questions: 83, categories: 12, verifiedQueries: 8, valuePhrases: 16, tables: 13, rows: 3712, datasets: 13, relationships: 18, metrics: 8 };
+
+const installRow: BenchmarkSuiteInstall = {
+  id: 'i1',
+  status: 'ready',
+  suiteVersion: '3',
+  connectionId: 'c1',
+  semanticModelId: 'm1',
+  ontologyId: 'o1',
+  databaseName: 'knecta_benchmark',
+  dataFingerprint: 'sha256:aa',
+  factoryModelHash: 'sha256:f1',
+  factoryExamplesHash: 'sha256:e1',
+  errorMessage: null,
+  adminSql: null,
+  retryable: false,
+  installedAt: '2026-12-20T10:00:00.000Z',
+  restoredAt: null,
+  updatedAt: '2026-12-20T10:00:00.000Z',
+};
+
+function detail(state: BenchmarkSuiteState, over: Partial<BenchmarkSuiteDetail> = {}): BenchmarkSuiteDetail {
+  const installed = state !== 'not_installed';
+  const modified = state === 'modified';
+  return {
+    key: 'knecta-fixture',
+    version: 3,
+    title: 'Knecta fixture',
+    description: 'A retail warehouse that ships with Knecta.',
+    kind: 'built_in',
+    counts,
+    changelog: [],
+    categories: { simple: 10, join_2: 8, join_3: 7, filters: 9, aggregation: 8, time: 8, ranking: 6, metrics: 6, value_phrases: 6, ambiguity: 5, cannot_answer: 5, follow_up: 5 },
+    state,
+    install: installed ? { ...installRow, status: state === 'factory' || state === 'modified' ? 'ready' : (state as BenchmarkSuiteInstall['status']) } : null,
+    versionMismatch: false,
+    semantics: installed
+      ? { state: modified ? 'modified' : 'factory', factoryModelHash: 'f1', currentModelHash: modified ? 'x' : 'f1', factoryExamplesHash: 'e1', currentExamplesHash: 'e1', changeCount: modified ? 3 : 0 }
+      : null,
+    ontology: installed
+      ? { id: 'o1', name: 'Knecta fixture', status: 'ready', dataAgentEnabled: false, outOfDate: null, builtAt: '2026-12-20T10:00:00.000Z' }
+      : null,
+    valueIndex: installed ? { enabled: true, state: 'ready', lastRefreshedAt: null, fieldsIndexed: 41, fieldsSkipped: 3, valuesStored: 900 } : null,
+    layers: {
+      data: { editable: false, databaseName: installed ? 'knecta_benchmark' : null, dataFingerprint: null },
+      semanticModel: { editable: true, id: installed ? 'm1' : null },
+      ontology: { editable: true, id: installed ? 'o1' : null },
+      questions: { editable: false, count: 83 },
+    },
+    ...over,
+  };
+}
+
+const threeChanges: BenchmarkSuiteChange[] = [
+  {
+    kind: 'relationship',
+    name: 'orders → dim_date (ship date)',
+    change: 'changed',
+    factory: { name: 'orders_ship_date', description: 'Ship date' },
+    current: { name: 'orders_ship_date', description: 'Date the order left the warehouse' },
+  },
+  { kind: 'metric', name: 'Net revenue', change: 'added', factory: null, current: { name: 'net_revenue', expression: 'SUM(quantity * unit_price)' } },
+  { kind: 'dataset', name: 'customers', change: 'changed', factory: { synonyms: [] }, current: { synonyms: ['client', 'account'] } },
+];
+
+function changesOf(state: 'factory' | 'modified', over: Partial<BenchmarkSuiteChanges> = {}): BenchmarkSuiteChanges {
+  return { key: 'knecta-fixture', state, ontologyOutOfDate: false, ontologyOutOfDateReason: null, changes: state === 'modified' ? threeChanges : [], ...over };
+}
+
+function bench(over: Partial<BenchmarkListItem>): BenchmarkListItem {
+  return {
+    id: 'b1',
+    name: 'DA3 guards, full suite',
+    status: 'completed',
+    suiteKey: 'knecta-fixture',
+    suiteVersion: '3',
+    semanticsState: 'factory',
+    arms: [],
+    progress: { total: 498, done: 498, byVerdict: { pass: 400, fail: 90, error: 8, skipped: 0 } },
+    budgetUsd: 60,
+    spentUsd: 41.2,
+    costKnown: true,
+    topArm: { label: 'Sonnet, ontology', accuracy: 0.867, interval: [0.817, 0.905] },
+    headlineWithheld: false,
+    headlineWithheldReason: null,
+    ontologyLift: null,
+    startedAt: '2026-12-21T09:14:00.000Z',
+    completedAt: '2026-12-21T10:14:00.000Z',
+    createdAt: '2026-12-21T09:13:00.000Z',
+    ...over,
+  };
+}
+
+function list(items: BenchmarkListItem[]): BenchmarkListResponse {
+  return { items, total: items.length, page: 1, pageSize: 50, totalPages: 1 };
+}
+
+const factoryRun = bench({});
+const modifiedRun = bench({ id: 'b2', name: 'Ship-date wording fix', semanticsState: 'modified', topArm: { label: 'Sonnet', accuracy: 0.892, interval: [0.845, 0.926] } });
+const otherSuiteRun = bench({ id: 'b9', name: 'Other suite run', suiteKey: 'other-suite' });
+const liveRun = bench({ id: 'b3', name: 'Live run', status: 'running', progress: { total: 498, done: 10, byVerdict: { pass: 8, fail: 2, error: 0, skipped: 0 } } });
+
+const PATH = '/admin/settings/benchmarks/suites/knecta-fixture';
+
+function visit(user: MockUser = runner) {
+  return render(
+    <Routes>
+      <Route path="/admin/settings/benchmarks/suites/:key" element={<BenchmarkSuitePage />} />
+    </Routes>,
+    { wrapperOptions: { user, route: PATH } },
+  );
+}
+
+function setup(state: BenchmarkSuiteState, opts: { detail?: Partial<BenchmarkSuiteDetail>; changes?: Partial<BenchmarkSuiteChanges>; benchmarks?: BenchmarkListItem[] } = {}) {
+  vi.mocked(getBenchmarkSuite).mockResolvedValue(detail(state, opts.detail));
+  vi.mocked(getBenchmarkSuiteChanges).mockResolvedValue(changesOf(state === 'modified' ? 'modified' : 'factory', opts.changes));
+  vi.mocked(getBenchmarks).mockResolvedValue(list(opts.benchmarks ?? [factoryRun, modifiedRun, otherSuiteRun]));
+}
+
+let restoreViewport: (() => void) | null = null;
+
+describe('BenchmarkSuitePage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getOntology).mockResolvedValue({
+      id: 'o1',
+      name: 'Knecta fixture',
+      description: null,
+      semanticModelId: 'm1',
+      status: 'ready',
+      nodeCount: 213,
+      relationshipCount: 402,
+      errorMessage: null,
+      dataAgentEnabled: false,
+      createdByUserId: null,
+      createdAt: '2026-12-20T10:00:00.000Z',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+    });
+    vi.mocked(getSemanticModel).mockResolvedValue({
+      id: 'm1',
+      name: 'Knecta fixture',
+      description: null,
+      connectionId: 'c1',
+      databaseName: 'knecta_benchmark',
+      status: 'ready',
+      model: null,
+      modelVersion: 1,
+      tableCount: 13,
+      fieldCount: 90,
+      relationshipCount: 18,
+      metricCount: 8,
+      createdByUserId: null,
+      createdAt: '2026-12-20T10:00:00.000Z',
+      updatedAt: '2026-12-20T10:00:00.000Z',
+    } as never);
+  });
+  afterEach(() => {
+    restoreViewport?.();
+    restoreViewport = null;
+    vi.useRealTimers();
+  });
+
+  it('not installed: says what install creates and starts it', async () => {
+    setup('not_installed', { benchmarks: [] });
+    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', install: { ...installRow, status: 'installing' } });
+    visit();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Knecta fixture' })).toBeInTheDocument();
+    const panel = screen.getByRole('region', { name: 'Install this suite' });
+    expect(within(panel).getByText(/separate PostgreSQL database on the Knecta server with 13 tables and 3,712 rows/)).toBeInTheDocument();
+    expect(within(panel).getByText(/hidden from the Data Agent until you switch it on/)).toBeInTheDocument();
+    expect(within(panel).getByText(/8 verified examples/)).toBeInTheDocument();
+    expect(screen.getByText('Not installed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Restore factory settings/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Changes from factory' })).not.toBeInTheDocument();
+    expect(getBenchmarkSuiteChanges).not.toHaveBeenCalled();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Install Knecta fixture' }));
+    expect(installBenchmarkSuite).toHaveBeenCalledWith('knecta-fixture');
+  });
+
+  it('not installed: a viewer without benchmarks:run sees no Install button', async () => {
+    setup('not_installed', { benchmarks: [] });
+    visit(reader);
+    const panel = await screen.findByRole('region', { name: 'Install this suite' });
+    expect(within(panel).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(panel).getByText(/needs the benchmarks:run and ontologies:write permissions/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Run benchmark' })).not.toBeInTheDocument();
+  });
+
+  it('installing: shows progress and polls every 5 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    setup('installing', { detail: { semantics: null, ontology: null, layers: { ...detail('factory').layers, semanticModel: { editable: true, id: null }, ontology: { editable: true, id: null } } }, benchmarks: [] });
+    visit();
+    expect(await screen.findByText('Installing…')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Installing' })).toBeInTheDocument();
+    expect(screen.getByText('Updating every 5 seconds while work is under way.')).toBeInTheDocument();
+    expect(getBenchmarkSuite).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BENCHMARKS_POLL_MS);
+    });
+    await waitFor(() => expect(getBenchmarkSuite).toHaveBeenCalledTimes(2));
+  });
+
+  it('failed with SQL: shows the error, the admin SQL with a copy button, and Retry', async () => {
+    const adminSql = 'ALTER ROLE knecta CREATEDB CREATEROLE;';
+    setup('failed', {
+      detail: {
+        install: { ...installRow, status: 'failed', ontologyId: null, semanticModelId: null, errorMessage: 'The Knecta login cannot create databases', adminSql, retryable: true },
+        semantics: null,
+        ontology: null,
+        valueIndex: null,
+      },
+      benchmarks: [],
+    });
+    vi.mocked(installBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'installing', install: { ...installRow, status: 'installing' } });
+    visit();
+    const panel = await screen.findByRole('region', { name: 'Suite operation failed' });
+    expect(within(panel).getByRole('alert')).toHaveTextContent('The Knecta login cannot create databases');
+    expect(within(panel).getByLabelText('SQL for a PostgreSQL administrator')).toHaveTextContent(adminSql);
+    expect(within(panel).getByRole('button', { name: 'Copy SQL for a PostgreSQL administrator' })).toBeInTheDocument();
+    expect(screen.getByText('Install failed')).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Retry' }));
+    expect(installBenchmarkSuite).toHaveBeenCalledWith('knecta-fixture');
+  });
+
+  it('ready, factory: four layers, "As shipped", and the suite\'s benchmarks with their semantics', async () => {
+    setup('factory');
+    visit();
+    const chips = (await screen.findByText('Built in · v3')).closest('.MuiStack-root') as HTMLElement;
+    expect(within(chips).getByText('Factory')).toBeInTheDocument();
+    for (const name of ['Data', 'Semantic model', 'Ontology', 'Questions']) {
+      expect(screen.getByRole('region', { name: `${name} layer` })).toBeInTheDocument();
+    }
+    const data = screen.getByRole('region', { name: 'Data layer' });
+    expect(data).toHaveTextContent('13 tables · 3,712 rows');
+    expect(data).toHaveTextContent('Database knecta_benchmark');
+    const model = screen.getByRole('region', { name: 'Semantic model layer' });
+    expect(within(model).getByRole('link', { name: 'Edit semantic model' })).toHaveAttribute('href', '/semantic-models/m1');
+    const ontology = screen.getByRole('region', { name: 'Ontology layer' });
+    await waitFor(() => expect(ontology).toHaveTextContent('213 nodes · 402 relationships · value index 41 fields'));
+    expect(within(ontology).getByRole('link', { name: 'Open ontology' })).toHaveAttribute('href', '/ontologies/o1');
+    expect(within(ontology).getByRole('checkbox', { name: /Available in the Data Agent/ })).not.toBeChecked();
+    expect(within(ontology).queryByRole('button', { name: 'Rebuild' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Questions layer' })).toHaveTextContent('83 in 12 categories');
+
+    const changes = screen.getByRole('region', { name: 'Changes from factory' });
+    expect(await within(changes).findByText('As shipped')).toBeInTheDocument();
+
+    const table = await screen.findByRole('table', { name: 'Benchmarks on this suite' });
+    const factoryRow = within(table).getByText('DA3 guards, full suite').closest('tr')!;
+    expect(within(factoryRow).getByText('Factory')).toBeInTheDocument();
+    expect(within(factoryRow).getByText('86.7% (81.7 to 90.5)')).toBeInTheDocument();
+    const modifiedRow = within(table).getByText('Ship-date wording fix').closest('tr')!;
+    expect(within(modifiedRow).getByText('Modified')).toBeInTheDocument();
+    expect(within(table).queryByText('Other suite run')).not.toBeInTheDocument();
+    expect(getBenchmarks).toHaveBeenCalledWith(expect.objectContaining({ suiteKey: 'knecta-fixture' }));
+
+    expect(screen.getByRole('link', { name: 'Run benchmark' })).toHaveAttribute('href', '/admin/settings/benchmarks/new?suite=knecta-fixture');
+  });
+
+  it('ready, modified: lists the changes and restore names how many are discarded', async () => {
+    setup('modified');
+    vi.mocked(restoreBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'restoring', install: { ...installRow, status: 'restoring' } });
+    visit();
+    expect(await screen.findByText('Modified from factory')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Semantic model layer' })).toHaveTextContent('Modified · 3 changes');
+    const table = await screen.findByRole('table', { name: 'Changes from factory' });
+    const rel = within(table).getByText('orders → dim_date (ship date)').closest('tr')!;
+    expect(within(rel).getByText('Relationship')).toBeInTheDocument();
+    expect(within(rel).getByText('Description: "Ship date"')).toBeInTheDocument();
+    expect(within(rel).getByText('Description: "Date the order left the warehouse"')).toBeInTheDocument();
+    const metric = within(table).getByText('Net revenue').closest('tr')!;
+    expect(within(metric).getByText('Not present')).toBeInTheDocument();
+    expect(within(metric).getByText('SUM(quantity * unit_price)')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Restore factory settings' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Your 3 changes from factory are discarded.');
+    expect(dialog).toHaveTextContent('Past benchmark results are kept');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(restoreBenchmarkSuite).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Restore factory settings' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore factory settings' }));
+    await waitFor(() => expect(restoreBenchmarkSuite).toHaveBeenCalledWith('knecta-fixture'));
+  });
+
+  it('restore is disabled while a benchmark on the suite is live, and says why', async () => {
+    setup('modified', { benchmarks: [liveRun, factoryRun] });
+    visit();
+    await screen.findByText('Modified from factory');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restore factory settings' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Reload data' })).toBeDisabled();
+    expect(screen.getByText(/A benchmark on this suite is queued or running/)).toBeInTheDocument();
+    expect(restoreBenchmarkSuite).not.toHaveBeenCalled();
+  });
+
+  it('out of date: warns, disables Run benchmark and rebuilds the ontology', async () => {
+    setup('modified', {
+      detail: { ontology: { id: 'o1', name: 'Knecta fixture', status: 'ready', dataAgentEnabled: true, outOfDate: 'model_changed', builtAt: '2026-12-19T10:00:00.000Z' } },
+      changes: { ontologyOutOfDate: true, ontologyOutOfDateReason: 'model_changed' },
+    });
+    vi.mocked(rebuildOntology).mockResolvedValue({} as never);
+    visit();
+    const ontology = await screen.findByRole('region', { name: 'Ontology layer' });
+    expect(within(ontology).getByText(/Ontology out of date: the semantic model changed after the last build/)).toBeInTheDocument();
+    expect(screen.getByText('Rebuild the ontology before you run a benchmark.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Run benchmark' })).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(within(ontology).getByRole('button', { name: 'Rebuild' }));
+    await waitFor(() => expect(rebuildOntology).toHaveBeenCalledWith('o1'));
+  });
+
+  it('restoring: shows progress and keeps Restore disabled', async () => {
+    setup('restoring');
+    visit();
+    expect(await screen.findByText('Restoring factory settings…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore factory settings' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reload data' })).toBeDisabled();
+  });
+
+  it('a 409 from restore is shown in an error banner', async () => {
+    setup('modified');
+    vi.mocked(restoreBenchmarkSuite).mockRejectedValue(new Error('A benchmark on suite "knecta-fixture" is queued or running; wait for it or cancel it first'));
+    visit();
+    await screen.findByText('Modified from factory');
+    await userEvent.click(screen.getByRole('button', { name: 'Restore factory settings' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore factory settings' }));
+    expect(await screen.findByText(/is queued or running; wait for it or cancel it first/)).toBeInTheDocument();
+  });
+
+  it('reload data asks first, then starts it', async () => {
+    setup('factory');
+    vi.mocked(reloadBenchmarkSuiteData).mockResolvedValue({ key: 'knecta-fixture', status: 'reloading', install: { ...installRow, status: 'reloading' } });
+    visit();
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload data' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reload data' }));
+    await waitFor(() => expect(reloadBenchmarkSuiteData).toHaveBeenCalledWith('knecta-fixture'));
+  });
+
+  it('switches the ontology on in the Data Agent', async () => {
+    setup('factory');
+    vi.mocked(updateOntology).mockResolvedValue({} as never);
+    visit();
+    const ontology = await screen.findByRole('region', { name: 'Ontology layer' });
+    await userEvent.click(within(ontology).getByRole('checkbox', { name: /Available in the Data Agent/ }));
+    await waitFor(() => expect(updateOntology).toHaveBeenCalledWith('o1', { dataAgentEnabled: true }));
+  });
+
+  it('view questions: a read-only list with reference SQL', async () => {
+    setup('factory');
+    vi.mocked(getBenchmarkSuiteQuestions).mockResolvedValue({
+      key: 'knecta-fixture',
+      version: 3,
+      categories: { simple: 1, cannot_answer: 1 },
+      total: 2,
+      questions: [
+        { id: 'q01', question: 'How many customers are there?', category: 'simple', referenceSql: 'SELECT COUNT(*) FROM customers', expect: null, followUpOf: null, orderMatters: false, tolerance: null },
+        { id: 'q02', question: 'What is our churn?', category: 'cannot_answer', referenceSql: null, expect: 'cannot_answer', followUpOf: null, orderMatters: false, tolerance: null },
+      ],
+    });
+    visit();
+    await userEvent.click(await screen.findByRole('button', { name: 'View questions' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Questions of Knecta fixture' });
+    expect(await within(dialog).findByText('How many customers are there?')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Reference SQL of q01')).toHaveTextContent('SELECT COUNT(*) FROM customers');
+    expect(within(dialog).getByText('Graded by its expected outcome: cannot_answer')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('textbox', { name: /question/i })).not.toBeInTheDocument();
+  });
+
+  it('phone: layers stack and the changes become cards', async () => {
+    restoreViewport = mockViewportWidth(390);
+    setup('modified');
+    visit();
+    expect(await screen.findByRole('region', { name: 'Data layer' })).toBeInTheDocument();
+    const changes = screen.getByRole('region', { name: 'Changes from factory' });
+    await waitFor(() => expect(within(changes).getByText('Net revenue')).toBeInTheDocument());
+    expect(within(changes).queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('an unknown suite shows the error', async () => {
+    vi.mocked(getBenchmarkSuite).mockRejectedValue(new Error('Unknown benchmark suite "nope"'));
+    vi.mocked(getBenchmarks).mockResolvedValue(list([]));
+    visit();
+    expect(await screen.findByText('Unknown benchmark suite "nope"')).toBeInTheDocument();
+  });
+});
+
+describe('describeChange', () => {
+  it('shows only the properties that differ, "Not present" and "Removed"', () => {
+    expect(describeChange(threeChanges[2])).toEqual({ factory: 'Synonyms: none', current: 'Synonyms: ["client","account"]' });
+    expect(describeChange({ kind: 'dataset', name: 'x', change: 'removed', factory: { description: 'Old' }, current: null })).toEqual({ factory: 'Old', current: 'Removed' });
+  });
+});
