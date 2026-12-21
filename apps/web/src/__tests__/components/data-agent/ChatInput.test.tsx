@@ -59,7 +59,7 @@ describe('ChatInput', () => {
       const sendButton = screen.getByRole('button');
       await user.click(sendButton);
 
-      expect(mockOnSend).toHaveBeenCalledWith('Test question');
+      expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
     });
 
     it('clears input after sending', async () => {
@@ -86,7 +86,7 @@ describe('ChatInput', () => {
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, 'Test question{Enter}');
 
-      expect(mockOnSend).toHaveBeenCalledWith('Test question');
+      expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
     });
 
     it('multiline input is supported', async () => {
@@ -112,7 +112,7 @@ describe('ChatInput', () => {
       const input = screen.getByPlaceholderText('Ask a question about your data...');
       await user.type(input, '  Test question  {Enter}');
 
-      expect(mockOnSend).toHaveBeenCalledWith('Test question');
+      expect(mockOnSend).toHaveBeenCalledWith('Test question', 'standard');
     });
 
     it('does not send empty or whitespace-only messages', () => {
@@ -368,4 +368,55 @@ describe('ChatInput', () => {
     });
   });
 
+  describe('Standard / Deep research toggle (DA4.16)', () => {
+    it('is absent while Deep research is off', () => {
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
+      expect(screen.queryByRole('group', { name: 'Answer mode' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Deep research' })).not.toBeInTheDocument();
+    });
+
+    it('starts on Standard, with no hint', () => {
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      expect(screen.getByRole('group', { name: 'Answer mode' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByTestId('deep-research-hint')).not.toBeInTheDocument();
+    });
+
+    it('shows the hint under Deep research', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      await user.click(screen.getByRole('button', { name: 'Deep research' }));
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('deep-research-hint')).toHaveTextContent('Investigates step by step. Usually 1 to 4 minutes.');
+    });
+
+    it('sends the chosen mode and returns to Standard after sending', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      await user.click(screen.getByRole('button', { name: 'Deep research' }));
+      await user.type(screen.getByRole('textbox'), 'Why did cost rise?{Enter}');
+      expect(mockOnSend).toHaveBeenCalledWith('Why did cost rise?', 'deep_research');
+      expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByTestId('deep-research-hint')).not.toBeInTheDocument();
+
+      await user.type(screen.getByRole('textbox'), 'And in Q2?{Enter}');
+      expect(mockOnSend).toHaveBeenLastCalledWith('And in Q2?', 'standard');
+    });
+
+    it('is keyboard accessible', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} researchAvailable />);
+      screen.getByRole('button', { name: 'Deep research' }).focus();
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('sends Standard when the control is hidden', async () => {
+      const user = userEvent.setup();
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
+      await user.type(screen.getByRole('textbox'), 'Hello{Enter}');
+      expect(mockOnSend).toHaveBeenCalledWith('Hello', 'standard');
+    });
+  });
 });

@@ -42,3 +42,35 @@ export function focusInsightsSql(timeoutMs = 4000, intervalMs = 100): () => void
   timer = window.setTimeout(tick, 0);
   return () => window.clearTimeout(timer);
 }
+
+/** The group of a research finding's queries in the open Insights panel (DA4.16), or null. */
+export function findInsightsFindingGroup(findingId: string, root: ParentNode = document): HTMLElement | null {
+  const groups = root.querySelectorAll<HTMLElement>('[data-insights-finding]');
+  for (const g of Array.from(groups)) {
+    if (g.getAttribute('data-insights-finding') === findingId) return g;
+  }
+  return null;
+}
+
+/**
+ * "View queries" of a research finding (DA4.16, #349): once the panel shows
+ * the finding's group, open it and scroll it into view (polls up to
+ * `timeoutMs`). Returns a cancel function.
+ */
+export function focusInsightsFinding(findingId: string, timeoutMs = 4000, intervalMs = 100): () => void {
+  const started = Date.now();
+  let timer: number | undefined;
+  const tick = () => {
+    const group = findInsightsFindingGroup(findingId);
+    if (group) {
+      // The group's own summary is its first; inner buttons are left alone
+      const summary = group.querySelector<HTMLElement>('.MuiAccordionSummary-root');
+      if (summary?.getAttribute('aria-expanded') === 'false') summary.click();
+      group.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (Date.now() - started < timeoutMs) timer = window.setTimeout(tick, intervalMs);
+  };
+  timer = window.setTimeout(tick, 0);
+  return () => window.clearTimeout(timer);
+}
