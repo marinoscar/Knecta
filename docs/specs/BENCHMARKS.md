@@ -1,24 +1,32 @@
 # Benchmarks
 
-**Status: design, not built.** This document specifies the Benchmarks feature of Knecta. Nothing in it is shipped until the issues of epic #237 are merged. The screens are mocks with sample numbers; no benchmark was run to produce them.
+**Status: shipped.** Built in epic #237. The screenshots below are of the real pages rendered from fixtures (no benchmark was run for them). No paid LLM benchmark has been run: the owner provided no key. Where this document describes something that was **not built**, it says so (search for "Not built").
 
 - Epic: #237 (`[EPIC BM] Benchmarks: measure the Data Agent and the ontology in the product`)
-- Mocks (dark theme): see "Mocks" below
+- Screens (dark theme): see "Screens" below; the original design mocks are kept in `docs/benchmarks/`
 - Related specs: `docs/specs/DATA_AGENT.md` (§14 is today's command-line benchmark), `docs/specs/ONTOLOGY.md`, `docs/specs/SEMANTIC-MODELS.md`, `docs/specs/SETTINGS.md`, `docs/TESTING.md`
 
-## Mocks
+## Screens
 
-Dark theme. The PNG is the picture; the HTML is the same screen as a self-contained page. Sample numbers only.
+Real screenshots of the pages, dark theme, desktop, regenerated with `scripts/ux-screens/web.mjs` (headful Chromium under `xvfb-run -a`) from fixtures: the numbers are sample numbers, not a measured result.
 
-| Screen | Picture | HTML | Section |
-|---|---|---|---|
-| Benchmarks list | [01-benchmarks-list.png](../benchmarks/screens/01-benchmarks-list.png) | [01-benchmarks-list.html](../benchmarks/mocks/01-benchmarks-list.html) | §11.1 |
-| New benchmark | [02-new-benchmark.png](../benchmarks/screens/02-new-benchmark.png) | [02-new-benchmark.html](../benchmarks/mocks/02-new-benchmark.html) | §11.2 |
-| Benchmark detail | [03-benchmark-detail.png](../benchmarks/screens/03-benchmark-detail.png) | [03-benchmark-detail.html](../benchmarks/mocks/03-benchmark-detail.html) | §11.3 |
-| Compare with baseline | [04-compare-with-baseline.png](../benchmarks/screens/04-compare-with-baseline.png) | [04-compare-with-baseline.html](../benchmarks/mocks/04-compare-with-baseline.html) | §11.4 |
-| Trial drill-down | [05-trial-drill-down.png](../benchmarks/screens/05-trial-drill-down.png) | [05-trial-drill-down.html](../benchmarks/mocks/05-trial-drill-down.html) | §11.5 |
-| Suite and factory settings | [06-suite-factory-settings.png](../benchmarks/screens/06-suite-factory-settings.png) | [06-suite-factory-settings.html](../benchmarks/mocks/06-suite-factory-settings.html) | §5 |
-| Ontology availability | [07-ontology-availability.png](../benchmarks/screens/07-ontology-availability.png) | [07-ontology-availability.html](../benchmarks/mocks/07-ontology-availability.html) | §6 |
+| Screen | Screenshot | Section |
+|---|---|---|
+| Benchmarks list | [web-benchmarks-list-desktop-dark.png](../ux/screenshots/web-benchmarks-list-desktop-dark.png) | §11.1 |
+| New benchmark | [web-benchmarks-new-desktop-dark.png](../ux/screenshots/web-benchmarks-new-desktop-dark.png) | §11.2 |
+| Benchmark detail | [web-benchmarks-detail-desktop-dark.png](../ux/screenshots/web-benchmarks-detail-desktop-dark.png) | §11.3 |
+| Compare with baseline | [web-benchmarks-compare-desktop-dark.png](../ux/screenshots/web-benchmarks-compare-desktop-dark.png) | §11.4 |
+| Trial drill-down | [web-benchmarks-trial-desktop-dark.png](../ux/screenshots/web-benchmarks-trial-desktop-dark.png) | §11.5 |
+| Suite and factory settings | [web-benchmarks-suite-desktop-dark.png](../ux/screenshots/web-benchmarks-suite-desktop-dark.png) | §5 |
+| Ontology availability | Mock only: [07-ontology-availability.png](../benchmarks/screens/07-ontology-availability.png) ([HTML](../benchmarks/mocks/07-ontology-availability.html)). The built switch is on the Ontologies page and the ontology page; it was not captured | §6 |
+
+The design mocks (PNG and self-contained HTML, sample numbers) stay in `docs/benchmarks/screens/` and `docs/benchmarks/mocks/` as the record of the design.
+
+## End-to-end proof
+
+- **Test.** `apps/api/test/benchmarks-e2e.pg.integration.spec.ts` (opt-in, `BENCHMARK_E2E_IT=1`) runs the feature through the real HTTP API on a real PostgreSQL and Neo4j with a fake chat model and fake embeddings: install `knecta-fixture`, component checks, a two-arm benchmark (ontology and schema-only control), the scorecard, a second benchmark and its compare, a semantic model edit (state `modified`) and the restore (state `factory`). It needs no key and spends nothing.
+- **CI.** The job "Benchmarks End to End (fake model)" in `.github/workflows/ci.yml` (`benchmarks-e2e`) starts PostgreSQL 16 and Neo4j 5 service containers and runs that test when the API paths change.
+- **Live run: not run — no provider key was provided by the owner.** No accuracy, lift, cost or latency figure of a real model exists for this feature yet; the fake model proves the wiring, not the Data Agent's quality.
 
 ## 1. Purpose
 
@@ -134,7 +142,7 @@ The gold model measures the Data Agent on semantics a person wrote. Generated se
 
 **Restore and uninstall.** Restore factory settings keeps the generated variant: it cost tokens and the data it was made from is the same pack. `POST .../restore` with `{ "removeGenerated": true }` deletes it as well. Uninstall always deletes it. Restore, reload and uninstall answer 409 `SUITE_BUSY` while a generation runs; a generation is refused while the suite is busy or a benchmark on it is live.
 
-**Cost.** The run's tokens are priced call by call with `costOfAnswer` (`src/llm/pricing.ts`, price overrides of `benchmarks.prices` included) and stored with the variant; an unpriced model makes the cost a lower bound (`known: false`). For a benchmark estimate, `GeneratedSemanticsService.estimate(key, prices)` gives the generation cost apart from the trials: zero when a current variant is cached; otherwise the last generation's tokens at today's prices (`basis: last_generation`), or no figure (`basis: none`, `usd: null`) when no generation has run. Today the command-line runner creates it with an upsert (`apps/api/test/benchmark/lib/bootstrap.ts`, `BENCH_EMAIL`, no roles); the install does the same.
+**Cost.** The run's tokens are priced call by call with `costOfAnswer` (`src/llm/pricing.ts`, price overrides of `benchmarks.prices` included) and stored with the variant; an unpriced model makes the cost a lower bound (`known: false`). For a benchmark estimate, `GeneratedSemanticsService.estimate(key, prices)` gives the generation cost apart from the trials (there is no dedicated generation-estimate route: it is the `generation` line of `POST /api/benchmarks/estimate`, which the web reads): zero when a current variant is cached; otherwise the last generation's tokens at today's prices (`basis: last_generation`), or no figure (`basis: none`, `usd: null`) when no generation has run. Today the command-line runner creates it with an upsert (`apps/api/test/benchmark/lib/bootstrap.ts`, `BENCH_EMAIL`, no roles); the install does the same.
 
 ### 4.4 The scale pack (BM.22)
 
@@ -256,7 +264,7 @@ Checked by downloading each file through the session's network proxy and hashing
 
 ## 5. Editing the suite and restoring factory settings
 
-![Suite page: layers, changes from factory, restore](../benchmarks/screens/06-suite-factory-settings.png)
+![Suite page: layers, changes from factory, restore](../ux/screenshots/web-benchmarks-suite-desktop-dark.png)
 
 The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers of an installed suite and what the owner can do with each:
 
@@ -285,7 +293,7 @@ Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connectio
 
 ## 6. Ontology availability in the Data Agent
 
-![Ontologies list with the availability switch](../benchmarks/screens/07-ontology-availability.png)
+![Ontologies list with the availability switch (design mock)](../benchmarks/screens/07-ontology-availability.png)
 
 A new switch on every ontology, **Available in the Data Agent**. It is a general feature, not only for benchmarks: it lets an owner keep a draft, a retired or a benchmark ontology out of people's way without deleting it.
 
@@ -347,7 +355,7 @@ Chat lists and counts are per owner (`ownerId`), so benchmark chats owned by the
 
 ### 8.2 Grading
 
-Today's runner grades with `gradeRun` (`apps/api/test/benchmark/lib/grade.ts`) and `compareResultSets` (`lib/compare.ts`): outcome, rows, and for `information` no SQL. Those rules move unchanged into the product and become named checks. `declared_joins`, and `no_sql` for `cannot_answer`, are additions of the product. Today an outcome of `error` is graded `fail`; the product separates it as the `error` verdict below. Any such change raises the suite version.
+The command-line runner grades with `gradeRun` (`apps/api/test/benchmark/lib/grade.ts`) and `compareResultSets` (`lib/compare.ts`): outcome, rows, and for `information` no SQL. The product grades with `gradeTrial` (`grading/trial-grade.ts`) and shares the row comparison and the scorecard code, but **the developer runner keeps its own `gradeRun` and does not apply `declared_joins`**, so the two accuracies can differ on the same answers (`docs/TESTING.md`, "The developer runner"). The rules became named checks in the product. `declared_joins`, and `no_sql` for `cannot_answer`, are additions of the product. Today an outcome of `error` is graded `fail`; the product separates it as the `error` verdict below. Any such change raises the suite version.
 
 | Check | Passes when |
 |---|---|
@@ -444,35 +452,35 @@ How the API applies these rules (BM.12, #249). The pure logic is in `apps/api/sr
 
 ## 11. Screens
 
-All pages compose the kit in `apps/web/src/ui`, read colours from the theme only, and use `@mui/x-charts`. Each chart has the same numbers as a table beside or under it. Verified at 360, 390, 768, 900, 1024 and 1440 px in light and dark.
+All pages compose the kit in `apps/web/src/ui`, read colours from the theme only, and use `@mui/x-charts`. Each chart has the same numbers as a table beside or under it. The screenshots above are desktop and dark only; other widths and light mode were not captured for this document.
 
 ### 11.1 Benchmarks (`/admin/settings/benchmarks`)
 
-![Benchmarks list](../benchmarks/screens/01-benchmarks-list.png)
+![Benchmarks list](../ux/screenshots/web-benchmarks-list-desktop-dark.png)
 
-Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state; the public packs (§4.6), each with its publisher, licence and download size, and a **Download and install** button that opens a confirmation stating the source (publisher, homepage, download host), the licence with its note, the size and the grading rule, with a choice between the stratified sample and every question. Nothing is requested until the administrator confirms; a missing checksum or supplied file is shown there and disables the button. A running benchmark shows its progress; an unhealthy one shows "Headline withheld".
+Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state; the public packs (§4.6), each with its publisher, licence and download size, and a **Download and install** button that opens a confirmation stating the source (publisher, homepage, download host), the licence with its note, the size and the grading rule, with a choice between the stratified sample and every question. Nothing is requested until the administrator confirms; a missing checksum or supplied file is shown there and disables the button. A running benchmark shows its progress; an unhealthy one shows "Headline withheld". The page has four sections (Component checks, Answer benchmarks, Suites with the ontology suites `ontology:<id>` and their state, Public packs) and polls every 5 seconds while anything is live. **Not built:** the "Benchmark suite" chip on the Ontologies list (§6); the Ontologies page has the availability switch only.
 
 ### 11.2 New benchmark (`/admin/settings/benchmarks/new`)
 
-![New benchmark form](../benchmarks/screens/02-new-benchmark.png)
+![New benchmark form](../ux/screenshots/web-benchmarks-new-desktop-dark.png)
 
-Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
+Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. The per-arm **Semantics** select (Gold or Generated) and ontology suites (`ontology:<id>`) in the suite choice come with #295. **Not built:** a control for `hints` (public packs): the API accepts it, the form does not. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
 
 ### 11.3 Benchmark detail (`/admin/settings/benchmarks/:id`)
 
-![Benchmark detail](../benchmarks/screens/03-benchmark-detail.png)
+![Benchmark detail](../ux/screenshots/web-benchmarks-detail-desktop-dark.png)
 
-Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers; every question for every arm (all pass, mixed, none); the questions that did not always pass, with the most common reason and a link to a trial. Polls every 5 seconds while live.
+Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers; every question for every arm (all pass, mixed, none), where selecting a cell narrows the trials list below to that question and arm; the questions that did not always pass, with the most common reason and a link to a trial; the trials list with filters. Actions: Run again, Compare with…, Export (JSON or CSV), Cancel while live, Delete (with an option to delete the trial chats) when ended. Polls every 5 seconds while live.
 
 ### 11.4 Compare (`/admin/settings/benchmarks/:id/compare/:baseline`)
 
-![Compare with baseline](../benchmarks/screens/04-compare-with-baseline.png)
+![Compare with baseline](../ux/screenshots/web-benchmarks-compare-desktop-dark.png)
 
 ### 11.5 Trial (`/admin/settings/benchmarks/:id/trials/:trialId`)
 
-![Trial drill-down](../benchmarks/screens/05-trial-drill-down.png)
+![Trial drill-down](../ux/screenshots/web-benchmarks-trial-desktop-dark.png)
 
-The named checks, reference SQL beside generated SQL with row counts, the context pack and the join path the resolver returned, guard outcomes, the model calls, and the same question across arms and attempts. "Open full trace" shows the existing trace panel and needs `data_agent:read` as well, because prompts can hold indexed values.
+The named checks, reference SQL beside generated SQL with row counts, the context pack and the join path the resolver returned, guard outcomes, the model calls, and the same question across arms and attempts. "Open full trace" opens the trace in a dialog (the Data Agent's traces panel) and needs `data_agent:read` as well, because prompts can hold indexed values. It calls `GET /api/benchmarks/:id/trials/:trialId/traces` (#281), not the Data Agent's owner-only route; each view is audited as `benchmark.trace_viewed` (ids only). A trial whose chat was deleted says "Chat removed" and still renders from the trial row.
 
 The trial detail's `grounding` (BM.27, #293) feeds the context pack and join path sections. It is read only from what the trial already stored, the assistant message metadata the agent wrote; the API makes no LLM call and no warehouse query for it, and it carries dataset and relationship names only, never a value:
 
@@ -515,28 +523,28 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `GET /api/benchmarks/suites/:key` | read | Layers, counts, factory or modified |
 | `GET /api/benchmarks/suites/:key/changes` | read | Differences from factory |
 | `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |
-| `POST /api/benchmarks/suites/:key/install` | run (+ `ontologies:write`) | 202; idempotent; 409 `SUITE_BUSY` |
-| `POST /api/benchmarks/suites/:key/reload-data` | run (+ `ontologies:write`) | 202; 409 while a benchmark is live |
+| `POST /api/benchmarks/suites/:key/install` | run (+ `ontologies:write`) | 202; idempotent; 409 `SUITE_BUSY`; a public pack's key answers 409 `PUBLIC_PACK` |
+| `POST /api/benchmarks/suites/:key/reload-data` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while the suite is busy |
 | `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live; `{ "removeGenerated": true }` also deletes the generated variant |
-| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200), generated variant included; 409 while a benchmark is live |
+| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200 `{ key, uninstalled: true }`), generated variant included; 409 `BENCHMARK_RUNNING` while a benchmark is live, `SUITE_BUSY` while busy |
 | `GET /api/benchmarks/suites/:key/generated` | read | Generated variant: status, run tokens, cost, stale, score (§4.3) |
-| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens |
+| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens; 409 `SUITE_NOT_READY`, `SUITE_BUSY`, `BENCHMARK_RUNNING` |
 | `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology |
 | `GET /api/benchmarks/public-packs`, `GET /api/benchmarks/public-packs/:key` | read | Public packs (§4.6): source, licence, files with host, size and checksum status, supplied files, blockers, grading rule, hints, sample option, install state |
 | `POST /api/benchmarks/public-packs/:key/install` | run | 202; body `{ "acknowledgeSourceAndLicence": true, "sampleSize"?: n \| null }` (400 `VALIDATION_ERROR` without the acknowledgement); 409 `CHECKSUM_UNKNOWN`, `SUPPLIED_FILE_MISSING`, `SUITE_BUSY` |
 | `DELETE /api/benchmarks/public-packs/:key` | run | Uninstall; `?deleteFiles=true` also deletes the downloads |
 | `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
-| `POST /api/benchmarks/estimate` | read (+ `ontologies:read` for `ontology:<id>`) | Trials, spend range, time |
+| `POST /api/benchmarks/estimate` | read (+ `ontologies:read` for `ontology:<id>`) | Trials, spend range, time; when an arm uses generated semantics, a separate `generation` line (there is no dedicated generation-estimate route) |
 | `GET /api/benchmarks`, `POST /api/benchmarks` | read, run (+ `ontologies:read` for `ontology:<id>`) | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
 | `GET /api/benchmarks/:id` | read | Settings, status, progress, spend |
-| `GET /api/benchmarks/:id/trials`, `GET /api/benchmarks/:id/trials/:trialId` | read | Filters: status, verdict, arm, category, question |
+| `GET /api/benchmarks/:id/trials`, `GET /api/benchmarks/:id/trials/:trialId` | read | Filters: status, verdict, arm, category, question (the web's grid cell sets question and arm). The detail carries `grounding` (§11.5) and `trace` (chat and message ids) only when the caller also has `data_agent:read` |
 | `GET /api/benchmarks/:id/trials/:trialId/traces` | read and `data_agent:read` | The trial's full LLM trace, same shape as the Data Agent traces route (which stays owner-only); 404 when the trial has no chat or its chat's `benchmark_id` is not `:id`; audit event (#281) |
 | `GET /api/benchmarks/:id/scorecard` | read | Live or cached |
-| `GET /api/benchmarks/:id/compare?baseline=` | read | §10 |
+| `GET /api/benchmarks/:id/compare?baseline=` | read | §10; 400 `NO_BASELINE`, `INVALID_BASELINE`; 409 `BENCHMARK_SUITE_MISMATCH` |
 | `PATCH /api/benchmarks/:id` | run | `{ baselineId }` (or null): remember a baseline of the same suite and version (§10) |
-| `GET /api/benchmarks/:id/export?format=json\|csv` | read | Audit event |
-| `POST /api/benchmarks/:id/cancel` | run | |
-| `DELETE /api/benchmarks/:id` | run | 409 while live; `?deleteChats=true` also removes the trial chats |
+| `GET /api/benchmarks/:id/export?format=json\|csv` | read | An attachment, not the `{ data }` envelope; **20 per user per minute**, then 429 `TOO_MANY_REQUESTS` with `Retry-After`; audited `benchmark.exported` |
+| `POST /api/benchmarks/:id/cancel` | run | 200; 409 `BENCHMARK_NOT_LIVE` once ended |
+| `DELETE /api/benchmarks/:id` | run | 204; 409 `BENCHMARK_LIVE` while queued or running (cancel first); `?deleteChats=true` also removes the trial chats |
 | `PATCH /api/ontologies/:id` | `ontologies:write` | `dataAgentEnabled` (§6) |
 
 No MCP tool starts, reads or changes a benchmark: it spends money and is an administrator's feature.
@@ -566,7 +574,7 @@ How it is built (BM.18, #255):
 - **Reply.** One JSON object: `{"status":"answer","sql":"..."}` or `{"status":"cannot_answer","reason":"..."}` (`control-prompt.ts`, `parseControlReply`). Anything else is recorded as the error `invalid_control_output` (a `fail`, `agent_error`), never guessed into an answer. A cannot-answer runs no SQL. SQL that still fails its dry run after the one repair, or that the read-only validator rejects (also after a repair), is the error `query_failed (validate)` and never runs.
 - **Clarification.** The control arm has no clarification outcome (the issue limits it to SQL or cannot answer), so the router's clarification and ambiguous-date rules are not given to it; a question that expects a clarification is a fail for the control arm.
 - **Shared rules.** `apps/api/src/data-agent/agent/prompts/output-rules.prompt.ts` holds `SQL_DIALECT_NOTES` and `SQL_OUTPUT_RULE` (no artificial LIMIT, NULLs, `DATE_TRUNC` for time groupings, aliases, row order). The router prompt and the control prompt both use them; the router's text is byte-identical to before the extraction (`control/__tests__/output-rules-parity.spec.ts`).
-- **Schema dump.** `buildSchemaDump(schema.sql)` (`control/schema-dump.ts`, format 1): one block per table in DDL order, columns with their declared type and `NOT NULL`, then the primary key, unique keys and foreign keys the DDL declares. A relationship the database does not declare (for example `stores.manager_id`) is not in it. The text is stored with the pack (`packs/<key>/schema-dump.txt`, manifest `files.schemaDump`) and is part of the pack fingerprint; a test regenerates it and compares. The built-in pack moved to version 3 for it, so an installed suite of version 2 needs a restore or reinstall before the next benchmark.
+- **Schema dump.** `buildSchemaDump(schema.sql)` (`control/schema-dump.ts`, format 1): one block per table in DDL order, columns with their declared type and `NOT NULL`, then the primary key, unique keys and foreign keys the DDL declares. A relationship the database does not declare (for example `stores.manager_id`) is not in it. The text is stored with the pack (`packs/<key>/schema-dump.txt`, manifest `files.schemaDump`) and is part of the pack fingerprint; a test regenerates it and compares. The built-in pack moved to version 3 for it, so an installed suite of version 2 needs a restore (or reinstall) before the next benchmark; a start on the old version answers 409 `SUITE_VERSION_MISMATCH`.
 - **Ontology lift** (`computeOntologyLift`, scorecard version 2). A pair is a `schema_only` arm and an `ontology` arm with the same `provider` and the same `model` setting (both unset counts as the same). `accuracyDeltaPoints` is ontology accuracy minus control accuracy in points (two decimals; null when either arm has no judged trial). Per question judged in both arms, an arm passes when more than half of its judged trials passed; fixed = control fails and ontology passes, broken = the reverse. No pair: `ontologyLift` is null and every surface shows "Not measured".
 
 ## 15. Cost and who pays
@@ -619,6 +627,8 @@ The implementation is proven with unit and integration tests against a fake prov
 | #259 | [BM.22] Ship a scale pack: a wide synthetic warehouse with exact semantics | 5 · Lift and more suites | #243, #246 |
 | #260 | [BM.23] Command line, workflow and repository rules for benchmarks | 6 · Proof | #248, #249 |
 | #261 | [BM.24] Prove it end to end and capture the real screenshots | 6 · Proof | #251, #252, #253, #254, #255 |
+
+All issues of the epic are built, except that BM.24 (#261) has no live paid run (see "End-to-end proof"). #295 adds the semantics select and ontology suites to the web form.
 
 Phase 1 issues can run in parallel once the spec is merged; the web issues of phase 4 can start as soon as the endpoints they call exist; phase 5 issues are independent of each other.
 

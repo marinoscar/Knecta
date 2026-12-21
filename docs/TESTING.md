@@ -664,6 +664,18 @@ app benchmarks cancel <id>
 - Every command takes `--json` for the raw API object. Errors print the API's message and code (for example `[BENCHMARK_RUNNING]`) and exit 1.
 - Code: `tools/app/src/commands/benchmarks.ts`; tests against a fake API: `tools/app/test/commands/benchmarks.spec.ts` (`cd tools/app && npm test`).
 
+### End-to-end test (fake model)
+
+`apps/api/test/benchmarks-e2e.pg.integration.spec.ts` runs the whole feature through the HTTP API on a real PostgreSQL and Neo4j with a fake chat model and fake embeddings (install, component checks, a two-arm benchmark, scorecard, compare, edit and restore). It spends nothing and needs no key. Opt-in:
+
+```bash
+cd apps/api
+BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NAME=knecta_benchmark_e2e \
+  NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... npx jest --config ./test/jest.config.js benchmarks-e2e.pg -w 1
+```
+
+CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
+
 ### The developer runner
 
 `npm run benchmark:data-agent` (`apps/api/test/benchmark/run.ts`) runs the same pack through `DataAgentAgentService.executeAgent` without a running API, for a developer measuring an agent change locally. It needs PostgreSQL, Neo4j and a real LLM key, and spends tokens. It shares the pack (`src/benchmarks/packs/`), the grading code (`src/benchmarks/grading/`) and the scorecard code (`src/benchmarks/scorecard/`) with the product. It runs one configuration (one arm, ontology mode) and stops with a list of what is missing if the environment is incomplete.
