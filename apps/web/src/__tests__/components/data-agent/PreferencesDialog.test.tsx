@@ -163,6 +163,46 @@ describe('PreferencesDialog', () => {
     });
   });
 
+  describe('Assumed Badge', () => {
+    const assumedPref: AgentPreference = {
+      id: 'pref-4',
+      userId: 'user-1',
+      ontologyId: null,
+      key: 'Which region?',
+      value: 'All regions',
+      source: 'auto_assumed',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    it('shows an "assumed" badge, not "auto", for auto_assumed preferences', () => {
+      render(<PreferencesDialog {...defaultProps} preferences={[assumedPref]} />);
+
+      expect(screen.getByText('assumed')).toBeInTheDocument();
+      expect(screen.queryByText('auto')).not.toBeInTheDocument();
+    });
+
+    it('explains the "assumed" badge in a tooltip', async () => {
+      const user = userEvent.setup();
+      render(<PreferencesDialog {...defaultProps} preferences={[assumedPref]} />);
+
+      await user.hover(screen.getByText('assumed'));
+
+      expect(
+        await screen.findByText(
+          'Saved from a default assumption you proceeded with, not an answer you gave',
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it('does not show "assumed" for auto_captured or manual preferences', () => {
+      render(<PreferencesDialog {...defaultProps} preferences={mockGlobalPrefs} />);
+
+      expect(screen.getByText('auto')).toBeInTheDocument();
+      expect(screen.queryByText('assumed')).not.toBeInTheDocument();
+    });
+  });
+
   // Helper: find the Add icon button in the add form row (it shares a parent Box
   // with the two text inputs; it has an AddIcon child SVG)
   function getAddButton() {

@@ -6,7 +6,7 @@ import {
   deleteAgentPreference,
   clearAgentPreferences,
 } from '../services/api';
-import type { AgentPreference } from '../services/api';
+import type { AgentPreference, AgentPreferenceSource } from '../services/api';
 
 export function useAgentPreferences() {
   const [preferences, setPreferences] = useState<AgentPreference[]>([]);
@@ -31,7 +31,7 @@ export function useAgentPreferences() {
       ontologyId?: string | null;
       key: string;
       value: string;
-      source?: 'manual' | 'auto_captured';
+      source?: AgentPreferenceSource;
     }) => {
       try {
         const pref = await createAgentPreference(data);

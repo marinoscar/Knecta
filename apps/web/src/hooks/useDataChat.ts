@@ -11,6 +11,8 @@ export interface PreferenceSuggestion {
   key: string;
   value: string;
   question: string;
+  /** 'auto_captured' for an answer the user gave, 'auto_assumed' for a default they proceeded with. */
+  source?: 'auto_captured' | 'auto_assumed';
 }
 
 interface UseDataChatResult {
@@ -20,7 +22,7 @@ interface UseDataChatResult {
   isStreaming: boolean;
   streamEvents: DataAgentStreamEvent[];
   preferenceSuggestions: PreferenceSuggestion[];
-  autoSavedPreferences: Array<{ key: string; value: string }>;
+  autoSavedPreferences: Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>;
   error: string | null;
   loadChat: (id: string) => Promise<void>;
   sendMessage: (content: string) => Promise<void>;
@@ -43,7 +45,9 @@ export function useDataChat(): UseDataChatResult {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamEvents, setStreamEvents] = useState<DataAgentStreamEvent[]>([]);
   const [preferenceSuggestions, setPreferenceSuggestions] = useState<PreferenceSuggestion[]>([]);
-  const [autoSavedPreferences, setAutoSavedPreferences] = useState<Array<{ key: string; value: string }>>([]);
+  const [autoSavedPreferences, setAutoSavedPreferences] = useState<
+    Array<{ key: string; value: string; source?: 'auto_captured' | 'auto_assumed' }>
+  >([]);
   const [error, setError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatRef = useRef<DataChat | null>(null);
@@ -284,7 +288,11 @@ export function useDataChat(): UseDataChatResult {
                   case 'preference_auto_saved':
                     if (event.preferences && Array.isArray(event.preferences)) {
                       setAutoSavedPreferences(
-                        event.preferences as Array<{ key: string; value: string }>,
+                        event.preferences as Array<{
+                          key: string;
+                          value: string;
+                          source?: 'auto_captured' | 'auto_assumed';
+                        }>,
                       );
                     }
                     break;

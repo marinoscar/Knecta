@@ -27,6 +27,7 @@ import {
   Add as AddIcon,
   AutoFixHigh as AutoIcon,
   Close as CloseIcon,
+  HelpOutline as AssumedIcon,
 } from '@mui/icons-material';
 import type { AgentPreference } from '../../services/api';
 
@@ -257,6 +258,21 @@ export function PreferencesDialog({
                                 size="small"
                                 variant="outlined"
                                 color="info"
+                                sx={{
+                                  height: 20,
+                                  '& .MuiChip-label': { px: 0.5, fontSize: '0.7rem' },
+                                }}
+                              />
+                            </Tooltip>
+                          )}
+                          {pref.source === 'auto_assumed' && (
+                            <Tooltip title="Saved from a default assumption you proceeded with, not an answer you gave">
+                              <Chip
+                                icon={<AssumedIcon />}
+                                label="assumed"
+                                size="small"
+                                variant="outlined"
+                                color="warning"
                                 sx={{
                                   height: 20,
                                   '& .MuiChip-label': { px: 0.5, fontSize: '0.7rem' },

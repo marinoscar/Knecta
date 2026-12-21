@@ -662,13 +662,16 @@ export async function getMessageTraces(
 // Data Agent Preferences API
 // ============================================================================
 
+/** Where a preference came from: typed by the user, an answer they gave to a clarification, or a default assumption they proceeded with. */
+export type AgentPreferenceSource = 'manual' | 'auto_captured' | 'auto_assumed';
+
 export interface AgentPreference {
   id: string;
   userId: string;
   ontologyId: string | null;
   key: string;
   value: string;
-  source: 'manual' | 'auto_captured';
+  source: AgentPreferenceSource;
   createdAt: string;
   updatedAt: string;
 }
@@ -689,7 +692,7 @@ export async function createAgentPreference(data: {
   ontologyId?: string | null;
   key: string;
   value: string;
-  source?: 'manual' | 'auto_captured';
+  source?: AgentPreferenceSource;
 }): Promise<AgentPreference> {
   return api.post<AgentPreference>('/data-agent/preferences', data);
 }
