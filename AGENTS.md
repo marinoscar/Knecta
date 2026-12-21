@@ -468,6 +468,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/semantic-models/:id/runs` - Regenerate part of a model: `{ scope: datasets|failed_tables|new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?: model|override, context?, saveContext? }` (`semantic_models:generate`; reads the saved generation context unless `override`, `saveContext` also saves the override; run bound to the model, executed by the stream route; accepted or edited elements are kept and the new version offered as a proposal; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE` with `If-Match`)
 - `GET /api/semantic-models/:id/drift` - Schema drift against the live catalog: new tables, new and removed columns, changed types, failed tables (`semantic_models:read`; read-only, no model call)
 - `POST /api/semantic-models/:id/elements/:elementId/recheck` - Run the relationship proof again, read-only (`semantic_models:write`; `If-Match`; updates check status, reason code and evidence, never the review decision; 400 `NOT_A_RELATIONSHIP`; audited `semantic_model.relationship_rechecked`, ids and counts only)
+- `POST /api/semantic-models/:id/elements/:elementId/suggestions` - AI synonym or description suggestions for one dataset or field: `{ target: synonyms|description, mode?: grounded|creative, context?, count? }` → `{ suggestions: [{ text, kind, reason, conflict? }], contextUsed, traceId }` (`semantic_models:write`; up to 8 synonyms or 3 descriptions; creative adds to grounded; code dedupes and flags a synonym another field already uses; `context` overrides the saved one for this request only; never writes the model, never queries the warehouse; phase `suggest`; 400 `SUGGESTIONS_NOT_SUPPORTED` for relationships and metrics; 30 per user per minute; audited `semantic_model.suggestions_requested`, ids and counts only)
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
@@ -694,7 +695,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
-- `llm_traces` - One row per LLM call of an answer or of a semantic model generation run (`message_id` or `semantic_model_run_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
+- `llm_traces` - One row per LLM call of an answer, of a semantic model generation run or of a suggestion call on a semantic model (`message_id`, `semantic_model_run_id` or `semantic_model_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
@@ -938,7 +939,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
 - `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `enabled` (false), `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
-- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`); see `docs/specs/SETTINGS.md`
+- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`) and suggestions (`suggest`; creative mode adds 0.4 to its temperature, capped at 1); see `docs/specs/SETTINGS.md`
 
 **Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
 - `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`
