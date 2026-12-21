@@ -11,7 +11,7 @@ import {
   Tabs,
   useTheme,
 } from '@mui/material';
-import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon } from '@mui/icons-material';
+import { Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, UploadFileOutlined as ImportIcon } from '@mui/icons-material';
 import { getOntology, getOntologyGraph, exportOntologyRdf, deleteOntology, rebuildOntology } from '../services/api';
 import type { Ontology, OntologyGraph, GraphNode } from '../types';
 import { NodeInspector } from '../components/ontologies/NodeInspector';
@@ -19,6 +19,7 @@ import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPa
 import { ValueIndexStatus } from '../components/ontologies/ValueIndexStatus';
 import { usePermissions } from '../hooks/usePermissions';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
+import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
 
 // The Glossary tab (BO.12): its own chunk, loaded when opened.
@@ -66,6 +67,9 @@ export default function OntologyDetailPage() {
   // A section starts clean: the other sections' URL state is dropped.
   const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
+  /** Bumped after an import: the graph panel loads the business model again. */
+  const [businessKey, setBusinessKey] = useState(0);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -262,6 +266,13 @@ export default function OntologyDetailPage() {
       hidden: ontology.status !== 'ready',
     },
     {
+      key: 'import',
+      label: 'Import business model',
+      Icon: ImportIcon,
+      onClick: () => setImportOpen(true),
+      hidden: !canWrite || ontology.status !== 'ready',
+    },
+    {
       key: 'rebuild',
       label: rebuilding ? 'Rebuilding...' : 'Rebuild',
       Icon: RebuildIcon,
@@ -355,7 +366,9 @@ export default function OntologyDetailPage() {
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
                 <OntologyGraphPanel
+                  key={businessKey}
                   ontologyId={ontology.id}
+                  semanticModelId={ontology.semanticModelId}
                   canWrite={canWrite}
                   graph={graph}
                   graphLoading={graphLoading}
@@ -379,6 +392,22 @@ export default function OntologyDetailPage() {
             onSelectNode={handleSelectRelated}
           />
         </>
+      )}
+
+      {canWrite && (
+        <ImportBusinessDialog
+          open={importOpen}
+          ontologyId={ontology.id}
+          onClose={() => setImportOpen(false)}
+          onImported={(result) => {
+            setBusinessKey((k) => k + 1);
+            setSnackbar({
+              open: true,
+              message: `Imported: ${result.added.length} added, ${result.changed.length} changed, ${result.removed.length} removed`,
+              severity: 'success',
+            });
+          }}
+        />
       )}
 
       <Snackbar

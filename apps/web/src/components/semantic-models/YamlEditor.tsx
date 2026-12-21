@@ -2,12 +2,10 @@ import { useState, useEffect } from 'react';
 import {
   Box,
   Button,
-  Paper,
   Chip,
   Alert,
   Snackbar,
   CircularProgress,
-  useTheme,
   Typography,
   List,
   ListItem,
@@ -20,10 +18,9 @@ import {
   ContentCopy as ContentCopyIcon,
   Download as DownloadIcon,
 } from '@mui/icons-material';
-import CodeMirror from '@uiw/react-codemirror';
-import { yaml } from '@codemirror/lang-yaml';
 import * as yamlParser from 'js-yaml';
 import { updateSemanticModel, validateSemanticModel } from '../../services/api';
+import { YamlCodeEditor } from '../../ui';
 
 interface YamlEditorProps {
   initialYaml: string;
@@ -53,8 +50,6 @@ export function YamlEditor({
   onSaveSuccess,
   readOnly = false,
 }: YamlEditorProps) {
-  const theme = useTheme();
-
   const [yamlContent, setYamlContent] = useState(initialYaml);
   const [savedYaml, setSavedYaml] = useState(initialYaml);
   const [saving, setSaving] = useState(false);
@@ -248,22 +243,8 @@ export function YamlEditor({
         </Button>
       </Box>
 
-      {/* CodeMirror Editor */}
-      <Paper
-        sx={{
-          bgcolor: theme.palette.mode === 'dark' ? theme.palette.grey[900] : theme.palette.grey[100],
-          overflow: 'hidden',
-        }}
-      >
-        <CodeMirror
-          value={yamlContent}
-          height="600px"
-          extensions={[yaml()]}
-          theme={theme.palette.mode === 'dark' ? 'dark' : 'light'}
-          readOnly={readOnly}
-          onChange={(value) => setYamlContent(value)}
-        />
-      </Paper>
+      {/* CodeMirror Editor (the app's shared YAML editor) */}
+      <YamlCodeEditor value={yamlContent} height="600px" readOnly={readOnly} onChange={(value) => setYamlContent(value)} aria-label="Semantic model YAML" />
 
       {/* Validation Panel */}
       {validationResults && (

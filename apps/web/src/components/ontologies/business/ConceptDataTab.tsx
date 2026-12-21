@@ -5,13 +5,11 @@
  * concept mapping as read-only YAML. Meaning first, data last: this is the
  * only tab that names tables.
  */
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { dump } from 'js-yaml';
-import { Box, Button, Paper, Typography, useTheme } from '@mui/material';
-import CodeMirror from '@uiw/react-codemirror';
-import { yaml } from '@codemirror/lang-yaml';
+import { Box, Button, Paper, Typography } from '@mui/material';
 import type { ConceptDetail, ConceptMappingResponse, ConceptRelationshipView, MappingStatus, MappingStatusReason } from '../../../services/businessOntology';
-import { ErrorBanner, ResponsiveList, type Column } from '../../../ui';
+import { ErrorBanner, ResponsiveList, YamlCodeEditor, type Column } from '../../../ui';
 import {
   attributeLabel,
   conceptLabel,
@@ -119,15 +117,28 @@ export interface ConceptDataTabProps {
   mappingName?: string | null;
   semanticModelName?: string | null;
   canWrite: boolean;
-  /** "Edit mapping" (BO.11); disabled until wired. */
+  /** "Edit mapping" (BO.11); disabled until given. */
   onEditMapping?: () => void;
   onOpenPhysical?: () => void;
+  /** The mapping editor, shown in place of the read-only YAML while editing (BO.11). */
+  mappingEditor?: ReactNode;
 }
 
-export function ConceptDataTab({ detail, mapping, mappingError, valueTypes, mappingName, semanticModelName, canWrite, onEditMapping, onOpenPhysical }: ConceptDataTabProps) {
-  const theme = useTheme();
+export function ConceptDataTab({
+  detail,
+  mapping,
+  mappingError,
+  valueTypes,
+  mappingName,
+  semanticModelName,
+  canWrite,
+  onEditMapping,
+  onOpenPhysical,
+  mappingEditor,
+}: ConceptDataTabProps) {
   const rows = useMemo(() => dataRows(detail, mapping, valueTypes), [detail, mapping, valueTypes]);
-  const yamlText = useMemo(() => (mapping?.mapping ? dump([mapping.mapping], { noRefs: true, lineWidth: -1 }) : ''), [mapping]);
+  const yamlText = useMemo(() => (mapping?.mapping ? dump(mapping.mapping, { noRefs: true, lineWidth: -1 }) : ''), [mapping]);
+  const editing = !!mappingEditor;
 
   return (
     <Box>
@@ -172,8 +183,8 @@ export function ConceptDataTab({ detail, mapping, mappingError, valueTypes, mapp
       <SectionHeading
         action={
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            {canWrite && (
-              <Button variant="outlined" size="small" onClick={onEditMapping} disabled={!onEditMapping}>
+            {canWrite && !editing && (
+              <Button variant="outlined" size="small" onClick={onEditMapping} disabled={!onEditMapping || !mapping}>
                 Edit mapping
               </Button>
             )}
@@ -187,30 +198,19 @@ export function ConceptDataTab({ detail, mapping, mappingError, valueTypes, mapp
       >
         Mapping YAML
       </SectionHeading>
-      {mappingError && <ErrorBanner error={mappingError} />}
-      {!mappingError && !mapping && (
+      {editing && mappingEditor}
+      {!editing && mappingError && <ErrorBanner error={mappingError} />}
+      {!editing && !mappingError && !mapping && (
         <Typography variant="body2" color="text.secondary">
           Loading the mapping...
         </Typography>
       )}
-      {mapping && !mapping.mapping && (
+      {!editing && mapping && !mapping.mapping && (
         <Typography variant="body2" color="text.secondary">
           This concept has no mapping yet: nothing says where its records come from.
         </Typography>
       )}
-      {yamlText && (
-        <Box data-testid="mapping-yaml" sx={{ border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }}>
-          <CodeMirror
-            value={yamlText}
-            maxHeight="360px"
-            extensions={[yaml()]}
-            theme={theme.palette.mode === 'dark' ? 'dark' : 'light'}
-            readOnly
-            editable={false}
-            basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: false, highlightActiveLineGutter: false }}
-          />
-        </Box>
-      )}
+      {!editing && yamlText && <YamlCodeEditor value={yamlText} maxHeight="360px" aria-label="Mapping YAML" data-testid="mapping-yaml" />}
     </Box>
   );
 }

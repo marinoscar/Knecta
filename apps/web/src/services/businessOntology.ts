@@ -452,3 +452,128 @@ export async function getMostConnectedConcept(ontologyId: string, domain?: strin
   const page = await listConcepts(ontologyId, { sort: 'degree', pageSize: 1, type: 'entity', domain });
   return page.items[0]?.name ?? null;
 }
+
+// --- Edit, validate, export, import (BO.4; used by BO.11) ----------------------
+
+/** A problem of the validator (BO.3), with the concept it falls in (BO.4). */
+export interface BusinessProblem {
+  severity: 'error' | 'warning';
+  code: string;
+  message: string;
+  /** JSON pointer into the whole ontology or mapping document. */
+  path: string;
+  document: 'ontology' | 'mapping';
+  /** Closest declared name, when a reference is unknown. */
+  suggestion?: string;
+  /** The concept (or concept mapping) the path falls in. */
+  concept?: string;
+  /** JSON pointer relative to that concept or concept mapping. */
+  conceptPath?: string;
+}
+
+export interface ValidateResult {
+  valid: boolean;
+  problems: BusinessProblem[];
+}
+
+export interface ConceptWriteResult {
+  concept: ConceptDetail;
+  warnings: BusinessProblem[];
+  layerVersion: number;
+  /** The old name, when the write renamed the concept. */
+  renamedFrom?: string;
+  /** Other concepts whose references a rename rewrote. */
+  rewritten?: string[];
+}
+
+export interface MappingWriteResult extends ConceptMappingResponse {
+  warnings: BusinessProblem[];
+  layerVersion: number;
+}
+
+export interface ImportRequest {
+  mode: 'replace' | 'merge';
+  dryRun?: boolean;
+  /** Ossie ontology document: YAML or JSON text. */
+  ontology: string;
+  /** Optional Ossie mapping document: YAML or JSON text. */
+  mapping?: string | null;
+}
+
+export interface ImportResult {
+  dryRun: boolean;
+  added: string[];
+  changed: string[];
+  removed: string[];
+  problems: BusinessProblem[];
+  valid: boolean;
+  layerVersion: number;
+}
+
+export type ExportFormat = 'yaml' | 'json';
+export type ExportPart = 'ontology' | 'mapping';
+
+/** A downloaded document: its text, the file name the server gave and its content type. */
+export interface ExportedFile {
+  text: string;
+  fileName: string;
+  contentType: string;
+}
+
+function ifMatch(version: number | undefined): RequestInit | undefined {
+  return version === undefined ? undefined : { headers: { 'If-Match': `"${version}"` } };
+}
+
+/** Validate without saving (`ontologies:write`): a concept replacing `originalName`, or a concept mapping. */
+export function validateBusiness(
+  ontologyId: string,
+  body: { concept?: Record<string, unknown>; originalName?: string; conceptMapping?: Record<string, unknown> },
+): Promise<ValidateResult> {
+  return api.post<ValidateResult>(`${base(ontologyId)}/validate`, body);
+}
+
+/** Replace (or rename) a concept. 409 when `version` is stale, 422 with `details.problems`. */
+export function replaceConcept(ontologyId: string, name: string, document: Record<string, unknown>, version: number): Promise<ConceptWriteResult> {
+  return api.put<ConceptWriteResult>(`${base(ontologyId)}/concepts/${enc(name)}`, document, ifMatch(version));
+}
+
+/** Replace the concept mapping. 409 when `version` is stale, 422 with `details.problems`. */
+export function putConceptMapping(ontologyId: string, name: string, mapping: Record<string, unknown>, version?: number): Promise<MappingWriteResult> {
+  return api.put<MappingWriteResult>(`${base(ontologyId)}/concepts/${enc(name)}/mapping`, mapping, ifMatch(version));
+}
+
+/** Import an Ossie ontology (and mapping) document; `dryRun` returns the diff and writes nothing. */
+export function importBusiness(ontologyId: string, request: ImportRequest): Promise<ImportResult> {
+  return api.post<ImportResult>(`${base(ontologyId)}/import`, request);
+}
+
+/** The file name of a Content-Disposition header, or the fallback. */
+export function attachmentName(header: string | null, fallback: string): string {
+  const match = header ? /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header) : null;
+  return match ? decodeURIComponent(match[1]) : fallback;
+}
+
+async function exported(endpoint: string, fallbackName: string, format: ExportFormat): Promise<ExportedFile> {
+  const response = await api.getRaw(endpoint);
+  return {
+    text: await response.text(),
+    fileName: attachmentName(response.headers.get('Content-Disposition'), fallbackName),
+    contentType: response.headers.get('Content-Type') ?? (format === 'json' ? 'application/json' : 'application/yaml'),
+  };
+}
+
+/** `GET /business/export`: the whole ontology or mapping document (`<ontology>.ontology.yaml`, `<ontology>.mapping.yaml`). */
+export function exportBusiness(ontologyId: string, part: ExportPart, format: ExportFormat): Promise<ExportedFile> {
+  return exported(`${base(ontologyId)}/export${queryString({ part, format })}`, `ontology.${part}.${format}`, format);
+}
+
+/** `GET /business/concepts/:name/export`: one concept (`<name>.yaml`). */
+export function exportConcept(ontologyId: string, name: string, format: ExportFormat): Promise<ExportedFile> {
+  return exported(`${base(ontologyId)}/concepts/${enc(name)}/export${queryString({ format })}`, `${fileStem(name)}.${format}`, format);
+}
+
+/** A safe file name stem, as the API makes it: letters, digits, dot, dash and underscore. */
+function fileStem(name: string): string {
+  const stem = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^[._]+|_+$/g, '');
+  return stem.length > 0 ? stem.slice(0, 120) : 'ontology';
+}

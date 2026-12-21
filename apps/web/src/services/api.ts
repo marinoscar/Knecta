@@ -147,6 +147,27 @@ class ApiService {
     }
   }
 
+  /**
+   * A GET whose body is not the JSON envelope (a file export): the raw
+   * response, with the same auth and single refresh retry as `request`.
+   * Throws an ApiError on a non-2xx status.
+   */
+  async getRaw(endpoint: string): Promise<Response> {
+    const send = () =>
+      fetch(`${API_BASE_URL}${endpoint}`, {
+        method: 'GET',
+        headers: this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {},
+        credentials: 'include',
+      });
+    let response = await send();
+    if (response.status === 401 && (await this.refreshToken())) response = await send();
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new ApiError(error.message || 'Request failed', response.status, error.code, error.details);
+    }
+    return response;
+  }
+
   // Generic methods
   get<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { ...options, method: 'GET' });
