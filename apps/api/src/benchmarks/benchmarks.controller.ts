@@ -19,6 +19,7 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { InMemoryRateLimiter } from '../oauth/rate-limiter';
 import { BenchmarksApiService } from './api/benchmarks-api.service';
+import { BenchmarkTrialTraceService } from './api/benchmark-trial-trace.service';
 import {
   BenchmarkIdParamDto,
   CreateBenchmarkDto,
@@ -48,7 +49,10 @@ export class BenchmarksController {
   /** 20 exports per user per minute. */
   readonly exportLimiter = new InMemoryRateLimiter(EXPORT_RATE_LIMIT, EXPORT_RATE_WINDOW_MS);
 
-  constructor(private readonly service: BenchmarksApiService) {}
+  constructor(
+    private readonly service: BenchmarksApiService,
+    private readonly traceService: BenchmarkTrialTraceService,
+  ) {}
 
   @Post('estimate')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
@@ -153,6 +157,21 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Benchmark or trial not found' })
   async trial(@Param() params: TrialIdParamDto, @CurrentUser() user: RequestUser) {
     return this.service.getTrial(params.id, params.trialId, user);
+  }
+
+  @Get(':id/trials/:trialId/traces')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ, PERMISSIONS.DATA_AGENT_READ] })
+  @ApiOperation({
+    summary: 'The full LLM trace of one trial (benchmarks:read and data_agent:read)',
+    description:
+      "Same shape as GET /api/data-agent/chats/:chatId/messages/:messageId/traces, for the trial's own chat and message only. 404 when the trial is unknown, has no chat, or its chat is not a chat of this benchmark. Prompts can hold value-index values. Audited as benchmark.trace_viewed (ids only).",
+  })
+  @ApiParam(ID_PARAM)
+  @ApiParam({ name: 'trialId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'LLM traces in call order' })
+  @ApiResponse({ status: 404, description: 'Trial not found, no chat, or not a chat of this benchmark' })
+  async trialTraces(@Param() params: TrialIdParamDto, @CurrentUser() user: RequestUser) {
+    return this.traceService.getTrialTraces(params.id, params.trialId, user.id);
   }
 
   @Get(':id/scorecard')
