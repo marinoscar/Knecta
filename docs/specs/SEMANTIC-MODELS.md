@@ -116,8 +116,7 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 - **NewSemanticModelPage**: 4-step wizard (Select Connection → Select Database → Select Tables → Generate with AI)
 - **AgentLog**: Log-style progress view with per-table status, markdown rendering, and elapsed timer
 - **SemanticModelDetailPage**: 5-tab view (Overview, Datasets, Relationships, Metrics, YAML)
-- **ModelViewer**: Visualize generated semantic model structure
-- **YamlPreview**: Syntax-highlighted YAML export preview
+- **Review screens** (`components/semantic-models/review/`): metrics (SMQ.11), datasets and fields (SMQ.12)
 - **Hooks**: `useSemanticModels`, `useDiscovery` for state management
 
 #### Backend
@@ -2054,7 +2053,8 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Tabs.**
 - **Overview**: connection, database, counts, timestamps.
-- **Datasets** and **Relationships**: tables until SMQ.12 and SMQ.13.
+- **Datasets**: the dataset and field editor below (SMQ.12).
+- **Relationships**: a table until SMQ.13.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportSummary`): outcome and counts of the last run, from the run `report` (see "Run report").
 - **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
@@ -2066,53 +2066,30 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Metric panel** (`MetricPanel`; a side panel on desktop, full screen on a phone): name and status, **expression**, **question it answers**, **dry run on the warehouse**, the **checks list** (each check `Passed`, `Failed` or `Not checked`; `metricEvidence.ts` reads the evidence), the **reason sentence**, **synonyms** (`ai_context.synonyms`), and the buttons **Accept**, **Reject**, **Edit** (`MetricEditDialog`: saves through `PATCH /semantic-models/:id`) and **View YAML** (the metric's fragment, read-only).
 - **Reason sentences** come from one map, `reasonSentences.ts`, shared by every review screen. An unknown code reads "Reason: <code in words>", never hidden. Evidence holds names and counts only; the screen never shows a warehouse value.
 
+#### Dataset and field editor (`DatasetsReviewTab`, SMQ.12, #320)
+
+Every Ossie property of a dataset and its fields, visible and editable through forms, with YAML as a second tab. Mock: `docs/semantic-models/screens/02-dataset-field-editor.png`.
+
+- **Layout.** Three columns from `lg` (1200 px): the dataset list, the dataset detail with its fields, the field panel. Below `lg` the field panel is a drawer (full screen on a phone). On a phone the dataset list and the dataset are one screen at a time ("All datasets" goes back). The open dataset and field are in the address (`?dataset=orders&field=orders.order_date`).
+- **Dataset list.** `GET .../elements?kind=dataset&q=&page=`, one page of 50. The search runs on the server over dataset and field names, display names, descriptions and synonyms (a matching field finds its dataset). A chip per dataset from `reviewCounts` (the dataset and its fields together): "N to review" or "Reviewed"; "Failed" for a table of the last run's failed list (`lastRun.failedTables`). A failed table that has no dataset is listed under the datasets (first page, no search) and opens its reason sentence.
+- **Dataset detail** (`DatasetDetail`): name and display name, description, source, primary key, unique keys with **Proven unique** (a declared unique constraint) or **Unique in sampled rows** (only the sample says so) from the dataset element's evidence, synonyms, instructions for AI. **Edit** (`DatasetEditDialog`) changes the display name, description, synonyms and instructions; source and keys come from the database and are read-only. **Regenerate this dataset** is shown disabled until SMQ.16 (#324).
+- **Fields table:** Field (with **Key** and **Time** chips), Datatype, Description, Status; `GET .../elements?kind=field&dataset=`, one page of 50; cards on a phone.
+- **Field panel** (`FieldPanel`), tabs **Form** and **YAML**.
+  - Form: display name (`label`), description, datatype (Knecta `data_type`; read-only when the catalog gave it, editable only when none is recorded), time dimension (`dimension.is_time`), expression (ANSI_SQL dialect), synonyms as chips with Add and remove (`ai_context.synonyms`), instructions for AI (`ai_context.instructions`), examples (`ai_context.examples`, one per line), and **Evidence from the data**: distinct values, empty share, unique on the sample, a detected date format and the rows profiled, from the field element's evidence, plus the sample data the document already stores. No minimum, maximum or other profile value is shown or stored.
+  - YAML: the field's fragment in `YamlDocumentEditor`, checked as you type with `POST /semantic-models/validate` on the whole document; a schema problem whose pointer falls inside the field is marked on its line, others are listed with their pointer.
+  - Buttons: **Save and accept**, **Save**, **Reject** (a rejected field shows **Accept** to put it back).
+- **Saving.** Every edit writes a copy of the document with `PATCH /semantic-models/:id` and `If-Match`; "Save and accept" then sends `PATCH .../elements/:id` with the new version. A 409 says the model changed and offers Reload; a 422 lists the problems. Unsaved changes ask before another field or dataset opens, the panel closes, the Form/YAML tab changes or the window unloads (a change of model tab is not caught: the app uses `BrowserRouter`, which has no navigation blocker).
+- **Read-only** without `semantic_models:write`: the form fields are read-only, the YAML editor is read-only, and no write button is shown.
+
+**Evidence of datasets and fields (API).** A generation run stores the profile's counts on the element rows (`generation-elements.ts`, `datasetEvidence` and `fieldEvidence`): a dataset gets `profileStatus`, `rowCountEstimate`, `sampledRows` and `uniqueKeys` (`{ columns, basis: declared | sample }`); a field gets `profileStatus`, `sampledRows`, `distinctCount`, `emptyCount`, `emptyShare`, `isUnique`, `allEmpty` and `dateFormat`. Never a value: no minimum, maximum or sample value. Models generated before SMQ.12 have empty evidence, and the panel says so.
+
+**Screenshots:** `docs/ux/screenshots/web-semantic-model-datasets-desktop-{light,dark}.png` (three columns), `web-semantic-model-datasets-phone-*.png` (a dataset and its fields on a phone) and `web-semantic-model-datasets-field-phone-*.png` (the field panel full screen).
+
 **Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
 
 **Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
 
 **Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
-
----
-
-### 5. ModelViewer
-
-File: `apps/web/src/components/semantic-models/ModelViewer.tsx`
-
-**Purpose:** Visualize model structure
-
-**Features:**
-- Dataset cards with field lists
-- Relationship arrows (optional, for smaller models)
-- Interactive expand/collapse
-- Search/filter datasets
-- Export to image (optional)
-
----
-
-### 6. YamlPreview
-
-File: `apps/web/src/components/semantic-models/YamlPreview.tsx`
-
-**Purpose:** Syntax-highlighted YAML display
-
-**Features:**
-- React Syntax Highlighter with YAML grammar
-- Copy to clipboard button
-- Download as file button
-- Line numbers
-- Collapsible sections
-
-**Example:**
-
-```tsx
-<SyntaxHighlighter
-  language="yaml"
-  style={docco}
-  showLineNumbers
->
-  {yamlContent}
-</SyntaxHighlighter>
-```
 
 ---
 
@@ -2759,8 +2736,7 @@ apps/web/
     ├── components/
     │   └── semantic-models/
     │       ├── AgentLog.tsx                    # Log-style SSE progress viewer
-    │       ├── ModelViewer.tsx                 # Model visualization
-    │       └── YamlPreview.tsx                 # YAML syntax highlighting
+    │       └── review/                         # Review screens: metrics (SMQ.11), datasets and fields (SMQ.12)
     ├── hooks/
     │   ├── useSemanticModels.ts                # State + API integration
     │   └── useDiscovery.ts                     # Schema discovery hook
