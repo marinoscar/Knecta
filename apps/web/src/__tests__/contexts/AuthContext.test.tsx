@@ -68,6 +68,41 @@ describe('AuthContext', () => {
       });
 
       expect(result.current.providers[0].name).toBe('google');
+      expect(result.current.passwordEnabled).toBe(false);
+    });
+
+    it('should expose passwordEnabled when the API reports it on', async () => {
+      server.use(
+        http.get('*/api/auth/providers', () =>
+          HttpResponse.json({ data: { providers: [], password: { enabled: true } } }),
+        ),
+      );
+
+      const { result } = renderHook(() => useAuth(), {
+        wrapper: createAuthWrapper(),
+      });
+
+      await waitFor(() => {
+        expect(result.current.passwordEnabled).toBe(true);
+      });
+      expect(result.current.providers).toEqual([]);
+    });
+
+    it('should treat a missing password field (older API) as off', async () => {
+      server.use(
+        http.get('*/api/auth/providers', () =>
+          HttpResponse.json({ data: { providers: [{ name: 'google', enabled: true }] } }),
+        ),
+      );
+
+      const { result } = renderHook(() => useAuth(), {
+        wrapper: createAuthWrapper(),
+      });
+
+      await waitFor(() => {
+        expect(result.current.providers).toHaveLength(1);
+      });
+      expect(result.current.passwordEnabled).toBe(false);
     });
   });
 
