@@ -1092,3 +1092,86 @@ export interface AboutInfo {
   database: AboutDatabase | null;
   repository: AboutRepository | null;
 }
+
+// ─── Home summary (GET /api/home/summary, HOME.2) ───
+
+export type HomeState = 'new' | 'setup' | 'ready';
+
+export type HomeSectionName = 'state' | 'ontologies' | 'recentChats' | 'attention' | 'counts' | 'setup';
+
+export interface HomeOntology {
+  id: string;
+  name: string;
+  description: string | null;
+  /** Business concepts; null when the ontology has no business model */
+  conceptCount: number | null;
+  datasetCount: number;
+  /** Verified queries with status active */
+  verifiedAnswerCount: number;
+  /** Newest value-index refresh; null when none or the index is off */
+  valuesRefreshedAt: string | null;
+  outOfDate: boolean;
+}
+
+export type LastAnswerStatus = 'running' | 'answered' | 'cannot_answer' | 'clarification' | 'failed';
+
+export interface LastAnswer {
+  status: LastAnswerStatus;
+  mode: 'standard' | 'deep_research';
+  verified: boolean;
+  caveatCount: number;
+}
+
+export interface HomeRecentChat {
+  id: string;
+  name: string;
+  ontologyId: string;
+  ontologyName: string;
+  updatedAt: string;
+  lastAnswer: LastAnswer | null;
+}
+
+export type HomeAttentionKind =
+  | 'no_llm_provider'
+  | 'semantic_model_run_failed'
+  | 'ontology_failed'
+  | 'ontology_out_of_date'
+  | 'draft_concepts';
+
+export interface HomeAttentionItem {
+  kind: HomeAttentionKind;
+  severity: 'error' | 'warning' | 'info';
+  entityId: string | null;
+  entityName: string | null;
+  at: string | null;
+  count: number | null;
+}
+
+export interface HomeCounts {
+  connections: number | null;
+  semanticModels: number | null;
+  ontologies: number | null;
+}
+
+export interface HomeSetup {
+  step: 'connect' | 'model' | 'ontology';
+  connection: { id: string; name: string } | null;
+  run: {
+    id: string;
+    semanticModelName: string | null;
+    status: 'pending' | 'planning' | 'executing';
+    progress: { done: number; total: number } | null;
+  } | null;
+}
+
+/** A section is null when the caller lacks its permission or it failed (then named in sectionErrors). */
+export interface HomeSummary {
+  state: HomeState;
+  defaultOntologyId: string | null;
+  ontologies: HomeOntology[] | null;
+  recentChats: HomeRecentChat[] | null;
+  attention: HomeAttentionItem[] | null;
+  counts: HomeCounts | null;
+  setup: HomeSetup | null;
+  sectionErrors: HomeSectionName[];
+}
