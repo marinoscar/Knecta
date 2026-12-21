@@ -38,7 +38,12 @@ export function createPersistNode(prisma: PrismaService) {
     // SMQ.9: verify findings and repairs go to the element evidence; an open finding keeps the element needs_review
     const elementRows = withReviewFindings(
       withMetricOutcomes(
-        buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? [], state.relationshipOutcomes ?? []),
+        buildGenerationRows(
+          state.semanticModel,
+          state.relationshipCandidates ?? [],
+          state.relationshipOutcomes ?? [],
+          state.tableProfiles ?? [],
+        ),
         state.metricOutcomes ?? [],
       ),
       state.verifyFindings ?? [],

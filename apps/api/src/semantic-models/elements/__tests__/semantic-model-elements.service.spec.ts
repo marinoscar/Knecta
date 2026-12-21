@@ -235,6 +235,30 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
     expect(byKey.items.map((i: any) => i.key)).toEqual(['order_count']);
   });
 
+  it('finds datasets and fields by display name, description and synonyms, and counts each dataset with its fields (SMQ.12)', async () => {
+    const raw = shopModel();
+    raw.semantic_model[0].datasets[1].fields[3].ai_context.synonyms = ['purchase date'];
+    raw.semantic_model[0].datasets[0].description = 'People who buy';
+    const { service, id, row } = await setup(raw);
+    await service.review(id, row('field', 'orders.amount').id, 'accepted', 1, USER);
+
+    const bySynonym = await service.list(id, { kind: 'dataset', q: 'PURCHASE', page: 1, pageSize: 50 } as any);
+    expect(bySynonym.items.map((i: any) => i.key)).toEqual(['orders']);
+    const fieldBySynonym = await service.list(id, { kind: 'field', q: 'purchase', page: 1, pageSize: 50 } as any);
+    expect(fieldBySynonym.items.map((i: any) => i.key)).toEqual(['orders.order_date']);
+    const byFieldName = await service.list(id, { kind: 'dataset', q: 'note_id', page: 1, pageSize: 50 } as any);
+    expect(byFieldName.items.map((i: any) => i.key)).toEqual(['notes']);
+    const byDescription = await service.list(id, { kind: 'dataset', q: 'who buy', page: 1, pageSize: 50 } as any);
+    expect(byDescription.items.map((i: any) => i.key)).toEqual(['customers']);
+
+    const all = await service.list(id, { kind: 'dataset', page: 1, pageSize: 50 } as any);
+    const orders = all.items.find((i: any) => i.key === 'orders') as any;
+    expect(orders.reviewCounts).toEqual({ total: 5, needs_review: 4, accepted: 1, rejected: 0 });
+    expect((all.items.find((i: any) => i.key === 'notes') as any).reviewCounts).toEqual({ total: 3, needs_review: 3, accepted: 0, rejected: 0 });
+    const fields = await service.list(id, { kind: 'field', dataset: 'orders', page: 1, pageSize: 50 } as any);
+    expect(fields.items.every((i: any) => !('reviewCounts' in i))).toBe(true);
+  });
+
   it('audits ids, keys and counts only', async () => {
     const { service, id, row, prisma } = await setup();
     await service.review(id, row('metric', 'order_count').id, 'rejected', 1, USER);
@@ -321,6 +345,38 @@ describe('generation rows (SMQ.5)', () => {
     expect(prisma.elements.find((e: any) => e.key === 'total_revenue')).toMatchObject({ runId: 'run-1', reviewStatus: 'accepted' });
     expect(prisma.elements.find((e: any) => e.key === 'orders.amount')).toMatchObject({ runId: 'run-1' });
     expect(prisma.elements.find((e: any) => e.key === 'orders.order_id')).toMatchObject({ runId: 'run-2' });
+  });
+});
+
+describe('generation evidence of datasets and fields (SMQ.12)', () => {
+  it('copies the profile counts, never a value', () => {
+    const profile: any = {
+      table: 'public.orders', schema: 'public', name: 'orders', status: 'profiled', comment: null,
+      rowCountEstimate: 1200, sampledRows: 1000, sampleRowsLimit: 1000, foreignKeys: [],
+      declaredUniqueKeys: [['order_id']], uniqueKeyCandidates: ['order_number'],
+      columns: [
+        { name: 'order_date', dataType: 'date', kind: 'temporal', isPrimaryKey: false, isNullable: false, comment: null, status: 'profiled',
+          distinctCount: 365, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false, min: '2023-01-02', max: '2026-01-01', dateFormat: null, sampleValues: [] },
+        { name: 'amount', dataType: 'numeric', kind: 'numeric', isPrimaryKey: false, isNullable: true, comment: null, status: 'profiled',
+          distinctCount: 900, emptyCount: 10, emptyShare: 0.01, isUnique: false, allEmpty: false, min: '1', max: '999', dateFormat: null, sampleValues: ['secret'] },
+      ],
+    };
+    const rows = buildGenerationRows(shopModel(), [], [], [profile]);
+    expect(rows.find((r) => r.kind === 'dataset' && r.key === 'orders')!.evidence).toEqual({
+      profileStatus: 'profiled',
+      rowCountEstimate: 1200,
+      sampledRows: 1000,
+      uniqueKeys: [
+        { columns: ['order_id'], basis: 'declared' },
+        { columns: ['order_number'], basis: 'sample' },
+      ],
+    });
+    const date = rows.find((r) => r.key === 'orders.order_date')!.evidence;
+    expect(date).toEqual({ profileStatus: 'profiled', sampledRows: 1000, distinctCount: 365, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false });
+    const text = JSON.stringify(rows.map((r) => r.evidence));
+    expect(text).not.toContain('2023-01-02');
+    expect(text).not.toContain('secret');
+    expect(rows.find((r) => r.key === 'customers.name')!.evidence).toEqual({});
   });
 });
 
