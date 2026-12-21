@@ -88,3 +88,46 @@ export function suiteName(suites: readonly BenchmarkSuite[] | undefined, key: st
   const title = suites?.find((s) => s.key === key)?.title ?? key;
   return version !== undefined && version !== null && version !== '' ? `${title} v${version}` : title;
 }
+
+// ─── Benchmark detail (issue #253) ───────────────────────────────────────────
+
+/** 6900 → "6.9 s"; 125000 → "2 min 5 s"; under a second → "640 ms". */
+export function formatLatency(ms: number | null | undefined): string | null {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return null;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
+  return formatDuration(ms);
+}
+
+/** A small amount with three decimals: 0.0481 → "$0.048"; "at least $0.048" when a price was unknown. */
+export function formatUsdSmall(value: number | null | undefined, atLeast = false): string | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  const text = value >= 1 ? `$${value.toFixed(2)}` : `$${value.toFixed(3)}`;
+  return atLeast ? `at least ${text}` : text;
+}
+
+/** A reliability score (−1 to +1): 0.71 → "+0.71", −0.2 → "−0.20". */
+export function formatSigned(value: number | null | undefined): string | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  const sign = value > 0 ? '+' : value < 0 ? '−' : '';
+  return `${sign}${Math.abs(value).toFixed(2)}`;
+}
+
+/** An interval object `{ low, high }` as "81.7 to 90.5". */
+export function formatIntervalObject(interval: { low: number; high: number } | null | undefined): string | null {
+  return interval ? formatInterval([interval.low, interval.high]) : null;
+}
+
+/** 6720000 → "1 h 52 min"; 125000 → "2 min 5 s". */
+export function formatElapsed(ms: number): string {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 60) return formatDuration(ms);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/** "A", "B", … "F": an arm's letter in its configured order. */
+export function armLetter(index: number): string {
+  return String.fromCharCode(65 + (index % 26));
+}

@@ -20,6 +20,11 @@ export interface SemanticsFingerprintInput {
   examplesHash: string;
   /** `benchmark_suite_installs.data_fingerprint`; null when not recorded. */
   dataFingerprint: string | null | undefined;
+  /**
+   * The generated variant (§4.3) when any arm runs on it: its model hash and
+   * cache key. Absent for gold-only benchmarks, so their value is unchanged.
+   */
+  generated?: { modelHash: string; cacheKey: string } | null;
 }
 
 export function computeSemanticsFingerprint(input: SemanticsFingerprintInput): string {
@@ -29,6 +34,9 @@ export function computeSemanticsFingerprint(input: SemanticsFingerprintInput): s
     model: input.modelHash,
     examples: input.examplesHash,
     data: input.dataFingerprint ?? null,
+    ...(input.generated
+      ? { generated: input.generated.modelHash, generatedCacheKey: input.generated.cacheKey }
+      : {}),
   });
   return `sha256:${createHash('sha256').update(text).digest('hex')}`;
 }

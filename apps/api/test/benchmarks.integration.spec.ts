@@ -14,6 +14,8 @@ import { DEFAULT_TRIAL_PROFILE } from '../src/benchmarks/api/estimate';
 import { KNECTA_FIXTURE_PACK } from '../src/benchmarks/packs/knecta-fixture/pack';
 import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { LlmService } from '../src/llm/llm.service';
+import { GeneratedSemanticsService } from '../src/benchmarks/generated/generated-semantics.service';
+import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
 
 /**
  * BM.11 (#248): the Benchmarks API with a mocked database (runs in CI).
@@ -306,9 +308,9 @@ describe('Benchmarks API (Integration)', () => {
       progress: { total: 16, done: 16, byVerdict: { pass: expect.any(Number), fail: expect.any(Number), error: 1, skipped: 0 } },
     });
     expect(item.arms).toEqual([
-      { ref: 'a1', label: 'GPT', provider: 'openai', model: 'gpt-5.5', mode: 'ontology' },
+      { ref: 'a1', label: 'GPT', provider: 'openai', model: 'gpt-5.5', mode: 'ontology', semantics: 'gold' },
       // No arm model: the provider model of the settings snapshot
-      { ref: 'a2', label: 'Claude', provider: 'anthropic', model: 'claude-sonnet-4-5', mode: 'ontology' },
+      { ref: 'a2', label: 'Claude', provider: 'anthropic', model: 'claude-sonnet-4-5', mode: 'ontology', semantics: 'gold' },
     ]);
     expect(item.topArm.ref).toBe('a1');
     expect(item.topArm.accuracy).toBeCloseTo(7 / 8);
@@ -412,6 +414,137 @@ describe('Benchmarks API (Integration)', () => {
         .expect(400);
       expect(res.body.code).toBe('PROVIDER_NOT_CONFIGURED');
       expect(start).not.toHaveBeenCalled();
+    });
+  });
+
+  // ─── Generated semantics (BM.19) ──────────────────────────────────────────
+
+  describe('generated semantics arms (BM.19)', () => {
+    const readySuite = () =>
+      jest.spyOn(context.app.get(SuiteInstallService), 'get').mockResolvedValue({
+        install: { status: 'ready', suiteVersion: VERSION },
+        semantics: {},
+        ontology: { outOfDate: null },
+        versionMismatch: false,
+        state: 'factory',
+      } as any);
+
+    it('start passes semantics through to the runner, with a "(generated)" default label', async () => {
+      const admin = await createMockAdminUser(context);
+      const created = benchmarkRow({ status: 'queued', completedAt: null, startedAt: null });
+      const start = jest.spyOn(context.app.get(BenchmarksService), 'start').mockImplementation(async () => {
+        benchmarks.push(created);
+        return created as any;
+      });
+      await request(server())
+        .post(base)
+        .set(authHeader(admin.accessToken))
+        .send({
+          name: 'Gen',
+          suite: KEY,
+          arms: [
+            { provider: 'openai', model: 'gpt-5.5' },
+            { provider: 'openai', model: 'gpt-5.5', semantics: 'generated' },
+            { provider: 'openai', model: 'gpt-5.5', semantics: 'gold', label: 'Gold' },
+          ],
+        })
+        .expect(201);
+      expect(start.mock.calls[0][0].arms).toEqual([
+        { label: 'openai · gpt-5.5', provider: 'openai', model: 'gpt-5.5', mode: 'ontology' },
+        { label: 'openai · gpt-5.5 (generated)', provider: 'openai', model: 'gpt-5.5', mode: 'ontology', semantics: 'generated' },
+        { label: 'Gold', provider: 'openai', model: 'gpt-5.5', mode: 'ontology', semantics: 'gold' },
+      ]);
+    });
+
+    it('400 for a schema_only arm with generated semantics or an unknown semantics value', async () => {
+      const admin = await createMockAdminUser(context);
+      const start = jest.spyOn(context.app.get(BenchmarksService), 'start');
+      const h = authHeader(admin.accessToken);
+      for (const arm of [
+        { provider: 'openai', mode: 'schema_only', semantics: 'generated' },
+        { provider: 'openai', semantics: 'invented' },
+      ]) {
+        await request(server()).post(base).set(h).send({ name: 'x', suite: KEY, arms: [arm] }).expect(400);
+        await request(server()).post(`${base}/estimate`).set(h).send({ suite: KEY, arms: [arm] }).expect(400);
+      }
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it.each(['GENERATED_SEMANTICS_NOT_READY', 'GENERATED_SEMANTICS_STALE'])(
+      '409 %s from the runner when the generated variant is not current; nothing created',
+      async (code) => {
+        const admin = await createMockAdminUser(context);
+        readySuite();
+        const requireCurrent = jest
+          .spyOn(context.app.get(GeneratedSemanticsService), 'requireCurrent')
+          .mockRejectedValue(new ConflictException({ code, message: 'regenerate it first' }));
+        const res = await request(server())
+          .post(base)
+          .set(authHeader(admin.accessToken))
+          .send({ name: 'Gen', suite: KEY, arms: [{ provider: 'openai', model: 'gpt-5.5', semantics: 'generated' }] })
+          .expect(409);
+        expect(res.body.code).toBe(code);
+        expect(requireCurrent).toHaveBeenCalledWith(KEY);
+        expect(benchmarks).toHaveLength(0);
+      },
+    );
+
+    it('a gold-only start never asks for the generated variant', async () => {
+      const admin = await createMockAdminUser(context);
+      readySuite();
+      const requireCurrent = jest.spyOn(context.app.get(GeneratedSemanticsService), 'requireCurrent');
+      // Stops later at the provider check: no LLM provider is enabled in the mock
+      jest.spyOn(context.app.get(LlmService), 'getEnabledProviders').mockResolvedValue([]);
+      await request(server())
+        .post(base)
+        .set(authHeader(admin.accessToken))
+        .send({ name: 'Gold', suite: KEY, arms: [{ provider: 'openai', model: 'gpt-5.5' }] })
+        .expect(400);
+      expect(requireCurrent).not.toHaveBeenCalled();
+    });
+
+    it('estimate: a separate generation line when an arm is generated, priced with benchmarks.prices', async () => {
+      const admin = await createMockAdminUser(context);
+      const line = { cached: false, needsGeneration: true, usd: 0.42, known: true, basis: 'last_generation', lastCost: { usd: 0.42, known: true } };
+      const estimate = jest.spyOn(context.app.get(GeneratedSemanticsService), 'estimate').mockResolvedValue(line as any);
+      const h = authHeader(admin.accessToken);
+      const gen = await request(server())
+        .post(`${base}/estimate`)
+        .set(h)
+        .send({ suite: KEY, arms: [{ provider: 'openai', model: 'gpt-5.5' }, { provider: 'openai', model: 'gpt-5.5', ref: 'g', semantics: 'generated' }] })
+        .expect(200);
+      expect(estimate).toHaveBeenCalledWith(KEY, expect.any(Array));
+      expect(gen.body.data.generation).toEqual({ ...line, arms: ['g'] });
+      expect(gen.body.data.perArm.map((a: any) => [a.semantics, a.label])).toEqual([
+        ['gold', 'openai · gpt-5.5'],
+        ['generated', 'openai · gpt-5.5 (generated)'],
+      ]);
+
+      estimate.mockClear();
+      const gold = await request(server()).post(`${base}/estimate`).set(h).send({ suite: KEY, arms: [{ provider: 'openai', model: 'gpt-5.5' }] }).expect(200);
+      expect(gold.body.data.generation).toBeNull();
+      expect(estimate).not.toHaveBeenCalled();
+    });
+
+    it('arm views carry semantics', async () => {
+      const admin = await createMockAdminUser(context);
+      const b = seed({
+        config: {
+          questionIds: questionIds.slice(0, 4),
+          arms: [
+            { ...arms[0], semantics: 'generated' },
+            { ...arms[1], mode: 'schema_only' },
+          ],
+          trialsPerQuestion: 2,
+          budgetUsd: 20,
+          trialTimeoutSeconds: 180,
+          orderSeed: 7,
+        },
+        semanticsState: 'generated',
+      });
+      const res = await request(server()).get(`${base}/${b.id}`).set(authHeader(admin.accessToken)).expect(200);
+      expect(res.body.data.semanticsState).toBe('generated');
+      expect(res.body.data.arms.map((a: any) => a.semantics)).toEqual(['generated', null]);
     });
   });
 

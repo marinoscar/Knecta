@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { armModeSchema, armPhasesSchema } from '../../benchmarks.schemas';
+import { armModeSchema, armPhasesSchema, armSemanticsSchema } from '../../benchmarks.schemas';
 import { BENCHMARK_SUITE_KEY_PATTERN } from '../../own-ontology/ontology-suite';
 
 /**
@@ -32,9 +32,19 @@ export const benchmarkArmBodySchema = z
     model: optionalText(100),
     mode: armModeSchema.default('ontology'),
     phases: armPhasesSchema.optional(),
+    /**
+     * Semantics of an ontology arm (BM.19): `gold` (the installed model, the
+     * default) or `generated` (the suite's generated variant). Not for
+     * `schema_only`.
+     */
+    semantics: armSemanticsSchema.optional(),
   })
   .strict()
-  .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] });
+  .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] })
+  .refine((a) => !(a.mode === 'schema_only' && a.semantics === 'generated'), {
+    message: 'a schema_only arm has no semantics, so it cannot use "generated"',
+    path: ['semantics'],
+  });
 
 /** A built-in pack key, or `ontology:<ontologyId>` for an ontology's own verified queries (BM.20). */
 const suiteKey = z
@@ -113,3 +123,14 @@ export class BenchmarkIdParamDto extends createZodDto(benchmarkIdParamSchema) {}
 
 export const trialIdParamSchema = z.object({ id: z.string().uuid(), trialId: z.string().uuid() });
 export class TrialIdParamDto extends createZodDto(trialIdParamSchema) {}
+
+// ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
+
+/** `GET /api/benchmarks/:id/compare?baseline=`. Omitted: the benchmark's stored baseline. */
+export const compareQuerySchema = z.object({ baseline: z.string().uuid().optional() });
+export class CompareQueryDto extends createZodDto(compareQuerySchema) {}
+
+/** `PATCH /api/benchmarks/:id`: set (or, with null, clear) the remembered baseline. */
+export const updateBenchmarkBodySchema = z.object({ baselineId: z.string().uuid().nullable() }).strict();
+export class UpdateBenchmarkDto extends createZodDto(updateBenchmarkBodySchema) {}
+export type UpdateBenchmarkBody = z.infer<typeof updateBenchmarkBodySchema>;

@@ -1,3 +1,4 @@
+import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { Box, Button, IconButton, Link, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Typography } from '@mui/material';
 import { useId, useState, type ElementType, type ReactNode } from 'react';
@@ -19,6 +20,21 @@ export interface PageAction {
   disabled?: boolean;
   /** A hidden action is not rendered (a permission the viewer lacks). */
   hidden?: boolean;
+  /**
+   * The action opens a menu of these choices instead (Export → JSON, CSV).
+   * On a phone they join the "More" menu as "<label> · <choice>". An empty
+   * list disables the action.
+   */
+  menu?: PageActionChoice[];
+}
+
+/** One choice of an action's menu. */
+export interface PageActionChoice {
+  key: string;
+  label: string;
+  onClick?: () => void;
+  to?: string;
+  disabled?: boolean;
 }
 
 export interface PageHeaderProps {
@@ -41,7 +57,7 @@ export interface PageHeaderProps {
 export const PRIMARY_ICON_MAX_LABEL = 12;
 
 /** The props that make a button or menu item a click target or a router link. */
-function target(action: PageAction): Record<string, unknown> {
+function target(action: Pick<PageAction, 'onClick' | 'to'>): Record<string, unknown> {
   return action.to !== undefined ? { component: RouterLink, to: action.to, onClick: action.onClick } : { onClick: action.onClick };
 }
 
@@ -76,6 +92,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', maxWidth: '60%' }}>
             {secondary.map((a) => {
               const Icon = a.Icon;
+              if (a.menu) return <MenuButton key={a.key} action={a} />;
               return (
                 <Button key={a.key} variant="outlined" color={a.color ?? 'primary'} disabled={a.disabled} startIcon={Icon ? <Icon /> : undefined} {...target(a)}>
                   {a.label}
@@ -123,7 +140,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
         </Button>
       )}
       <Menu id={menuId} anchorEl={anchor} open={isPhone && Boolean(anchor)} onClose={() => setAnchor(null)}>
-        {secondary.map((a) => {
+        {secondary.flatMap(phoneItems).map((a) => {
           const Icon = a.Icon;
           return (
             <MenuItem
@@ -147,5 +164,51 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
         })}
       </Menu>
     </Box>
+  );
+}
+
+/** On a phone an action with a menu becomes one "More" item per choice. */
+function phoneItems(a: PageAction): PageAction[] {
+  if (!a.menu) return [a];
+  return a.menu.map((c) => ({ key: `${a.key}-${c.key}`, label: `${a.label} · ${c.label}`, Icon: a.Icon, onClick: c.onClick, to: c.to, color: a.color, disabled: a.disabled || c.disabled }));
+}
+
+/** A secondary action with a menu of choices (from `sm` up). */
+function MenuButton({ action }: { action: PageAction }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const id = useId();
+  const Icon = action.Icon;
+  const choices = action.menu ?? [];
+  return (
+    <>
+      <Button
+        variant="outlined"
+        color={action.color ?? 'primary'}
+        disabled={action.disabled || choices.length === 0}
+        startIcon={Icon ? <Icon /> : undefined}
+        endIcon={<ArrowDropDownIcon />}
+        aria-haspopup="menu"
+        aria-controls={anchor ? id : undefined}
+        aria-expanded={anchor ? 'true' : undefined}
+        onClick={(e) => setAnchor(e.currentTarget)}
+      >
+        {action.label}
+      </Button>
+      <Menu id={id} anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+        {choices.map((c) => (
+          <MenuItem
+            key={c.key}
+            disabled={c.disabled}
+            {...target(c)}
+            onClick={() => {
+              setAnchor(null);
+              c.onClick?.();
+            }}
+          >
+            {c.label}
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
   );
 }

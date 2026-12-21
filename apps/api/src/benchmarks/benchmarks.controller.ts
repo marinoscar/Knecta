@@ -7,6 +7,7 @@ import {
   HttpException,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -21,6 +22,7 @@ import { InMemoryRateLimiter } from '../oauth/rate-limiter';
 import { BenchmarksApiService } from './api/benchmarks-api.service';
 import {
   BenchmarkIdParamDto,
+  CompareQueryDto,
   CreateBenchmarkDto,
   DeleteBenchmarkQueryDto,
   EstimateBenchmarkDto,
@@ -28,6 +30,7 @@ import {
   ListBenchmarksQueryDto,
   ListTrialsQueryDto,
   TrialIdParamDto,
+  UpdateBenchmarkDto,
 } from './api/dto/benchmarks.dto';
 
 /** Exports per user per window (in memory, per process). */
@@ -56,12 +59,12 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Estimate the trials, spend and time of a benchmark (benchmarks:read)',
     description:
-      'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. No model is called.',
+      'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. generation: null unless an arm has semantics generated; then the generated-semantics estimate (cached: 0; else the cost of the last generation, or usd null and known false), kept out of spendUsd and the budget because the variant is generated before the start (POST /api/benchmarks/suites/:key/generated). No model is called.',
   })
   @ApiResponse({
     status: 200,
     description:
-      '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[], basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile } }',
+      '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[] (with semantics), basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile }, generation: { cached, needsGeneration, usd, known, basis: cached | last_generation | none, lastCost, arms } | null }',
   })
   @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK)' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
@@ -89,7 +92,7 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Start a benchmark (benchmarks:run)',
     description:
-      'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
+      'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
   @ApiResponse({ status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
   @ApiResponse({
@@ -103,7 +106,7 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({
     status: 409,
-    description: 'BENCHMARK_RUNNING (one is queued or running), SUITE_NOT_READY, SUITE_VERSION_MISMATCH or ONTOLOGY_OUT_OF_DATE',
+    description: 'BENCHMARK_RUNNING (one is queued or running), SUITE_NOT_READY, SUITE_VERSION_MISMATCH, ONTOLOGY_OUT_OF_DATE (gold arms), GENERATED_SEMANTICS_NOT_READY (a generated arm and no ready generated variant) or GENERATED_SEMANTICS_STALE (the variant was made with another suite version, data or settings: regenerate it)',
   })
   async start(@Body() body: CreateBenchmarkDto, @CurrentUser() user: RequestUser) {
     return this.service.start(body, user);
@@ -121,6 +124,39 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   async get(@Param() params: BenchmarkIdParamDto) {
     return this.service.get(params.id);
+  }
+
+  @Patch(':id')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
+  @ApiOperation({
+    summary: 'Remember a baseline for a benchmark (benchmarks:run)',
+    description:
+      'Body: { baselineId } (a benchmark id, or null to clear). The baseline must exist, be another benchmark, and have the same suite key and version. Audited as benchmark.baseline_set (ids only).',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The benchmark (same shape as GET /api/benchmarks/:id)' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or INVALID_BASELINE (unknown, or the benchmark itself)' })
+  @ApiResponse({ status: 404, description: 'Benchmark not found' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: the baseline ran another suite or suite version' })
+  async update(@Param() params: BenchmarkIdParamDto, @Body() body: UpdateBenchmarkDto, @CurrentUser() user: RequestUser) {
+    return this.service.setBaseline(params.id, body.baselineId, user);
+  }
+
+  @Get(':id/compare')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
+  @ApiOperation({
+    summary: 'Compare a benchmark with a baseline (benchmarks:read)',
+    description:
+      'docs/specs/BENCHMARKS.md §10. baseline: the other benchmark id (default: the stored baselineId). Arms matched by ref, then label; unmatched arms listed. Per matched arm, overall and per category: deltas of accuracy, allTrialsPass, reliabilityScore, costPerCorrectUsd, latencyMedianMs, medianLlmCalls, contextPackRecall, each with direction (better, worse, same, not_comparable) and withinNoise (rates: the Wilson 95% intervals overlap; other metrics: relative change under 5%). Flipped questions (fixed, broken) with a trial id on each side. Both sides: commit and semantics state; settingsDifferences lists the settings-snapshot keys that differ (keys only).',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiQuery({ name: 'baseline', required: false, type: String, description: 'Baseline benchmark id (uuid)' })
+  @ApiResponse({ status: 200, description: 'The comparison (format benchmark-compare)' })
+  @ApiResponse({ status: 400, description: 'Malformed id, NO_BASELINE (none given or stored) or INVALID_BASELINE (itself)' })
+  @ApiResponse({ status: 404, description: 'Benchmark or baseline not found' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: different suite key or version' })
+  async compare(@Param() params: BenchmarkIdParamDto, @Query() query: CompareQueryDto) {
+    return this.service.compare(params.id, query.baseline);
   }
 
   @Get(':id/trials')

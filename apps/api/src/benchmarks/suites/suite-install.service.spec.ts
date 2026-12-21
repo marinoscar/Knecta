@@ -1,5 +1,8 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { SuiteInstallService } from './suite-install.service';
+import { SuiteInstallService, suiteDatabaseName } from './suite-install.service';
+import { KNECTA_FIXTURE_PACK } from '../packs/knecta-fixture/pack';
+import { KNECTA_SCALE_PACK } from '../packs/knecta-scale/pack';
+import { readOnlyRoleName } from './suite-database';
 import { SuiteRegistry } from './suite-registry';
 
 const admin = { id: 'u1', email: 'a@x', roles: ['Admin'], isActive: true, permissions: ['benchmarks:run', 'ontologies:write'] };
@@ -18,6 +21,15 @@ function makeService(prisma: any) {
     {} as any,
   );
 }
+
+describe('suiteDatabaseName', () => {
+  it('gives each suite its own database and login (BM.22): the fixture keeps BENCHMARK_DB_NAME, the scale pack adds its suffix', () => {
+    expect(suiteDatabaseName('knecta_benchmark', KNECTA_FIXTURE_PACK)).toBe('knecta_benchmark');
+    expect(suiteDatabaseName('knecta_benchmark', KNECTA_SCALE_PACK)).toBe('knecta_benchmark_scale');
+    expect(readOnlyRoleName(suiteDatabaseName('knecta_benchmark', KNECTA_SCALE_PACK))).toBe('knecta_benchmark_scale_ro');
+    expect(suiteDatabaseName('x')).toBe('x');
+  });
+});
 
 describe('SuiteInstallService', () => {
   it('marks interrupted installs, restores and reloads failed with a retry at startup', async () => {

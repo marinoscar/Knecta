@@ -71,14 +71,15 @@ describe('Benchmark suites API (Integration)', () => {
     expect(context.prismaMock.benchmarkSuiteInstall.create).not.toHaveBeenCalled();
   });
 
-  it('lists the built-in suite as not installed', async () => {
+  it('lists the built-in suites as not installed', async () => {
     const admin = await createMockAdminUser(context);
     context.prismaMock.benchmarkSuiteInstall.findMany.mockResolvedValue([]);
     context.prismaMock.ontology.findMany.mockResolvedValue([]);
     const res = await request(context.app.getHttpServer()).get(base).set(authHeader(admin.accessToken)).expect(200);
     const list = res.body.data;
-    expect(list).toHaveLength(1);
+    expect(list.map((s: any) => s.key)).toEqual(['knecta-fixture', 'knecta-scale']);
     expect(list[0]).toMatchObject({ key: 'knecta-fixture', kind: 'built_in', state: 'not_installed', install: null });
+    expect(list[1]).toMatchObject({ key: 'knecta-scale', kind: 'built_in', state: 'not_installed', install: null });
   });
 
   it('lists ready ontologies as ontology suites, available from 5 active verified queries (BM.20)', async () => {

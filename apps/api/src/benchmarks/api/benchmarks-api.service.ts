@@ -29,6 +29,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { LlmService, type LLMProviderInfo } from '../../llm/llm.service';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { SuiteRegistry } from '../suites/suite-registry';
+import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
 import type { LoadedSuite } from '../suites/suite.types';
 import {
   benchmarkChecksSchema,
@@ -44,6 +45,7 @@ import { isScorecardCurrent, type Scorecard } from '../scorecard';
 import {
   DEFAULT_TRIAL_PROFILE,
   PACK_TRIAL_PROFILES,
+  armSemantics,
   estimateBenchmark,
   profileFromTrials,
   type BenchmarkEstimateResult,
@@ -54,6 +56,7 @@ import { scorecardToCsv } from './scorecard-csv';
 import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
 import { OwnOntologySuiteService } from '../own-ontology/own-ontology-suite.service';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
+import { compareBenchmarks, sameSuite, type BenchmarkComparison, type CompareSideInput } from '../compare';
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown): number => {
@@ -62,6 +65,8 @@ const num = (v: unknown): number => {
 };
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const TRIAL_VERDICT_SET = new Set<string>(['pass', 'fail', 'error', 'skipped']);
 
 /** How many recent completed benchmarks of a suite the estimate looks at for a usable profile. */
 const ESTIMATE_LOOKBACK = 5;
@@ -78,6 +83,8 @@ export interface BenchmarkArmView {
   /** The arm's model; else the provider model of the settings snapshot; null when neither names one. */
   model: string | null;
   mode: 'ontology' | 'schema_only';
+  /** Semantics of an ontology arm (BM.19): gold unless set; null for schema-only. */
+  semantics: 'gold' | 'generated' | null;
 }
 
 export interface BenchmarkListItemView {
@@ -133,6 +140,7 @@ export class BenchmarksApiService {
     private readonly runner: BenchmarksService,
     private readonly systemSettings: SystemSettingsService,
     private readonly llm: LlmService,
+    private readonly generated: GeneratedSemanticsService,
     /** Ontology suites (BM.20); always provided by BenchmarksModule. */
     @Optional() private readonly ownOntology?: OwnOntologySuiteService,
   ) {}
@@ -230,6 +238,94 @@ export class BenchmarksApiService {
       trials: scorecard.progress.total,
     });
     return file;
+  }
+
+  // ─── Compare with a baseline (BM.12, #249; §10) ───────────────────────────
+
+  /**
+   * Compare a benchmark with a baseline: the given one, else the benchmark's
+   * stored `baselineId`. 404 for either unknown; 400 `NO_BASELINE` with none,
+   * `INVALID_BASELINE` for itself; 409 `BENCHMARK_SUITE_MISMATCH` across
+   * suite keys or versions.
+   */
+  async compare(id: string, baselineId: string | undefined): Promise<BenchmarkComparison> {
+    const row = await this.findBenchmark(id);
+    const otherId = baselineId ?? row.baselineId;
+    if (!otherId) {
+      throw new BadRequestException({ code: 'NO_BASELINE', message: `Benchmark ${id} has no baseline: pass ?baseline=` });
+    }
+    if (otherId === id) {
+      throw new BadRequestException({ code: 'INVALID_BASELINE', message: 'A benchmark cannot be its own baseline' });
+    }
+    const other = await this.findBenchmark(otherId);
+    this.assertSameSuite(row, other);
+    const [current, baseline] = await Promise.all([this.compareSide(row), this.compareSide(other)]);
+    return compareBenchmarks({ current, baseline });
+  }
+
+  /** `PATCH /api/benchmarks/:id { baselineId }`: remember (or, with null, forget) the baseline. Audited with ids only. */
+  async setBaseline(id: string, baselineId: string | null, caller: Caller): Promise<BenchmarkDetailView> {
+    const row = await this.findBenchmark(id);
+    if (baselineId !== null) {
+      if (baselineId === id) {
+        throw new BadRequestException({ code: 'INVALID_BASELINE', message: 'A benchmark cannot be its own baseline' });
+      }
+      const other = await this.prisma.benchmark.findUnique({ where: { id: baselineId } });
+      if (!other) {
+        throw new BadRequestException({ code: 'INVALID_BASELINE', message: `Baseline benchmark ${baselineId} not found` });
+      }
+      this.assertSameSuite(row, other);
+    }
+    await this.prisma.benchmark.updateMany({ where: { id }, data: { baselineId } });
+    await this.audit(caller.id, 'benchmark.baseline_set', id, { baselineId, previousBaselineId: row.baselineId });
+    return this.get(id);
+  }
+
+  private assertSameSuite(row: Benchmark, other: Benchmark): void {
+    if (!sameSuite(row, other)) {
+      throw new ConflictException({
+        code: 'BENCHMARK_SUITE_MISMATCH',
+        message: 'Benchmarks of different suites or suite versions cannot be compared',
+        details: {
+          current: { suiteKey: row.suiteKey, suiteVersion: row.suiteVersion },
+          baseline: { suiteKey: other.suiteKey, suiteVersion: other.suiteVersion },
+        },
+      });
+    }
+  }
+
+  private async compareSide(row: Benchmark): Promise<CompareSideInput> {
+    const [scorecard, trials] = await Promise.all([
+      this.runner.getScorecard(row.id),
+      this.prisma.benchmarkTrial.findMany({
+        where: { benchmarkId: row.id },
+        orderBy: [{ slot: 'asc' }],
+        select: { id: true, questionId: true, armRef: true, trialIndex: true, verdict: true },
+      }),
+    ]);
+    return {
+      benchmark: {
+        id: row.id,
+        name: row.name,
+        status: row.status,
+        suiteKey: row.suiteKey,
+        suiteVersion: row.suiteVersion,
+        commit: row.commit,
+        semanticsState: row.semanticsState,
+        semanticsFingerprint: row.semanticsFingerprint,
+        settingsSnapshot: row.settingsSnapshot ?? null,
+        startedAt: iso(row.startedAt),
+        completedAt: iso(row.completedAt),
+      },
+      scorecard,
+      trials: trials.map((t) => ({
+        id: t.id,
+        questionId: t.questionId,
+        armRef: t.armRef,
+        trialIndex: t.trialIndex,
+        verdict: (TRIAL_VERDICT_SET.has(t.verdict ?? '') ? t.verdict : null) as CompareSideInput['trials'][number]['verdict'],
+      })),
+    };
   }
 
   // ─── Trials ───────────────────────────────────────────────────────────────
@@ -347,12 +443,25 @@ export class BenchmarksApiService {
       const model = arm.model ?? (typeof configured?.model === 'string' && configured.model ? configured.model : null) ?? info?.model ?? null;
       return {
         ref: arm.ref ?? `arm-${i + 1}`,
-        label: arm.label ?? defaultLabel(resolved, arm.model, arm.mode),
+        label: arm.label ?? defaultLabel(resolved, arm.model, arm.mode, arm.semantics),
         provider: info?.type ?? resolved,
         model,
         mode: arm.mode,
+        semantics: armSemantics(arm),
       };
     });
+    // Generated semantics (BM.19): a separate line, not part of the trial spend
+    const wantsGenerated = arms.some((a) => a.semantics === 'generated');
+    if (wantsGenerated && isOntologySuiteKey(suiteKey)) {
+      // An ontology suite has no generated variant (BM.20), as start refuses it
+      throw new BadRequestException({
+        code: 'INVALID_BENCHMARK',
+        message: 'An ontology suite cannot have a generated-semantics arm',
+      });
+    }
+    const generation = wantsGenerated
+      ? await this.generated.estimate(suiteKey, bs.prices ?? [])
+      : null;
 
     return estimateBenchmark({
       questions: questions.length,
@@ -361,6 +470,7 @@ export class BenchmarksApiService {
       basis: await this.estimateBasis(suiteKey),
       overrides: bs.prices ?? [],
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
+      generation,
     });
   }
 
@@ -434,11 +544,12 @@ export class BenchmarksApiService {
         const provider = this.resolveProvider(arm, providers, true);
         return {
           ...(arm.ref ? { ref: arm.ref } : {}),
-          label: arm.label ?? defaultLabel(provider, arm.model, arm.mode),
+          label: arm.label ?? defaultLabel(provider, arm.model, arm.mode, arm.semantics),
           provider,
           ...(arm.model ? { model: arm.model } : {}),
           mode: arm.mode,
           ...(arm.phases ? { phases: arm.phases } : {}),
+          ...(arm.semantics ? { semantics: arm.semantics } : {}),
         };
       }),
       ...(body.trialsPerQuestion !== undefined ? { trialsPerQuestion: body.trialsPerQuestion } : {}),
@@ -497,7 +608,14 @@ export class BenchmarksApiService {
     const providerModel = configs && isObject(configs[arm.provider]) && typeof configs[arm.provider].model === 'string'
       ? (configs[arm.provider].model as string)
       : null;
-    return { ref: arm.ref, label: arm.label, provider: arm.provider, model: arm.model ?? providerModel ?? null, mode: arm.mode };
+    return {
+      ref: arm.ref,
+      label: arm.label,
+      provider: arm.provider,
+      model: arm.model ?? providerModel ?? null,
+      mode: arm.mode,
+      semantics: armSemantics(arm),
+    };
   }
 
   private listItem(row: Benchmark, scorecard: Scorecard | null): BenchmarkListItemView {
@@ -617,8 +735,14 @@ export class BenchmarksApiService {
   }
 }
 
-/** "<provider> · <model>", with " (control)" for a schema-only arm. */
-export function defaultLabel(provider: string, model: string | undefined, mode: 'ontology' | 'schema_only'): string {
+/** "<provider> · <model>", with " (control)" for a schema-only arm and " (generated)" for generated semantics. */
+export function defaultLabel(
+  provider: string,
+  model: string | undefined,
+  mode: 'ontology' | 'schema_only',
+  semantics?: 'gold' | 'generated',
+): string {
   const base = model ? `${provider} · ${model}` : provider;
-  return (mode === 'schema_only' ? `${base} (control)` : base).slice(0, 255);
+  if (mode === 'schema_only') return `${base} (control)`.slice(0, 255);
+  return (semantics === 'generated' ? `${base} (generated)` : base).slice(0, 255);
 }

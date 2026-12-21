@@ -12,6 +12,8 @@ export const CHECK_NAMES = {
   contextPackRecall: 'context_pack_recall',
   joinPaths: 'join_paths',
   valueIndexMatches: 'value_index_matches',
+  /** BM.19: the generated semantic model against the gold one (relationships, metrics, primary keys). */
+  semanticModelVsGold: 'semantic_model_vs_gold',
 } as const;
 export type CheckName = (typeof CHECK_NAMES)[keyof typeof CHECK_NAMES];
 

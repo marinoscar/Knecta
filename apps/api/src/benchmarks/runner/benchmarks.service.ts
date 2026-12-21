@@ -47,6 +47,7 @@ import { SuiteInstallService } from '../suites/suite-install.service';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { BenchmarkQuestion } from '../suites/questions';
 import { TrialExecutor, type TrialExecutionResult } from '../trials/trial-executor.service';
+import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
 import { benchmarkConfigSchema, type BenchmarkArm, type BenchmarkConfig } from '../benchmarks.schemas';
 import {
   computeScorecard,
@@ -119,6 +120,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     private readonly executor: TrialExecutor,
     private readonly systemSettings: SystemSettingsService,
     private readonly llm: LlmService,
+    @Optional() private readonly generated?: GeneratedSemanticsService,
     /** Ontology suites (BM.20, `ontology:<id>`); always provided by BenchmarksModule. */
     @Optional() private readonly ownOntology?: OwnOntologySuiteService,
   ) {
@@ -182,14 +184,22 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
 
     // Suite: a built-in suite installed, ready, same version, ontology built
     // from the current model; or an ontology suite (BM.20).
+    if (isOntologySuiteKey(input.suiteKey)) {
+      for (const a of input.arms) {
+        // The control arm reads a suite's frozen schema dump; an ontology suite has none.
+        if (a.mode === 'schema_only') {
+          throw this.invalid('A schema_only arm needs a built-in suite: an ontology suite has no frozen schema dump');
+        }
+        // Generated semantics are generated for a built-in suite's database; an ontology suite is measured as it is.
+        if (a.semantics === 'generated') {
+          throw this.invalid(`Arm "${a.label}" uses generated semantics: an ontology suite is measured with its own semantics only`);
+        }
+      }
+    }
     const target = isOntologySuiteKey(input.suiteKey)
       ? await this.ownOntologySuites().prepareStart(input.suiteKey, input.questionIds, input.categories)
       : await this.builtInStart(input);
     const questions = target.questions;
-    if (isOntologySuiteKey(input.suiteKey) && input.arms.some((a) => a.mode === 'schema_only')) {
-      // The control arm reads a suite's frozen schema dump; an ontology suite has none.
-      throw this.invalid('A schema_only arm needs a built-in suite: an ontology suite has no frozen schema dump');
-    }
 
     // Arms: 1..maxArms, unique labels, a configured provider.
     if (input.arms.length > bs.maxArms) {
@@ -291,7 +301,11 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     return benchmark;
   }
 
-  /** A built-in suite: installed, ready, same version, ontology built from the current model. */
+  /**
+   * A built-in suite: installed, ready, same version; the gold ontology built
+   * from the current model when an arm uses gold semantics, and current
+   * generated semantics when an arm uses them (BM.19).
+   */
   private async builtInStart(input: StartBenchmarkInput): Promise<OntologySuiteStart> {
     const suite = this.registry.load(input.suiteKey);
     const view = await this.suites.get(input.suiteKey);
@@ -307,7 +321,23 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
         message: `Benchmark suite "${input.suiteKey}" is installed at version ${view.install.suiteVersion}, the pack is version ${suite.manifest.version}: restore it first`,
       });
     }
-    if (view.ontology.outOfDate) {
+    // Semantics of the ontology arms (BM.19): gold (installed) or generated
+    const ontologyArms = input.arms.filter((a) => (a.mode ?? 'ontology') !== 'schema_only');
+    const usesGenerated = ontologyArms.some((a) => a.semantics === 'generated');
+    const usesGold = ontologyArms.some((a) => (a.semantics ?? 'gold') === 'gold') || ontologyArms.length === 0;
+    for (const a of input.arms) {
+      if (a.mode === 'schema_only' && a.semantics === 'generated') {
+        throw this.invalid(`Arm "${a.label}" is schema_only: it has no semantics, so it cannot use "generated"`);
+      }
+    }
+    let generatedInfo: Awaited<ReturnType<GeneratedSemanticsService['requireCurrent']>> | null = null;
+    if (usesGenerated) {
+      if (!this.generated) {
+        throw new ConflictException({ code: 'GENERATED_SEMANTICS_NOT_READY', message: 'Generated semantics are not available' });
+      }
+      generatedInfo = await this.generated.requireCurrent(input.suiteKey);
+    }
+    if (usesGold && view.ontology.outOfDate) {
       throw new ConflictException({
         code: 'ONTOLOGY_OUT_OF_DATE',
         message: `The ontology of suite "${input.suiteKey}" was not built from its current semantic model (${view.ontology.outOfDate}): rebuild it first`,
@@ -317,13 +347,14 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       suiteKey: suite.manifest.key,
       suiteVersion: String(suite.manifest.version),
       questions: selectBenchmarkQuestions(suite.questions, input.questionIds, input.categories),
-      semanticsState: view.semantics.state,
+      semanticsState: usesGenerated && !usesGold ? 'generated' : view.semantics.state,
       semanticsFingerprint: computeSemanticsFingerprint({
         suiteKey: suite.manifest.key,
         suiteVersion: suite.manifest.version,
         modelHash: view.semantics.currentModelHash,
         examplesHash: view.semantics.currentExamplesHash,
         dataFingerprint: view.install.dataFingerprint,
+        generated: generatedInfo ? { modelHash: generatedInfo.modelHash, cacheKey: generatedInfo.cacheKey } : null,
       }),
     };
   }
