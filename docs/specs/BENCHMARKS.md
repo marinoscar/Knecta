@@ -1,0 +1,427 @@
+# Benchmarks
+
+**Status: design, not built.** This document specifies the Benchmarks feature of Knecta. Nothing in it is shipped until the issues of epic #237 are merged. The screens are mocks with sample numbers; no benchmark was run to produce them.
+
+- Epic: #237 (`[EPIC BM] Benchmarks: measure the Data Agent and the ontology in the product`)
+- Mocks (dark theme): see "Mocks" below
+- Related specs: `docs/specs/DATA_AGENT.md` (§14 is today's command-line benchmark), `docs/specs/ONTOLOGY.md`, `docs/specs/SEMANTIC-MODELS.md`, `docs/specs/SETTINGS.md`, `docs/TESTING.md`
+
+## Mocks
+
+Dark theme. The PNG is the picture; the HTML is the same screen as a self-contained page. Sample numbers only.
+
+| Screen | Picture | HTML | Section |
+|---|---|---|---|
+| Benchmarks list | [01-benchmarks-list.png](../benchmarks/screens/01-benchmarks-list.png) | [01-benchmarks-list.html](../benchmarks/mocks/01-benchmarks-list.html) | §11.1 |
+| New benchmark | [02-new-benchmark.png](../benchmarks/screens/02-new-benchmark.png) | [02-new-benchmark.html](../benchmarks/mocks/02-new-benchmark.html) | §11.2 |
+| Benchmark detail | [03-benchmark-detail.png](../benchmarks/screens/03-benchmark-detail.png) | [03-benchmark-detail.html](../benchmarks/mocks/03-benchmark-detail.html) | §11.3 |
+| Compare with baseline | [04-compare-with-baseline.png](../benchmarks/screens/04-compare-with-baseline.png) | [04-compare-with-baseline.html](../benchmarks/mocks/04-compare-with-baseline.html) | §11.4 |
+| Trial drill-down | [05-trial-drill-down.png](../benchmarks/screens/05-trial-drill-down.png) | [05-trial-drill-down.html](../benchmarks/mocks/05-trial-drill-down.html) | §11.5 |
+| Suite and factory settings | [06-suite-factory-settings.png](../benchmarks/screens/06-suite-factory-settings.png) | [06-suite-factory-settings.html](../benchmarks/mocks/06-suite-factory-settings.html) | §5 |
+| Ontology availability | [07-ontology-availability.png](../benchmarks/screens/07-ontology-availability.png) | [07-ontology-availability.html](../benchmarks/mocks/07-ontology-availability.html) | §6 |
+
+## 1. Purpose
+
+Knecta turns a database into a semantic model, an ontology and a Data Agent that answers questions with SQL. Today the only way to measure it is a command-line script (`apps/api/test/benchmark/`, run with `npm run benchmark:data-agent`) that writes JSON and Markdown reports, runs one model, has no cost figure and no error bars, and needs a developer.
+
+Benchmarks makes measurement a product feature, in Administration:
+
+1. **Is the Data Agent right?** Accuracy per category, graded by running SQL and comparing rows.
+2. **Does the ontology help?** The same questions on the same model with and without the ontology ("ontology lift").
+3. **Did a change make it better or worse?** Compare a run with a baseline; see which questions flipped.
+4. **Which model and settings are the best value?** Accuracy against cost, latency and model calls per arm.
+5. **Is my own ontology good enough to release?** Edit the semantics, run, compare, and keep the ontology switched off in the Data Agent until it is.
+
+### What it is not
+
+- Not a merge gate. The offline specs in `apps/api/test/benchmark/__tests__/` and the unit tests stay the gate. A benchmark spends tokens and never runs in default CI.
+- Not a model judge. No model grades another model's answer (§8).
+- Not a load test.
+
+## 2. Principles
+
+| # | Principle | Consequence |
+|---|---|---|
+| P1 | Reuse the product's real path | A trial is an ordinary Data Agent answer (`DataAgentAgentService.executeAgent`) on an ordinary chat. There is no "benchmark mode" in the agent. |
+| P2 | Deterministic grading | A trial passes when its named checks pass: outcome, result rows, declared joins. No LLM judge. |
+| P3 | Everything needed ships with Knecta | The built-in suite carries its data, semantic model, ontology definition and questions inside the API image. Installing it needs no download and no developer. |
+| P4 | Editable, with a factory reset | The owner can edit the suite's semantic model and ontology to see what improves the score, and can put everything back exactly as shipped. |
+| P5 | Noise is never shown as a win | Every rate has a 95% interval; a difference inside the noise is labelled "within noise" and not coloured. |
+| P6 | No number without health | When too many trials ended in an infrastructure error, the headline is withheld. |
+| P7 | The cost is known before and capped during | A spend estimate before start, a budget checked before every trial. |
+| P8 | The UI shows numbers, it does not compute them | The scorecard is pure functions on the server; web, export and CLI render the same object. |
+| P9 | Results outlive what they measured | Metrics are copied onto trial rows, so deleting chats, traces or an ontology never changes a stored scorecard. |
+| P10 | The Data Agent rules still hold | Read-only by construction, no fabricated join, nothing fails silently, no value logged (`AGENTS.md`, "Data Agent rules"). |
+
+## 3. Concepts
+
+| Term | Meaning |
+|---|---|
+| **Suite** | A versioned set of questions with reference answers, plus where its data, semantic model and ontology come from. Key and version, for example `knecta-fixture` v3. |
+| **Pack** | The files a built-in suite ships: schema, seeded data generator, gold semantic model, questions, verified examples. |
+| **Install** | The act that creates a suite's database, connection, semantic model, ontology and value index in this deployment. |
+| **Factory state** | The suite's semantic model, verified examples and data exactly as shipped. The alternative is **modified**. |
+| **Arm** | One configuration that answers every question: provider, model, optional per-phase overrides, and a mode: `ontology` (the product) or `schema_only` (the control). |
+| **Trial** | One question, one arm, one attempt. |
+| **Benchmark** | Questions × arms × trials on one suite, with a budget. |
+| **Scorecard** | The computed result of a benchmark. |
+| **Component check** | A check of one pipeline stage that needs no chat model call (§7). |
+| **Ontology lift** | Accuracy of an `ontology` arm minus accuracy of its `schema_only` twin (same provider and model). |
+
+## 4. Where the data, the semantics and the ontology come from
+
+| Suite kind | Data | Semantic model | Ontology | Questions and reference answers | Ships with Knecta |
+|---|---|---|---|---|---|
+| **Built-in: Knecta fixture** | Seeded generator in the pack (13 tables, 3,700 rows, fixed seed), loaded into a PostgreSQL database on install | Hand-written gold OSI model in the pack (13 datasets, 18 relationships, 7 metrics) | Built from the model by `OntologiesService.create` (graph and embeddings), then the value index | 83 questions in 12 categories with reference SQL; 8 verified examples | **Yes, all of it** |
+| **Built-in: scale pack** (later phase) | Seeded generator for a wide schema (target: 120+ tables) | Gold model generated by the same code as the data, so it is exact | Built from the model | Templated questions with reference SQL | **Yes** |
+| **Your ontology** | The owner's warehouse, through the existing read-only connection; nothing is copied | The semantic model the ontology already has | The ontology itself | Its active verified queries; each tested query is held out of the prompt examples | Not applicable |
+| **Public packs** (BIRD Mini-Dev on PostgreSQL, LiveSQLBench) | Downloaded by an administrator's explicit action; **not shipped**, because their licences are share-alike or unstated | None ships: Knecta's semantic-model agent generates one | Built from the generated model | The pack's questions and gold SQL | No: optional download |
+
+P3 is met by the two built-in suites. A deployment with no internet access can install and run them.
+
+### 4.1 The built-in pack moves into the product
+
+Today the fixture lives under `apps/api/test/benchmark/fixture/` and `questions.yaml` beside it; test folders are not in the API image. The pack moves to:
+
+```
+apps/api/src/benchmarks/packs/knecta-fixture/
+  pack.ts               # manifest: key, version, title, description, counts, changelog
+  schema.sql            # DDL, schema knecta_bench
+  data.ts               # seeded generator (mulberry32, seed 20240607)
+  osi-model.ts          # gold semantic model
+  questions.yaml        # questions, categories, reference SQL, expected outcomes
+  verified-queries.yaml # verified examples
+```
+
+`schema.sql` and the two YAML files are not TypeScript, and Nest asset copying is **not configured today** (`apps/api/nest-cli.json` has the `swc` builder and no `assets` entry; the production image copies only `dist`). The pack issue adds `compilerOptions.assets` for `benchmarks/packs/**/*.{sql,yaml}` (to confirm at implementation that the swc builder copies them). The DuckDB loader (`fixture/duckdb-fixture.ts`, `fixture/load.ts`) stays under `test/`, because the offline specs use it. The command-line runner and its offline specs import the pack from the new place; nothing is duplicated.
+
+**Suite version.** `pack.ts` carries `version`. Any change that can change a result (a question, a reference answer, the data, the grading rule) raises it, with a changelog line. Two benchmarks are compared only on the same suite key and version.
+
+### 4.2 Install
+
+`POST /api/benchmarks/suites/:key/install` (permission `benchmarks:run`) returns 202 and runs an in-process task that records its progress in the `benchmark_suite_installs` row. Knecta has no job queue. The existing pattern is a fire-and-forget async method with a status in the database (`ValueIndexService.scheduleRefresh`, which runs `void this.build(...)`, in `apps/api/src/ontologies/value-index/value-index.service.ts`). Semantic model runs are different: the client's SSE request executes them (`POST /api/semantic-models/runs/:runId/stream`), which does not fit an install. `@nestjs/schedule` is installed but used only for cleanup crons. An install or restore interrupted by an API restart is marked `failed` with a Retry when the API starts (an `onApplicationBootstrap` hook, as in `apps/api/src/oauth/oauth-preconfigured-clients.service.ts`). The task:
+
+1. Creates the database `knecta_benchmark` (name from `BENCHMARK_DB_NAME`) on the Knecta PostgreSQL server, runs `schema.sql`, loads the data and records a data fingerprint.
+2. Creates a read-only role for that database and a system connection that uses it. If the Knecta database user may not create a role or a database, the install stops with status `failed` and shows the exact SQL an administrator of PostgreSQL must run, and a Retry. It never falls back silently to a read-write login.
+3. Inserts the gold semantic model with status `ready`, creates the ontology through `OntologiesService.create` (which builds the graph and embeddings inside the call and schedules the value index in the background; the install waits for the value index status before it reports `ready`), and syncs the verified examples through the existing verified query service.
+4. Sets the ontology's **Available in the Data Agent** switch to off (§6).
+5. Writes a `benchmark_suite_installs` row with the ids, the factory hashes and status `ready`.
+
+The job is idempotent: running it again on a ready install changes nothing. An audit event `benchmark.suite_installed` is written.
+
+Benchmark chats are owned by a system user `benchmark@knecta.local`. Today the command-line runner creates it with an upsert (`apps/api/test/benchmark/lib/bootstrap.ts`, `BENCH_EMAIL`, no roles); the install does the same.
+
+## 5. Editing the suite and restoring factory settings
+
+![Suite page: layers, changes from factory, restore](../benchmarks/screens/06-suite-factory-settings.png)
+
+The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers of an installed suite and what the owner can do with each:
+
+| Layer | Editable | How |
+|---|---|---|
+| Data | No | It is the ground truth of the reference answers. **Reload data** re-creates it from the pack. |
+| Semantic model | **Yes** | The existing semantic model editor (`PATCH /api/semantic-models/:id`, permission `semantic_models:write`, answers 422 when the model is invalid). |
+| Ontology | **Yes** | Rebuilt from the edited model with the existing `POST /api/ontologies/:id/rebuild` (`OntologiesService.rebuild`: keeps the ontology id, schedules the value index, re-validates verified queries); verified queries edited through the existing endpoints. |
+| Questions and reference answers | No | Fixed per suite version, so results stay comparable. |
+
+**Factory or modified.** At install the server stores `factoryModelHash` (SHA-256 of the canonical JSON of the gold model) and `factoryExamplesHash` (of the verified examples). The suite is **modified** when the current hashes differ. `GET /api/benchmarks/suites/:key/changes` returns the differences by element (dataset, field, relationship, metric, verified example) with the factory value and the current value. A model edited after the last ontology build is reported as "ontology out of date" with a Rebuild action; a benchmark cannot start on an out-of-date ontology. The ontology row has no such marker today (`model Ontology` in `apps/api/prisma/schema.prisma`); how it is detected (a hash of the model stored at each build, or a timestamp comparison) is to confirm at implementation.
+
+**Every benchmark records its semantics.** `benchmarks.semanticsState` is `factory` or `modified`, with `semanticsFingerprint` (the two hashes and the ontology build time). The list, the scorecard and the compare page show it. Comparing a factory run with a modified run is allowed and is the point of the feature; the compare page states that the semantics differ.
+
+**Restore factory settings.** `POST /api/benchmarks/suites/:key/restore` (permission `benchmarks:run`, confirmed in the UI with `useConfirm`):
+
+1. Refuses with 409 while a benchmark on the suite is queued or running.
+2. Replaces the semantic model with the pack's gold model, replaces the verified examples, reloads the data, rebuilds the ontology and the value index.
+3. Keeps the ontology id, so existing benchmark results stay linked. Keeps every past benchmark, with the semantics it ran on.
+4. Leaves the **Available in the Data Agent** switch as the owner set it.
+5. Touches nothing outside the suite: no other connection, model, ontology or setting.
+6. Writes an audit event `benchmark.suite_restored`.
+
+Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology; benchmark results are kept and show "suite not installed".
+
+## 6. Ontology availability in the Data Agent
+
+![Ontologies list with the availability switch](../benchmarks/screens/07-ontology-availability.png)
+
+A new switch on every ontology, **Available in the Data Agent**. It is a general feature, not only for benchmarks: it lets an owner keep a draft, a retired or a benchmark ontology out of people's way without deleting it.
+
+- Column `ontologies.data_agent_enabled boolean not null default true`. Ontologies are system-level today (no owner check), so the switch applies to every user.
+- `PATCH /api/ontologies/:id` is a new route: `OntologiesController` has only list, get, create, delete, rebuild, values, graph and rdf today. It takes `{ "dataAgentEnabled": boolean }` (permission `ontologies:write`) and writes the audit event `ontology.data_agent_availability_changed` with the id and the new value (house style: `ontology.rebuilt`, `verified_query.created`).
+- `GET /api/ontologies` and `GET /api/ontologies/:id` return the field; the list accepts `?dataAgentEnabled=true|false`.
+
+When the switch is off:
+
+| Surface | Behaviour |
+|---|---|
+| New chat (web) | The ontology is not offered in the picker. |
+| `POST /api/data-agent/chats` | 409 with `code: ONTOLOGY_NOT_AVAILABLE`. `DataAgentService.createChat` already answers 409 for an ontology that is not ready, and the exception filter uses a `code` field in the response body when there is one. |
+| Existing chats on it | Readable. Sending a message is refused with 409 and the chat shows a notice. Shared links keep working. |
+| MCP `list_ontologies` | Not listed, also when `includeAll` is set (`McpToolsService.listOntologies`). |
+| MCP `get_ontology`, `get_dataset_schema`, `ask_question` | Refused with the error an unknown ontology gives: `not_found` (`loadReadyOntology` in `apps/api/src/mcp/mcp-tools.service.ts`). |
+| Ontology pages, graph, rebuild, value index, verified queries | Unchanged. |
+| Benchmarks and component checks | **Still run.** The benchmark runner is the only caller that may answer on a switched-off ontology, and only for a chat it created itself. |
+
+The check lives in one place (a guard function in the Data Agent service used by chat creation, `createMessagePair`, the stream endpoint and the MCP tools), with an architecture test that no other caller sets the bypass.
+
+Benchmark suite ontologies install switched off. The ontologies list marks them with a "Benchmark suite" chip.
+
+## 7. Component checks (no chat model calls)
+
+Checks of the stages that feed the agent. They are cheap enough to run on demand and after any ontology edit. Embedding calls are still made where the stage uses them.
+
+| Check | What it measures | How it is graded |
+|---|---|---|
+| Context-pack recall | For each question with reference SQL: are all tables of the reference SQL in the pack that `GroundingService.buildContextPack` (`apps/api/src/ontologies/grounding/grounding.service.ts`) returns? | Recall per question, strict recall (share of questions fully covered), mean pack size in datasets and tokens |
+| Join paths | For each multi-table question: does `JoinPathResolverService.resolve` (`apps/api/src/ontologies/join-paths/join-path-resolver.service.ts`) return the joins of the reference SQL, with the right fan-out direction? | Exact edge-set match per question |
+| Value index matches | Labelled phrases in the pack (`'California'` → `states.state_code = 'CA'`) | Precision and recall of `ValueIndexService.matchQuestion` |
+| Semantic model against gold (calls the model; later phase) | Generate a model for the suite database and compare with the gold model | Precision, recall and F1 for relationships, metrics and primary keys |
+
+`POST /api/benchmarks/checks` starts an in-process run (the mechanism of §4.2) for a suite; `GET /api/benchmarks/checks/latest?suite=` returns the last one. Results are stored in `benchmark_check_runs` with per-question detail, so a failing question can be opened.
+
+## 8. Answer benchmarks
+
+### 8.1 Trials
+
+For each trial the runner:
+
+1. Creates a chat owned by the benchmark system user (a follow-up question reuses the chat of its parent question for the same arm and attempt).
+2. Calls `DataAgentService.createMessagePair(chatId, content, userId)` and `DataAgentAgentService.executeAgent(chatId, messageId, userQuestion, userId, onEvent, provider, providerConfig)` with the arm's provider and configuration, and collects the events. Both are in `apps/api/src/data-agent/`; the command-line runner makes the same two calls.
+3. Reads the message metadata and the `llm_traces` rows of the answer.
+4. Grades (§8.2), computes metrics (§8.3) and copies them onto the trial row.
+
+Chat lists and counts are per owner (`ownerId`), so benchmark chats owned by the system user do not appear in anyone else's list. Data Agent preferences are per user, and the system user has none.
+
+### 8.2 Grading
+
+Today's runner grades with `gradeRun` (`apps/api/test/benchmark/lib/grade.ts`) and `compareResultSets` (`lib/compare.ts`): outcome, rows, and for `information` no SQL. Those rules move unchanged into the product and become named checks. `declared_joins`, and `no_sql` for `cannot_answer`, are additions of the product. Today an outcome of `error` is graded `fail`; the product separates it as the `error` verdict below. Any such change raises the suite version.
+
+| Check | Passes when |
+|---|---|
+| `outcome` | The answer's outcome (`answer`, `cannot_answer`, `clarification`, `information`) is the one the question expects |
+| `rows` | The final SQL, re-run on the suite database, returns the reference rows: equal row count, each expected column matched to an actual column by its values, extra columns allowed, rows unordered unless `orderMatters`, numeric tolerance 1e-6 |
+| `no_sql` | For `information` (today) and `cannot_answer` (new): no query was sent to the warehouse |
+| `declared_joins` (new) | Every join in the final SQL is a declared relationship (the existing `checkAllQueryJoins` in `apps/api/src/data-agent/agent/utils/join-check.ts`); not applied to a `schema_only` arm |
+
+A trial **passes** when every applicable check passes, whatever the answer text says. The text is never graded.
+
+Verdicts:
+
+| Verdict | Meaning | In the accuracy denominator |
+|---|---|---|
+| `pass` | Every check passed | Yes |
+| `fail` | A check failed. Reason: `wrong_result`, `wrong_outcome`, `agent_error` | Yes |
+| `error` | Infrastructure: no model output, provider error after retries, timeout, warehouse unreachable, grader threw | No (counts for cost and health) |
+| `skipped` | Cancelled, budget reached, or the run stopped after repeated errors | No |
+
+Result rows of a customer suite are compared in memory and never stored; the trial keeps row counts and the kind of mismatch only. No value is logged or audited.
+
+### 8.3 Metrics per trial
+
+`durationMs`, `timeToFirstTextMs`, `llmCalls`, `promptTokens`, `completionTokens`, `costUsd` and `costKnown`, `phaseDurationsMs`, `revisionsUsed`, `retrievalRecall`, `guards` (the recorded outcome of every answer-time guard), `caveatCount`, `fallbackOccurred`, `models` (the models that served the trial).
+
+**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, a new file (no price table exists today): provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. A call with no price makes the trial's cost "at least"; the scorecard carries that flag through every sum.
+
+### 8.4 Order, budget, health
+
+- Trials run one at a time. One benchmark is live at a time per deployment.
+- Arms are interleaved question by question in a seeded balanced order, so provider drift and cache warm-up spread evenly across arms.
+- Before each trial: if `spentUsd` has reached the budget, the remaining trials are skipped and the benchmark completes.
+- Five `error` verdicts in a row stop the benchmark as `failed`.
+- A trial that exceeds `trialTimeoutSeconds` is stopped and is an `error`.
+- **Health gate:** when more than 5% of trials (setting `benchmarks.healthMaxErrorRate`) are `error`, the scorecard is marked `headlineWithheld` with the reason, and every surface shows "Headline withheld" in place of an accuracy figure.
+- The runner is crash-safe: state is in the database, every write is conditional, and an interrupted benchmark resumes when the API starts (an `onApplicationBootstrap` hook; no queue library is installed). Token counts come from `llm_traces` (`promptTokens`, `completionTokens`, `totalTokens`).
+
+## 9. Scorecard
+
+Pure functions in `apps/api/src/benchmarks/scorecard/`, with hand-computed unit tests. Computed live while a benchmark runs; cached in `benchmarks.summary` with a format version when it ends.
+
+Per arm, and per arm × category:
+
+| Metric | Definition |
+|---|---|
+| Accuracy | passes / (passes + fails), with a Wilson 95% interval |
+| All trials pass | Share of questions whose k trials were all judged and all passed |
+| Reliability score | Mean over judged trials of: +1 for a pass; 0 for abstaining (cannot-answer or clarification) on a question that expected an answer; −1 for a wrong answer, or for answering a question that expected an abstention |
+| Cost | Total, median per trial, per correct answer; "at least" when a price was unknown |
+| Latency | Median and p90 duration; median time to first text |
+| Model calls | Median per trial |
+| Context-pack recall | Mean retrieval recall |
+| Guards | Per guard: how often it fired, and how often firing coincided with a pass |
+| Failure reasons | Counts, most frequent first |
+
+**Ranking.** Accuracy, then cost per correct answer. Two arms whose intervals overlap are "tied". A score from fewer than 30 judged trials is "provisional".
+
+**Ontology lift.** For each `schema_only` arm and its `ontology` twin: accuracy difference in points, with the questions fixed (control fails, ontology passes) and broken.
+
+## 10. Compare with a baseline
+
+`GET /api/benchmarks/:id/compare?baseline=:otherId`. Same suite key and version, otherwise 409 `BENCHMARK_SUITE_MISMATCH`. Arms are matched by reference, then by label.
+
+- Each delta carries a direction and `withinNoise` (the two 95% intervals overlap). A delta within noise is shown neutral.
+- Flipped questions: all-pass to not, and the reverse.
+- Both sides show commit, semantics state and settings differences.
+
+## 11. Screens
+
+All pages compose the kit in `apps/web/src/ui`, read colours from the theme only, and use `@mui/x-charts`. Each chart has the same numbers as a table beside or under it. Verified at 360, 390, 768, 900, 1024 and 1440 px in light and dark.
+
+### 11.1 Benchmarks (`/admin/settings/benchmarks`)
+
+![Benchmarks list](../benchmarks/screens/01-benchmarks-list.png)
+
+Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state. A running benchmark shows its progress; an unhealthy one shows "Headline withheld".
+
+### 11.2 New benchmark (`/admin/settings/benchmarks/new`)
+
+![New benchmark form](../benchmarks/screens/02-new-benchmark.png)
+
+Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
+
+### 11.3 Benchmark detail (`/admin/settings/benchmarks/:id`)
+
+![Benchmark detail](../benchmarks/screens/03-benchmark-detail.png)
+
+Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers; every question for every arm (all pass, mixed, none); the questions that did not always pass, with the most common reason and a link to a trial. Polls every 5 seconds while live.
+
+### 11.4 Compare (`/admin/settings/benchmarks/:id/compare/:baseline`)
+
+![Compare with baseline](../benchmarks/screens/04-compare-with-baseline.png)
+
+### 11.5 Trial (`/admin/settings/benchmarks/:id/trials/:trialId`)
+
+![Trial drill-down](../benchmarks/screens/05-trial-drill-down.png)
+
+The named checks, reference SQL beside generated SQL with row counts, the context pack and the join path the resolver returned, guard outcomes, the model calls, and the same question across arms and attempts. "Open full trace" shows the existing trace panel and needs `data_agent:read` as well, because prompts can hold indexed values.
+
+### 11.6 Suite (`/admin/settings/benchmarks/suites/:key`) and ontology availability
+
+See §5 and §6.
+
+## 12. Data model
+
+| Table | Purpose | Key columns |
+|---|---|---|
+| `benchmark_suite_installs` | One row per installed suite | `suite_key` (unique), `suite_version`, `status` (installing, ready, failed, restoring), `connection_id`, `semantic_model_id`, `ontology_id`, `database_name`, `factory_model_hash`, `factory_examples_hash`, `data_fingerprint`, `error_message`, `installed_at`, `restored_at` |
+| `benchmarks` | One benchmark | `user_id`, `name`, `suite_key`, `suite_version`, `status` (queued, running, completed, cancelled, failed), `config` (JSON: question ids, arms, trials, budget, timeout, order seed), `semantics_state`, `semantics_fingerprint`, `settings_snapshot` (the `dataAgent.*` and `agentConfigs.dataAgent` values at start), `commit`, `spent_usd`, `summary` (cached scorecard), `baseline_id`, timestamps |
+| `benchmark_trials` | One trial | `benchmark_id` (cascade), `question_id`, `category`, `arm_ref`, `arm_label`, `trial_index`, `slot`, `status`, `verdict`, `failure_reason`, `expected_outcome`, `outcome`, `checks` (JSON), `final_sql`, `result_summary` (JSON: row counts, mismatch kind), `chat_id` and `message_id` (set null on delete), the metrics of §8.3; unique on (`benchmark_id`, `question_id`, `arm_ref`, `trial_index`) |
+| `benchmark_check_runs` | One component-check run | `suite_key`, `suite_version`, `semantics_fingerprint`, `status`, `results` (JSON, per check and per question), `commit`, timestamps |
+| `ontologies` (changed) | Availability switch | `data_agent_enabled` |
+
+`final_sql` and prompts in linked traces can contain warehouse literals; the trial and trace endpoints carry the permissions of §13.
+
+## 13. API, permissions and settings
+
+Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They follow the `<area>:<action>` style of `ontologies:read`. The existing areas use read, write and delete; `run` is used here because starting a benchmark spends money (`apps/api/src/common/constants/roles.constants.ts`).
+
+| Route | Permission | Notes |
+|---|---|---|
+| `GET /api/benchmarks/suites` | read | Built-in, installed and available suites with state |
+| `GET /api/benchmarks/suites/:key` | read | Layers, counts, factory or modified |
+| `GET /api/benchmarks/suites/:key/changes` | read | Differences from factory |
+| `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |
+| `POST /api/benchmarks/suites/:key/install` | run | 202 |
+| `POST /api/benchmarks/suites/:key/reload-data` | run | 202 |
+| `POST /api/benchmarks/suites/:key/restore` | run | 202; 409 while a benchmark is live |
+| `DELETE /api/benchmarks/suites/:key` | run | Uninstall |
+| `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
+| `POST /api/benchmarks/estimate` | read | Trials, spend range, time |
+| `GET /api/benchmarks`, `POST /api/benchmarks` | read, run | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
+| `GET /api/benchmarks/:id` | read | Settings, status, progress, spend |
+| `GET /api/benchmarks/:id/trials`, `GET /api/benchmarks/:id/trials/:trialId` | read | Filters: status, verdict, arm, category, question |
+| `GET /api/benchmarks/:id/scorecard` | read | Live or cached |
+| `GET /api/benchmarks/:id/compare?baseline=` | read | §10 |
+| `GET /api/benchmarks/:id/export?format=json\|csv` | read | Audit event |
+| `POST /api/benchmarks/:id/cancel` | run | |
+| `DELETE /api/benchmarks/:id` | run | 409 while live; `?deleteChats=true` also removes the trial chats |
+| `PATCH /api/ontologies/:id` | `ontologies:write` | `dataAgentEnabled` (§6) |
+
+No MCP tool starts, reads or changes a benchmark: it spends money and is an administrator's feature.
+
+System settings, block `benchmarks` (defaults in `apps/api/src/common/schemas/settings.schema.ts`): `enabled` (true), `defaultTrials` (3), `defaultBudgetUsd` (20), `trialTimeoutSeconds` (180), `healthMaxErrorRate` (0.05), `maxArms` (6), `prices` (overrides).
+
+Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`).
+
+Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.checks_run`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
+
+## 14. The schema-only control arm
+
+A `schema_only` arm measures what the ontology adds. It is a benchmark-only path under `apps/api/src/benchmarks/control/`:
+
+- One model call. The prompt holds the question and a frozen schema dump of the suite database (tables, columns, types, declared keys). No tools, no ontology, no semantic model, no verified examples, no value index.
+- Its SQL goes through `runValidatedQuery` (`apps/api/src/data-agent/agent/utils/validated-query.ts`) like all agent SQL: read-only validator, dry run, at most one repair.
+- It never lists datasets, explores relationships or writes Cypher, so the rule "no LLM call navigates the ontology" holds. The declared-join check does not apply, because the arm has no ontology; the scorecard labels the arm "Control".
+- The schema dump format is versioned with the suite; changing it changes what "schema only" means and raises the suite version.
+- Anything that changes what the model is told and is not the ontology itself (output rules, date handling) is given to both arms.
+
+This path is never reachable from a chat, the SSE stream or MCP; an architecture test enforces it.
+
+## 15. Cost and who pays
+
+A benchmark uses the LLM providers configured in Administration. It runs only when an administrator starts it, under a budget, after seeing an estimate. Typical sizes for the built-in suite:
+
+| Run | Trials | Use |
+|---|---|---|
+| Component checks | 0 chat calls | After every ontology or grounding change |
+| One category, one arm, one trial | 3 to 8 | A quick look at a fix |
+| Full suite, one arm, one trial | 83 | A regression check |
+| Full suite, three arms, three trials | 747 | A release or model decision |
+
+The implementation is proven with unit and integration tests against a fake provider. Issues in the epic do not require a paid run to be accepted; where a live run would add evidence, the issue says so and reports it as not run.
+
+## 16. Limits
+
+- The built-in fixture is small (13 tables). It finds reasoning and guard regressions, not scale problems; the scale pack addresses that.
+- Reference SQL is written by people and can be wrong. A question whose reference fails to run is an `error` for every arm and is listed.
+- Public packs are contaminated to an unknown degree (models have seen them) and have known annotation errors; use them for comparison with the field, not as the headline.
+- Three trials give wide intervals. The UI says "tied" and "provisional" where that applies.
+- Provider drift: compare benchmarks run close together.
+
+## 17. Delivery plan
+
+| Issue | Title | Phase | Prerequisites |
+|---|---|---|---|
+| #238 | [BM.1] Write the Benchmarks spec and add the UI mocks | 0 · Design | none |
+| #239 | [BM.2] Add the "Available in the Data Agent" switch to ontologies | 1 · Foundation | #238 |
+| #240 | [BM.3] Ship the built-in benchmark pack inside the API | 1 · Foundation | #238 |
+| #241 | [BM.4] Add the benchmark tables, permissions and settings | 1 · Foundation | #238 |
+| #242 | [BM.5] Add the LLM price table and per-answer cost | 1 · Foundation | #241 |
+| #243 | [BM.6] Install, edit and restore a benchmark suite (API and job) | 1 · Foundation | #239, #240, #241 |
+| #244 | [BM.7] Add component checks: context-pack recall, join paths, value index | 2 · Component checks | #243 |
+| #245 | [BM.8] Run and grade one trial through the product agent | 3 · Answer benchmark | #242, #243 |
+| #246 | [BM.9] Add the benchmark runner: queue, order, budget, health, cancel | 3 · Answer benchmark | #245 |
+| #247 | [BM.10] Compute the scorecard: intervals, consistency, reliability, cost, health gate | 3 · Answer benchmark | #245 |
+| #248 | [BM.11] Add the Benchmarks API | 3 · Answer benchmark | #246, #247 |
+| #249 | [BM.12] Compare a benchmark with a baseline | 3 · Answer benchmark | #247, #248 |
+| #250 | [BM.13] Web: Benchmarks page with component checks, runs and suites | 4 · Web UI | #244, #248 |
+| #251 | [BM.14] Web: suite page with edit links and "Restore factory settings" | 4 · Web UI | #243, #250 |
+| #252 | [BM.15] Web: new benchmark form with spend estimate | 4 · Web UI | #248, #250 |
+| #253 | [BM.16] Web: benchmark detail with leaderboard, charts and question grid | 4 · Web UI | #247, #248, #250 |
+| #254 | [BM.17] Web: compare page and trial drill-down | 4 · Web UI | #249, #253 |
+| #255 | [BM.18] Add the schema-only control arm and ontology lift | 5 · Lift and more suites | #246, #247 |
+| #256 | [BM.19] Generated-semantics mode and the semantic model score against gold | 5 · Lift and more suites | #244, #246 |
+| #257 | [BM.20] Benchmark your own ontology from its verified queries | 5 · Lift and more suites | #246, #250 |
+| #258 | [BM.21] Optional public packs: BIRD Mini-Dev and LiveSQLBench | 5 · Lift and more suites | #256 |
+| #259 | [BM.22] Ship a scale pack: a wide synthetic warehouse with exact semantics | 5 · Lift and more suites | #243, #246 |
+| #260 | [BM.23] Command line, workflow and repository rules for benchmarks | 6 · Proof | #248, #249 |
+| #261 | [BM.24] Prove it end to end and capture the real screenshots | 6 · Proof | #251, #252, #253, #254, #255 |
+
+Phase 1 issues can run in parallel once the spec is merged; the web issues of phase 4 can start as soon as the endpoints they call exist; phase 5 issues are independent of each other.
+
+## 18. References
+
+The figures and findings quoted from these sources were collected on 2026-12-21. Re-check them before quoting them elsewhere.
+
+- BIRD and BIRD Mini-Dev: https://bird-bench.github.io (the public text-to-SQL benchmark and its Mini-Dev subset; supports the optional public pack, §4)
+- LiveSQLBench: https://livesqlbench.ai (a contamination-limited, refreshed SQL benchmark; supports the public pack and the contamination limit, §16)
+- BIRD-Interact: https://bird-interact.github.io (interactive text-to-SQL with clarification; supports the clarification outcome and abstention scoring)
+- BEAVER: https://beaverbench.github.io, arXiv 2409.02038 (enterprise-schema text-to-SQL; supports the point that a small clean fixture understates real difficulty, §16)
+- Spider 2.0: https://spider2-sql.github.io (large enterprise schemas and workflows; supports the scale pack, §4)
+- TrustSQL reliability score: https://arxiv.org/abs/2403.15879 (penalises a wrong answer more than an abstention; supports the reliability score, §9)
+- AMBROSIA: https://arxiv.org/abs/2406.19073 (ambiguous questions for text-to-SQL; supports the ambiguity and clarification categories)
+- "Text-to-SQL Benchmarks are Broken" annotation-error study: https://arxiv.org/abs/2601.08778 (annotation errors in public benchmarks; supports checked reference SQL and listing broken references, §16)
+- Paired semantic-layer study: https://arxiv.org/abs/2604.25149 (the same questions with and without a semantic layer; supports the schema-only control arm and ontology lift, §14)
+- dbt Labs, semantic layer versus text-to-SQL: https://docs.getdbt.com/blog/semantic-layer-vs-text-to-sql-2026 (a comparison of the two approaches; supports the ontology lift framing, §1)
+- Anthropic, "Adding Error Bars to Evals": https://arxiv.org/abs/2411.00640 (confidence intervals and paired comparisons for eval scores; supports P5, §9 and §10)
+- tau-bench consistency measure: https://arxiv.org/abs/2406.12045 (repeating a task k times and counting all-trials-pass; supports "All trials pass", §9)
+- Databricks Genie benchmarks: https://docs.databricks.com/aws/en/genie/benchmarks (benchmark questions with reference SQL inside a product; supports running benchmarks in the product, §1)
+- Snowflake Cortex Analyst evaluations: https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst-evaluations (evaluating a semantic model against labelled questions; supports editing the semantics and measuring the change, §5)
