@@ -6,6 +6,8 @@ import { columnKind } from '../../../../discovery/table-profile-sql';
 import {
   ALL_EMPTY_DESCRIPTION,
   buildDataset,
+  countFieldsWithoutSynonyms,
+  MAX_SYNONYMS,
   humanizeName,
   sanitizeSynonyms,
   validateDescribeAnswer,
@@ -178,7 +180,8 @@ describe('buildDataset', () => {
     expect(f.order_date.dimension).toEqual({ is_time: true }); // the type says yes
     expect(f.created_txt.dimension).toEqual({ is_time: true }); // text with a date format, and the model agrees
     expect(f.note_code.dimension).toBeUndefined(); // no date format: not a time
-    expect((f.id.ai_context as any).synonyms).toEqual(['order number']);
+    // The label is kept (it is usually the word a user types); the raw column name is dropped
+    expect((f.id.ai_context as any).synonyms).toEqual(['order number', 'Order ID']);
     expect(f.order_date.description).toBeUndefined();
     expect(f.legacy.description).toBe(ALL_EMPTY_DESCRIPTION);
     expect(f.invoice_no.label).toBe('Invoice No');
@@ -192,6 +195,44 @@ describe('buildDataset', () => {
     expect(sanitizeSynonyms(['  a  b ', 'A B', 'x'.repeat(150), 'name'], 'name')).toEqual(['a b', 'x'.repeat(100)]);
     expect(sanitizeSynonyms(Array.from({ length: 20 }, (_, i) => `s${i}`))).toHaveLength(10);
   });
+
+  it('counts fields without synonyms', () => {
+    const p = profile([column('ord_dt', 'date'), column('cust_id', 'integer'), column('x7_flag', 'integer')]);
+    const { dataset } = buildDataset(p, 'shop', {
+      dataset: { name: 'orders', label: 'Orders', description: null, synonyms: [], instructions: null },
+      fields: [
+        { name: 'ord_dt', label: 'Order Date', description: 'Order date.', is_time: true, synonyms: ['order date'] },
+        { name: 'cust_id', label: 'Customer ID', description: 'Customer.', is_time: false, synonyms: ['cust_id'] },
+        { name: 'x7_flag', label: 'X7 Flag', description: null, is_time: false, synonyms: [] },
+      ],
+    });
+    // cust_id's only synonym is its raw name, so it ends up empty
+    expect(countFieldsWithoutSynonyms(dataset)).toBe(2);
+    expect(countFieldsWithoutSynonyms({ name: 'x', source: 'x', primary_key: [] } as any)).toBe(0);
+  });
+});
+
+describe('sanitizeSynonyms (SMS.5)', () => {
+  it('keeps a synonym equal to the label', () => {
+    expect(sanitizeSynonyms(['Order Date', 'purchase date'], 'ord_dt')).toEqual(['Order Date', 'purchase date']);
+  });
+
+  it('drops the raw column name, ignoring case, whitespace and underscores', () => {
+    expect(sanitizeSynonyms(['ord_dt', 'ORD DT', ' Ord  Dt ', 'ord-dt', 'order date'], 'ord_dt')).toEqual(['order date']);
+    expect(sanitizeSynonyms(['order date', 'Order_Date'], 'order_date')).toEqual([]);
+  });
+
+  it('drops duplicates, ignoring case, whitespace and underscores, keeping the first spelling', () => {
+    expect(sanitizeSynonyms(['Net Revenue', 'net revenue', 'net_revenue', '  NET   REVENUE ', 'net sales'], 'net_amt'))
+      .toEqual(['Net Revenue', 'net sales']);
+  });
+
+  it('drops empty entries and caps the list', () => {
+    expect(sanitizeSynonyms(['', '   ', undefined as any, 'customer'], 'cust_id')).toEqual(['customer']);
+    const many = Array.from({ length: MAX_SYNONYMS + 5 }, (_, i) => `term ${i}`);
+    expect(sanitizeSynonyms(many, 'col')).toHaveLength(MAX_SYNONYMS);
+    expect(sanitizeSynonyms(undefined, 'col')).toEqual([]);
+  });
 });
 
 describe('describe prompt', () => {
@@ -199,12 +240,27 @@ describe('describe prompt', () => {
     const p = profile([column('status', 'character varying', { sampleValues: ['Open', 'Closed'] })], { comment: 'Customer orders' });
     const prompt = buildDescribeDatasetPrompt({ profile: p, databaseName: 'shop', modelName: 'Shop', batch: batchColumns(p.columns, 40)[0] });
     expect(prompt).toContain('Do not guess');
-    expect(prompt).toContain('An empty list is a valid answer');
+    expect(prompt).toContain('Never guess a meaning for a synonym');
+    expect(prompt).toContain('never give a synonym that belongs to a different column');
     expect(prompt).toContain('Table comment: Customer orders');
     expect(prompt).toContain('"values":["Open","Closed"]');
     expect(prompt).not.toMatch(/at least \d+/i);
     expect(prompt).not.toMatch(/metric/i);
     expect(prompt).not.toContain('OSI Specification');
+  });
+
+  it('asks for 0-5 business synonyms: alternate terms, expanded abbreviations, domain words (SMS.5)', () => {
+    const p = profile([column('ord_dt', 'date')]);
+    const prompt = buildDescribeDatasetPrompt({ profile: p, databaseName: 'shop', modelName: 'Shop', batch: batchColumns(p.columns, 40)[0] });
+    expect(prompt).toContain('0 to 5 words or short phrases a business user would type');
+    expect(prompt).toContain('common alternate business terms');
+    expect(prompt).toContain('the expanded form of an abbreviation (ord_dt → "order date")');
+    expect(prompt).toContain('domain words (net_amt → "net revenue")');
+    expect(prompt).toContain('The label itself is a valid synonym');
+    expect(prompt).not.toContain('A synonym only when the name, a comment');
+    // The examples follow the rule: the opaque column still gets no synonyms
+    expect(prompt).toContain('"synonyms":["net amount","net revenue","net sales"]');
+    expect(prompt).toContain('{"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[]}');
   });
 
   it('batches columns', () => {
@@ -233,6 +289,31 @@ describe('describeTable', () => {
     expect(llm.prompts[2]).toContain('{"name":"col_099"');
     expect(llm.prompts[2]).not.toContain('{"name":"col_000"');
     expect(res.tokens.total).toBe(45);
+  });
+
+  it('keeps the synonyms a fake model gives for obvious columns (ord_dt, cust_id, net_amt) (SMS.5)', async () => {
+    const SYNONYMS: Record<string, string[]> = {
+      ord_dt: ['Order Date', 'order date', 'purchase date', 'ord_dt'],
+      cust_id: ['Customer ID', 'customer', 'CUST ID'],
+      net_amt: ['Net Amount', 'net revenue', 'net_sales', 'net sales'],
+    };
+    const LABELS: Record<string, string> = { ord_dt: 'Order Date', cust_id: 'Customer ID', net_amt: 'Net Amount' };
+    const llm = new StubChatModel((prompt) => {
+      const a = answerFor(prompt);
+      return JSON.stringify({
+        ...a,
+        fields: a.fields.map((f) => ({ ...f, label: LABELS[f.name] ?? f.label, synonyms: SYNONYMS[f.name] ?? [] })),
+      });
+    });
+    const p = profile([column('ord_dt', 'date'), column('cust_id', 'integer'), column('net_amt', 'numeric')]);
+    const res = await describeTable(llm as any, p, opts);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const syn = Object.fromEntries(res.dataset.fields!.map((f) => [f.name, (f.ai_context as any).synonyms]));
+    expect(syn.ord_dt).toEqual(['Order Date', 'purchase date']);
+    expect(syn.cust_id).toEqual(['Customer ID', 'customer']);
+    expect(syn.net_amt).toEqual(['Net Amount', 'net revenue', 'net_sales']);
+    expect(countFieldsWithoutSynonyms(res.dataset)).toBe(0);
   });
 
   it('uses structured output when the model supports it', async () => {
