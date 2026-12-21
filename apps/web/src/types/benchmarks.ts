@@ -666,6 +666,11 @@ export interface BenchmarkGenerationEstimate {
   arms: string[];
 }
 
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/** One LLM call of a trial: the same record as the Data Agent traces route. */
+export type BenchmarkTrialTrace = import('./index').LlmTraceRecord;
+
 // ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
 // Hand-written copy of `apps/api/src/benchmarks/compare/compare-benchmarks.ts`
 // (`BenchmarkComparison`); change both together.

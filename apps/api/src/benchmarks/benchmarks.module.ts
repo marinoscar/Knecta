@@ -15,6 +15,7 @@ import { BenchmarksService } from './runner/benchmarks.service';
 import { LlmModule } from '../llm/llm.module';
 import { BenchmarksController } from './benchmarks.controller';
 import { BenchmarksApiService } from './api/benchmarks-api.service';
+import { BenchmarkTrialTraceService } from './api/benchmark-trial-trace.service';
 import { ControlArmService } from './control/control-arm.service';
 import { OwnOntologySuiteService } from './own-ontology/own-ontology-suite.service';
 import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
@@ -47,6 +48,7 @@ import { GeneratedSemanticsService } from './generated/generated-semantics.servi
     BenchmarksService,
     ComponentChecksService,
     BenchmarksApiService,
+    BenchmarkTrialTraceService,
     ControlArmService,
     OwnOntologySuiteService,
     GeneratedSemanticsService,
