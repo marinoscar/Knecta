@@ -15,6 +15,7 @@ import { DataAgentMessageMetadata } from '../data-agent/agent/types';
 import { AGENT_MODES, AgentMode, RESEARCH_DISABLED, ResearchReport } from '../data-agent/agent/research/types';
 import { UserSettingsService } from '../settings/user-settings/user-settings.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { BusinessOntologyReadService } from '../ontologies/business/business-ontology-read.service';
 import { McpAuthContext } from './mcp-auth.types';
 import { McpMetricsService, McpToolOutcome } from './mcp-metrics.service';
@@ -41,6 +42,41 @@ import {
   LIST_CONCEPTS_MAX_LIMIT,
   listConceptsOutput,
 } from './mcp-concept-tools';
+
+/**
+ * DRD.2 (#448): time a Deep research run gets after `maxDurationSeconds` to
+ * write its report (the writer runs once the caps stop the research).
+ */
+export const MCP_RESEARCH_REPORT_GRACE_SECONDS = 60;
+
+/**
+ * DRD.2 (#448): longest wait of a Deep research `ask_question`. It must stay
+ * under two limits: a hosted client that gives each tool call 240 s
+ * (docs/MCP-CLIENTS.md), and the 300 s read timeout both nginx configurations
+ * (`infra/deploy/knecta.conf`, `infra/nginx/nginx.conf`) set on
+ * `/api/data-agent/mcp`. At 230 s the client still receives Knecta's `partial`
+ * result with the chat id, 10 s before its own timeout would fire.
+ */
+export const MCP_RESEARCH_WAIT_CAP_SECONDS = 230;
+
+/**
+ * Seconds `ask_question` waits for the agent before it returns `partial`.
+ * Standard mode: `askQuestionTimeoutSeconds`. Deep research:
+ * `max(askQuestionTimeoutSeconds, min(maxDurationSeconds + grace, cap))`, so
+ * a research run gets the time its own budget allows, up to the proxy limit,
+ * and never less than the configured MCP timeout.
+ */
+export function askQuestionWaitSeconds(
+  mode: AgentMode | undefined,
+  askQuestionTimeoutSeconds: number,
+  researchMaxDurationSeconds: number,
+): number {
+  if (mode !== 'deep_research') return askQuestionTimeoutSeconds;
+  return Math.max(
+    askQuestionTimeoutSeconds,
+    Math.min(researchMaxDurationSeconds + MCP_RESEARCH_REPORT_GRACE_SECONDS, MCP_RESEARCH_WAIT_CAP_SECONDS),
+  );
+}
 
 /** The parts of the SDK's RequestHandlerExtra the tools use */
 export interface McpToolExtra {
@@ -793,6 +829,12 @@ export class McpToolsService {
     const providerConfig = provider
       ? systemSettings.agentConfigs?.dataAgent?.[provider]
       : undefined;
+    // DRD.2 (#448): a Deep research answer waits as long as its own time budget allows
+    const waitSeconds = askQuestionWaitSeconds(
+      args.mode,
+      askQuestionTimeoutSeconds,
+      resolveDataAgentSettings((systemSettings as { dataAgent?: unknown }).dataAgent).research.maxDurationSeconds,
+    );
 
     // The chat records the client it came from (no column: a name prefix)
     const clientLabel = (auth.clientName || 'MCP client').slice(0, 60);
@@ -867,7 +909,7 @@ export class McpToolsService {
 
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => resolve('timeout'), askQuestionTimeoutSeconds * 1000);
+      timer = setTimeout(() => resolve('timeout'), waitSeconds * 1000);
     });
 
     let outcome: 'done' | 'failed' | 'timeout';
