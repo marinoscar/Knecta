@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 export const SCORECARD_FORMAT = 'benchmark-scorecard' as const;
 /** Raise when the shape or a definition changes: cached summaries of another version are recomputed on read. */
-export const SCORECARD_VERSION = 1 as const;
+export const SCORECARD_VERSION = 2 as const;
 
 export const armModeSchema = z.enum(['ontology', 'schema_only']);
 export const trialVerdictSchema = z.enum(['pass', 'fail', 'error', 'skipped']);
@@ -162,7 +162,14 @@ export const notAlwaysPassedSchema = z.object({
   sampleTrialId: z.string().nullable(),
 });
 
-/** Placeholder for the control-arm issue: always null until then. */
+/**
+ * Ontology lift of one pair (BM.18, §9 and §14): a schema_only arm and an
+ * ontology arm with the same provider and model. `accuracyDeltaPoints` is the
+ * ontology arm's accuracy minus the control's, in percentage points (null when
+ * either has no judged trial). A question is fixed when the control fails it
+ * and the ontology arm passes it (by majority of judged trials), broken for
+ * the reverse.
+ */
 export const ontologyLiftSchema = z.object({
   controlArmRef: z.string(),
   ontologyArmRef: z.string(),
@@ -183,6 +190,7 @@ export const scorecardSchema = z.object({
   categories: z.array(z.string()),
   matrix: z.array(matrixRowSchema),
   notAlwaysPassed: z.array(notAlwaysPassedSchema),
+  /** One entry per pair; null ("Not measured") when the benchmark has no pair. */
   ontologyLift: z.array(ontologyLiftSchema).nullable(),
 });
 

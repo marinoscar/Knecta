@@ -19,7 +19,7 @@ describe('computePackFingerprint', () => {
     expect(computePackFingerprint(pack, suite)).toEqual(computePackFingerprint(pack, suite));
   });
 
-  it('changes when a question, its reference SQL, a verified query, a value phrase or the DDL changes', () => {
+  it('changes when a question, its reference SQL, a verified query, a value phrase, the DDL or the schema dump changes', () => {
     const base = computePackFingerprint(pack, suite).fingerprint;
     const q = suite.questions.find((x) => x.referenceSql)!;
     const variants = [
@@ -29,6 +29,7 @@ describe('computePackFingerprint', () => {
       { ...suite, verifiedQueries: suite.verifiedQueries.slice(1) },
       { ...suite, valuePhrases: suite.valuePhrases.slice(1) },
       { ...suite, schemaSql: `${suite.schemaSql}\n-- changed` },
+      { ...suite, schemaDump: `${suite.schemaDump}\n  extra INTEGER` },
     ];
     for (const v of variants) expect(computePackFingerprint(pack, v).fingerprint).not.toBe(base);
   });

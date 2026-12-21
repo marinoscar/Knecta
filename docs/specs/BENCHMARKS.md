@@ -266,7 +266,7 @@ Per arm, and per arm × category:
 
 **Ranking.** Accuracy, then cost per correct answer. Two arms whose intervals overlap are "tied". A score from fewer than 30 judged trials is "provisional".
 
-**Ontology lift.** For each `schema_only` arm and its `ontology` twin: accuracy difference in points, with the questions fixed (control fails, ontology passes) and broken.
+**Ontology lift.** For each `schema_only` arm and its `ontology` twin: accuracy difference in points, with the questions fixed (control fails, ontology passes) and broken. Twins share provider and model; a question counts as passed by an arm when most of its judged trials passed. No pair: "Not measured" (§14).
 
 ## 10. Compare with a baseline
 
@@ -369,6 +369,16 @@ A `schema_only` arm measures what the ontology adds. It is a benchmark-only path
 - Anything that changes what the model is told and is not the ontology itself (output rules, date handling) is given to both arms.
 
 This path is never reachable from a chat, the SSE stream or MCP; an architecture test enforces it.
+
+How it is built (BM.18, #255):
+
+- **Dispatch.** `TrialExecutor` dispatches on the arm's `mode`: `ontology` calls `executeAgent`, `schema_only` calls `ControlArmService.run` (`control/control-arm.service.ts`). The control trial still gets a benchmark chat and a message pair, because `llm_traces` rows belong to a message; the chat is bound to the suite ontology for storage only, and the control arm never reads it. The control arm emits the same events as a Data Agent run (`llm_call_*`, `query_database` `tool_start`/`tool_end`/`tool_error`, `message_complete`), so grading and metrics are shared code. `declared_joins` is not applied (`gradeTrial`, `armMode`). An unreachable suite database during the control query is an `error` (`warehouse_unreachable`), as for the agent.
+- **Model.** The arm's provider configuration (settings snapshot plus arm overrides), resolved for the `sql` phase (`LlmService.resolvePhaseConfig`), for both the call and the repair. Traces have phase `control` and purpose `control_sql` or `control_sql_repair`; the control arm awaits their write before the trial reads them.
+- **Reply.** One JSON object: `{"status":"answer","sql":"..."}` or `{"status":"cannot_answer","reason":"..."}` (`control-prompt.ts`, `parseControlReply`). Anything else is recorded as the error `invalid_control_output` (a `fail`, `agent_error`), never guessed into an answer. A cannot-answer runs no SQL. SQL that still fails its dry run after the one repair, or that the read-only validator rejects (also after a repair), is the error `query_failed (validate)` and never runs.
+- **Clarification.** The control arm has no clarification outcome (the issue limits it to SQL or cannot answer), so the router's clarification and ambiguous-date rules are not given to it; a question that expects a clarification is a fail for the control arm.
+- **Shared rules.** `apps/api/src/data-agent/agent/prompts/output-rules.prompt.ts` holds `SQL_DIALECT_NOTES` and `SQL_OUTPUT_RULE` (no artificial LIMIT, NULLs, `DATE_TRUNC` for time groupings, aliases, row order). The router prompt and the control prompt both use them; the router's text is byte-identical to before the extraction (`control/__tests__/output-rules-parity.spec.ts`).
+- **Schema dump.** `buildSchemaDump(schema.sql)` (`control/schema-dump.ts`, format 1): one block per table in DDL order, columns with their declared type and `NOT NULL`, then the primary key, unique keys and foreign keys the DDL declares. A relationship the database does not declare (for example `stores.manager_id`) is not in it. The text is stored with the pack (`packs/<key>/schema-dump.txt`, manifest `files.schemaDump`) and is part of the pack fingerprint; a test regenerates it and compares. The built-in pack moved to version 3 for it, so an installed suite of version 2 needs a restore or reinstall before the next benchmark.
+- **Ontology lift** (`computeOntologyLift`, scorecard version 2). A pair is a `schema_only` arm and an `ontology` arm with the same `provider` and the same `model` setting (both unset counts as the same). `accuracyDeltaPoints` is ontology accuracy minus control accuracy in points (two decimals; null when either arm has no judged trial). Per question judged in both arms, an arm passes when more than half of its judged trials passed; fixed = control fails and ontology passes, broken = the reverse. No pair: `ontologyLift` is null and every surface shows "Not measured".
 
 ## 15. Cost and who pays
 

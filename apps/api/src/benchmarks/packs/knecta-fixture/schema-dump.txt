@@ -1,0 +1,124 @@
+# Schema dump, format 1: tables, columns, types and declared keys of the suite database.
+
+TABLE knecta_bench.regions
+  region_id INTEGER
+  region_name VARCHAR NOT NULL
+  PRIMARY KEY (region_id)
+
+TABLE knecta_bench.states
+  state_code VARCHAR
+  state_name VARCHAR NOT NULL
+  region_id INTEGER NOT NULL
+  PRIMARY KEY (state_code)
+  FOREIGN KEY (region_id) REFERENCES knecta_bench.regions (region_id)
+
+TABLE knecta_bench.categories
+  category_id INTEGER
+  category_name VARCHAR NOT NULL
+  PRIMARY KEY (category_id)
+
+TABLE knecta_bench.products
+  product_id INTEGER
+  product_name VARCHAR NOT NULL
+  category_id INTEGER NOT NULL
+  unit_price NUMERIC(10, 2) NOT NULL
+  unit_cost NUMERIC(10, 2) NOT NULL
+  is_active BOOLEAN NOT NULL
+  PRIMARY KEY (product_id)
+  FOREIGN KEY (category_id) REFERENCES knecta_bench.categories (category_id)
+
+TABLE knecta_bench.promotions
+  promotion_id INTEGER
+  promotion_name VARCHAR NOT NULL
+  promo_code VARCHAR NOT NULL
+  discount_pct NUMERIC(5, 2) NOT NULL
+  start_date DATE NOT NULL
+  end_date DATE NOT NULL
+  PRIMARY KEY (promotion_id)
+  UNIQUE (promo_code)
+
+TABLE knecta_bench.product_promotions
+  product_id INTEGER NOT NULL
+  promotion_id INTEGER NOT NULL
+  PRIMARY KEY (product_id, promotion_id)
+  FOREIGN KEY (product_id) REFERENCES knecta_bench.products (product_id)
+  FOREIGN KEY (promotion_id) REFERENCES knecta_bench.promotions (promotion_id)
+
+TABLE knecta_bench.dim_date
+  date_key DATE
+  calendar_year INTEGER NOT NULL
+  calendar_quarter INTEGER NOT NULL
+  month_number INTEGER NOT NULL
+  month_name VARCHAR NOT NULL
+  day_name VARCHAR NOT NULL
+  is_weekend BOOLEAN NOT NULL
+  PRIMARY KEY (date_key)
+
+TABLE knecta_bench.stores
+  store_id INTEGER
+  store_name VARCHAR NOT NULL
+  state_code VARCHAR NOT NULL
+  opened_date DATE NOT NULL
+  manager_id INTEGER NOT NULL
+  PRIMARY KEY (store_id)
+  FOREIGN KEY (state_code) REFERENCES knecta_bench.states (state_code)
+
+TABLE knecta_bench.employees
+  employee_id INTEGER
+  employee_name VARCHAR NOT NULL
+  store_id INTEGER NOT NULL
+  job_title VARCHAR NOT NULL
+  hire_date DATE NOT NULL
+  PRIMARY KEY (employee_id)
+  FOREIGN KEY (store_id) REFERENCES knecta_bench.stores (store_id)
+
+TABLE knecta_bench.customers
+  customer_id INTEGER
+  customer_name VARCHAR NOT NULL
+  email VARCHAR NOT NULL
+  state_code VARCHAR NOT NULL
+  city VARCHAR NOT NULL
+  postal_code VARCHAR NOT NULL
+  segment VARCHAR NOT NULL
+  signup_date DATE NOT NULL
+  PRIMARY KEY (customer_id)
+  FOREIGN KEY (state_code) REFERENCES knecta_bench.states (state_code)
+
+TABLE knecta_bench.orders
+  order_id INTEGER
+  customer_id INTEGER NOT NULL
+  store_id INTEGER NOT NULL
+  employee_id INTEGER NOT NULL
+  order_date DATE NOT NULL
+  ship_date DATE
+  status VARCHAR NOT NULL
+  shipping_cost NUMERIC(8, 2) NOT NULL
+  PRIMARY KEY (order_id)
+  FOREIGN KEY (customer_id) REFERENCES knecta_bench.customers (customer_id)
+  FOREIGN KEY (store_id) REFERENCES knecta_bench.stores (store_id)
+  FOREIGN KEY (employee_id) REFERENCES knecta_bench.employees (employee_id)
+  FOREIGN KEY (order_date) REFERENCES knecta_bench.dim_date (date_key)
+  FOREIGN KEY (ship_date) REFERENCES knecta_bench.dim_date (date_key)
+
+TABLE knecta_bench.order_items
+  order_item_id INTEGER
+  order_id INTEGER NOT NULL
+  product_id INTEGER NOT NULL
+  quantity INTEGER NOT NULL
+  unit_price NUMERIC(10, 2) NOT NULL
+  discount_pct NUMERIC(5, 2) NOT NULL
+  line_total NUMERIC(12, 2) NOT NULL
+  PRIMARY KEY (order_item_id)
+  FOREIGN KEY (order_id) REFERENCES knecta_bench.orders (order_id)
+  FOREIGN KEY (product_id) REFERENCES knecta_bench.products (product_id)
+
+TABLE knecta_bench.inventory
+  inventory_id INTEGER
+  product_id INTEGER NOT NULL
+  store_id INTEGER NOT NULL
+  snapshot_date DATE NOT NULL
+  units_on_hand INTEGER NOT NULL
+  PRIMARY KEY (inventory_id)
+  FOREIGN KEY (product_id) REFERENCES knecta_bench.products (product_id)
+  FOREIGN KEY (store_id) REFERENCES knecta_bench.stores (store_id)
+  FOREIGN KEY (snapshot_date) REFERENCES knecta_bench.dim_date (date_key)

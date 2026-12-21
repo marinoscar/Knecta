@@ -51,6 +51,7 @@ export function loadPack(manifest: BenchmarkPackManifest): LoadedSuite {
     verifiedQueries: parseVerifiedQueriesYaml(vq.text, vq.full),
     valuePhrases: parseValuePhrasesYaml(vp.text, vp.full),
     schemaSql: read('schema').text,
+    schemaDump: read('schemaDump').text,
   };
 }
 

@@ -4,7 +4,7 @@
 // import from apps/api: change both together.
 
 export const BENCHMARK_SCORECARD_FORMAT = 'benchmark-scorecard';
-export const BENCHMARK_SCORECARD_VERSION = 1;
+export const BENCHMARK_SCORECARD_VERSION = 2;
 
 export type BenchmarkArmMode = 'ontology' | 'schema_only';
 export type BenchmarkTrialVerdict = 'pass' | 'fail' | 'error' | 'skipped';
@@ -148,6 +148,6 @@ export interface BenchmarkScorecard {
   categories: string[];
   matrix: BenchmarkMatrixRow[];
   notAlwaysPassed: BenchmarkNotAlwaysPassed[];
-  /** Null until the control-arm work computes it. */
+  /** One entry per schema_only arm and ontology arm on the same provider and model; null ("Not measured") without such a pair. */
   ontologyLift: BenchmarkOntologyLift[] | null;
 }

@@ -4,6 +4,7 @@ import { buildClarificationSection, buildRequiredConceptsSection } from './clari
 import { buildPlannerFollowUpSection } from './follow-up.prompt';
 import { buildVerifiedExamplesSection } from './verified-examples.prompt';
 import { AMBIGUOUS_DATE_RULE } from './ambiguous-date.prompt';
+import { SQL_DIALECT_NOTES, SQL_OUTPUT_RULE } from './output-rules.prompt';
 import { buildPlannerRelationshipsSection, MAX_OTHER_DATASET_NAMES } from './planner.prompt';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import type { VerifiedExample } from '../../../ontologies/verified-queries/verified-query.types';
@@ -54,16 +55,14 @@ When unsure between simple and analytical, choose **simple** if one statement ca
 ## Writing the simple query
 
 1. Database dialect: ${dialect}. Use the dataset \`source\` as the table name (schema-qualified). Use ONLY columns from the dataset YAML schemas below; do NOT guess or invent column names.
-   - PostgreSQL: double-quoted identifiers, \`::type\` casts, \`ILIKE\` for case-insensitive matching.
-   - Snowflake: identifiers are case-insensitive (stored uppercase); double-quote to preserve case; \`DATE_TRUNC\`, \`ILIKE\`, \`::type\` casts.
-   - DuckDB (s3, azure_blob): PostgreSQL-compatible syntax; tables are pre-registered views, use simple table names without schema qualification.
+${SQL_DIALECT_NOTES}
 2. Joins: join ONLY through the declared relationships listed below, with exactly their ON columns. Datasets that are not directly related join through intermediate datasets (bridge tables): include every dataset on the path. Never write a join that is not declared.
 3. \`datasetsUsed\`: every dataset the query reads, by dataset name (bridge tables included). \`relationshipsUsed\`: the relationship names you joined through, exactly as listed; empty for a one-dataset query. The relationships must connect all datasets used.
 4. Fan-out: in a relationship "A (many) → B (one)", every row of B matches many rows of A. \`measureDatasets\` lists the datasets whose columns you aggregate (SUM, COUNT, AVG...).
    - Safe: every other dataset is reached from each measure dataset through many → one steps only (for example aggregating order lines and grouping by product category).
    - Not safe: aggregating a column of the one side after joining to its many side (summing an order's shipping cost after joining its lines), or two measure datasets that meet through a shared dimension (sales and stock per store). Then aggregate each measure dataset to the join grain in its own CTE first, join the CTEs, and set \`reconcileSql\`: one query returning ONE row with each additive measure column of the main query (same aliases), each aggregated on its own dataset with the same filters, so the totals can be compared. Otherwise set \`reconcileSql\` to null.
 5. \`groupByColumns\`: the output column aliases that make one result row unique (the GROUP BY grain); empty for a single-row result. \`expectedColumns\`: every output column alias, in order.
-6. Write the complete query without an artificial LIMIT unless the question asks for top N; the system applies a row cap and runs a dry run first. Handle NULLs explicitly, use DATE_TRUNC for time groupings, alias every output column, and order the rows as a reader expects (time ascending for trends, value descending for rankings).
+6. ${SQL_OUTPUT_RULE}
 7. Use a metric's expression exactly as defined when the question asks for that metric, and the stored values listed under "Stored Column Values" for filter literals.
 8. \`assumptions\`: each default you chose (time window, metric definition, status filter, join alternative); \`filters\` and \`timeWindow\`: the filters and the time range the query applies.
 9. **Charts**: set \`chart\` when the result has multiple rows or groups (comparisons and rankings → bar, trends → line, part-of-whole with 6 or fewer categories → pie, two numeric variables → scatter); null for a single value or when the user asks for no chart. Name output columns only (\`x\`, \`y\`, optional \`series\`), all from \`expectedColumns\`; never write data values.
