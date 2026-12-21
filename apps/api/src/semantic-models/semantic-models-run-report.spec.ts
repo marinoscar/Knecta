@@ -1,0 +1,40 @@
+/** SMQ.2 (#310): a run that fails outside the graph still gets a report. */
+import { SemanticModelsService } from './semantic-models.service';
+
+function setup(stored: Record<string, unknown>) {
+  const prisma = {
+    semanticModelRun: {
+      findUnique: jest.fn().mockResolvedValue(stored),
+      update: jest.fn(async ({ data }: any) => ({ ...stored, ...data })),
+    },
+  };
+  return { service: new SemanticModelsService(prisma as any), prisma };
+}
+
+describe('SemanticModelsService.updateRunStatus report', () => {
+  it('writes a minimal failed report when the run has none', async () => {
+    const { service, prisma } = setup({ id: 'r', selectedTables: ['a', 'b'], report: null });
+    const run = await service.updateRunStatus('r', 'failed', 'provider unavailable');
+    const data = prisma.semanticModelRun.update.mock.calls[0][0].data;
+    expect(data.report).toMatchObject({
+      version: 1,
+      outcome: 'failed',
+      datasets: { selected: 2, generated: 0, failed: [] },
+      validation: { fatal: ['provider unavailable'] },
+      review: { ran: false, skippedReason: 'run_failed' },
+    });
+    expect(run.report).toEqual(data.report);
+  });
+
+  it('keeps a report the graph already wrote', async () => {
+    const { service, prisma } = setup({ id: 'r', selectedTables: [], report: { version: 1, outcome: 'failed' } });
+    await service.updateRunStatus('r', 'failed', 'x');
+    expect(prisma.semanticModelRun.update.mock.calls[0][0].data.report).toBeUndefined();
+  });
+
+  it('writes no report for other statuses', async () => {
+    const { service, prisma } = setup({ id: 'r', selectedTables: [], report: null });
+    await service.updateRunStatus('r', 'executing');
+    expect(prisma.semanticModelRun.update.mock.calls[0][0].data.report).toBeUndefined();
+  });
+});

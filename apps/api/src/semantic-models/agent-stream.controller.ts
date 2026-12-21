@@ -18,6 +18,7 @@ const STEP_LABELS: Record<string, string> = {
   assemble_model: 'Assembling Model',
   validate_model: 'Validating Model',
   persist_model: 'Saving Model',
+  fail_run: 'Run Failed',
 };
 
 /**
@@ -181,8 +182,8 @@ class SSEStreamHandler extends BaseCallbackHandler {
  * - table_complete: A table was processed successfully
  * - table_error: A table failed to process
  * - token_update: Cumulative token usage update
- * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, duration)
- * - run_error: Agent execution failed (with error message)
+ * - run_complete: Agent execution completed (with semanticModelId, tokensUsed, failedTables, report, duration)
+ * - run_error: Agent execution failed (with error message; with the run report when the model failed validation)
  */
 @ApiTags('Semantic Models')
 @Controller('semantic-models')
@@ -341,18 +342,31 @@ export class AgentStreamController {
 
         await recordUsage();
 
-        // 12. Emit run_complete with failedTables and duration
-        emit({
-          type: 'run_complete',
-          semanticModelId: updatedRun.semanticModelId,
-          tokensUsed: {
-            prompt: sseHandler.promptTokens,
-            completion: sseHandler.completionTokens,
-            total: sseHandler.totalTokens,
-          },
-          failedTables: lastOutput.failedTables || [],
-          duration,
-        });
+        // 12. SMQ.2: a model with a fatal issue ends in fail_run — the run is
+        // failed, no model is saved. Tell the client with run_error.
+        const report = (updatedRun as { report?: any }).report ?? null;
+        if (updatedRun.status === 'failed') {
+          emit({
+            type: 'run_error',
+            message: updatedRun.errorMessage || 'The generated model failed validation and was not saved',
+            report,
+          });
+        } else {
+          // Emit run_complete with failedTables and duration
+          const reportFailed: { table: string }[] | undefined = report?.datasets?.failed;
+          emit({
+            type: 'run_complete',
+            semanticModelId: updatedRun.semanticModelId,
+            tokensUsed: {
+              prompt: sseHandler.promptTokens,
+              completion: sseHandler.completionTokens,
+              total: sseHandler.totalTokens,
+            },
+            failedTables: Array.isArray(reportFailed) ? reportFailed.map((f) => f.table) : lastOutput.failedTables || [],
+            report,
+            duration,
+          });
+        }
 
         if (keepAlive) clearInterval(keepAlive);
         raw.end();
