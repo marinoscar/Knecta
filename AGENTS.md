@@ -544,6 +544,8 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; 409 while a benchmark is live)
 - `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
 - `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology; benchmark rows kept
+- `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches. A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
+- `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
 
 Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 
