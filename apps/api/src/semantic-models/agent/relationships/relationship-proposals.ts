@@ -56,17 +56,6 @@ export const RelationshipSelectionSchema = z.object({
     )
     .optional()
     .default([]),
-  model_metrics: z
-    .array(
-      z.object({
-        name: z.string(),
-        expression: z.record(z.unknown()),
-        description: z.string().optional(),
-        ai_context: z.record(z.unknown()).optional(),
-      }),
-    )
-    .optional()
-    .default([]),
   model_ai_context: z
     .object({
       instructions: z.string().optional(),

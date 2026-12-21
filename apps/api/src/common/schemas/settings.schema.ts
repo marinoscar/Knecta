@@ -169,6 +169,9 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
  * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
  * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
  *   it enters the model; off, every relationship is kept `not_checked`.
+ * - `metrics` (SMQ.8, #316): the most metrics `propose_metrics` may propose
+ *   per model, and whether `check_metrics` dry-runs each metric on the
+ *   warehouse (off: every kept metric is `inconclusive`).
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -184,10 +187,16 @@ export const semanticModelProveRelationshipsSettingsSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
+export const semanticModelMetricsSettingsSchema = z.object({
+  maxPerModel: z.number().int().min(0).max(50).default(15),
+  dryRun: z.object({ enabled: z.boolean().default(true) }).default({}),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
   proveRelationships: semanticModelProveRelationshipsSettingsSchema.default({}),
+  metrics: semanticModelMetricsSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -197,6 +206,12 @@ export const semanticModelSettingsPatchSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.partial().optional(),
   describe: semanticModelDescribeSettingsSchema.partial().optional(),
   proveRelationships: semanticModelProveRelationshipsSettingsSchema.partial().optional(),
+  metrics: z
+    .object({
+      maxPerModel: semanticModelMetricsSettingsSchema.shape.maxPerModel.removeDefault().optional(),
+      dryRun: z.object({ enabled: z.boolean() }).optional(),
+    })
+    .optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;

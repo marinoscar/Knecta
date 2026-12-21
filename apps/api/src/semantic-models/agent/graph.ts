@@ -6,6 +6,8 @@ import { createDiscoverRelationshipsNode } from './nodes/discover-relationships'
 import { createGenerateRelationshipsNode } from './nodes/generate-relationships';
 import { createProveRelationshipsNode } from './nodes/prove-relationships';
 import { createAssembleModelNode } from './nodes/assemble-model';
+import { createProposeMetricsNode } from './nodes/propose-metrics';
+import { createCheckMetricsNode } from './nodes/check-metrics';
 import { createValidateModelNode } from './nodes/validate-model';
 import { createPersistNode } from './nodes/persist-model';
 import { createFailRunNode } from './nodes/fail-run';
@@ -27,6 +29,10 @@ export interface GenerationSettings {
   denyPatterns: string[];
   /** SMQ.7: `semanticModel.proveRelationships.enabled` */
   proveRelationships: boolean;
+  /** SMQ.8: `semanticModel.metrics.maxPerModel` */
+  metricsMaxPerModel: number;
+  /** SMQ.8: `semanticModel.metrics.dryRun.enabled` */
+  metricsDryRunEnabled: boolean;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
@@ -35,6 +41,8 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   columnsPerCall: semanticModelSettingsSchema.parse({}).describe.columnsPerCall,
   denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS,
   proveRelationships: semanticModelSettingsSchema.parse({}).proveRelationships.enabled,
+  metricsMaxPerModel: semanticModelSettingsSchema.parse({}).metrics.maxPerModel,
+  metricsDryRunEnabled: semanticModelSettingsSchema.parse({}).metrics.dryRun.enabled,
 };
 
 type NodeFn = (state: AgentStateType) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
@@ -65,6 +73,16 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
       return (out.relationshipOutcomes ?? []).some((o: any) => ['timeout', 'permission_denied', 'unsupported_engine', 'query_failed'].includes(o.reasonCode))
         ? 'partial'
         : 'done';
+    case 'propose_metrics': {
+      const answer = out.metricsProposal?.answer;
+      if (answer === 'failed') return 'failed';
+      return answer === 'skipped' ? 'skipped' : 'done';
+    }
+    case 'check_metrics': {
+      const outcomes: any[] = out.metricOutcomes ?? [];
+      if (outcomes.length === 0) return 'skipped';
+      return outcomes.some((o) => o.kept && o.checkStatus === 'inconclusive') ? 'partial' : 'done';
+    }
     case 'validate_model':
       if (out.validation?.fatal?.length > 0 || out.error) return 'failed';
       return out.review && !out.review.ran ? 'partial' : 'done';
@@ -100,7 +118,7 @@ export function buildAgentGraph(
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
   const tracker = new PhaseTracker();
   const models = resolveGenerationModels(llm);
-  for (const model of new Set([models.describe, models.relationships, models.verifier])) tracker.attachTo(model);
+  for (const model of new Set([models.describe, models.relationships, models.metrics, models.verifier])) tracker.attachTo(model);
   const discovery = tracker.countingProxy(discoveryService);
 
   const phase = (name: string, node: NodeFn) => async (state: AgentStateType) => {
@@ -136,6 +154,15 @@ export function buildAgentGraph(
       discovery, semanticModelsService, connectionId, databaseName, runId, emitProgress,
       { enabled: settings.proveRelationships },
     ) as NodeFn))
+    // SMQ.8: one metrics call per model, then deterministic checks and a dry run
+    .addNode('propose_metrics', phase('propose_metrics', createProposeMetricsNode(
+      models.metrics, semanticModelsService, runId, emitProgress,
+      { maxPerModel: settings.metricsMaxPerModel },
+    ) as NodeFn))
+    .addNode('check_metrics', phase('check_metrics', createCheckMetricsNode(
+      discovery, connectionId, databaseName, semanticModelsService, runId,
+      { dryRunEnabled: settings.metricsDryRunEnabled },
+    ) as NodeFn))
     .addNode('assemble_model', phase('assemble_model', createAssembleModelNode(
       semanticModelsService, runId, emitProgress,
     ) as NodeFn))
@@ -149,7 +176,10 @@ export function buildAgentGraph(
     .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'prove_relationships')
-    .addEdge('prove_relationships', 'assemble_model')
+    // SMQ.8 runs after the proof: metrics see only the relationships that were kept
+    .addEdge('prove_relationships', 'propose_metrics')
+    .addEdge('propose_metrics', 'check_metrics')
+    .addEdge('check_metrics', 'assemble_model')
     .addEdge('assemble_model', 'validate_model')
     .addConditionalEdges('validate_model', routeAfterValidation, ['persist_model', 'fail_run'])
     .addEdge('persist_model', END)

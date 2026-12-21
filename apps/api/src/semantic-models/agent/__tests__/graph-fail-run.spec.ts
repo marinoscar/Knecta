@@ -23,6 +23,27 @@ import { inMemoryProofRunner } from './helpers/in-memory-proof-runner';
 
 type Responder = (prompt: string) => string;
 
+/**
+ * Metrics now come only from propose_metrics and check_metrics (SMQ.8), which
+ * reject a metric without dialects before it reaches the model. To reach the
+ * fatal path, the `badModel` run slips such a metric into the assembled model
+ * just before the real structural validator reads it.
+ */
+const mockBadModel = { on: false };
+jest.mock('../validation/structural-validator', () => {
+  const actual = jest.requireActual('../validation/structural-validator');
+  return {
+    ...actual,
+    validateAndFixModel: (model: any) => {
+      if (mockBadModel.on) {
+        const def = model?.semantic_model?.[0];
+        if (def) def.metrics = [...(def.metrics ?? []), { name: 'broken_metric', expression: { dialects: [] } }];
+      }
+      return actual.validateAndFixModel(model);
+    },
+  };
+});
+
 /** A chat model that answers from a function of the prompt. No network. */
 class StubChatModel extends BaseChatModel {
   calls: string[] = [];
@@ -169,7 +190,8 @@ function describeAnswer(prompt: string, table: string): string {
  * SMQ.7: the model picks candidate ids or proposes pairs by exact names. The
  * declared key orders.customer_id → customers.id is kept whatever it says.
  * `badModel` proposes a pair to a dataset that does not exist (dropped and
- * counted) and returns a model metric without dialects (a fatal issue).
+ * counted); a metric without dialects is slipped into its assembled model
+ * (a fatal issue, see `mockBadModel`).
  */
 function relationshipsAnswer(badModel: boolean): string {
   return JSON.stringify({
@@ -177,7 +199,6 @@ function relationshipsAnswer(badModel: boolean): string {
     proposed_relationships: badModel
       ? [{ from: 'orders', from_columns: ['customer_id'], to: 'clients', to_columns: ['id'] }]
       : [],
-    model_metrics: badModel ? [{ name: 'broken_metric', expression: { dialects: [] } }] : [],
     model_ai_context: { instructions: 'Orders and customers', synonyms: [] },
   });
 }
@@ -186,9 +207,10 @@ function responder(opts: { badModel?: boolean; failOrders?: boolean }): Responde
   return (prompt) => {
     if (prompt.startsWith('Review this OSI semantic model')) return 'QUALITY_ISSUES:\n1. Field descriptions are thin';
     if (prompt.startsWith('You are finalizing an OSI semantic model')) {
-      if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ selected_candidate_ids: [], model_metrics: [] });
+      if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ selected_candidate_ids: [] });
       return relationshipsAnswer(!!opts.badModel);
     }
+    if (prompt.startsWith('You propose business metrics')) return JSON.stringify({ metrics: [] });
     if (prompt.startsWith('You describe one database table')) {
       if (prompt.includes('Table: public.orders')) return opts.failOrders ? 'I cannot do that' : describeAnswer(prompt, 'orders');
       if (prompt.includes('Table: public.customers')) return describeAnswer(prompt, 'customers');
@@ -198,6 +220,7 @@ function responder(opts: { badModel?: boolean; failOrders?: boolean }): Responde
 }
 
 async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveRelationships?: boolean }) {
+  mockBadModel.on = !!opts.badModel;
   const llm = new StubChatModel(responder(opts));
   const discovery = fakeDiscovery();
   const prisma = fakePrisma();
@@ -215,7 +238,10 @@ async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveR
   return { final, prisma, llm, discovery, semanticModelsService, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
 }
 
-const PHASES = ['profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships', 'prove_relationships', 'assemble_model', 'validate_model'];
+const PHASES = [
+  'profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships',
+  'prove_relationships', 'propose_metrics', 'check_metrics', 'assemble_model', 'validate_model',
+];
 
 describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
   const env = process.env.SEMANTIC_MODEL_CONCURRENCY;
@@ -290,7 +316,10 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(report.datasets.failed).toEqual([]);
     expect(report.relationships.kept).toBe(1);
     expect(report.phases.map((p) => p.name)).toEqual(PHASES);
-    expect(report.phases.every((p) => p.status === 'done')).toBe(true);
+    // SMQ.8: no metric was proposed, so there was nothing to check
+    expect(report.phases.filter((p) => p.name !== 'check_metrics').every((p) => p.status === 'done')).toBe(true);
+    expect(report.phases.find((p) => p.name === 'check_metrics')?.status).toBe('skipped');
+    expect(report.metrics).toMatchObject({ kept: 0, rejected: 0, answer: 'empty', proposed: 0 });
     // SMQ.7: the declared key was proven
     expect(report.relationships).toMatchObject({
       proofEnabled: true,

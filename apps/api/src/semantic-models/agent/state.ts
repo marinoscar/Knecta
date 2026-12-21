@@ -6,6 +6,8 @@ import type { FailedTable, RunDescribeReport, RunPhaseReport, RunReviewReport, R
 import type { TableProfile } from './profile/table-profile';
 import type { ProposedRelationship } from './relationships/relationship-proposals';
 import type { RelationshipOutcome, RunRelationshipsDetail } from './relationships/relationship-outcome';
+import type { MetricOutcome, ProposedMetric } from './metrics/metric-checks';
+import type { MetricsProposalReport } from './report/run-report';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -115,6 +117,21 @@ export const AgentState = Annotation.Root({
   modelAiContext: Annotation<OSIAIContext | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+
+  // SMQ.8: propose_metrics answer and check_metrics outcomes (expressions in
+  // memory only: never logged or written to the report)
+  proposedMetrics: Annotation<ProposedMetric[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+  metricsProposal: Annotation<MetricsProposalReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  metricOutcomes: Annotation<MetricOutcome[]>({
+    reducer: (_, next) => next,
+    default: () => [],
   }),
 
   // Generated model

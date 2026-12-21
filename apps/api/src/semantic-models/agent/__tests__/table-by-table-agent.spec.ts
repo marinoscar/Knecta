@@ -325,14 +325,13 @@ describe('buildGenerateRelationshipsPrompt', () => {
     expect(prompt).toContain('valid JSON object');
     expect(prompt).toContain('"selected_candidate_ids"');
     expect(prompt).toContain('"proposed_relationships"');
-    expect(prompt).toContain('"model_metrics"');
     expect(prompt).toContain('"model_ai_context"');
   });
 
-  it('should require fully qualified column names in metric expressions', () => {
+  it('asks for no metrics: propose_metrics owns them (SMQ.8)', () => {
     const prompt = buildGenerateRelationshipsPrompt(baseParams);
-    expect(prompt).toContain('schema.table.column');
-    expect(prompt).toContain('NOT `SUM(total_amount)`');
+    expect(prompt).not.toContain('model_metrics');
+    expect(prompt).toContain('Do not propose metrics');
   });
 
   it('should include OSI spec when osiSpecText is provided', () => {
@@ -383,6 +382,9 @@ describe('createAssembleModelNode', () => {
       failedTableDetails: [],
       tableProfiles: [],
       describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
       rejectedRelationshipCandidates: 0,
       junctionTables: [],
       relationshipProposals: [],
@@ -431,6 +433,9 @@ describe('createAssembleModelNode', () => {
       failedTableDetails: [],
       tableProfiles: [],
       describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
       rejectedRelationshipCandidates: 0,
       junctionTables: [],
       relationshipProposals: [],
@@ -479,6 +484,9 @@ describe('createAssembleModelNode', () => {
       failedTableDetails: [],
       tableProfiles: [],
       describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
       rejectedRelationshipCandidates: 0,
       junctionTables: [],
       relationshipProposals: [],
@@ -528,6 +536,9 @@ describe('createAssembleModelNode', () => {
       failedTableDetails: [],
       tableProfiles: [],
       describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
       rejectedRelationshipCandidates: 0,
       junctionTables: [],
       relationshipProposals: [],
@@ -582,6 +593,9 @@ describe('createAssembleModelNode', () => {
       failedTableDetails: [],
       tableProfiles: [],
       describeReport: null,
+      proposedMetrics: [],
+      metricsProposal: null,
+      metricOutcomes: [],
       rejectedRelationshipCandidates: 0,
       junctionTables: [],
       relationshipProposals: [],

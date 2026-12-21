@@ -45,7 +45,6 @@ const datasets = [
 const selection = (over: Record<string, unknown> = {}) => ({
   selected_candidate_ids: [],
   proposed_relationships: [],
-  model_metrics: [],
   model_ai_context: null,
   ...over,
 });
@@ -134,7 +133,7 @@ describe('generate_relationships node (SMQ.7 selection)', () => {
   it('returns empty arrays when no datasets, without a model call', async () => {
     const mockLlm = createMockLlm({});
     const result = await node(mockLlm)(state);
-    expect(result).toEqual({ relationships: [], relationshipProposals: [], modelMetrics: [], modelAiContext: null });
+    expect(result).toEqual({ relationships: [], relationshipProposals: [], modelAiContext: null });
     expect(mockLlm.withStructuredOutput).not.toHaveBeenCalled();
     expect(mockLlm.invoke).not.toHaveBeenCalled();
   });
@@ -158,6 +157,9 @@ describe('generate_relationships node (SMQ.7 selection)', () => {
     });
 
     const result: any = await node(mockLlm)(state);
+    // Model-level artifacts; metrics come only from propose_metrics (SMQ.8)
+    expect(result).not.toHaveProperty('modelMetrics');
+    expect(result.modelAiContext).toBeNull();
 
     expect(result.relationshipProposals.map((r: any) => [r.id, r.name, r.origin])).toEqual([
       ['c1', 'orders_to_customers', 'declared'],

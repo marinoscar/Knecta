@@ -3,7 +3,7 @@ import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { HumanMessage } from '@langchain/core/messages';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { OSIMetric, OSIAIContext } from '../osi/types';
+import { OSIAIContext } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
 import {
   RelationshipSelectionSchema,
@@ -56,7 +56,6 @@ export function createGenerateRelationshipsNode(
       return {
         relationships: [],
         relationshipProposals: [],
-        modelMetrics: [],
         modelAiContext: null,
       };
     }
@@ -146,7 +145,6 @@ export function createGenerateRelationshipsNode(
       const c = numbered.find((n) => n.id === r.id)?.candidate;
       if (c?.fromJunction) r.junction = true;
     }
-    const modelMetrics = ((parsed?.model_metrics ?? []) as unknown) as OSIMetric[];
     const modelAiContext = ((parsed?.model_ai_context ?? null) as unknown) as OSIAIContext | null;
 
     if (hadCandidates && selection.relationships.length === 0) {
@@ -170,7 +168,6 @@ export function createGenerateRelationshipsNode(
         foreignKeys: state.foreignKeys,
         tableMetrics: state.tableMetrics,
         relationships: [],
-        modelMetrics,
       },
       tableStatus: [],
       steps: [],
@@ -182,8 +179,8 @@ export function createGenerateRelationshipsNode(
     );
 
     return {
+      // Metrics come only from propose_metrics (SMQ.8)
       relationshipProposals: selection.relationships,
-      modelMetrics,
       modelAiContext,
       tokensUsed,
       relationshipDetail: {

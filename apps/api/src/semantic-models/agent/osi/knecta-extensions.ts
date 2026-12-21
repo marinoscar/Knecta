@@ -84,6 +84,15 @@ export function datasetLabel(dataset: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
+/**
+ * Merge `values` into the Knecta extension of one element (created when
+ * missing). Mutates the element. Used by `check_metrics` (SMQ.8) to record a
+ * field's `default_aggregation`.
+ */
+export function setKnectaValues(element: Obj, values: Obj): void {
+  writeKnectaExtension(element, values);
+}
+
 function writeKnectaExtension(element: Obj, values: Obj): void {
   const list: unknown[] = Array.isArray(element.custom_extensions) ? [...element.custom_extensions] : [];
   const i = list.findIndex((e) => parseKnectaData(e) !== null);

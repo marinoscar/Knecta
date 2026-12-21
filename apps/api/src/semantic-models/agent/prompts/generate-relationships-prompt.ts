@@ -45,7 +45,7 @@ export function buildGenerateRelationshipsPrompt(params: GenerateRelationshipsPr
     ? `\nJunction (bridge) datasets: ${params.junctionDatasets!.join(', ')}. A junction is modelled as its two many-to-one relationships to the datasets it links; never as a many-to-many relationship.\n`
     : '';
 
-  return `You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata.
+  return `You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.
 ${params.osiSpecText ? `
 ## OSI Specification Reference
 
@@ -80,14 +80,7 @@ Only for a relationship that is clearly missing from the candidates. Use the exa
   - **to_columns**: the referenced column names, in the same order
 Do not invent names; a pair with a name that does not exist is dropped. Return an empty list when unsure.
 
-### 3. model_metrics (Array)
-- Generate cross-table aggregate metrics that make business sense
-- Only create metrics that span multiple datasets
-- Each metric needs: name, expression (ANSI_SQL dialect), description, ai_context with synonyms
-- **CRITICAL**: Metric expressions MUST use fully qualified column names in the format \`schema.table.column\`. Reference the \`source\` field of each dataset (minus the database prefix) for the correct qualification. Example: \`SUM(public.orders.total_amount)\` NOT \`SUM(total_amount)\`
-- If no cross-table metrics make sense, return an empty array
-
-### 4. model_ai_context (Object)
+### 3. model_ai_context (Object)
 - **instructions**: Brief description of what this semantic model represents and how to use it
 - **synonyms**: At least 5 domain-related terms for this database/model
 
@@ -95,7 +88,6 @@ Output ONLY a valid JSON object:
 {
   "selected_candidate_ids": ["c1", ...],
   "proposed_relationships": [],
-  "model_metrics": [...],
   "model_ai_context": { "instructions": "...", "synonyms": [...] }
 }
 
