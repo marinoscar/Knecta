@@ -114,7 +114,7 @@ describe('LoginPage return path', () => {
     }
     rtlRender(
       <AuthContext.Provider
-        value={{ user: { id: 'u' } as never, isLoading: false, isAuthenticated: true, providers: [], login: () => {}, logout: async () => {}, refreshUser: async () => {} }}
+        value={{ user: { id: 'u' } as never, isLoading: false, isAuthenticated: true, providers: [], passwordEnabled: false, providersLoaded: true, passwordChangeRequired: false, login: () => {}, loginWithPassword: async () => ({ passwordChangeRequired: false }), logout: async () => {}, refreshUser: async () => {} }}
       >
         <MemoryRouter initialEntries={[{ pathname: '/login', state: { from } }]}>
           <Routes>

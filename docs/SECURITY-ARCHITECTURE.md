@@ -123,6 +123,19 @@ Every failure of steps 3-6 is the same 401 `INVALID_CREDENTIALS` ("The email or 
 
 **Sign out everywhere else.** `POST /api/auth/logout-others` revokes every refresh token of the user except the caller's (web session only; 401 without the refresh cookie, so it never signs out the caller by accident). Audit `auth.sessions_revoked` with the count.
 
+### Administrator-set passwords and invitations (AUTH.5)
+
+There is no email and no reset link: an administrator sets passwords (`docs/API.md`, Users, "Administrator account and password actions").
+
+- **Who.** `users:write` and the signed-in user's web session: every route refuses a personal access token with 403 `WEB_SESSION_REQUIRED` (`WebSessionOnlyGuard`, applied with `@Auth({ webSessionOnly: true })` right after `JwtAuthGuard`), like OAuth consent. The password routes answer 404 while `AUTH_PASSWORD_ENABLED` is off; invitations answer 404 while no single sign-on provider is configured.
+- **Add a user** (`POST /api/users`): allowlist entry (added when missing, marked claimed), the user with the chosen role and default settings through the same code as the first single sign-on (`AuthService.createUserWithRole`), the `local` identity and the credential, in one transaction. `mustChange` defaults to true, so the user chooses their own password at first sign-in.
+- **Set a new password** (`PUT /api/users/:id/password`): the policy applies; the credential records `set_by_id`; the lock and the failure count are cleared and every refresh token of the user is revoked, so a session that may be in the wrong hands ends. An administrator cannot use it on their own account (400 `USE_CHANGE_PASSWORD`): they use change password, which asks for the current one.
+- **Generate** returns one password from the server's cryptographic random source; it is never stored or logged. It is the only response that holds a password.
+- **Unlock**, **require a change** (also revokes refresh tokens) and **sign out everywhere** (`POST /api/users/:id/sessions/revoke`).
+- **Invitations** (`POST /api/users/invitations`): an allowlist entry with `invited_role`; at the first single sign-on `createNewUser` gives that role instead of the default. `INITIAL_ADMIN_EMAIL` still becomes Admin. An entry added through the allowlist routes has no invited role and keeps the default role. An invited role that no longer exists falls back to the default role with a warning.
+- **The users list** shows each user's sign-in methods, password status (`none`, `set`, `must_change`, `locked`) and lock end, read through `CredentialService.getStatuses` (one query, no hash), and pending invitations as rows with `status: invited`.
+- **Audit**: `user.created_by_admin`, `user.invited`, `auth.password_set_by_admin`, `auth.account_unlocked`, `auth.password_change_required`, `auth.sessions_revoked`, with the administrator as actor, the user (or allowlist entry) as target, and `mustChange` where it applies. Never a password or a hash; log lines hold ids only. `apps/api/test/users-admin.integration.spec.ts` checks responses, audit rows and log lines.
+
 ### First administrator (`INITIAL_ADMIN_AUTH`)
 
 | `INITIAL_ADMIN_AUTH` | At start |

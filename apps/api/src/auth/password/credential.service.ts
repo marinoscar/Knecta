@@ -59,6 +59,30 @@ export class CredentialService {
     };
   }
 
+  /**
+   * Statuses of many users in one query (the users list), keyed by user id.
+   * Users without a password are absent from the map. Never the hash.
+   */
+  async getStatuses(userIds: string[], now: Date = new Date()): Promise<Map<string, CredentialStatus>> {
+    const result = new Map<string, CredentialStatus>();
+    if (userIds.length === 0) return result;
+    const rows =
+      (await this.prisma.userCredential.findMany({
+        where: { userId: { in: userIds } },
+        select: { userId: true, mustChange: true, passwordChangedAt: true, lockedUntil: true },
+      })) ?? [];
+    for (const row of rows) {
+      result.set(row.userId, {
+        set: true,
+        mustChange: row.mustChange,
+        passwordChangedAt: row.passwordChangedAt,
+        lockedUntil: row.lockedUntil,
+        locked: isLocked(row, now),
+      });
+    }
+    return result;
+  }
+
   /** True when the user has a password. */
   async exists(userId: string, tx: Tx = this.prisma): Promise<boolean> {
     const row = await tx.userCredential.findUnique({ where: { userId }, select: { userId: true } });

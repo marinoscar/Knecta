@@ -9,18 +9,36 @@ import {
 } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { api, ApiError } from '../services/api';
-import { User, AuthProvider as AuthProviderType, AuthProvidersResponse } from '../types';
+import { AuthProvider as AuthProviderType } from '../types';
+import type { AuthProvidersResponse, PasswordAwareUser } from '../types/password-auth';
+import { loginWithPassword } from '../services/passwordAuth';
 import { AUTH_RETURN_URL_KEY, peekReturnPath, safeReturnPath } from '../utils/returnUrl';
 
+/** The outcome of a password sign-in that the server accepted. */
+export interface PasswordSignInResult {
+  passwordChangeRequired: boolean;
+}
+
 interface AuthContextValue {
-  user: User | null;
+  user: PasswordAwareUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   providers: AuthProviderType[];
-  /** Email and password sign-in is switched on (AUTH_PASSWORD_ENABLED). */
+  /** Email and password sign-in is switched on (`AUTH_PASSWORD_ENABLED`). */
   passwordEnabled: boolean;
+  /** `GET /api/auth/providers` has answered (or failed). */
+  providersLoaded: boolean;
+  /** The signed-in user must choose a new password before anything else. */
+  passwordChangeRequired: boolean;
   login: (provider: string) => void;
-  logout: () => Promise<void>;
+  /**
+   * Sign in with email and password. Stores the access token as the OAuth
+   * callback does (the server sets the refresh cookie) and loads the user.
+   * Throws the `ApiError` of a refused sign-in (401, 423, 429).
+   */
+  loginWithPassword: (email: string, password: string) => Promise<PasswordSignInResult>;
+  /** Sign out and go to `redirectTo` (default `/login`). */
+  logout: (redirectTo?: string) => Promise<void>;
   refreshUser: () => Promise<void>;
 }
 
@@ -31,10 +49,11 @@ interface AuthProviderProps {
 }
 
 export function AuthProvider({ children }: AuthProviderProps) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<PasswordAwareUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [providers, setProviders] = useState<AuthProviderType[]>([]);
   const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [providersLoaded, setProvidersLoaded] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const initRef = useRef(false);
@@ -46,10 +65,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         const response = await api.get<AuthProvidersResponse>('/auth/providers', {
           skipAuth: true,
         });
-        setProviders(response.providers ?? []);
+        setProviders((response.providers ?? []) as AuthProviderType[]);
         setPasswordEnabled(response.password?.enabled === true);
       } catch (error) {
         console.error('Failed to fetch auth providers:', error);
+      } finally {
+        setProvidersLoaded(true);
       }
     };
     fetchProviders();
@@ -83,7 +104,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const fetchUser = useCallback(async () => {
     try {
-      const userData = await api.get<User>('/auth/me');
+      const userData = await api.get<PasswordAwareUser>('/auth/me');
       setUser(userData);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -109,7 +130,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
     window.location.href = `/api/auth/${provider}`;
   }, [location.state]);
 
-  const logout = useCallback(async () => {
+  const signInWithPassword = useCallback(
+    async (email: string, password: string): Promise<PasswordSignInResult> => {
+      const result = await loginWithPassword({ email, password });
+      // Same as the OAuth callback page: the access token lives in memory.
+      api.setAccessToken(result.accessToken);
+      try {
+        await fetchUser();
+      } catch (error) {
+        api.setAccessToken(null);
+        throw error;
+      }
+      return { passwordChangeRequired: result.passwordChangeRequired === true };
+    },
+    [fetchUser],
+  );
+
+  const logout = useCallback(async (redirectTo: string = '/login') => {
     try {
       await api.post('/auth/logout');
     } catch (error) {
@@ -117,7 +154,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     } finally {
       setUser(null);
       api.setAccessToken(null);
-      navigate('/login');
+      navigate(redirectTo);
     }
   }, [navigate]);
 
@@ -131,7 +168,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     isAuthenticated: !!user,
     providers,
     passwordEnabled,
+    providersLoaded,
+    passwordChangeRequired: user?.passwordChangeRequired === true,
     login,
+    loginWithPassword: signInWithPassword,
     logout,
     refreshUser,
   };
