@@ -70,6 +70,10 @@ export function PublicPacksSection({ packs, canInstall, installing, onInstall }:
         {packs.map((pack) => {
           const chip = stateChip(pack.state);
           const installable = pack.state === 'not_installed' || pack.state === 'failed';
+          // A blocker (a supplied file not yet in the pack folder, a checksum not pinned) stops the install: §4.6.
+          const blocked = pack.blockers.length > 0;
+          const action = pack.state === 'failed' ? 'Retry download and install' : 'Download and install';
+          const blockersId = `pack-${pack.key}-blockers`;
           return (
             <Paper key={pack.key} variant="outlined" component="li" aria-label={pack.title} sx={{ p: 2, minWidth: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1 }}>
               <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
@@ -92,17 +96,33 @@ export function PublicPacksSection({ packs, canInstall, installing, onInstall }:
                   {pack.install.errorMessage}
                 </Typography>
               )}
+              {installable && blocked && (
+                <Box id={blockersId}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                    Cannot be installed yet:
+                  </Typography>
+                  <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                    {pack.blockers.map((b) => (
+                      <Typography key={b} component="li" variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                        {b}
+                      </Typography>
+                    ))}
+                  </Box>
+                </Box>
+              )}
               {canInstall && installable && (
                 <Stack direction="row" sx={{ mt: 'auto', pt: 1 }}>
                   <Button
                     variant="outlined"
                     startIcon={pack.state === 'failed' ? <ReplayIcon /> : <CloudDownloadOutlinedIcon />}
                     onClick={() => setConfirming(pack)}
-                    disabled={installing !== null}
-                    aria-label={`Download and install ${pack.title}`}
+                    disabled={installing !== null || blocked}
+                    // The name starts with the visible words (WCAG 2.5.3); the pack's title follows.
+                    aria-label={`${action} ${pack.title}`}
+                    aria-describedby={blocked ? blockersId : undefined}
                     sx={{ minHeight: { xs: 44, sm: 'auto' } }}
                   >
-                    {pack.state === 'failed' ? 'Retry download and install' : 'Download and install'}
+                    {action}
                   </Button>
                 </Stack>
               )}
