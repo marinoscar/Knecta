@@ -1,4 +1,4 @@
-import { AnswerCheckMetadata, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { AnswerCheckMetadata, CannotAnswerArtifact, CannotAnswerConcept, RequirementsReport, RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
 import { requirementCaveats } from './question-requirements';
 import { emptyResultProbeCaveat } from './empty-result-caveat';
 import { ambiguousDateCaveats } from './ambiguous-date';
@@ -118,4 +118,33 @@ export function buildAnswerCheckCaveats(answerCheck: Pick<AnswerCheckMetadata, '
   if (answerCheck?.outcome === 'rewritten') return [ANSWER_REWRITTEN_CAVEAT];
   if (answerCheck?.outcome === 'fallback') return [ANSWER_FALLBACK_CAVEAT];
   return [];
+}
+
+/** "The business model defines Supplier, but no data is mapped to it yet." (BO.13, reason `no_data_yet`) */
+export function noDataYetSentence(concept: Pick<CannotAnswerConcept, 'displayName'>): string {
+  return `The business model defines ${concept.displayName}, but no data is mapped to it yet.`;
+}
+
+/**
+ * One caveat per business concept of a refusal that has no data mapped to it
+ * yet (BO.13): the concept exists in the business model, so the refusal is
+ * not "nothing like this exists". None otherwise.
+ */
+export function noDataYetCaveats(cannotAnswer: Pick<CannotAnswerArtifact, 'concepts'> | null | undefined): string[] {
+  return (cannotAnswer?.concepts ?? []).map(
+    (c) => `The business model defines ${c.displayName}, but no data is mapped to it yet; no query was run.`,
+  );
+}
+
+/** Context pack warnings of the business layer (BO.13) that the answer must state. */
+const BUSINESS_TERMS_WARNINGS: Record<string, string> = {
+  business_terms_failed: 'The business model could not be read, so business terms were not used for this answer.',
+  business_terms_unavailable: 'The business model is not available to the agent, so business terms were not used for this answer.',
+  business_vector_search_failed: 'Business terms were matched by name only: the similarity search over the business model failed.',
+  business_rules_failed: 'The rules of the matched business concepts could not be read.',
+};
+
+/** Caveats for business-layer failures recorded in the context pack's warnings (nothing fails silently). */
+export function businessTermsCaveats(warnings: string[] | null | undefined): string[] {
+  return (warnings ?? []).filter((w) => w in BUSINESS_TERMS_WARNINGS).map((w) => BUSINESS_TERMS_WARNINGS[w]);
 }

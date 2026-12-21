@@ -254,7 +254,10 @@ export function createPlannerNode(
       // SQL, and instead of a clarifying question.
       if (conceptCoverage && result.complexity !== 'conversational') {
         const reported = Array.isArray(result.requiredConcepts);
-        const coverage = checkConceptCoverage(result.requiredConcepts, state.contextPack, state.userQuestion);
+        // An information question asks what a term means: a business concept defines it even without data (BO.13)
+        const coverage = checkConceptCoverage(result.requiredConcepts, state.contextPack, state.userQuestion, {
+          definitionsOnly: result.complexity === 'information',
+        });
         const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
         const baseRouting = informationRouting ?? state.routing;
         const routing = baseRouting ? { ...baseRouting, conceptCoverage: info } : null;
