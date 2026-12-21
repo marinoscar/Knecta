@@ -13,6 +13,10 @@ export function classifyOutcome(events: TimedEvent[]): OutcomeType {
       if (event.status === 'clarification_needed') outcome = 'clarification';
       else if (event.metadata?.cannotAnswer) outcome = 'cannot_answer';
       else if (event.metadata?.error) outcome = 'error';
+      // DA3.6: answered from the ontology's definitions, without SQL
+      else if (event.metadata?.routing?.tier === 'information' || event.metadata?.plan?.complexity === 'information') {
+        outcome = 'information';
+      }
     }
   }
   return outcome;
@@ -40,6 +44,11 @@ export function extractFinalSql(events: TimedEvent[]): string | null {
     }
   }
   return last;
+}
+
+/** Number of `query_database` calls the agent started (dry runs included). */
+export function countQueryCalls(events: TimedEvent[]): number {
+  return events.filter(({ event }) => event.type === 'tool_start' && event.name === 'query_database').length;
 }
 
 function addTo(map: Record<string, number>, key: string, ms: number): void {

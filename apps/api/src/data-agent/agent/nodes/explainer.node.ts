@@ -10,6 +10,14 @@ import { extractTextContent } from '../utils/content-extractor';
 import { buildResultCaveats } from '../utils/result-caveats';
 import { SQL_GENERATION_FAILED } from './sql-builder.node';
 import { buildNoMatchingDataAnswer, conceptCoverageCaveats, NO_MATCHING_DATA } from '../utils/concept-coverage';
+import {
+  buildInformationPrompt,
+  INFORMATION_CAVEAT,
+  INFORMATION_NARRATIVE,
+  informationLineage,
+  informationNoMatchingData,
+  informationPackIsEmpty,
+} from '../utils/information';
 
 export function createExplainerNode(
   llm: any,
@@ -28,13 +36,14 @@ export function createExplainerNode(
   const writeNarrative = async (
     purpose: string,
     messages: BaseMessage[],
+    model: any = invoker,
   ): Promise<{ narrative: string; tokens: { prompt: number; completion: number; total: number } }> => {
-    if (typeof invoker.stream === 'function') {
+    if (typeof model.stream === 'function') {
       try {
         const { response, text } = await tracer.traceStream(
           { phase: 'explainer', purpose, structuredOutput: false },
           messages,
-          () => invoker.stream(messages),
+          () => model.stream(messages),
           (delta) => emit({ type: 'message_chunk', content: delta }),
         );
         return { narrative: text, tokens: extractTokenUsage(response) };
@@ -45,7 +54,7 @@ export function createExplainerNode(
     const { response } = await tracer.trace<any>(
       { phase: 'explainer', purpose, structuredOutput: false },
       messages,
-      () => invoker.invoke(messages),
+      () => model.invoke(messages),
     );
     return { narrative: extractTextContent(response.content), tokens: extractTokenUsage(response) };
   };
@@ -76,10 +85,17 @@ export function createExplainerNode(
         };
       }
 
+      // Information (DA3.6) with nothing in the pack to describe: the
+      // no_matching_data refusal below (normally decided by the router or Planner).
+      const informationRefusal =
+        !state.cannotAnswer && state.plan?.complexity === 'information' && informationPackIsEmpty(state.contextPack)
+          ? informationNoMatchingData(state.contextPack)
+          : null;
+
       // Concept coverage (DA3.1): the ontology has no term for a measure or an
       // entity of the question. Written in code, no LLM call.
-      if (state.cannotAnswer?.reason === NO_MATCHING_DATA) {
-        const { narrative, caveats } = buildNoMatchingDataAnswer(state.cannotAnswer, state.contextPack);
+      if (state.cannotAnswer?.reason === NO_MATCHING_DATA || informationRefusal) {
+        const { narrative, caveats } = buildNoMatchingDataAnswer(state.cannotAnswer ?? informationRefusal!, state.contextPack);
         const output: ExplainerOutput = {
           narrative,
           dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
@@ -91,6 +107,7 @@ export function createExplainerNode(
         emit({ type: 'phase_complete', phase: 'explainer' });
         return {
           explainerOutput: output,
+          ...(informationRefusal ? { cannotAnswer: informationRefusal } : {}),
           currentPhase: 'explainer',
           tokensUsed: { prompt: 0, completion: 0, total: 0 },
         };
@@ -115,6 +132,34 @@ export function createExplainerNode(
           explainerOutput: output,
           currentPhase: 'explainer',
           tokensUsed: { prompt: 0, completion: 0, total: 0 },
+        };
+      }
+
+      // Information (DA3.6): one streamed call whose prompt is built in code
+      // from the context pack only. No SQL, no Executor, no Verifier, no web
+      // search: the answer comes from the ontology's definitions.
+      if (state.plan?.complexity === 'information') {
+        const prompt = buildInformationPrompt({
+          userQuestion: state.userQuestion,
+          pack: state.contextPack,
+          conversationContext: state.conversationContext,
+        });
+        const messages = [new SystemMessage(prompt), new HumanMessage('Provide the answer.')];
+        const { narrative, tokens: nodeTokens } = await writeNarrative(INFORMATION_NARRATIVE, messages, llm);
+        const output: ExplainerOutput = {
+          narrative,
+          dataLineage: informationLineage(state.contextPack),
+          caveats: [...conceptCoverageCaveats(state.conceptCoverage), INFORMATION_CAVEAT],
+          charts: [],
+        };
+        emit({ type: 'phase_artifact', phase: 'explainer', artifact: output });
+        emit({ type: 'text', content: narrative });
+        emit({ type: 'token_update', phase: 'explainer', tokensUsed: nodeTokens });
+        emit({ type: 'phase_complete', phase: 'explainer' });
+        return {
+          explainerOutput: output,
+          currentPhase: 'explainer',
+          tokensUsed: nodeTokens,
         };
       }
 

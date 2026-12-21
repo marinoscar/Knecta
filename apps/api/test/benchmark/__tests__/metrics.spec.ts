@@ -1,4 +1,4 @@
-import { classifyOutcome, computeRunMetrics, extractFinalSql } from '../lib/metrics';
+import { classifyOutcome, computeRunMetrics, countQueryCalls, extractFinalSql } from '../lib/metrics';
 import { TimedEvent } from '../lib/types';
 
 const T0 = 1_000_000;
@@ -168,6 +168,23 @@ describe('classifyOutcome', () => {
 
   it('defaults to answer', () => {
     expect(classifyOutcome(happyPath())).toBe('answer');
+  });
+
+  it('detects an information answer from the routing tier or the plan (DA3.6)', () => {
+    expect(classifyOutcome([ev(0, { type: 'message_complete', metadata: { routing: { tier: 'information' } } })])).toBe('information');
+    expect(classifyOutcome([ev(0, { type: 'message_complete', metadata: { plan: { complexity: 'information' } } })])).toBe('information');
+  });
+
+  it('classifies an information question refused with no_matching_data as cannot_answer (DA3.6)', () => {
+    const metadata = { routing: { tier: 'information' }, cannotAnswer: { reason: 'no_matching_data' } };
+    expect(classifyOutcome([ev(0, { type: 'message_complete', metadata })])).toBe('cannot_answer');
+  });
+});
+
+describe('countQueryCalls (DA3.6)', () => {
+  it('counts every query_database call, dry runs included', () => {
+    expect(countQueryCalls(happyPath())).toBe(2);
+    expect(countQueryCalls([ev(0, { type: 'message_complete', metadata: {} })])).toBe(0);
   });
 });
 

@@ -158,7 +158,13 @@ function buildLlm(answers: { route?: RouterOutput | null; plan?: Record<string, 
 const timings = { connectMs: 0, elapsedMs: 1, reused: true, pooled: true };
 
 function guardsWith(enabled: boolean): GuardSettings {
-  return { ...DEFAULT_GUARD_SETTINGS, conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled } };
+  // The information route (DA3.6) also changes the router schema; it is
+  // covered by its own spec and kept off here so only this guard varies.
+  return {
+    ...DEFAULT_GUARD_SETTINGS,
+    conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled },
+    information: { ...DEFAULT_GUARD_SETTINGS.information, enabled: false },
+  };
 }
 
 function buildDeps(llm: any, opts: { fastPath?: boolean; conceptCoverage?: boolean } = {}) {

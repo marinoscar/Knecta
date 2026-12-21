@@ -4,13 +4,15 @@
 #   id           unique, lowercase letters, digits and underscores
 #   question     what the user types
 #   category     single_table | join_2 | join_3_4 | metric | filter_literal |
-#                time | fan_out | ambiguous_join | follow_up | cannot_answer
+#                time | fan_out | ambiguous_join | follow_up | cannot_answer |
+#                information
 #   referenceSql PostgreSQL (and DuckDB) query over the fixture warehouse
 #                (schema knecta_bench). Required unless `expect` is set.
 #   orderMatters optional, true when row order is part of the answer
 #   followUpOf   optional, id of an earlier question asked first in the same chat
-#   expect       optional, cannot_answer | clarification: the outcome type is
-#                checked instead of rows
+#   expect       optional, cannot_answer | clarification | information: the
+#                outcome type is checked instead of rows (information: routing
+#                tier information and no SQL ran; DA3.6)
 #   tolerance    optional numeric tolerance (default 1e-6)
 #
 # Reference SQL is written to run unchanged on PostgreSQL and on DuckDB, which
@@ -722,3 +724,26 @@ questions:
     question: Which payment method do customers use most often?
     category: cannot_answer
     expect: cannot_answer
+
+  # ───────────────────────── information ─────────────────────────
+  # DA3.6: questions about the data itself, answered from the ontology's
+  # definitions without SQL (graded on route information and no query).
+  - id: info_net_revenue_meaning
+    question: What does net revenue mean?
+    category: information
+    expect: information
+
+  - id: info_customer_datasets
+    question: Which datasets contain customer information?
+    category: information
+    expect: information
+
+  - id: info_orders_stores_link
+    question: How are orders linked to stores?
+    category: information
+    expect: information
+
+  - id: info_aov_definition
+    question: How is average order value calculated?
+    category: information
+    expect: information
