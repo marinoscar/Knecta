@@ -355,6 +355,72 @@ The raw finding gains graph-state fields the stage reads: `pack` (the sub-run's 
 
 **Graph test** (`corroborate.graph.spec.ts`, fixture warehouse, real sub-runs): a correct `SUM(o.shipping_cost)` by segment over `orders JOIN customers` is `confirmed` with `total_check` `ok` (`SELECT SUM(o.shipping_cost) AS corroborate_total_1 FROM knecta_bench.orders AS o`) and `second_route` `not_applicable`; the same measure joined through `order_items` (each order's shipping counted once per line, with the lines declared as the measure dataset so the fan-out guard sees a safe tree) passes the sub-run's own checks and is `inconclusive` with the ratio in the reason; with `maxQueries` leaving room for one statement, the second finding's total check is `inconclusive` with reason `budget`.
 
+### Report as built (#347)
+
+Code: `apps/api/src/data-agent/agent/research/report.node.ts` (the stage), `research/report/value-slots.ts` (slots, formatting, placement), `research/report/sentence-buffer.ts` (streaming) and `research/prompts/report.prompt.ts`. Types `ResearchReport` and `ResearchUnanswered` in `research/types.ts`. Not wired into a graph yet: the research graph (#348) calls it after corroboration, behind `dataAgent.research.enabled` (default off).
+
+**Signature.**
+
+```ts
+createResearchReportNode({
+  llm,            // the explainer phase model: resolveGraphModels(deps).explainer
+  emit,
+  tracer,         // the run's tracer, NOT budget-wrapped: the report is reserved outside the caps (section 7)
+  budget?,        // the run's ResearchBudget: the report's calls are recorded after they end, for the totals; never refused
+  webSearchTool?, // the chat's web search tool or null: only the outside-context call binds it
+}) => (input: {
+  question, brief,
+  findings,       // from corroborateFindings, in its order
+  findingsRaw,    // rows (resultData, graph state), not_run sub-questions, sub-run assumptions
+  stop?,          // the ResearchStop of the loop, or null
+  caveats?,       // run-level caveats (scope, reflection fallbacks)
+  startedAt?,     // run start (ms), for totals.durationMs
+  columnUnits?,   // units by result column name, when known
+}) => Promise<{
+  report: ResearchReport;          // store at metadata.research.report
+  evidence: Evidence | null;       // union of all findings' evidence: store at metadata.evidence
+  caveats: string[];               // the message's caveat list: every finding's, the run's, the report's own
+  cannotAnswer: CannotAnswerArtifact | null;  // set when nothing was answered: store as metadata.cannotAnswer
+  tokensUsed; llmCalls; durationMs;
+}>
+```
+
+**Value slots** (`buildValueSlots`, per finding with a result; the rows are the last step with rows in `resultData`, which also holds a combined finding's rows, #345):
+
+| Slot id | Value |
+|---|---|
+| `{{f1.row_count}}` | rows of the result |
+| `{{f1.<col>.sum}}`, `.min`, `.max`, `.avg` | per numeric column |
+| `{{f1.r<n>.<col>}}` | every cell, rows from 1, only for a result of at most 20 rows (text cells as text, braces removed, cut at 120 characters) |
+| `{{f1.<col>.diff}}`, `.ratio`, `.pct_change` | two-row result: the change from row 1 to row 2 (row 2 − row 1, row 2 / row 1, in percent of row 1); no ratio or percent change over zero |
+| `{{f1.r<n>.<b>_vs_<a>.diff}}` (and `.ratio`, `.pct_change`), `{{f1.<b>_vs_<a>.*}}` | exactly two numeric columns `a` then `b` (at most 20 rows): the change from `a` to `b` per row, and on the column sums |
+
+A column key is the column name in lower case with other characters as `_` (a duplicate gets `_2`). A result cut at its row cap offers only `row_count`, labelled as cut. Formatting: thousands separators; integers with no decimals, otherwise 2 decimals (3 or 4 below 1); a percent column (`columnUnits`, or a name with `pct`, `percent` or `percentage`) with `%`; a currency unit with its symbol and 2 decimals; a ratio with 2 decimals; a percent change with its sign and 1 decimal (`+25%`).
+
+**The call.** One streamed call, phase and purpose `research_report` (traced to the explainer phase model), no tools. Its prompt holds the question, the brief's interpretation, population and time scope, the stopped-by line, each finding (sub-question, purpose, status and reason, columns, caveats, and its slot table as `{{id}} = value  (label)`, wrapped as data), "Definitions used" from `evidence.concepts` and `evidence.metrics` only (each labelled "from the business model" or "from the semantic model"; a concept seeded from the semantic model is labelled so), the unanswered list in plain words, the assumptions and the caveats. No dataset name outside the evidence, table, join or SQL. It asks for: the direct answer; "What we found" with one paragraph per finding with a result, starting with its tag `[f1]`, saying how sure it is; "What we could not answer"; "Assumptions". Every figure must be a slot id.
+
+**Code after the call.**
+
+1. **Stream.** The stopped-by line (`> Stopped at ...`) is sent first as a `message_chunk`. The model's deltas go through a sentence buffer: text is sent when a sentence or line ends, with slots placed; a slot id still open at the cut waits. No raw slot id or brace reaches a `message_chunk`.
+2. **Figures typed outside a slot.** The answer-number check's extraction and support rule (`extractNumbers`, `supportedValues`, `isSupported`, DA3.4) is applied to the text with every slot id blanked, against all findings' rows and slot values. Ignored as in DA3.4 (years, dates, small integers, list numbering), plus numbers in the question, the brief, the sub-questions, the assumptions, caveats, unanswered items, finding reasons, definitions, the stopped-by line and the SQL (a combine's statement and inputs included). Stricter than Standard: **one** unsupported figure fails, because the report has a slot for every figure. A fail gives one rewrite (purpose `research_report_rewrite`, not streamed; the final `text` event replaces the streamed text). A second fail gives the row fallback: per finding its rows (`buildRowFallbackAnswer`), then the code-built "What we could not answer" and "Assumptions". `answerCheck` is `ok`, `rewritten` or `fallback`; its caveat is the Standard one.
+3. **Placement.** Each slot id is replaced by its formatted value. An id that does not exist is removed and flagged in place with `[figure not available]`, counted in `report.slots.unknown`, and a caveat says so. A malformed id is treated the same.
+4. **"What we could not answer" is complete.** When the model left the section out and the list is not empty, code adds it (before "Assumptions"). After a cap or "Answer now", when the section does not name the stop, code adds the stopped-by line to it.
+5. **Statements.** Each finding's `statement` is its `[fN]` paragraph, numbers placed. A finding with no paragraph, and every finding under the row fallback, keeps the sub-question's text.
+6. **`answer_numbers` on findings.** The check ran on the report text, so every finding with a result gets an `answer_numbers` evidence check (`ok`, or `failed` on a fallback). A fallback makes a `confirmed` finding `inconclusive` (reason `answer_numbers: ...`) and the primary finding is chosen again (section 2, rules).
+7. **Outside context.** Only when the chat has web search on: a separate call (phase and purpose `research_outside_context`, web search bound) that sees the question and the interpretation only, never a finding or a value. Its text goes in its own section, "Outside context", labelled "From a web search, not from your data", and in `report.outsideContext`. It is not checked against the rows and is never in a finding. A failure is a caveat.
+
+**Nothing answered.** No `confirmed` and no `inconclusive` finding: no model call. The answer is written in code (the stopped-by line, "The evidence so far does not answer the question.", the unanswered list, the assumptions), `writer: 'code'`, `stoppedBy` the cap or `refused`, and `cannotAnswer` with the first non-cap reason of the list.
+
+**A failed call.** The report call has one attempt: if it fails, the text is the row fallback with the caveat "The report text could not be written, so the results are shown as rows." (no `answerCheck`, statuses unchanged).
+
+**Unanswered list** (`buildUnanswered`, in this order): each `not_answerable` finding (its sub-question, its reason), each `not_run` or `abandoned` raw finding with no finding (its reason, else the cap), after a stop each planned sub-question the loop never reached (the cap), each `noData` concept (`no_data_yet`), and after a stop "The rest of the research" with the cap. Reasons are codes; the text shows them in plain words.
+
+**Events.** `phase_start research_report`, `message_chunk`s (stopped-by line, the placed text, the outside context), `report` (`{ report }`), `text` (the final answer), `token_update`, `phase_complete`. #348 sends `message_complete`.
+
+**Logs.** Writer, counts of findings, unanswered items, slots placed and unknown, the answer check's outcome and counts, `stoppedBy`, model calls and timing. Never the text, a value, the question or SQL.
+
+**Known gap for #348.** The tracer's `llm_call_end` event carries `responsePreview` (the first 200 characters of the raw response), which for `research_report` holds slot ids; a client must not show it as answer text.
+
 ### Rules that hold in every stage
 
 - **No model call navigates the physical ontology.** Only stage 1 navigates, and only the business layer (section 4). Datasets, fields, joins and SQL reach a model only through grounding, the concept mappings and the join path resolver.
@@ -362,7 +428,7 @@ The raw finding gains graph-state fields the stage reads: `pack` (the sub-run's 
 - **Clarification is not available inside a sub-run.** A `clarify` route becomes an assumption recorded on the finding. The only clarification is the one raised by stage 1 when the brief has `alternatives` (section 10).
 - **Warehouse access is unchanged.** Every statement goes through `runValidatedQuery` (read-only validator, dry run, at most one repair). A DuckDB combine statement goes through `validateReadOnly` and a dry run, and may name only the `finding_<id>` tables.
 - **Python steps are not offered** for combining in a research run.
-- **In a research run `requirementsCheck` and `answerNumbers` run for each finding** whatever their Standard-mode switches say, because the run is not latency-bound. The checks themselves are unchanged. As built (#346): the requirements check runs in every sub-run, and corroboration records its outcome on the finding (`requirements_check`; an unmet requirement makes it `inconclusive`). A sub-run stops before the Explainer, so it writes no text for the answer-numbers check to read: that check runs on the text of the report (#347), and a finding whose text was checked carries `answerCheck`, which corroboration records as `answer_numbers` (a `fallback` makes it `inconclusive`).
+- **In a research run `requirementsCheck` and `answerNumbers` run for each finding** whatever their Standard-mode switches say, because the run is not latency-bound. The checks themselves are unchanged. As built (#346): the requirements check runs in every sub-run, and corroboration records its outcome on the finding (`requirements_check`; an unmet requirement makes it `inconclusive`). A sub-run stops before the Explainer, so it writes no text for the answer-numbers check to read: that check runs on the text of the report (#347). As built (#347): the report runs after corroboration, so it records `answer_numbers` on every finding with a result itself, and a `fallback` makes a `confirmed` finding `inconclusive` (section 2, "Report as built"). `ResearchFindingRaw.answerCheck` stays for a caller that checks a text before corroboration.
 - **Every part of the brief has a reader in a later stage**, and a test asserts it (#343). A field that only a model writes is not added.
 
 ### Sequence of a three-sub-question run
@@ -507,12 +573,17 @@ interface Finding {
 }
 
 interface ResearchReport {
-  answer: string;                               // Markdown; every figure was placed by code
+  answer: string;                               // Markdown; every figure was placed by code (#347: stopped-by line, answer, What we found, What we could not answer, Assumptions, Outside context)
   findings: Finding[];
   unanswered: Array<{ what: string; reason: string }>;
   assumptions: string[];
   stoppedBy: ResearchStopReason | null;         // null when the run ended on its own
-  totals: { subQuestions: number; queries: number; llmCalls: number; durationMs: number; costUsd: number | null; costKnown: boolean };
+  totals: { subQuestions: number; plannedSubQuestions: number; queries: number; llmCalls: number; durationMs: number; costUsd: number | null; costKnown: boolean };
+  // Added by #347:
+  writer: 'model' | 'rewritten' | 'rows' | 'code';  // who wrote the text: the call, its one rewrite, the row fallback, or code (nothing answered)
+  answerCheck?: { outcome: 'ok' | 'rewritten' | 'fallback' | 'not_applicable'; cited: number; supported: number };  // figures typed outside a slot
+  slots: { placed: number; unknown: number };     // slot ids placed, and ids that did not exist (removed and flagged)
+  outsideContext: string | null;                 // the separate outside-context call's text (web search on), else null
 }
 
 type ResearchStopReason =
@@ -567,7 +638,7 @@ The benchmark (#350) grades a research trial on one result table. The **primary 
 
 ### Report numbers
 
-The report text never holds a figure typed by a model. Code builds, per finding, value slots (`{{f2.total_revenue.sum}}`): each cell of a result of at most 20 rows, the row count, column sums, minimum, maximum, average, and for two-row or two-column comparisons the difference, ratio and percent change. The model writes slot ids; code replaces them. A slot id that does not exist is removed with its sentence flagged and counted. A bare figure outside a slot that the rows do not support triggers one rewrite, then a fallback that shows the rows (#347).
+The report text never holds a figure typed by a model. Code builds, per finding, value slots (`{{f2.total_revenue.sum}}`): each cell of a result of at most 20 rows, the row count, column sums, minimum, maximum, average, and for two-row or two-column comparisons the difference, ratio and percent change. The model writes slot ids; code replaces them. A slot id that does not exist is removed with its sentence flagged and counted. A bare figure outside a slot that the rows do not support triggers one rewrite, then a fallback that shows the rows (#347). The slot ids, formatting and placement rules are in section 2, "Report as built".
 
 ---
 
@@ -634,7 +705,7 @@ Inside a sub-run the existing events are sent unchanged and gain one optional fi
 - `clarification_requested` is sent when the brief has `alternatives` and the run pauses (section 10). The question list holds one question whose options are the alternatives.
 - `message_complete` carries `metadata` with `mode: 'deep_research'` and `research`. A run that ends in `cannotAnswer` sends the existing `cannotAnswer` metadata.
 - `message_error` is unchanged. A failure of one sub-run is a `not_answerable` finding, not a `message_error`.
-- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357). As built, `research_scope` (#342) and `research_reflect` (#344) are also model phase keys (`agentConfigs.dataAgent.<provider>.phases`).
+- Phases added: `research_scope`, `research_reflect`, `research_corroborate`, `research_report`. The web UI maps them to the progress feed (#357). As built, `research_scope` (#342) and `research_reflect` (#344) are also model phase keys (`agentConfigs.dataAgent.<provider>.phases`). `research_report` and `research_outside_context` (#347) are trace phases that use the `explainer` model; they have no phase key of their own.
 
 ### Answer now
 
@@ -801,7 +872,7 @@ Deep research adds a model-driven navigation step and more warehouse queries. It
 
 ### Traces
 
-Research adds LLM calls with purposes `research_scope`, `research_brief`, `research_reflect` and `research_report`, written to `llm_traces` like any other call. **Their prompts hold concept definitions, the brief, finding statements, result rows (at most 20 per reflection) and, through the value index, possibly warehouse values.** Treat them as sensitive, like all traces:
+Research adds LLM calls with purposes `research_scope`, `research_brief`, `research_reflect`, `research_report`, `research_report_rewrite` and `research_outside_context`, written to `llm_traces` like any other call. **Their prompts hold concept definitions, the brief, finding statements, result rows (at most 20 per reflection) and, through the value index, possibly warehouse values.** Treat them as sensitive, like all traces:
 
 - they are readable only by the chat owner with `data_agent:read` (and by a benchmark reader with both `benchmarks:read` and `data_agent:read` for benchmark trials, audited `benchmark.trace_viewed`, ids only);
 - they are never logged, exported to the observability backend or returned by MCP;

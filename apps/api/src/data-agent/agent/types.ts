@@ -444,6 +444,10 @@ export type DataAgentPhase =
   | 'research_scope'
   /** Deep research only (DA4.11, #344): the reflection after each sub-run or batch (`research/reflect.node.ts`). */
   | 'research_reflect'
+  /** Deep research only (DA4.14, #347): the report call and its one rewrite (`research/report.node.ts`); the explainer phase model. */
+  | 'research_report'
+  /** Deep research only (DA4.14, #347): the separate outside-context call, web search on (`research/report.node.ts`); the explainer phase model. */
+  | 'research_outside_context'
   /** Deep research only (DA4.12, #345): the DuckDB combine statement and its one repair (`research/combine.ts`). */
   | 'research_combine';
 
@@ -484,7 +488,9 @@ export type DataAgentEventType =
   /** Deep research (DA4.11): a cap or "Answer now" stopped the loop, `{ cap, limit, used, message }` */
   | 'research_stopped'
   /** Deep research (DA4.13): a finding with its status decided by corroboration, `{ subQuestionId, finding }` */
-  | 'finding';
+  | 'finding'
+  /** Deep research (DA4.14): the report with numbers placed by code, `{ report: ResearchReport }` */
+  | 'report';
 
 // ─── Routing (fast path, DA2.13) ───
 
