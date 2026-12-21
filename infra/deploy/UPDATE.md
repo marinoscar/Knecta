@@ -86,7 +86,7 @@ If you raise `DUCKDB_MEMORY_LIMIT`, raise the memory limit in `compose.yml` by t
 7. **Report.** Open the report: summary, findings, evidence and the executed queries. Every number should trace to a query.
 8. **Rate it** with thumbs up or down and a reason.
 9. **Share.** Create a share link and open it in a private window; the report shows without signing in. Revoke the link afterwards.
-10. **MCP.** From a connected AI client, call `ask_question` with `mode: "deep_research"`. It waits up to 285 seconds and returns a report. Check the **Deep research** card is on, or the call returns `RESEARCH_DISABLED`.
+10. **MCP.** From a connected AI client, call `ask_question` with `mode: "deep_research"`. It waits up to 230 seconds and returns a report; a longer run returns `partial` with the chat id, and the report appears in that Knecta chat. Check the **Deep research** card is on, or the call returns `RESEARCH_DISABLED`.
 11. **Logs.** Run `docker compose logs --tail 200 api`. Lines must hold ids, counts and timings only: no question text, SQL, result rows, tokens or passwords.
 12. **Memory.** Run `docker stats --no-stream` during a run: `knecta-api` should stay under 1.5 GiB, and `docker inspect knecta-api --format '{{.State.OOMKilled}}'` should print `false`.
 
