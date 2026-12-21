@@ -648,6 +648,7 @@ model SemanticModel {
   generationContextUpdatedBy User? @relation("UserSemanticModelContextUpdated", fields: [generationContextUpdatedById], references: [id], onDelete: SetNull)
   runs          SemanticModelRun[]
   elements      SemanticModelElement[]
+  llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
@@ -1095,10 +1096,12 @@ model DataAgentAnswerFeedback {
 
 model LlmTrace {
   id               String   @id @default(uuid()) @db.Uuid
-  // SMQ.3: a trace belongs to a Data Agent message OR a semantic model run
-  // (a CHECK constraint enforces exactly one of the two).
+  // SMQ.3: a trace belongs to a Data Agent message, a semantic model run or
+  // (SMS.2) a semantic model directly, for suggestion calls made outside a
+  // run. A CHECK constraint enforces exactly one of the three.
   messageId        String?  @map("message_id") @db.Uuid
   semanticModelRunId String? @map("semantic_model_run_id") @db.Uuid
+  semanticModelId  String?  @map("semantic_model_id") @db.Uuid
   phase            String   @db.VarChar(30)
   callIndex        Int      @map("call_index")
   stepId           Int?     @map("step_id")
@@ -1124,11 +1127,13 @@ model LlmTrace {
   // Relations
   message          DataChatMessage?   @relation(fields: [messageId], references: [id], onDelete: Cascade)
   semanticModelRun SemanticModelRun?  @relation("SemanticModelRunTraces", fields: [semanticModelRunId], references: [id], onDelete: Cascade)
+  semanticModel    SemanticModel?     @relation("SemanticModelTraces", fields: [semanticModelId], references: [id], onDelete: Cascade)
 
   @@index([messageId])
   @@index([messageId, phase])
   @@index([semanticModelRunId])
   @@index([semanticModelRunId, phase])
+  @@index([semanticModelId])
   @@map("llm_traces")
 }
 

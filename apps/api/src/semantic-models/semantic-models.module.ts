@@ -17,6 +17,8 @@ import { SemanticModelRegenerationController } from './regeneration/regeneration
 import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 import { GenerationContextController } from './context/generation-context.controller';
 import { GenerationContextService } from './context/generation-context.service';
+import { SuggestionsController } from './suggestions/suggestions.controller';
+import { SuggestionsService } from './suggestions/suggestions.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule],
@@ -27,6 +29,7 @@ import { GenerationContextService } from './context/generation-context.service';
     RelationshipRecheckController,
     SemanticModelRegenerationController,
     GenerationContextController,
+    SuggestionsController,
   ],
   providers: [
     SemanticModelsService,
@@ -37,6 +40,7 @@ import { GenerationContextService } from './context/generation-context.service';
     RelationshipRecheckService,
     SemanticModelRegenerationService,
     GenerationContextService,
+    SuggestionsService,
   ],
   exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
 })

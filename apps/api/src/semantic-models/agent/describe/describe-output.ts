@@ -96,7 +96,7 @@ export function validateDescribeAnswer(candidate: unknown, batchColumns: string[
 }
 
 /** Comparison key of a name or synonym: lower case, underscores, hyphens and runs of spaces as one space. */
-function synonymKey(text: string): string {
+export function synonymKey(text: string): string {
   return text.replace(/[_\s-]+/g, ' ').trim().toLowerCase();
 }
 
