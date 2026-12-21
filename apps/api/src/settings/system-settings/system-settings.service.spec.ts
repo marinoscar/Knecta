@@ -263,6 +263,61 @@ describe('SystemSettingsService', () => {
       expect(result.dataAgent.grounding).toEqual({ maxDatasets: 12, schemaTokenBudget: 30000 });
     });
 
+    describe('auth.password block (AUTH.8)', () => {
+      const passwordDefaults = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+
+      beforeEach(() => {
+        (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+          ...mockSystemSettings,
+          value: data.value,
+          version: 2,
+        }));
+        mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      });
+
+      it('getSettings fills the defaults for a row saved before the block existed', async () => {
+        const result = await service.getSettings();
+        expect(result.auth).toEqual({ password: passwordDefaults });
+      });
+
+      it('a patch of one key keeps the others', async () => {
+        const result = await service.patchSettings({ auth: { password: { minLength: 16 } } } as any, mockUserId);
+
+        const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+        expect(written.auth.password).toEqual({ ...passwordDefaults, minLength: 16 });
+        expect(result.auth.password).toEqual({ ...passwordDefaults, minLength: 16 });
+      });
+
+      it('merges a patch over stored values', async () => {
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: { ...DEFAULT_SYSTEM_SETTINGS, auth: { password: { ...passwordDefaults, lockoutThreshold: 8 } } },
+        } as any);
+
+        const result = await service.patchSettings({ auth: { password: { lockoutMinutes: 60 } } } as any, mockUserId);
+
+        expect(result.auth.password).toEqual({ ...passwordDefaults, lockoutThreshold: 8, lockoutMinutes: 60 });
+      });
+
+      it('a patch without the block keeps the stored values', async () => {
+        mockPrisma.systemSettings.findUnique.mockResolvedValue({
+          ...mockSystemSettings,
+          value: { ...DEFAULT_SYSTEM_SETTINGS, auth: { password: { ...passwordDefaults, blockCommon: false } } },
+        } as any);
+
+        const result = await service.patchSettings({ ui: { allowUserThemeOverride: false } } as any, mockUserId);
+
+        expect(result.auth.password).toEqual({ ...passwordDefaults, blockCommon: false });
+      });
+
+      it('rejects a merged value out of bounds', async () => {
+        await expect(
+          service.patchSettings({ auth: { password: { minLength: 7 } } } as any, mockUserId),
+        ).rejects.toThrow();
+        expect(mockPrisma.systemSettings.update).not.toHaveBeenCalled();
+      });
+    });
+
     describe('value index switch (DA2.14)', () => {
       beforeEach(() => {
         (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({

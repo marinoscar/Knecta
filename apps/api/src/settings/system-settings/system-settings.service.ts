@@ -16,6 +16,7 @@ import {
   resolveMcpSettings,
   resolveDataAgentSettings,
   resolveBenchmarksSettings,
+  resolveAuthSettings,
   mergeGuardSettings,
 } from '../../common/schemas/settings.schema';
 
@@ -67,6 +68,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -118,6 +120,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -223,6 +226,16 @@ export class SystemSettingsService {
       merged.benchmarks = current.benchmarks;
     }
 
+    // Auth block (AUTH.8): merge the password keys over the current (resolved) values
+    if (dto.auth) {
+      merged.auth = {
+        ...current.auth,
+        password: { ...current.auth.password, ...(dto.auth.password ?? {}) },
+      };
+    } else if (current.auth) {
+      merged.auth = current.auth;
+    }
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -259,6 +272,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
