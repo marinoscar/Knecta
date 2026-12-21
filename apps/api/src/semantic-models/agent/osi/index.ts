@@ -9,3 +9,4 @@ export {
 export * from './ossie-schema-validator';
 export * from './ossie-document';
 export * from './knecta-extensions';
+export * from './ossie-03';

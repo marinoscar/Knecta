@@ -55,8 +55,12 @@ function escapePointerToken(token: string): string {
   return token.replace(/~/g, '~0').replace(/\//g, '~1');
 }
 
-/** Turn ajv errors into located, value-free problems (no document text is echoed). */
-function toProblems(errors: ErrorObject[]): OssieSchemaProblem[] {
+/**
+ * Turn ajv errors into located, value-free problems (no document text is
+ * echoed). Shared with the 0.3 export validator (SMQ.17), which passes its own
+ * spec version for the messages.
+ */
+export function toOssieProblems(errors: ErrorObject[], specVersion: string = OSSIE_SPEC_VERSION): OssieSchemaProblem[] {
   // A oneOf failure (ai_context) also reports every branch's errors at the same
   // place; keep only the oneOf summary for that pointer.
   const oneOfPointers = new Set(errors.filter((e) => e.keyword === 'oneOf').map((e) => e.instancePath));
@@ -76,7 +80,7 @@ function toProblems(errors: ErrorObject[]): OssieSchemaProblem[] {
       case 'additionalProperties': {
         const prop = String((e.params as { additionalProperty: string }).additionalProperty);
         pointer = `${e.instancePath}/${escapePointerToken(prop)}`;
-        message = `unknown property "${prop}" (not in the Ossie ${OSSIE_SPEC_VERSION} schema)`;
+        message = `unknown property "${prop}" (not in the Ossie ${specVersion} schema)`;
         break;
       }
       case 'enum':
@@ -107,7 +111,7 @@ export function validateOssieDocument(document: unknown): OssieSchemaResult {
   const validate = compiledValidator();
   const valid = validate(document) as boolean;
   if (valid) return { valid: true, specVersion: OSSIE_SPEC_VERSION, problems: [], truncated: false };
-  const problems = toProblems(validate.errors ?? []);
+  const problems = toOssieProblems(validate.errors ?? []);
   return {
     valid: false,
     specVersion: OSSIE_SPEC_VERSION,

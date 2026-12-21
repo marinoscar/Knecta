@@ -111,6 +111,16 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run typecheck --workspace=api
 
+      # SMQ.17 (#325): export the gold and replayed generated models to Ossie
+      # 0.3.0.dev0 and validate them, and the official examples, against the
+      # schema pinned in apps/api/src/semantic-models/agent/osi/schema/. Fails
+      # on any schema error. Its own step so the result shows on its own line.
+      - name: Ossie 0.3 conformance
+        run: npx jest --config ./test/jest.config.js src/semantic-models/agent/osi/__tests__/ossie-03
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+
       - name: Run tests
         run: npm test --workspace=api
         env:
