@@ -7,6 +7,8 @@ import { definitionOf } from '../elements/element-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import type { CreateRegenerationRunBody } from '../dto/create-regeneration-run.dto';
+import { effectiveRunInstructions } from '../context/generation-context';
+import { GenerationContextService } from '../context/generation-context.service';
 import {
   MergeRow,
   OutstandingFailedTable,
@@ -43,13 +45,14 @@ export class SemanticModelRegenerationService {
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly semanticModels: SemanticModelsService,
+    private readonly generationContext: GenerationContextService,
   ) {}
 
   /** `POST /api/semantic-models/:id/runs`: a pending run bound to the model. */
   async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
-      select: { id: true, name: true, connectionId: true, databaseName: true, model: true, modelVersion: true },
+      select: { id: true, name: true, connectionId: true, databaseName: true, model: true, modelVersion: true, generationContext: true },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     if (!model.model || !definitionOf(model.model)) {
@@ -75,13 +78,24 @@ export class SemanticModelRegenerationService {
     }
 
     const { datasets, tables } = await this.resolveScope(modelId, model.model, body);
+
+    // SMS.1: the run reads the model's saved context (default) or the one given for this run,
+    // in the same prompt block as the one-off instructions (context first)
+    const contextMode = body.contextMode ?? 'model';
+    const runContext = contextMode === 'override' ? body.context ?? '' : model.generationContext;
+    let baseModelVersion = model.modelVersion;
+    if (contextMode === 'override' && body.saveContext) {
+      baseModelVersion = await this.generationContext.saveFromRun(modelId, body.context ?? '', userId);
+    }
+    const instructions = effectiveRunInstructions(runContext, body.instructions);
+
     const plan: RegenerationPlan = {
       kind: 'regeneration',
       scope: body.scope,
       datasets,
       tables,
       includeMetrics: body.includeMetrics ?? false,
-      baseModelVersion: model.modelVersion,
+      baseModelVersion,
     };
     const run = await this.prisma.semanticModelRun.create({
       data: {
@@ -91,7 +105,7 @@ export class SemanticModelRegenerationService {
         selectedSchemas: [...new Set(tables.map((t) => t.split('.')[0]))],
         selectedTables: tables,
         name: model.name,
-        instructions: body.instructions,
+        instructions,
         status: 'pending',
         plan: plan as unknown as Prisma.InputJsonValue,
         createdByUserId: userId,
@@ -110,6 +124,9 @@ export class SemanticModelRegenerationService {
           tables: plan.tables.length,
           includeMetrics: plan.includeMetrics,
           baseModelVersion: plan.baseModelVersion,
+          contextMode,
+          contextLength: runContext?.trim().length ?? 0,
+          contextSaved: contextMode === 'override' && !!body.saveContext,
         },
       },
     });
