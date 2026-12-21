@@ -462,6 +462,8 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/ontologies/:id/verified-queries/:queryId` - Update a verified query (`ontologies:write`)
 - `DELETE /api/ontologies/:id/verified-queries/:queryId` - Delete a verified query (`ontologies:write`)
 - `POST /api/ontologies/:id/verified-queries/:queryId/validate` - Dry-run again (`ontologies:write`)
+- `GET /api/ontologies/:id/answer-feedback` - Review queue of answer feedback: question, final SQL, evidence summary, rating, reason, comment (`ontologies:write`; paged, `reviewStatus`, `rating`; benchmark chats excluded)
+- `PATCH /api/ontologies/:id/answer-feedback/:feedbackId` - Set the review status `none|open|resolved|dismissed` (`ontologies:write`; audited `data_agent.feedback_reviewed`). Nothing creates a verified query from feedback: the reviewer saves one through the verified-query endpoint
 - `GET /api/ontologies/:id/business` - Business model record: name, layer version, counts (`ontologies:read`; empty model before the first write)
 - `POST /api/ontologies/:id/business/concepts` - Create a concept from an Ossie concept (`ontologies:write`; the whole model is validated, 422 with `problems`)
 - `GET /api/ontologies/:id/business/concepts/:name` - One concept: document, attributes, links, rules, hierarchy, references, version (ETag) (`ontologies:read`)
@@ -507,6 +509,10 @@ A verified query is created or changed only by a signed-in user with `ontologies
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in Swagger)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
+- `PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Rate an answer `up`/`down` with reason, comment (≤ 1,000) and "ask for a review" (`data_agent:write`, chat owner; 409 on benchmark chats; audited `data_agent.feedback_recorded`, ids and rating only). `GET /chats/:id` shows the user's own `message.feedback`
+- `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204)
+
+Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; no MCP tool reads or writes feedback.
 - `POST /api/data-agent/chats/:id/share` - Create public share link
 - `GET /api/data-agent/chats/:id/share` - Get share status
 - `DELETE /api/data-agent/chats/:id/share` - Revoke share link
@@ -652,6 +658,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
+- `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
 - `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)

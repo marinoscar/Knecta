@@ -786,7 +786,99 @@ export interface DataChatMessage {
   status: 'generating' | 'complete' | 'failed' | 'clarification_needed';
   /** Client only: the person pressed Stop while the answer was being written. */
   interrupted?: boolean;
+  /**
+   * The signed-in user's own feedback on this assistant message (DA4.18),
+   * set by GET /api/data-agent/chats/:id; null when none, absent on user
+   * messages and benchmark chats.
+   */
+  feedback?: MessageAnswerFeedback | null;
   createdAt: string;
+}
+
+// ─── Answer feedback (DA4.18, #351): mirrors apps/api/src/data-agent/feedback/answer-feedback.types.ts ───
+
+export type AnswerFeedbackRating = 'up' | 'down';
+export type AnswerFeedbackReason = 'wrong_number' | 'wrong_data' | 'misunderstood' | 'incomplete' | 'other';
+export type AnswerFeedbackReviewStatus = 'none' | 'open' | 'resolved' | 'dismissed';
+
+/** Body of PUT /api/data-agent/chats/:chatId/messages/:messageId/feedback. */
+export interface AnswerFeedbackPayload {
+  rating: AnswerFeedbackRating;
+  /** Required for `down`; must be absent or null for `up`. */
+  reason?: AnswerFeedbackReason | null;
+  /** At most 1,000 characters; `down` only. */
+  comment?: string | null;
+  /** Ask a reviewer to look at it (review status `open`). */
+  reviewRequested?: boolean;
+}
+
+/** The user's own feedback on a message (`message.feedback`). */
+export interface MessageAnswerFeedback {
+  rating: AnswerFeedbackRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  updatedAt: string;
+}
+
+/** Response of PUT .../feedback. */
+export interface AnswerFeedback extends MessageAnswerFeedback {
+  id: string;
+  messageId: string;
+  chatId: string;
+  ontologyId: string;
+  createdAt: string;
+}
+
+/** Built in code from the message's evidence receipt; null when the answer has none. */
+export interface AnswerEvidenceSummary {
+  datasets: string[];
+  concepts: string[];
+  metrics: string[];
+  queryCount: number;
+  /** Rows of the last query, null when unknown. */
+  rowCount: number | null;
+  timeWindow: string | null;
+  grain: string | null;
+  /** Verification status of the answer (`passed`, `failed`, `inconclusive`, `skipped`), null when none ran. */
+  verification: string | null;
+  /** Evidence checks that were not ok, by name. */
+  findings: string[];
+}
+
+/** One item of GET /api/ontologies/:id/answer-feedback. */
+export interface AnswerFeedbackQueueItem {
+  id: string;
+  chatId: string;
+  messageId: string;
+  ontologyId: string;
+  rating: AnswerFeedbackRating;
+  reason: AnswerFeedbackReason | null;
+  comment: string | null;
+  reviewRequested: boolean;
+  reviewStatus: AnswerFeedbackReviewStatus;
+  /** The user question the answer replied to; null when it cannot be found. */
+  question: string | null;
+  /** The final SQL that ran (the last query), null for an answer without SQL. */
+  sql: string | null;
+  evidenceSummary: AnswerEvidenceSummary | null;
+  /** The assistant message's outcome. */
+  outcome: 'answer' | 'clarification' | 'cannot_answer' | 'error';
+  user: { id: string; displayName: string | null } | null;
+  resolvedBy: { id: string; displayName: string | null } | null;
+  resolvedAt: string | null;
+  messageCreatedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnswerFeedbackQueueResponse {
+  items: AnswerFeedbackQueueItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }
 
 export interface DataChatsResponse {
