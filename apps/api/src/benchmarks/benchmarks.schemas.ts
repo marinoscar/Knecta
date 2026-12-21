@@ -69,13 +69,18 @@ export const benchmarkConfigSchema = z
   });
 export type BenchmarkConfig = z.infer<typeof benchmarkConfigSchema>;
 
-/** One check of a trial: it passed, failed, or could not run (never a silent pass). */
+/** Outcome of one component check (§7): passed, failed, or could not run (never a silent pass). */
 export const checkOutcomeSchema = z.enum(['passed', 'failed', 'inconclusive', 'skipped']);
 
+/**
+ * One named check of a trial (§8.2): `outcome`, `rows`, `no_sql`,
+ * `declared_joins`. A check that could not run makes the trial an `error`
+ * verdict (`grader_error`); it is never stored as passed.
+ */
 export const benchmarkCheckSchema = z.object({
   name: z.string().min(1).max(100),
-  outcome: checkOutcomeSchema,
-  detail: z.string().max(2000).optional(),
+  pass: z.boolean(),
+  detail: z.string().max(2000).nullable().optional(),
 });
 
 /** `benchmark_trials.checks`. */

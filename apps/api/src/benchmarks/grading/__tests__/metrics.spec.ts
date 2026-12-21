@@ -1,5 +1,5 @@
-import { classifyOutcome, computeRunMetrics, countQueryCalls, extractFinalSql } from '../lib/metrics';
-import { TimedEvent } from '../lib/types';
+import { classifyOutcome, computeRunMetrics, countQueryCalls, extractFinalSql } from '../metrics';
+import { TimedEvent } from '../types';
 
 const T0 = 1_000_000;
 const ev = (offset: number, event: TimedEvent['event']): TimedEvent => ({ at: T0 + offset, event });

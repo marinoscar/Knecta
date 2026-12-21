@@ -262,6 +262,7 @@ describe('DataAgentService', () => {
       expect(mockPrisma.dataChat.findMany).toHaveBeenCalledWith({
         where: {
           ownerId: mockUserId,
+          benchmarkId: null,
           name: { contains: 'test', mode: 'insensitive' },
         },
         skip: 0,
@@ -318,6 +319,24 @@ describe('DataAgentService', () => {
           }),
         }),
       );
+    });
+
+    it('never lists or counts benchmark chats (BM.8)', async () => {
+      const query: ChatQueryDto = {
+        page: 1,
+        pageSize: 20,
+        sortBy: 'updatedAt',
+        sortOrder: 'desc',
+      };
+      mockPrisma.dataChat.findMany.mockResolvedValue([]);
+      mockPrisma.dataChat.count.mockResolvedValue(0);
+
+      await service.findChats(query, mockUserId);
+
+      const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
+      const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
+      expect(listWhere.benchmarkId).toBeNull();
+      expect(countWhere.benchmarkId).toBeNull();
     });
   });
 
