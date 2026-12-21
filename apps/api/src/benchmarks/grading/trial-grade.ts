@@ -13,7 +13,8 @@
 import { compareWithRule, type GradingRuleName } from './pack-rules';
 import type { BenchmarkQuestion, OutcomeType, ResultSet } from './types';
 
-export const TRIAL_CHECK_NAMES = ['outcome', 'rows', 'no_sql', 'declared_joins'] as const;
+/** `reference` (BM.20): an ontology suite's reference SQL ran on the owner's warehouse. */
+export const TRIAL_CHECK_NAMES = ['outcome', 'rows', 'no_sql', 'declared_joins', 'reference'] as const;
 export type TrialCheckName = (typeof TRIAL_CHECK_NAMES)[number];
 
 /** One named check of a trial. */
@@ -32,6 +33,8 @@ export const ERROR_REASONS = [
   'timeout',
   'warehouse_unreachable',
   'grader_error',
+  /** BM.20: an ontology suite's reference SQL (a verified query) failed; the agent was not called. */
+  'reference_error',
 ] as const;
 export type TrialErrorReason = (typeof ERROR_REASONS)[number];
 
@@ -67,6 +70,8 @@ export interface TrialGrade {
 export interface TrialInfraError {
   reason: TrialErrorReason;
   message: string;
+  /** Record the message as this failed check (BM.20: `reference`), so the trial lists the error. */
+  check?: TrialCheckName;
 }
 
 export interface TrialGradeInput {
@@ -164,7 +169,10 @@ export function gradeTrial(input: TrialGradeInput): TrialGrade {
     detail: clip(detail),
   });
 
-  if (input.infraError) return error(input.infraError.reason, input.infraError.message);
+  if (input.infraError) {
+    const infra = input.infraError;
+    return error(infra.reason, infra.message, infra.check ? [check(infra.check, false, infra.message)] : []);
+  }
 
   const expected: OutcomeType = question.expect ?? 'answer';
   const checks: TrialCheck[] = [];

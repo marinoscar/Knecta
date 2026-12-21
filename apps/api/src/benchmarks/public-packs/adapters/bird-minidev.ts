@@ -1,5 +1,5 @@
 /**
- * BIRD Mini-Dev, PostgreSQL version (BM.21, #258; docs/specs/BENCHMARKS.md §4.4).
+ * BIRD Mini-Dev, PostgreSQL version (BM.21, #258; docs/specs/BENCHMARKS.md §4.6).
  *
  * One archive from the BIRD team's official location (`minidev.zip`): 500
  * questions over 11 databases with gold SQL for PostgreSQL
@@ -9,7 +9,7 @@
  * semantic-model agent reads them as source metadata. The per-question
  * `evidence` is the hint. Graded with BIRD's own EX rule.
  *
- * Facts below were verified on 2026-12-21 (see BENCHMARKS.md §4.4).
+ * Facts below were verified on 2026-12-21 (see BENCHMARKS.md §4.6).
  */
 import type { ColumnDescription, ExcludedQuestion, OpenedPublicPack, PublicPackAdapter, PublicPackDifficulty, PublicPackQuestion } from '../public-pack.types';
 import { ZipReader } from '../zip-reader';

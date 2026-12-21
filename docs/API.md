@@ -2374,8 +2374,8 @@ Specification: [`docs/specs/BENCHMARKS.md`](specs/BENCHMARKS.md). Reads need `be
 
 A suite is installed once per deployment. Its state is one of `not_installed`, `installing`, `reloading`, `restoring`, `failed`, `factory` (semantics as shipped) or `modified`.
 
-##### GET /benchmarks/suites
-Built-in suites with their install and state.
+##### GET /benchmarks/suites?kind=built_in|ontology
+Built-in suites with their install and state, then (BM.20) ontology suites. `kind` narrows the list (400 for another value).
 
 **Response (200):**
 ```json
@@ -2391,10 +2391,26 @@ Built-in suites with their install and state.
       "changelog": [{ "version": 1, "date": "2026-12-21", "changes": "..." }],
       "install": null,
       "state": "not_installed"
+    },
+    {
+      "key": "ontology:4f1c…",
+      "kind": "ontology",
+      "ontologyId": "4f1c…",
+      "title": "Sales",
+      "description": "",
+      "version": "vq:9b2e…",
+      "category": "verified",
+      "verifiedQueries": 7,
+      "minVerifiedQueries": 5,
+      "available": true,
+      "state": "available",
+      "dataAgentEnabled": false
     }
   ]
 }
 ```
+
+**Ontology suites (BM.20).** Listed only for a caller who also has `ontologies:read`: one entry per `ready` ontology that is not a built-in suite's. `verifiedQueries` counts its active verified queries; the ontology is `available` from `minVerifiedQueries` (5) up. `state` is `available`, `too_few_verified_queries` or `ontology_out_of_date` (the build recorded a model hash that differs from the model now). `version` hashes the active queries (a benchmark of a subset records the hash of its selection). Counts and hashes only: never a question or SQL. A switched-off ontology (`dataAgentEnabled: false`) can be benchmarked. The `:key` routes below are for built-in suites only.
 
 ##### GET /benchmarks/suites/:key
 The suite's layers, counts, install and state. `install` (or `null`) holds the status, ids of the connection, semantic model and ontology, `databaseName`, `dataFingerprint`, the factory hashes, `errorMessage`, `adminSql` (set when a PostgreSQL privilege is missing: the exact SQL an administrator runs before Retry), `retryable`, `installedAt`, `restoredAt` and `generated` (`{ status, semanticModelId, ontologyId, generatedAt, errorMessage }`, the generated variant, spec §4.3). `semantics` gives the factory and current model and example hashes and `changeCount`; `ontology` gives `id`, `status`, `dataAgentEnabled` and `outOfDate` (`model_changed`, `build_not_recorded` or `null`); `valueIndex` gives counts only, never values. `versionMismatch` is true when the installed suite version differs from the pack.
@@ -2456,7 +2472,7 @@ Uninstall (synchronous, **200** `{ key, uninstalled: true }`): deletes the ontol
 
 #### Public packs
 
-Downloadable public benchmarks (spec §4.5): BIRD Mini-Dev (`bird-minidev`) and LiveSQLBench Base-Lite (`livesqlbench-base-lite`). Knecta ships none of their data; an administrator downloads a pack from its publisher with the install route below, after the page has shown the source, the licence and the size. Nothing is downloaded at build or start time. Once installed, a pack is listed by `GET /benchmarks/suites` with `kind: "public"`, its semantics are generated with `POST /benchmarks/suites/:key/generated`, and benchmarks run on it with `semantics: "generated"` arms. The built-in suite routes `install`, `reload-data`, `restore`, `DELETE /benchmarks/suites/:key` and `POST /benchmarks/checks` answer **409 `PUBLIC_PACK`** for a public pack.
+Downloadable public benchmarks (spec §4.6): BIRD Mini-Dev (`bird-minidev`) and LiveSQLBench Base-Lite (`livesqlbench-base-lite`). Knecta ships none of their data; an administrator downloads a pack from its publisher with the install route below, after the page has shown the source, the licence and the size. Nothing is downloaded at build or start time. Once installed, a pack is listed by `GET /benchmarks/suites` with `kind: "public"`, its semantics are generated with `POST /benchmarks/suites/:key/generated`, and benchmarks run on it with `semantics: "generated"` arms. The built-in suite routes `install`, `reload-data`, `restore`, `DELETE /benchmarks/suites/:key` and `POST /benchmarks/checks` answer **409 `PUBLIC_PACK`** for a public pack.
 
 ##### GET /benchmarks/public-packs
 Every public pack with its source and install state (`benchmarks:read`). `GET /benchmarks/public-packs/:key` returns one (404 for an unknown key).
@@ -2677,7 +2693,7 @@ With a generated arm, `generation` is for example:
 { "cached": false, "needsGeneration": true, "usd": 0.84, "known": true, "basis": "last_generation", "lastCost": { "usd": 0.84, "known": true }, "arms": ["arm-2"] }
 ```
 
-**Error Cases:** 400 invalid body (including a `schema_only` arm with `semantics: "generated"`), unknown question id or category (`INVALID_BENCHMARK`); 403; 404 unknown suite.
+**Error Cases:** 400 invalid body (including a `schema_only` arm with `semantics: "generated"`), unknown question id or category (`INVALID_BENCHMARK`); 403 (an ontology suite also needs `ontologies:read`); 404 unknown suite or ontology.
 
 ##### GET /benchmarks?page=&pageSize=
 Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ items, total, page, pageSize, totalPages }`. Each item:
@@ -2714,9 +2730,9 @@ Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
   "trialTimeoutSeconds": 180
 }
 ```
-`suiteKey` is accepted for `suite`. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `hints` (public packs, spec §4.5): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+`suiteKey` is accepted for `suite`. `suite` is a built-in pack key or **`ontology:<ontologyId>`** (BM.20, spec §4.5): the ontology's active verified queries are the questions (category `verified`, question id = verified query id), the suite version is `vq:` plus a hash of the selected queries, `semanticsState` is `own`. Starting one needs `ontologies:read` as well, at least 5 active verified queries and an ontology built from its current model; `schema_only` arms and `semantics: "generated"` arms are refused (400; there is no frozen schema dump and no generated variant). It works on an ontology switched off for the Data Agent. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. `semantics` (ontology arms on a built-in suite only): `gold` (the installed model, the default) or `generated` (the suite's generated variant, BM.19; default label gets ` (generated)`); a `schema_only` arm with `generated` is 400. `hints` (public packs, spec §4.6): `true` gives every arm, control included, the pack's per-question hint after the question; `false` (default) gives none; recorded in the benchmark config with the pack's `gradingRule`. On a public pack, gold arms and `hints: true` on a pack without hints are 400 `INVALID_BENCHMARK`. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
 
-**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run`, or `BENCHMARKS_DISABLED`; 404 unknown suite; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
+**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms, a `schema_only` or `generated` arm on an ontology suite) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run` (or `ontologies:read` for an ontology suite), or `BENCHMARKS_DISABLED`; 404 unknown suite or ontology; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE` (gold arms), `GENERATED_SEMANTICS_NOT_READY` (a generated arm and no ready generated variant: generate it) or `GENERATED_SEMANTICS_STALE` (the variant was made with another suite version, data or settings: regenerate it).
 
 ##### GET /benchmarks/:id
 The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
@@ -2725,7 +2741,10 @@ The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{
 Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd`, `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
 
 ##### GET /benchmarks/:id/trials/:trialId
-One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts) and `traceAvailable`. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
+One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts) and `traceAvailable`. On an ontology suite `question` is `null` (the text and SQL stay on the ontology's Verified queries tab); a reference SQL that failed is verdict `error`, `failureReason` `reference_error`, with the dry-run or (redacted) execution error in the `reference` check. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
+
+##### GET /benchmarks/:id/trials/:trialId/traces
+The full LLM trace of one trial (BM.25, #281). Needs both `benchmarks:read` and `data_agent:read`. Benchmark chats belong to the benchmark system user, so the owner-only `GET /data-agent/chats/:chatId/messages/:messageId/traces` cannot serve them; that route stays owner-only. Returns the same JSON array as that route (ordered by `callIndex`, same fields), for the trial's own chat and message only. Prompts can hold value-index values: treat the response as sensitive; it is never logged. Audited as `benchmark.trace_viewed` (`trialId`, `chatId`, `messageId`, `traceCount`: ids and a count only). **Error Cases:** 400 not a UUID; 403 missing either permission; 404 unknown benchmark or trial, a trial with no chat or message (for example a control trial, or one that never ran), or a chat whose `benchmark_id` is not `:id`.
 
 ##### GET /benchmarks/:id/scorecard
 The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark is queued or running, cached in `benchmarks.summary` when it ends (recomputed when the cached one is of another format version). `{ format: "benchmark-scorecard", version, computedAt, trialsPerQuestion, progress, health, arms, categories, matrix, notAlwaysPassed, ontologyLift }`; Optional `gradingRule` (`{ name, title, description }`: `knecta`, or a public pack's `bird_ex` or `livesqlbench_soft_ex`) and `hints` (`true`/`false` for a public pack, else `null`) name how the `rows` check graded and whether hints were given. `arms` are in ranking order, each with accuracy, all-trials-pass, reliability score, cost, latency, model calls, recall, guards, failure and error reasons, ranking and per-category figures.
@@ -2737,6 +2756,50 @@ Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachmen
 - `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`.
 
 Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
+
+##### GET /benchmarks/:id/compare?baseline=:otherId
+Compare a benchmark with a baseline (`benchmarks:read`; spec §10). Without `baseline`, the benchmark's stored `baselineId` is used.
+
+- Both benchmarks must have the same suite key and version, else **409** `BENCHMARK_SUITE_MISMATCH` (`details` gives both).
+- Arms are matched by `ref`, then by label (trimmed, case-insensitive). Arms left over on either side are listed in `unmatchedArms`.
+- Each matched arm has deltas overall (`deltas`) and per category (`categories[]`, with `inCurrent` and `inBaseline`). The metrics are `accuracy`, `allTrialsPass`, `reliabilityScore`, `costPerCorrectUsd`, `latencyMedianMs`, `medianLlmCalls` and `contextPackRecall`.
+- A delta is `{ kind, higherIsBetter, baseline, current, delta, relativeChange, direction, withinNoise }`:
+  - `direction` is `better`, `worse`, `same`, or `not_comparable` when a side has no value.
+  - For rates (`kind: "rate"`: accuracy, all trials pass), `withinNoise` means the two Wilson 95% intervals overlap. Both intervals are included.
+  - For the other metrics (`kind: "value"`), `withinNoise` means the relative change is under 5%. A change from 0 is never noise.
+  - The cost delta also carries `atLeast` for each side.
+  - `direction` is the raw sign: show a delta within noise as neutral.
+- `flipped.fixed` lists questions that were not all-pass in the baseline and are all-pass now; `flipped.broken` lists the reverse. Each entry is `{ questionId, category, currentTrialId, baselineTrialId }`. Only questions judged on both sides count (`comparedQuestions`).
+- `current` and `baseline` each give the id, name, status, suite, `commit`, `semanticsState`, `semanticsFingerprint`, times and `headlineWithheld`.
+- `sameCommit` and `sameSemantics` are `null` when a side lacks the value.
+- `settingsDifferences` lists the dotted keys of the settings snapshot whose values differ (keys only, never values).
+
+```json
+{
+  "data": {
+    "format": "benchmark-compare", "version": 1,
+    "current": { "id": "...", "commit": "def5678", "semanticsState": "modified", "...": "..." },
+    "baseline": { "id": "...", "commit": "abc1234", "semanticsState": "factory", "...": "..." },
+    "sameCommit": false, "sameSemantics": false,
+    "settingsDifferences": ["dataAgent.fastPath.enabled"],
+    "arms": [{
+      "current": { "ref": "a1", "label": "GPT", "mode": "ontology" },
+      "baseline": { "ref": "a1", "label": "GPT", "mode": "ontology" },
+      "matchedBy": "ref",
+      "deltas": { "accuracy": { "kind": "rate", "baseline": 0.75, "current": 0.9, "delta": 0.15, "direction": "better", "withinNoise": true, "...": "..." }, "...": "..." },
+      "categories": [{ "category": "join_2", "inCurrent": true, "inBaseline": true, "deltas": { "...": "..." } }],
+      "comparedQuestions": 76,
+      "flipped": { "fixed": [{ "questionId": "q12", "category": "join_2", "currentTrialId": "...", "baselineTrialId": "..." }], "broken": [] }
+    }],
+    "unmatchedArms": { "current": [], "baseline": [] }
+  }
+}
+```
+
+**Error Cases:** 400 not a UUID, `NO_BASELINE` (none given or stored), `INVALID_BASELINE` (the benchmark itself); 404 unknown benchmark or baseline; 409 `BENCHMARK_SUITE_MISMATCH`.
+
+##### PATCH /benchmarks/:id
+Remember a baseline: `{ "baselineId": "<uuid>" }`, or `null` to clear it (`benchmarks:run`; **200**, the benchmark as `GET /benchmarks/:id`). The baseline must exist, be another benchmark, and have the same suite key and version. No other field is accepted. Audited as `benchmark.baseline_set` with `baselineId` and `previousBaselineId` only. **Error Cases:** 400 invalid body or `INVALID_BASELINE` (unknown, or the benchmark itself); 404 unknown benchmark; 409 `BENCHMARK_SUITE_MISMATCH`.
 
 ##### POST /benchmarks/:id/cancel
 Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark). Pending and running trials become `skipped` (`cancelled`), the running trial is stopped and the scorecard cached. Idempotent on a cancelled benchmark. Audited as `benchmark.cancelled`. **Error Cases:** 404; 409 `BENCHMARK_NOT_LIVE` (it completed or failed).

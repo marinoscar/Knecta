@@ -1,4 +1,4 @@
-// API functions of the public-pack endpoints (BM.21, #258; docs/specs/BENCHMARKS.md §4.4).
+// API functions of the public-pack endpoints (BM.21, #258; docs/specs/BENCHMARKS.md §4.6).
 import { api } from './api';
 import type { InstallPublicPackBody, InstallPublicPackResponse, PublicPack } from '../types/benchmark-public-packs';
 

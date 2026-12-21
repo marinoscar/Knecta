@@ -1,4 +1,4 @@
-// Public packs on the Benchmarks page (BM.21, #258; docs/specs/BENCHMARKS.md §4.4).
+// Public packs on the Benchmarks page (BM.21, #258; docs/specs/BENCHMARKS.md §4.6).
 // Each downloadable pack is listed as an available suite. Nothing is
 // downloaded until an administrator opens "Download and install", reads the
 // source, the licence and the size, and confirms.

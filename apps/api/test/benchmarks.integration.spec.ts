@@ -777,6 +777,27 @@ describe('Benchmarks API (Integration)', () => {
       expect(bad.body.code).toBe('INVALID_BENCHMARK');
       await request(server()).post(`${base}/estimate`).set(h).send({ suite: 'no-such-suite', arms: [{ provider: 'openai' }] }).expect(404);
     });
+
+    it('accepts an ontology suite key (BM.20): its active verified queries are the questions', async () => {
+      const admin = await createMockAdminUser(context);
+      const h = authHeader(admin.accessToken);
+      const ontologyId = '33333333-3333-4333-8333-333333333333';
+      context.prismaMock.ontology.findUnique.mockResolvedValue({ id: ontologyId, name: 'Sales', status: 'ready', semanticModel: null } as any);
+      context.prismaMock.dataAgentVerifiedQuery.findMany.mockResolvedValue(
+        [1, 2, 3, 4, 5, 6].map((n) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, question: `q${n}`, sql: 'SELECT 1' })) as any,
+      );
+      const res = await request(server())
+        .post(`${base}/estimate`)
+        .set(h)
+        .send({ suite: `ontology:${ontologyId}`, trialsPerQuestion: 1, arms: [{ provider: 'openai', model: 'gpt-5.5' }] })
+        .expect(200);
+      expect(res.body.data.trials).toBe(6);
+      expect(res.body.data.basis.source).toBe('pack_defaults');
+
+      context.prismaMock.ontology.findUnique.mockResolvedValue(null);
+      await request(server()).post(`${base}/estimate`).set(h).send({ suite: `ontology:${ontologyId}`, arms: [{ provider: 'openai' }] }).expect(404);
+      await request(server()).post(`${base}/estimate`).set(h).send({ suite: 'ontology:not-an-id', arms: [{ provider: 'openai' }] }).expect(400);
+    });
   });
 });
 

@@ -17,9 +17,11 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { Benchmark, BenchmarkTrial } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -51,7 +53,10 @@ import {
   type EstimateBasis,
 } from './estimate';
 import { scorecardToCsv } from './scorecard-csv';
+import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
+import { OwnOntologySuiteService } from '../own-ontology/own-ontology-suite.service';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
+import { compareBenchmarks, sameSuite, type BenchmarkComparison, type CompareSideInput } from '../compare';
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown): number => {
@@ -60,6 +65,8 @@ const num = (v: unknown): number => {
 };
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+const TRIAL_VERDICT_SET = new Set<string>(['pass', 'fail', 'error', 'skipped']);
 
 /** How many recent completed benchmarks of a suite the estimate looks at for a usable profile. */
 const ESTIMATE_LOOKBACK = 5;
@@ -134,6 +141,8 @@ export class BenchmarksApiService {
     private readonly systemSettings: SystemSettingsService,
     private readonly llm: LlmService,
     private readonly generated: GeneratedSemanticsService,
+    /** Ontology suites (BM.20); always provided by BenchmarksModule. */
+    @Optional() private readonly ownOntology?: OwnOntologySuiteService,
   ) {}
 
   // ─── Benchmarks ───────────────────────────────────────────────────────────
@@ -158,6 +167,7 @@ export class BenchmarksApiService {
   }
 
   async start(body: CreateBenchmarkBody, caller: Caller): Promise<BenchmarkDetailView> {
+    this.assertSuiteAccess((body.suiteKey ?? body.suite)!, caller);
     const input = await this.toStartInput(body);
     const created = await this.runner.start(input, { id: caller.id });
     return this.get(created.id);
@@ -228,6 +238,94 @@ export class BenchmarksApiService {
       trials: scorecard.progress.total,
     });
     return file;
+  }
+
+  // ─── Compare with a baseline (BM.12, #249; §10) ───────────────────────────
+
+  /**
+   * Compare a benchmark with a baseline: the given one, else the benchmark's
+   * stored `baselineId`. 404 for either unknown; 400 `NO_BASELINE` with none,
+   * `INVALID_BASELINE` for itself; 409 `BENCHMARK_SUITE_MISMATCH` across
+   * suite keys or versions.
+   */
+  async compare(id: string, baselineId: string | undefined): Promise<BenchmarkComparison> {
+    const row = await this.findBenchmark(id);
+    const otherId = baselineId ?? row.baselineId;
+    if (!otherId) {
+      throw new BadRequestException({ code: 'NO_BASELINE', message: `Benchmark ${id} has no baseline: pass ?baseline=` });
+    }
+    if (otherId === id) {
+      throw new BadRequestException({ code: 'INVALID_BASELINE', message: 'A benchmark cannot be its own baseline' });
+    }
+    const other = await this.findBenchmark(otherId);
+    this.assertSameSuite(row, other);
+    const [current, baseline] = await Promise.all([this.compareSide(row), this.compareSide(other)]);
+    return compareBenchmarks({ current, baseline });
+  }
+
+  /** `PATCH /api/benchmarks/:id { baselineId }`: remember (or, with null, forget) the baseline. Audited with ids only. */
+  async setBaseline(id: string, baselineId: string | null, caller: Caller): Promise<BenchmarkDetailView> {
+    const row = await this.findBenchmark(id);
+    if (baselineId !== null) {
+      if (baselineId === id) {
+        throw new BadRequestException({ code: 'INVALID_BASELINE', message: 'A benchmark cannot be its own baseline' });
+      }
+      const other = await this.prisma.benchmark.findUnique({ where: { id: baselineId } });
+      if (!other) {
+        throw new BadRequestException({ code: 'INVALID_BASELINE', message: `Baseline benchmark ${baselineId} not found` });
+      }
+      this.assertSameSuite(row, other);
+    }
+    await this.prisma.benchmark.updateMany({ where: { id }, data: { baselineId } });
+    await this.audit(caller.id, 'benchmark.baseline_set', id, { baselineId, previousBaselineId: row.baselineId });
+    return this.get(id);
+  }
+
+  private assertSameSuite(row: Benchmark, other: Benchmark): void {
+    if (!sameSuite(row, other)) {
+      throw new ConflictException({
+        code: 'BENCHMARK_SUITE_MISMATCH',
+        message: 'Benchmarks of different suites or suite versions cannot be compared',
+        details: {
+          current: { suiteKey: row.suiteKey, suiteVersion: row.suiteVersion },
+          baseline: { suiteKey: other.suiteKey, suiteVersion: other.suiteVersion },
+        },
+      });
+    }
+  }
+
+  private async compareSide(row: Benchmark): Promise<CompareSideInput> {
+    const [scorecard, trials] = await Promise.all([
+      this.runner.getScorecard(row.id),
+      this.prisma.benchmarkTrial.findMany({
+        where: { benchmarkId: row.id },
+        orderBy: [{ slot: 'asc' }],
+        select: { id: true, questionId: true, armRef: true, trialIndex: true, verdict: true },
+      }),
+    ]);
+    return {
+      benchmark: {
+        id: row.id,
+        name: row.name,
+        status: row.status,
+        suiteKey: row.suiteKey,
+        suiteVersion: row.suiteVersion,
+        commit: row.commit,
+        semanticsState: row.semanticsState,
+        semanticsFingerprint: row.semanticsFingerprint,
+        settingsSnapshot: row.settingsSnapshot ?? null,
+        startedAt: iso(row.startedAt),
+        completedAt: iso(row.completedAt),
+      },
+      scorecard,
+      trials: trials.map((t) => ({
+        id: t.id,
+        questionId: t.questionId,
+        armRef: t.armRef,
+        trialIndex: t.trialIndex,
+        verdict: (TRIAL_VERDICT_SET.has(t.verdict ?? '') ? t.verdict : null) as CompareSideInput['trials'][number]['verdict'],
+      })),
+    };
   }
 
   // ─── Trials ───────────────────────────────────────────────────────────────
@@ -325,10 +423,14 @@ export class BenchmarksApiService {
 
   // ─── Estimate ─────────────────────────────────────────────────────────────
 
-  async estimate(body: EstimateBenchmarkBody): Promise<BenchmarkEstimateResult> {
+  async estimate(body: EstimateBenchmarkBody, caller?: Caller): Promise<BenchmarkEstimateResult> {
     const suiteKey = (body.suiteKey ?? body.suite)!;
-    const suite = this.registry.load(suiteKey); // 404 for an unknown suite
-    const questions = selectBenchmarkQuestions(suite.questions, body.questionIds, body.categories);
+    if (caller) this.assertSuiteAccess(suiteKey, caller);
+    // 404 for an unknown suite; an ontology suite's questions are its active verified queries (BM.20).
+    const all = isOntologySuiteKey(suiteKey)
+      ? await this.ontologySuites().questions(suiteKey)
+      : this.registry.load(suiteKey).questions;
+    const questions = selectBenchmarkQuestions(all, body.questionIds, body.categories);
     const settings = await this.systemSettings.getSettings();
     const bs = settings.benchmarks;
     const providers = await this.llm.getEnabledProviders().catch(() => [] as LLMProviderInfo[]);
@@ -349,7 +451,15 @@ export class BenchmarksApiService {
       };
     });
     // Generated semantics (BM.19): a separate line, not part of the trial spend
-    const generation = arms.some((a) => a.semantics === 'generated')
+    const wantsGenerated = arms.some((a) => a.semantics === 'generated');
+    if (wantsGenerated && isOntologySuiteKey(suiteKey)) {
+      // An ontology suite has no generated variant (BM.20), as start refuses it
+      throw new BadRequestException({
+        code: 'INVALID_BENCHMARK',
+        message: 'An ontology suite cannot have a generated-semantics arm',
+      });
+    }
+    const generation = wantsGenerated
       ? await this.generated.estimate(suiteKey, bs.prices ?? [])
       : null;
 
@@ -357,16 +467,16 @@ export class BenchmarksApiService {
       questions: questions.length,
       trialsPerQuestion: body.trialsPerQuestion ?? bs.defaultTrials,
       arms,
-      basis: await this.estimateBasis(suite),
+      basis: await this.estimateBasis(suiteKey),
       overrides: bs.prices ?? [],
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
       generation,
     });
   }
 
-  private async estimateBasis(suite: LoadedSuite): Promise<EstimateBasis> {
+  private async estimateBasis(suiteKey: string): Promise<EstimateBasis> {
     const recent = await this.prisma.benchmark.findMany({
-      where: { suiteKey: suite.manifest.key, status: 'completed' },
+      where: { suiteKey, status: 'completed' },
       orderBy: [{ completedAt: 'desc' }, { createdAt: 'desc' }],
       take: ESTIMATE_LOOKBACK,
       select: { id: true, name: true, completedAt: true, config: true },
@@ -397,9 +507,26 @@ export class BenchmarksApiService {
       benchmarkName: null,
       completedAt: null,
       description: 'No completed benchmark on this suite yet: the pack defaults (median and 90th percentile per question of the reference run)',
-      profile: PACK_TRIAL_PROFILES[suite.manifest.key] ?? DEFAULT_TRIAL_PROFILE,
+      profile: PACK_TRIAL_PROFILES[suiteKey] ?? DEFAULT_TRIAL_PROFILE,
       schemaOnlyProfile: null,
     };
+  }
+
+  // ─── Ontology suites (BM.20) ──────────────────────────────────────────────
+
+  /** An ontology suite (`ontology:<id>`) also needs `ontologies:read`: its questions are the ontology's verified queries. */
+  private assertSuiteAccess(suiteKey: string, caller: Caller): void {
+    if (isOntologySuiteKey(suiteKey) && !caller.permissions.includes(PERMISSIONS.ONTOLOGIES_READ)) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'A benchmark of an ontology needs the ontologies:read permission as well as benchmarks:run',
+      });
+    }
+  }
+
+  private ontologySuites(): OwnOntologySuiteService {
+    if (!this.ownOntology) throw new Error('Ontology suites are not available (OwnOntologySuiteService missing)');
+    return this.ownOntology;
   }
 
   // ─── Mapping ──────────────────────────────────────────────────────────────

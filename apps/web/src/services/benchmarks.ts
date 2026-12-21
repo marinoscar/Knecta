@@ -3,16 +3,19 @@
 // Response shapes: `types/benchmarks.ts` and `types/benchmark-scorecard.ts`.
 import { api, ApiError } from './api';
 import type { BenchmarkScorecard } from '../types/benchmark-scorecard';
+import type { BenchmarkComparison } from '../types/benchmarks';
 import type {
   BenchmarkCheckRun,
   BenchmarkDetail,
   BenchmarkEstimate,
   BenchmarkListResponse,
+  BenchmarkOntologySuite,
   BenchmarkSuite,
   BenchmarkSuiteChanges,
   BenchmarkSuiteDetail,
   BenchmarkSuiteOperationResponse,
   BenchmarkSuiteQuestions,
+  BenchmarkTrialTrace,
   CreateBenchmarkBody,
   EstimateBenchmarkBody,
 } from '../types/benchmarks';
@@ -24,7 +27,15 @@ const enc = encodeURIComponent;
 
 /** Built-in suites with their install state (`benchmarks:read`). */
 export function getBenchmarkSuites(): Promise<BenchmarkSuite[]> {
-  return api.get<BenchmarkSuite[]>('/benchmarks/suites');
+  return api.get<BenchmarkSuite[]>('/benchmarks/suites?kind=built_in');
+}
+
+/**
+ * Ontologies as suites (BM.20): each ready ontology with its active verified
+ * query count; available from `minVerifiedQueries` up. Empty without `ontologies:read`.
+ */
+export function getOntologyBenchmarkSuites(): Promise<BenchmarkOntologySuite[]> {
+  return api.get<BenchmarkOntologySuite[]>('/benchmarks/suites?kind=ontology');
 }
 
 /** Install a suite in the background (202; `benchmarks:run` and `ontologies:write`). Poll the suites. */
@@ -171,4 +182,29 @@ export async function exportBenchmark(id: string, format: BenchmarkExportFormat)
     throw new ApiError(message, response.status, error.code, error.details);
   }
   return { blob: await response.blob(), filename: filenameOf(response.headers.get('Content-Disposition'), `benchmark-${id}.${format}`) };
+}
+
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/**
+ * The full LLM trace of one trial (`benchmarks:read` and `data_agent:read`):
+ * the same records as the Data Agent traces route, which is owner-only and so
+ * cannot serve benchmark chats. 404 when the trial has no chat. Prompts can
+ * hold value-index values: never log them.
+ */
+export function getBenchmarkTrialTraces(id: string, trialId: string): Promise<BenchmarkTrialTrace[]> {
+  return api.get<BenchmarkTrialTrace[]>(`/benchmarks/${enc(id)}/trials/${enc(trialId)}/traces`);
+}
+
+// ─── Compare with a baseline (BM.12, #249) ──────────────────────────────────
+
+/** Compare with a baseline; without `baselineId`, the benchmark's stored baseline (`benchmarks:read`). */
+export function getBenchmarkComparison(id: string, baselineId?: string): Promise<BenchmarkComparison> {
+  const query = baselineId ? `?baseline=${enc(baselineId)}` : '';
+  return api.get<BenchmarkComparison>(`/benchmarks/${enc(id)}/compare${query}`);
+}
+
+/** Remember (or, with null, forget) a benchmark's baseline (`benchmarks:run`; same suite and version). */
+export function setBenchmarkBaseline(id: string, baselineId: string | null): Promise<BenchmarkDetail> {
+  return api.patch<BenchmarkDetail>(`/benchmarks/${enc(id)}`, { baselineId });
 }

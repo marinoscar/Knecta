@@ -1,6 +1,6 @@
 /**
  * Grading rules of the `rows` check (BM.21, #258; docs/specs/BENCHMARKS.md
- * §4.4 and §8.2).
+ * §4.6 and §8.2).
  *
  * Knecta's own rule (`knecta`, `compareResultSets`) ignores column order and
  * extra columns and compares numbers with a tolerance. A public pack keeps

@@ -1,6 +1,6 @@
 /**
  * LiveSQLBench Base-Lite, read-only tasks only (BM.21, #258;
- * docs/specs/BENCHMARKS.md §4.4).
+ * docs/specs/BENCHMARKS.md §4.6).
  *
  * The publisher splits the set three ways (verified 2026-12-21):
  *

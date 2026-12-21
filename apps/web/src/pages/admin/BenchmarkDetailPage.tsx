@@ -3,7 +3,7 @@
 // it fails and what it cost. Renders the API's figures only; computes no metric.
 // Reads need `benchmarks:read` (the Benchmarks card's gate); Cancel, Delete and
 // Run again need `benchmarks:run`. Polls every 5 s while queued or running.
-// The trial and compare pages are #254: their links are ready (`../paths.ts`).
+// The trial and compare pages (#254) are reached through `../paths.ts`.
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';

@@ -5,13 +5,14 @@
 // running, a check run under way, a suite installing) it reloads every 5 s.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { getBenchmarkSuites, getBenchmarks, getLatestBenchmarkChecks } from '../services/benchmarks';
+import { getBenchmarkSuites, getBenchmarks, getLatestBenchmarkChecks, getOntologyBenchmarkSuites } from '../services/benchmarks';
 import {
   SUITE_BUSY_STATES,
   isBenchmarkLive,
   isCheckRunLive,
   type BenchmarkCheckRun,
   type BenchmarkListItem,
+  type BenchmarkOntologySuite,
   type BenchmarkSuite,
 } from '../types/benchmarks';
 
@@ -27,6 +28,8 @@ export interface Part<T> {
 
 export interface BenchmarksOverview {
   suites: Part<BenchmarkSuite[]>;
+  /** Ontologies as suites (BM.20); empty without `ontologies:read`. */
+  ontologySuites: Part<BenchmarkOntologySuite[]>;
   benchmarks: Part<BenchmarkListItem[]> & { total: number };
   /** `data: null`: the suite never ran its checks. */
   checks: Part<BenchmarkCheckRun | null>;
@@ -50,6 +53,7 @@ export function isSuiteInstalled(suite: BenchmarkSuite): boolean {
 
 export function useBenchmarksOverview(): BenchmarksOverview {
   const [suites, setSuites] = useState<Part<BenchmarkSuite[]>>({ data: undefined, error: null });
+  const [ontologySuites, setOntologySuites] = useState<Part<BenchmarkOntologySuite[]>>({ data: undefined, error: null });
   const [benchmarks, setBenchmarks] = useState<Part<BenchmarkListItem[]> & { total: number }>({ data: undefined, error: null, total: 0 });
   const [checks, setChecksPart] = useState<Part<BenchmarkCheckRun | null>>({ data: undefined, error: null });
   const mounted = useRef(true);
@@ -62,8 +66,18 @@ export function useBenchmarksOverview(): BenchmarksOverview {
   }, []);
 
   const reload = useCallback(async () => {
-    const [suitesResult, benchmarksResult] = await Promise.allSettled([getBenchmarkSuites(), getBenchmarks({ page: 1, pageSize: BENCHMARKS_PAGE_SIZE })]);
+    const [suitesResult, benchmarksResult, ontologyResult] = await Promise.allSettled([
+      getBenchmarkSuites(),
+      getBenchmarks({ page: 1, pageSize: BENCHMARKS_PAGE_SIZE }),
+      getOntologyBenchmarkSuites(),
+    ]);
     if (!mounted.current) return;
+
+    if (ontologyResult.status === 'fulfilled') {
+      setOntologySuites({ data: ontologyResult.value, error: null });
+    } else {
+      setOntologySuites((s) => ({ data: s.data, error: message(ontologyResult.reason, 'Could not load the ontology suites') }));
+    }
 
     let checksKey: string | null = null;
     if (suitesResult.status === 'fulfilled') {
@@ -116,5 +130,5 @@ export function useBenchmarksOverview(): BenchmarksOverview {
   const setChecks = useCallback((run: BenchmarkCheckRun) => setChecksPart({ data: run, error: null }), []);
   const checksSuite = (suites.data ?? []).find(isSuiteInstalled) ?? null;
 
-  return { suites, benchmarks, checks, checksSuite, live, reload, setChecks };
+  return { suites, ontologySuites, benchmarks, checks, checksSuite, live, reload, setChecks };
 }

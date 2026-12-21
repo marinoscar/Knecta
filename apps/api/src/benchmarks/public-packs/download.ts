@@ -1,6 +1,6 @@
 /**
  * Download and checksum of public pack files (BM.21, #258;
- * docs/specs/BENCHMARKS.md §4.4).
+ * docs/specs/BENCHMARKS.md §4.6).
  *
  * - Runs only from an administrator's install request; nothing downloads at
  *   build or start time.

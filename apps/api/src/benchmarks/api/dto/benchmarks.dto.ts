@@ -1,7 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { armModeSchema, armPhasesSchema, armSemanticsSchema } from '../../benchmarks.schemas';
-import { suiteKeyParamSchema } from '../../suites/dto/suite-key.dto';
+import { BENCHMARK_SUITE_KEY_PATTERN } from '../../own-ontology/ontology-suite';
 
 /**
  * Inputs of the benchmark routes (BM.11, #248; docs/specs/BENCHMARKS.md §13).
@@ -46,7 +46,12 @@ export const benchmarkArmBodySchema = z
     path: ['semantics'],
   });
 
-const suiteKey = suiteKeyParamSchema.shape.key;
+/** A built-in pack key, or `ontology:<ontologyId>` for an ontology's own verified queries (BM.20). */
+const suiteKey = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(BENCHMARK_SUITE_KEY_PATTERN, 'suite is a pack key (lowercase letters, digits, hyphens) or ontology:<ontologyId>');
 
 const benchmarkBodyShape = {
   name: z.string().trim().min(1).max(255),
@@ -118,3 +123,14 @@ export class BenchmarkIdParamDto extends createZodDto(benchmarkIdParamSchema) {}
 
 export const trialIdParamSchema = z.object({ id: z.string().uuid(), trialId: z.string().uuid() });
 export class TrialIdParamDto extends createZodDto(trialIdParamSchema) {}
+
+// ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
+
+/** `GET /api/benchmarks/:id/compare?baseline=`. Omitted: the benchmark's stored baseline. */
+export const compareQuerySchema = z.object({ baseline: z.string().uuid().optional() });
+export class CompareQueryDto extends createZodDto(compareQuerySchema) {}
+
+/** `PATCH /api/benchmarks/:id`: set (or, with null, clear) the remembered baseline. */
+export const updateBenchmarkBodySchema = z.object({ baselineId: z.string().uuid().nullable() }).strict();
+export class UpdateBenchmarkDto extends createZodDto(updateBenchmarkBodySchema) {}
+export type UpdateBenchmarkBody = z.infer<typeof updateBenchmarkBodySchema>;

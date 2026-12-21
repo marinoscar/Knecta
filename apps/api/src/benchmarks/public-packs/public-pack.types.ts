@@ -1,5 +1,5 @@
 /**
- * Shapes of an optional public pack (BM.21, #258; docs/specs/BENCHMARKS.md §4.4).
+ * Shapes of an optional public pack (BM.21, #258; docs/specs/BENCHMARKS.md §4.6).
  *
  * A public pack is a published text-to-SQL set that Knecta does not ship:
  * its licence is share-alike or unclear, so an administrator downloads it

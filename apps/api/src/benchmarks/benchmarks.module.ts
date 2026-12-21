@@ -15,7 +15,9 @@ import { BenchmarksService } from './runner/benchmarks.service';
 import { LlmModule } from '../llm/llm.module';
 import { BenchmarksController } from './benchmarks.controller';
 import { BenchmarksApiService } from './api/benchmarks-api.service';
+import { BenchmarkTrialTraceService } from './api/benchmark-trial-trace.service';
 import { ControlArmService } from './control/control-arm.service';
+import { OwnOntologySuiteService } from './own-ontology/own-ontology-suite.service';
 import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
 import { GeneratedSemanticsService } from './generated/generated-semantics.service';
 import { PublicPackService } from './public-packs/public-pack.service';
@@ -26,7 +28,8 @@ import { PublicPacksController } from './public-packs/public-packs.controller';
  * built-in packs (BM.3) and install, restore and uninstall (BM.6). The trial
  * executor (BM.8) runs one trial through the product Data Agent, or through
  * the schema-only control arm (BM.18, `control/`; never exported). The HTTP
- * API of answer benchmarks (BM.11) is `BenchmarksController`.
+ * API of answer benchmarks (BM.11) is `BenchmarksController`. An ontology's
+ * own verified queries form the suite `ontology:<id>` (BM.20, `own-ontology/`).
  */
 @Module({
   imports: [
@@ -47,7 +50,9 @@ import { PublicPacksController } from './public-packs/public-packs.controller';
     BenchmarksService,
     ComponentChecksService,
     BenchmarksApiService,
+    BenchmarkTrialTraceService,
     ControlArmService,
+    OwnOntologySuiteService,
     GeneratedSemanticsService,
     PublicPackService,
   ],

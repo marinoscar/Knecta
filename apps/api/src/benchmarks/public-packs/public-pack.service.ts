@@ -1,6 +1,6 @@
 /**
  * Optional public packs: list, download and install, uninstall (BM.21, #258;
- * docs/specs/BENCHMARKS.md §4.4).
+ * docs/specs/BENCHMARKS.md §4.6).
  *
  * - `list` shows, before anything is downloaded, each pack's source, licence,
  *   files with their sizes and whether their checksums are known, the

@@ -568,8 +568,17 @@ PATCH /api/ontologies/:id
 | MCP `list_ontologies` | Not listed, also with `includeAll` |
 | MCP `get_ontology`, `get_dataset_schema`, `ask_question` | `not_found`, exactly as for an unknown id |
 | Ontology pages, graph, rebuild, value index, verified queries | Unchanged |
+| A benchmark of the ontology's own verified queries (`ontology:<id>`, BM.20) | Runs: the trial executor is the one caller of the bypass below |
 
 The rule lives in one place: `apps/api/src/data-agent/ontology-availability.ts` (`isOntologyAvailableForAgent`, `OntologyNotAvailableException`), applied by `DataAgentService.assertOntologyAvailableForAgent` (chat creation, `createMessagePair`, the stream endpoint) and by the MCP tools. Its `allowDisabled` option lets the benchmark runner answer on a switched-off ontology; only code under `apps/api/src/benchmarks/` may pass it, enforced by `apps/api/test/architecture/ontology-availability.spec.ts`.
+
+#### Benchmarking an ontology with its verified queries (BM.20)
+
+An owner can measure an ontology on their own warehouse with the verified queries they already approved (`docs/specs/BENCHMARKS.md` §4.5). The benchmark suite `ontology:<ontologyId>` takes the ontology's **active** verified queries as questions (category `verified`) and their SQL as reference answers; `GET /api/benchmarks/suites` lists every ready ontology with its active count, and an ontology is available from **5** active queries. The ontology page's Verified queries tab is where more are added.
+
+- **Hold-out.** While a verified query is tested, it is left out of the verified examples of that trial's prompts. `GroundingService.buildContextPack` takes `options.excludeVerifiedQueryIds`, passed to `VerifiedQueriesService.findSimilar` (`excludeIds`, filtered in the query and in process); `DataAgentAgentService.executeAgent` passes it only when its optional `options.excludeVerifiedQueryIds` is given, which only the benchmark trial executor does. A normal chat's call is unchanged. Nothing stored changes: the hold-out is per call, and `apps/api/test/architecture/verified-queries.spec.ts` still holds (the benchmark only reads the table).
+- **Reference SQL** runs on the ontology's existing connection through `runValidatedQuery` (read-only validator, dry run, no repair) before the agent is called. Its rows are compared in memory and never stored, logged or audited; a trial keeps row counts and the kind of mismatch. A reference that fails is an `error` (`reference_error`) for every arm, with the validation error in the trial's `reference` check; an error raised while the statement ran has quoted values removed.
+- **Access.** Starting needs `benchmarks:run` and `ontologies:read`; audit meta holds ids and counts. It works while the ontology is switched off in the Data Agent.
 
 ---
 

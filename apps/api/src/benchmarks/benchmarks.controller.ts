@@ -7,6 +7,7 @@ import {
   HttpException,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -19,8 +20,10 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { InMemoryRateLimiter } from '../oauth/rate-limiter';
 import { BenchmarksApiService } from './api/benchmarks-api.service';
+import { BenchmarkTrialTraceService } from './api/benchmark-trial-trace.service';
 import {
   BenchmarkIdParamDto,
+  CompareQueryDto,
   CreateBenchmarkDto,
   DeleteBenchmarkQueryDto,
   EstimateBenchmarkDto,
@@ -28,6 +31,7 @@ import {
   ListBenchmarksQueryDto,
   ListTrialsQueryDto,
   TrialIdParamDto,
+  UpdateBenchmarkDto,
 } from './api/dto/benchmarks.dto';
 
 /** Exports per user per window (in memory, per process). */
@@ -48,7 +52,10 @@ export class BenchmarksController {
   /** 20 exports per user per minute. */
   readonly exportLimiter = new InMemoryRateLimiter(EXPORT_RATE_LIMIT, EXPORT_RATE_WINDOW_MS);
 
-  constructor(private readonly service: BenchmarksApiService) {}
+  constructor(
+    private readonly service: BenchmarksApiService,
+    private readonly traceService: BenchmarkTrialTraceService,
+  ) {}
 
   @Post('estimate')
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
@@ -65,8 +72,8 @@ export class BenchmarksController {
   })
   @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK)' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
-  async estimate(@Body() body: EstimateBenchmarkDto) {
-    return this.service.estimate(body);
+  async estimate(@Body() body: EstimateBenchmarkDto, @CurrentUser() user: RequestUser) {
+    return this.service.estimate(body, user);
   }
 
   @Get()
@@ -89,14 +96,17 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Start a benchmark (benchmarks:run)',
     description:
-      'Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
+      'suite is a built-in suite key or ontology:<ontologyId> (BM.20: the ontology\'s active verified queries are the questions, each held out of its own trial\'s verified examples; needs ontologies:read; schema_only and generated-semantics arms are refused). Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
   @ApiResponse({ status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
   @ApiResponse({
     status: 400,
     description: 'INVALID_BENCHMARK (bad body, unknown question or category, duplicate arm label, too many arms) or PROVIDER_NOT_CONFIGURED',
   })
-  @ApiResponse({ status: 403, description: 'BENCHMARKS_DISABLED (benchmarks.enabled is false), or missing permission' })
+  @ApiResponse({
+    status: 403,
+    description: 'BENCHMARKS_DISABLED (benchmarks.enabled is false), or missing permission (an ontology suite, ontology:<id>, also needs ontologies:read)',
+  })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({
     status: 409,
@@ -118,6 +128,39 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Benchmark not found' })
   async get(@Param() params: BenchmarkIdParamDto) {
     return this.service.get(params.id);
+  }
+
+  @Patch(':id')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_RUN] })
+  @ApiOperation({
+    summary: 'Remember a baseline for a benchmark (benchmarks:run)',
+    description:
+      'Body: { baselineId } (a benchmark id, or null to clear). The baseline must exist, be another benchmark, and have the same suite key and version. Audited as benchmark.baseline_set (ids only).',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiResponse({ status: 200, description: 'The benchmark (same shape as GET /api/benchmarks/:id)' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or INVALID_BASELINE (unknown, or the benchmark itself)' })
+  @ApiResponse({ status: 404, description: 'Benchmark not found' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: the baseline ran another suite or suite version' })
+  async update(@Param() params: BenchmarkIdParamDto, @Body() body: UpdateBenchmarkDto, @CurrentUser() user: RequestUser) {
+    return this.service.setBaseline(params.id, body.baselineId, user);
+  }
+
+  @Get(':id/compare')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
+  @ApiOperation({
+    summary: 'Compare a benchmark with a baseline (benchmarks:read)',
+    description:
+      'docs/specs/BENCHMARKS.md §10. baseline: the other benchmark id (default: the stored baselineId). Arms matched by ref, then label; unmatched arms listed. Per matched arm, overall and per category: deltas of accuracy, allTrialsPass, reliabilityScore, costPerCorrectUsd, latencyMedianMs, medianLlmCalls, contextPackRecall, each with direction (better, worse, same, not_comparable) and withinNoise (rates: the Wilson 95% intervals overlap; other metrics: relative change under 5%). Flipped questions (fixed, broken) with a trial id on each side. Both sides: commit and semantics state; settingsDifferences lists the settings-snapshot keys that differ (keys only).',
+  })
+  @ApiParam(ID_PARAM)
+  @ApiQuery({ name: 'baseline', required: false, type: String, description: 'Baseline benchmark id (uuid)' })
+  @ApiResponse({ status: 200, description: 'The comparison (format benchmark-compare)' })
+  @ApiResponse({ status: 400, description: 'Malformed id, NO_BASELINE (none given or stored) or INVALID_BASELINE (itself)' })
+  @ApiResponse({ status: 404, description: 'Benchmark or baseline not found' })
+  @ApiResponse({ status: 409, description: 'BENCHMARK_SUITE_MISMATCH: different suite key or version' })
+  async compare(@Param() params: BenchmarkIdParamDto, @Query() query: CompareQueryDto) {
+    return this.service.compare(params.id, query.baseline);
   }
 
   @Get(':id/trials')
@@ -153,6 +196,21 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Benchmark or trial not found' })
   async trial(@Param() params: TrialIdParamDto, @CurrentUser() user: RequestUser) {
     return this.service.getTrial(params.id, params.trialId, user);
+  }
+
+  @Get(':id/trials/:trialId/traces')
+  @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ, PERMISSIONS.DATA_AGENT_READ] })
+  @ApiOperation({
+    summary: 'The full LLM trace of one trial (benchmarks:read and data_agent:read)',
+    description:
+      "Same shape as GET /api/data-agent/chats/:chatId/messages/:messageId/traces, for the trial's own chat and message only. 404 when the trial is unknown, has no chat, or its chat is not a chat of this benchmark. Prompts can hold value-index values. Audited as benchmark.trace_viewed (ids only).",
+  })
+  @ApiParam(ID_PARAM)
+  @ApiParam({ name: 'trialId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'LLM traces in call order' })
+  @ApiResponse({ status: 404, description: 'Trial not found, no chat, or not a chat of this benchmark' })
+  async trialTraces(@Param() params: TrialIdParamDto, @CurrentUser() user: RequestUser) {
+    return this.traceService.getTrialTraces(params.id, params.trialId, user.id);
   }
 
   @Get(':id/scorecard')

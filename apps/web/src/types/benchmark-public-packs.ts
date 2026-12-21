@@ -1,4 +1,4 @@
-// Public packs (BM.21, #258; docs/specs/BENCHMARKS.md §4.4): downloadable
+// Public packs (BM.21, #258; docs/specs/BENCHMARKS.md §4.6): downloadable
 // benchmark packs such as BIRD Mini-Dev. Shapes of `GET /api/benchmarks/public-packs`.
 
 export interface PublicPackLicence {

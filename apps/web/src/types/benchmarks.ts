@@ -106,6 +106,38 @@ export interface BenchmarkSuite {
   state: BenchmarkSuiteState;
 }
 
+// ─── Ontology suites (BM.20; GET /api/benchmarks/suites?kind=ontology) ──
+// Shape copied from apps/api/src/benchmarks/own-ontology/own-ontology-suite.service.ts.
+// Listed only for a caller who also has `ontologies:read`.
+
+/** Why an ontology is or is not a runnable suite. */
+export type BenchmarkOntologySuiteState = 'available' | 'too_few_verified_queries' | 'ontology_out_of_date';
+
+/**
+ * An ontology as a benchmark suite (`ontology:<id>`): its active verified
+ * queries are the questions (category `verified`), each held out of its own
+ * trial's prompt. Counts only: never a question or SQL.
+ */
+export interface BenchmarkOntologySuite {
+  /** `ontology:<ontologyId>`. */
+  key: string;
+  kind: 'ontology';
+  ontologyId: string;
+  /** The ontology's name. */
+  title: string;
+  description: string;
+  /** Hash of the active verified queries (`vq:…`); a run of a subset has its own. */
+  version: string;
+  category: 'verified';
+  verifiedQueries: number;
+  /** Active verified queries needed to benchmark the ontology (5). */
+  minVerifiedQueries: number;
+  available: boolean;
+  state: BenchmarkOntologySuiteState;
+  /** Available in the Data Agent; a switched-off ontology can still be benchmarked. */
+  dataAgentEnabled: boolean;
+}
+
 /** `POST /api/benchmarks/suites/:key/install` (202). */
 export interface BenchmarkSuiteOperationResponse {
   key: string;
@@ -558,8 +590,12 @@ export interface BenchmarkTrialListResponse {
 
 /** `GET /api/benchmarks/:id/trials/:trialId` (the trial page, #254). */
 export interface BenchmarkTrialDetail extends BenchmarkTrialSummary {
-  /** The named checks of the grading (§8.2). */
-  checks: Array<{ name: string; outcome: string; detail?: string; [key: string]: unknown }>;
+  /**
+   * The named checks of the grading (§8.2): `outcome`, `rows`, `no_sql`,
+   * `declared_joins`. The API sends `pass` (`benchmarkCheckSchema`); `outcome`
+   * is kept for older fixtures. `detail` never holds a result value.
+   */
+  checks: Array<{ name: string; pass?: boolean; outcome?: string; detail?: string | null; [key: string]: unknown }>;
   /** Can hold warehouse literals (`benchmarks:read`). */
   finalSql: string | null;
   /** Row counts and the kind of mismatch: never a row. */
@@ -633,4 +669,99 @@ export interface BenchmarkGenerationEstimate {
   lastCost: { usd: number; known: boolean } | null;
   /** Refs of the arms that use the generated semantics. */
   arms: string[];
+}
+
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/** One LLM call of a trial: the same record as the Data Agent traces route. */
+export type BenchmarkTrialTrace = import('./index').LlmTraceRecord;
+
+// ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
+// Hand-written copy of `apps/api/src/benchmarks/compare/compare-benchmarks.ts`
+// (`BenchmarkComparison`); change both together.
+
+/** `not_comparable` when a side has no value. A delta within noise is shown neutral. */
+export type BenchmarkDeltaDirection = 'better' | 'worse' | 'same' | 'not_comparable';
+
+export type BenchmarkCompareMetric =
+  | 'accuracy'
+  | 'allTrialsPass'
+  | 'reliabilityScore'
+  | 'costPerCorrectUsd'
+  | 'latencyMedianMs'
+  | 'medianLlmCalls'
+  | 'contextPackRecall';
+
+export interface BenchmarkMetricDelta {
+  /** `rate`: noise from the Wilson 95% intervals (overlap); `value`: relative change under 5%. */
+  kind: 'rate' | 'value';
+  higherIsBetter: boolean;
+  baseline: number | null;
+  current: number | null;
+  /** current − baseline. */
+  delta: number | null;
+  /** delta / |baseline|; null when the baseline is 0 or a side is missing. */
+  relativeChange: number | null;
+  direction: BenchmarkDeltaDirection;
+  withinNoise: boolean;
+  baselineInterval?: { low: number; high: number } | null;
+  currentInterval?: { low: number; high: number } | null;
+  /** Cost only: a figure is a lower bound (a price was unknown). */
+  atLeast?: { baseline: boolean; current: boolean };
+}
+
+export type BenchmarkGroupDeltas = Record<BenchmarkCompareMetric, BenchmarkMetricDelta>;
+
+export interface BenchmarkCompareArm {
+  ref: string;
+  label: string;
+  mode: BenchmarkArmMode;
+}
+
+export interface BenchmarkFlippedQuestion {
+  questionId: string;
+  category: string;
+  /** A trial of this benchmark (passing for `fixed`, not passing for `broken`). */
+  currentTrialId: string | null;
+  /** A trial of the baseline (not passing for `fixed`, passing for `broken`). */
+  baselineTrialId: string | null;
+}
+
+export interface BenchmarkArmComparison {
+  current: BenchmarkCompareArm;
+  baseline: BenchmarkCompareArm;
+  matchedBy: 'ref' | 'label';
+  deltas: BenchmarkGroupDeltas;
+  categories: Array<{ category: string; inCurrent: boolean; inBaseline: boolean; deltas: BenchmarkGroupDeltas }>;
+  comparedQuestions: number;
+  flipped: { fixed: BenchmarkFlippedQuestion[]; broken: BenchmarkFlippedQuestion[] };
+}
+
+export interface BenchmarkCompareSide {
+  id: string;
+  name: string;
+  status: string;
+  suiteKey: string;
+  suiteVersion: string;
+  commit: string | null;
+  semanticsState: string | null;
+  semanticsFingerprint: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  headlineWithheld: boolean;
+  headlineWithheldReason: string | null;
+}
+
+/** `GET /api/benchmarks/:id/compare?baseline=` (409 `BENCHMARK_SUITE_MISMATCH` across suites or versions). */
+export interface BenchmarkComparison {
+  format: 'benchmark-compare';
+  version: 1;
+  current: BenchmarkCompareSide;
+  baseline: BenchmarkCompareSide;
+  sameCommit: boolean | null;
+  sameSemantics: boolean | null;
+  /** Dotted settings-snapshot keys whose values differ (keys only). */
+  settingsDifferences: string[];
+  arms: BenchmarkArmComparison[];
+  unmatchedArms: { current: BenchmarkCompareArm[]; baseline: BenchmarkCompareArm[] };
 }

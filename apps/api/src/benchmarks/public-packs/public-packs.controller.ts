@@ -19,7 +19,7 @@ export const installPublicPackSchema = z
   .strict();
 
 /**
- * Optional public packs (BM.21, #258; docs/specs/BENCHMARKS.md §4.4): list
+ * Optional public packs (BM.21, #258; docs/specs/BENCHMARKS.md §4.6): list
  * them with source, licence and size; download and install one on an
  * administrator's explicit request; uninstall. Reads need `benchmarks:read`,
  * install and uninstall `benchmarks:run`. An installed pack is then a suite
