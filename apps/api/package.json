@@ -65,6 +65,7 @@
     "@opentelemetry/semantic-conventions": "^1.39.0",
     "@prisma/client": "^5.22.0",
     "@types/n3": "^1.26.1",
+    "argon2": "^0.41.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.3",
     "duckdb": "^1.4.4",
