@@ -2264,6 +2264,43 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`
 
+#### Business layer slices (BO.7)
+
+Read slices for screens that must never load the whole layer, served from the Neo4j projection (see [`docs/specs/ONTOLOGY.md`, Slices](specs/ONTOLOGY.md#slices-bo7)). All `GET`, under `/ontologies/:id/business`, `ontologies:read` (a Viewer can read). No response carries an embedding or a full description: concepts carry `summary`, the first 160 characters of the description. `summary` and `overview` are cached per layer version. `status` is `mapped`, `partial`, `conflicting`, `none` or `null` (no status: value types and calculated items); `statusReason` is the reason code or `null`.
+
+| Path | Query | Response (`data`) |
+|---|---|---|
+| `/summary` | | `{ concepts, valueTypes, attributes, links, domains: [{ name, concepts, attention: { none, partial, conflicting } }], domainLinks: [{ from, to, count }], status: { mapped, partial, conflicting, none }, notConnected, calculated }`. `concepts`, `domains`, `status` and `notConnected` count entity concepts; `calculated` counts entity and value types. Domains largest first, concepts without one under `"Unassigned"`. `domainLinks`: link relationships between two different domains (`from` < `to`), most first |
+| `/overview` | | `{ names, domain, degree, status, domains, links }`: entity concepts in name order as parallel arrays. `domain[i]` indexes `domains` (summary order); `status[i]`: 0 `none`, 1 `partial`, 2 `conflicting`, 3 `mapped`, -1 no status; `links`: flat pairs `[a0, b0, a1, b1, ...]` of indices into `names`, one per linked pair |
+| `/concepts` | `page` (1), `pageSize` (50, at most 100), `q` (prefix or contains, case-insensitive, on name, display name and synonyms; prefix matches first), `domain` (`Unassigned` for none), `status` (one or a comma list), `kindOf` (transitive), `calculated`, `connected` (entity concepts with or without a link to another concept), `type` (`entity` \| `value`), `sort` (`name` ascending; `degree`, `attributes` descending, then name) | `{ items: [{ name, type, displayName, domain, kindOf, summary, linkCount, attributeCount, degree, status, statusReason, calculated }], total, page, pageSize, totalPages }`. `kindOf`: supertypes, nearest first |
+| `/concepts/:name/neighbourhood` | `depth` (1-3, default 1), `limit` (default 60, at most 150), `expand` (group ids; repeat or comma-separate) | `{ center, concepts, relationships, groups, truncated, total }`, below |
+| `/hierarchy` | `parent` (omit for the roots: entity concepts with no declared supertype), `limit` (1000, at most 5000) | `[{ name, displayName, children, descendants, parents }]` in name order. A concept with several parents appears under each (`parents` lists them). Header `X-Total-Count`: rows before the limit |
+
+**Neighbourhood.**
+
+- `concepts`: at most `limit`, the centre first (`depth` 0), then by distance and degree: `{ name, type, displayName, domain, summary, kindOf, status, statusReason, sources, calculated, linkCount, attributeCount, degree, depth, attributes: [{ key, name, valueType, verbalizes, multiplicity, calculated, status, statusReason }], flags: [{ key, name, verbalizes, calculated, status, statusReason }] }`. `sources`: names of the datasets the concept's mapping reads (`MAPS_TO`). Attributes and flags are only here, never in `relationships`.
+- `relationships`: links with two of their concepts in the slice, or a loop on one: `{ key, owner, name, kind, verbalizes, multiplicity, roles: [{ concept, roleName, position, valueType }], calculated, status, statusReason, inheritedFrom? }`. `roles` lists every role, the owner at position 0; `valueType` is true when a value type or a built-in value type plays it. A link of a supertype that the centre inherits carries `inheritedFrom` (the supertype; the centre plays its role).
+- `groups`: when more than 12 concepts are reached from one concept through relationships of the same name (playing the same role), they come back as one entry `{ id, around, relationshipKey, label, count }` instead (`relationshipKey` is the key, or `*.<name>` when several relationships are pooled). Pass `expand=<id>` to get the members.
+- `truncated`: true when a concept was left out to stay within `limit`. `total`: concepts within `depth` of the centre with every group expanded and nothing cut (centre included).
+
+```json
+{
+  "center": "Well",
+  "concepts": [{ "name": "Well", "depth": 0, "summary": "A drilled hole ...", "status": "mapped", "statusReason": null, "sources": ["well_master"], "attributes": [{ "key": "Well.depth", "name": "depth", "valueType": "Depth", "verbalizes": ["{Well} has {Depth}"], "multiplicity": null, "calculated": false, "status": "mapped", "statusReason": null }], "flags": [], "...": "..." }],
+  "relationships": [{ "key": "Well.belongs_to", "owner": "Well", "name": "belongs_to", "kind": "link", "verbalizes": ["{Well} belongs to {Field}"], "multiplicity": "ManyToOne", "roles": [{ "concept": "Well", "roleName": null, "position": 0, "valueType": false }, { "concept": "Field", "roleName": null, "position": 1, "valueType": false }], "calculated": false, "status": "mapped", "statusReason": null }],
+  "groups": [],
+  "truncated": false,
+  "total": 3
+}
+```
+
+**Error Cases:**
+- 400 Bad Request - Invalid query (`pageSize` over 100, `depth` over 3, `limit` over 150, unknown `sort`, `status` or `type`, `calculated`/`connected` not `true` or `false`)
+- 401 Unauthorized - No token
+- 403 Forbidden - Missing `ontologies:read`
+- 404 Not Found - Ontology, concept (neighbourhood) or `parent` (hierarchy) not found
+- 503 Service Unavailable - The graph could not be read
+
 ---
 
 ### Data Agent

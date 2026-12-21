@@ -469,6 +469,11 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/ontologies/:id/business/export?part=ontology|mapping&format=yaml|json` - Export the Ossie document as an attachment (`ontologies:read`)
 - `GET /api/ontologies/:id/business/concepts/:name/export?format=yaml|json` - Export one concept (`ontologies:read`)
 - `POST /api/ontologies/:id/business/import` - Import an Ossie ontology (and mapping) document, `replace` or `merge`, with `dryRun` (`ontologies:write`)
+- `GET /api/ontologies/:id/business/summary` - Domains with counts and attention, links between domains, status counts, not connected, calculated (`ontologies:read`; cached per layer version)
+- `GET /api/ontologies/:id/business/overview` - Entity concepts as compact parallel arrays (name, domain, degree, status) and link pairs as indices (`ontologies:read`; cached)
+- `GET /api/ontologies/:id/business/concepts` - Paged list (50, at most 100): filters `q`, `domain`, `status`, `kindOf`, `calculated`, `connected`, `type`; sort `name`, `degree`, `attributes` (`ontologies:read`)
+- `GET /api/ontologies/:id/business/concepts/:name/neighbourhood` - Concepts and links within `depth` 1-3, at most `limit` (60, at most 150), fan-outs over 12 as groups (`expand=<id>`), `truncated` (`ontologies:read`)
+- `GET /api/ontologies/:id/business/hierarchy?parent=` - One level of the "kind of" hierarchy with child and descendant counts (`ontologies:read`)
 - `POST /api/ontologies/:id/business/seed` - Seed a draft business model from the semantic model (`ontologies:write`; deterministic, drafts only; 409 when a model exists unless `mode: "add_missing"`, which adds concepts only for unmapped datasets). Also runs at ontology creation; `node scripts/backfill-business-seed.mjs` seeds older ontologies once
 - `GET /api/ontologies/:id/business/search?q=&types=concept,relationship,kpi,rule&limit=` - Search by meaning over concepts, relationship sentences, KPIs and rules (`ontologies:read`; one embedding call, no chat model; `mode: "lexical"` when meaning search is unavailable; `q` 2-200, `limit` ≤ 50, 60 per user per minute; the query text is never logged: request URLs carry `q=[redacted]`)
 
