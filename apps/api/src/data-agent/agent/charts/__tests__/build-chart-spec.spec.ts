@@ -7,6 +7,8 @@ import {
   ChartIntent,
   ChartIntentSchema,
   MAX_BAR_CATEGORIES,
+  MAX_PIE_SLICES,
+  chartAlternatives,
 } from '../build-chart-spec';
 import { ChartSpecSchema } from '../../nodes/executor.node';
 
@@ -216,6 +218,7 @@ describe('buildChartSpec — pie', () => {
         { label: 'A', value: 30 },
         { label: 'C', value: 10 },
       ],
+      alternatives: ['bar', 'pie'],
     });
   });
 
@@ -455,5 +458,39 @@ describe('chooseFallbackIntent', () => {
     expect(chooseFallbackIntent('bar', ['a', 'b'], [['x', 'y']], 't')).toBeNull(); // no numeric
     expect(chooseFallbackIntent('bar', ['a', 'b', 'v'], [['x', 'y', 1]], 't')).toBeNull(); // two text columns
     expect(chooseFallbackIntent('bar', ['v'], [], 't')).toBeNull(); // no rows
+  });
+});
+
+describe('chartAlternatives (DA4.21)', () => {
+  const rows = [
+    ['Permian', 128],
+    ['Eagle Ford', 97],
+    ['Bakken', 64],
+  ];
+
+  it('offers bar, line and pie for one positive series of few categories', () => {
+    const r = buildChartSpec({ type: 'bar', x: 'region', y: ['orders'], title: 'Orders' }, ['region', 'orders'], rows);
+    expect(r.ok && r.spec.alternatives).toEqual(['bar', 'line', 'pie']);
+  });
+
+  it('leaves out pie for several series, a zero or negative value, or too many categories', () => {
+    const two = buildChartSpec({ type: 'line', x: 'r', y: ['a', 'b'], title: 't' }, ['r', 'a', 'b'], [['x', 1, 2], ['y', 3, 4]]);
+    expect(two.ok && two.spec.alternatives).toEqual(['bar', 'line']);
+    const zero = buildChartSpec({ type: 'bar', x: 'r', y: ['a'], title: 't' }, ['r', 'a'], [['x', 0], ['y', 3]]);
+    expect(zero.ok && zero.spec.alternatives).toEqual(['bar', 'line']);
+    const many = Array.from({ length: MAX_PIE_SLICES + 1 }, (_, i) => [`c${i}`, i + 1]);
+    const wide = buildChartSpec({ type: 'bar', x: 'r', y: ['a'], title: 't' }, ['r', 'a'], many);
+    expect(wide.ok && wide.spec.alternatives).toEqual(['bar', 'line']);
+  });
+
+  it('a pie can be a bar; a scatter stays a scatter', () => {
+    const pie = buildChartSpec({ type: 'pie', x: 'region', y: ['orders'], title: 'Orders' }, ['region', 'orders'], rows);
+    expect(pie.ok && pie.spec.alternatives).toEqual(['bar', 'pie']);
+    const scatter = buildChartSpec({ type: 'scatter', x: 'a', y: ['b'], title: 't' }, ['a', 'b'], [[1, 2], [3, 4]]);
+    expect(scatter.ok && scatter.spec.alternatives).toEqual(['scatter']);
+  });
+
+  it('chartAlternatives always includes the spec type', () => {
+    expect(chartAlternatives({ type: 'pie', title: 't', slices: [] })).toEqual(['pie']);
   });
 });
