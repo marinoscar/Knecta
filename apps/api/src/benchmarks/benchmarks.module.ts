@@ -11,6 +11,8 @@ import { BenchmarkSuitesController } from './benchmark-suites.controller';
 import { TrialExecutor } from './trials/trial-executor.service';
 import { ComponentChecksService } from './checks/component-checks.service';
 import { BenchmarkChecksController } from './benchmark-checks.controller';
+import { BenchmarksService } from './runner/benchmarks.service';
+import { LlmModule } from '../llm/llm.module';
 
 /**
  * Benchmarks (epic #237, docs/specs/BENCHMARKS.md). Suites: registry of the
@@ -25,9 +27,16 @@ import { BenchmarkChecksController } from './benchmark-checks.controller';
     DataAgentModule,
     DiscoveryModule,
     SettingsModule,
+    LlmModule,
   ],
   controllers: [BenchmarkSuitesController, BenchmarkChecksController],
-  providers: [SuiteRegistry, SuiteInstallService, TrialExecutor, ComponentChecksService],
-  exports: [SuiteRegistry, SuiteInstallService, TrialExecutor],
+  providers: [
+    SuiteRegistry,
+    SuiteInstallService,
+    TrialExecutor,
+    BenchmarksService,
+    ComponentChecksService,
+  ],
+  exports: [SuiteRegistry, SuiteInstallService, TrialExecutor, BenchmarksService],
 })
 export class BenchmarksModule {}
