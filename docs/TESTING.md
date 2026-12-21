@@ -874,13 +874,46 @@ npm test -- password-login.integration.spec.ts
 
 ### Password sign-in end to end
 
-The end-to-end run drives the real web app in a headful browser against a real stack: a password-only deployment (`AUTH_PASSWORD_ENABLED=true`, no provider), then a mixed one with the mocked provider. It needs a PostgreSQL server and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser"):
+Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API or the web app.
+
+#### API specs on PostgreSQL (opt-in)
+
+Four specs in `apps/api/test/` run the real Nest app on a real PostgreSQL database. They are skipped unless `AUTH_E2E_IT=1`. Each creates its own database, migrates it and drops it afterwards (shared helper: `apps/api/test/helpers/auth-pg.helper.ts`).
+
+| Spec | Covers |
+|---|---|
+| `auth-password-lifecycle.pg.integration.spec.ts` | The lifecycle and the security properties: byte-identical failures for known and unknown emails, Argon2id with a unique salt per user, and no password or hash in a response, a log line or `audit_events` |
+| `auth-first-admin-sso.pg.integration.spec.ts` | The first administrator through single sign-on (`INITIAL_ADMIN_AUTH=sso`) with the mocked provider |
+| `auth-mixed-mode.pg.integration.spec.ts` | Password and the mocked provider together: a password user signing in with the provider reaches the same account |
+| `auth-upgrade.pg.integration.spec.ts` | A database from before the epic, started with no new variable: sign-in page, users, sessions and allowlist kept, every password route answers 404 |
+
+The connection comes from `AUTH_E2E_PG_HOST`, `AUTH_E2E_PG_PORT`, `AUTH_E2E_PG_USER` and `AUTH_E2E_PG_PASSWORD` (default `127.0.0.1:5432`, `postgres`/`postgres`), not from `POSTGRES_*`: `.env.test` points those at port 5433. The user must be able to create databases.
 
 ```bash
-xvfb-run -a node scripts/e2e-password.mjs
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js -w 2 \
+  auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg
 ```
 
-It covers: the first administrator both ways (`INITIAL_ADMIN_AUTH=password` from an empty database, and `sso` with the mocked provider), the forced change, an administrator adding a user with a generated "must change" password, the user choosing their own, wrong passwords to lockout, an administrator setting a new password (unlock and sign-out), change password signing out the other session, the mixed-mode invite and add from one dialog, a password user signing in with the mocked provider into the same account, and the upgrade case (a database and `.env` from before the epic, started with no new variable: same sign-in page, users, sessions and allowlist kept, every password route 404). It also checks that two users with one password have different Argon2id hashes, that responses for known and unknown emails match byte for byte, and that no password or hash appears in a response, a log or `audit_events`.
+When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a worktree whose path contains "e2e" (for example `worktrees/392-password-sign-in-e2e`): it matches every file. Use `benchmarks-e2e` instead.
+
+#### Browser test (headful)
+
+The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (`AUTH_PASSWORD_ENABLED=true`, no provider, `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").
+
+```bash
+# One time: the Playwright runner and its Chromium
+cd tests/e2e && npm install && npx playwright install chromium && cd ../..
+
+xvfb-run -a node scripts/e2e-password.mjs            # builds what is missing, then runs
+xvfb-run -a node scripts/e2e-password.mjs --build    # rebuild the API and the web app first
+```
+
+- **Files:** `scripts/e2e-password.mjs` (stack and run), `tests/e2e/playwright.password.config.ts`, `tests/e2e/specs/password-sign-in.spec.ts`. `scripts/e2e/stub-neo4j.cjs` is preloaded into the API and answers its start-up check, because Neo4j is not needed to sign in.
+- **Settings:** `E2E_DB_NAME` (default `knecta_e2e_password`), `E2E_API_PORT` (3100), `E2E_WEB_PORT` (4330), `E2E_PLAYWRIGHT_BIN` (path of the Playwright runner; default: `tests/e2e/node_modules/.bin`, then the repository root, then the `PATH`), `E2E_NO_SANDBOX=1` (Chromium without its sandbox; set automatically when running as root).
+- **Log scan:** when the run ends, the script searches the API's output for every password the test used and for any Argon2 hash; a hit fails the run.
+
+It covers one password-only deployment: the sign-in page with no single sign-on, the first administrator signing in with the environment password and being forced to choose their own, an administrator adding a user with a generated "must change" password, the user choosing their own, wrong passwords to lockout, and an administrator setting a new password (unlock) so the user signs in and chooses again. Mixed mode and the upgrade case are covered by the API specs above.
 
 ## Business Ontology Tests (epic #202)
 
