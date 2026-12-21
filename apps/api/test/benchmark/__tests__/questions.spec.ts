@@ -98,6 +98,15 @@ describe('validateQuestions', () => {
     ['expect information in another category', { id: 'a', question: 'What is it?', category: 'metric', expect: 'information' }],
     ['information with referenceSql', { ...ok, category: 'information', expect: 'information' }],
     ['followUpOf unknown', { ...ok, followUpOf: 'missing' }],
+    // DA4.17: research questions
+    ['research without concepts', { ...ok, category: 'research', expectFindings: 2 }],
+    ['research without expectFindings', { ...ok, category: 'research', concepts: ['Order'] }],
+    ['expectFindings outside research', { ...ok, expectFindings: 2 }],
+    ['concepts outside research', { ...ok, concepts: ['Order'] }],
+    ['partial outside research', { ...ok, expect: 'partial', unansweredConcepts: ['X'] }],
+    ['partial without unansweredConcepts', { ...ok, category: 'research', concepts: ['Order'], expectFindings: 1, expect: 'partial' }],
+    ['partial without referenceSql', { id: 'a', question: 'Why?', category: 'research', concepts: ['Order'], expectFindings: 1, expect: 'partial', unansweredConcepts: ['X'] }],
+    ['unansweredConcepts without partial', { ...ok, category: 'research', concepts: ['Order'], expectFindings: 1, unansweredConcepts: ['X'] }],
   ])('rejects %s', (_label, bad) => {
     expect(() => validateQuestions({ questions: [bad] })).toThrow(/Invalid questions file/);
   });
@@ -115,6 +124,14 @@ describe('validateQuestions', () => {
   it('accepts an information question (DA3.6)', () => {
     const q = { id: 'i', question: 'What does net revenue mean?', category: 'information', expect: 'information' };
     expect(validateQuestions({ questions: [q] })[0].expect).toBe('information');
+  });
+
+  it('accepts research, partial and unanswerable research questions (DA4.17)', () => {
+    const research = { ...ok, id: 'r', category: 'research', concepts: ['Order'], expectFindings: 2 };
+    const partial = { ...research, id: 'p', expect: 'partial', expectFindings: 1, unansweredConcepts: ['CustomerSatisfaction'] };
+    const none = { id: 'n', question: 'Why?', category: 'research', concepts: ['CustomerSatisfaction'], expect: 'cannot_answer' };
+    const parsed = validateQuestions({ questions: [research, partial, none] });
+    expect(parsed.map((q) => q.expect ?? 'answer')).toEqual(['answer', 'partial', 'cannot_answer']);
   });
 
   it('parses YAML text', () => {

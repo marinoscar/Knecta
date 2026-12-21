@@ -1,0 +1,387 @@
+# Mapping of the curated business layer of the Knecta fixture (DA4.17, #350)
+# onto the gold semantic model (osi-model.ts), Ossie 0.3.0.dev0. Expressions are
+# `dataset.field` of that model. CustomerSatisfaction has no mapping on purpose.
+# Part of the pack fingerprint.
+
+version: 0.3.0.dev0
+name: knecta_fixture_retail_mapping
+description: Maps the curated business layer of the Knecta fixture onto its gold semantic model (knecta_benchmark_retail). CustomerSatisfaction is deliberately left unmapped.
+ontology_ref:
+  name: knecta_fixture_retail
+semantic_model_ref:
+  name: knecta_benchmark_retail
+concept_mappings:
+  - concept: Region
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: regions.region_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: regions.region_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: RegionId
+              expression: regions.region_id
+          - relationship: name
+            object_mapping:
+              concept: RegionName
+              expression: regions.region_name
+  - concept: State
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: states.state_code
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: states.state_code
+        children:
+          - relationship: id
+            object_mapping:
+              concept: StateCode
+              expression: states.state_code
+          - relationship: name
+            object_mapping:
+              concept: StateName
+              expression: states.state_name
+          - relationship: in_region
+            object_mapping:
+              concept: Region
+              referent_mappings:
+                - relationship: id
+                  expression: states.region_id
+  - concept: Category
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: categories.category_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: categories.category_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: CategoryId
+              expression: categories.category_id
+          - relationship: name
+            object_mapping:
+              concept: CategoryName
+              expression: categories.category_name
+  - concept: Product
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: products.product_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: products.product_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: ProductId
+              expression: products.product_id
+          - relationship: name
+            object_mapping:
+              concept: ProductName
+              expression: products.product_name
+          - relationship: list_price
+            object_mapping:
+              concept: ListPrice
+              expression: products.unit_price
+          - relationship: unit_cost
+            object_mapping:
+              concept: UnitCost
+              expression: products.unit_cost
+          - relationship: active
+            object_mapping:
+              concept: ProductActive
+              expression: products.is_active
+          - relationship: in_category
+            object_mapping:
+              concept: Category
+              referent_mappings:
+                - relationship: id
+                  expression: products.category_id
+  - concept: Promotion
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: promotions.promotion_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: promotions.promotion_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: PromotionId
+              expression: promotions.promotion_id
+          - relationship: name
+            object_mapping:
+              concept: PromotionName
+              expression: promotions.promotion_name
+          - relationship: code
+            object_mapping:
+              concept: PromoCode
+              expression: promotions.promo_code
+          - relationship: discount
+            object_mapping:
+              concept: PromotionDiscount
+              expression: promotions.discount_pct
+          - relationship: starts_on
+            object_mapping:
+              concept: PromotionStart
+              expression: promotions.start_date
+          - relationship: ends_on
+            object_mapping:
+              concept: PromotionEnd
+              expression: promotions.end_date
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: product_promotions.promotion_id
+        children:
+          - relationship: features
+            object_mapping:
+              concept: Product
+              referent_mappings:
+                - relationship: id
+                  expression: product_promotions.product_id
+  - concept: Store
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: stores.store_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: stores.store_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: StoreId
+              expression: stores.store_id
+          - relationship: name
+            object_mapping:
+              concept: StoreName
+              expression: stores.store_name
+          - relationship: opened_on
+            object_mapping:
+              concept: StoreOpened
+              expression: stores.opened_date
+          - relationship: located_in
+            object_mapping:
+              concept: State
+              referent_mappings:
+                - relationship: id
+                  expression: stores.state_code
+          - relationship: managed_by
+            object_mapping:
+              concept: Employee
+              referent_mappings:
+                - relationship: id
+                  expression: stores.manager_id
+  - concept: Employee
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: employees.employee_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: employees.employee_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: EmployeeId
+              expression: employees.employee_id
+          - relationship: name
+            object_mapping:
+              concept: EmployeeName
+              expression: employees.employee_name
+          - relationship: job_title
+            object_mapping:
+              concept: JobTitle
+              expression: employees.job_title
+          - relationship: hired_on
+            object_mapping:
+              concept: HireDate
+              expression: employees.hire_date
+          - relationship: works_at
+            object_mapping:
+              concept: Store
+              referent_mappings:
+                - relationship: id
+                  expression: employees.store_id
+  - concept: Customer
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: customers.customer_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: customers.customer_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: CustomerId
+              expression: customers.customer_id
+          - relationship: name
+            object_mapping:
+              concept: CustomerName
+              expression: customers.customer_name
+          - relationship: segment
+            object_mapping:
+              concept: CustomerSegment
+              expression: customers.segment
+          - relationship: city
+            object_mapping:
+              concept: CustomerCity
+              expression: customers.city
+          - relationship: signed_up_on
+            object_mapping:
+              concept: SignupDate
+              expression: customers.signup_date
+          - relationship: lives_in
+            object_mapping:
+              concept: State
+              referent_mappings:
+                - relationship: id
+                  expression: customers.state_code
+  - concept: Order
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: orders.order_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: orders.order_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: OrderNumber
+              expression: orders.order_id
+          - relationship: ordered_on
+            object_mapping:
+              concept: OrderDate
+              expression: orders.order_date
+          - relationship: shipped_on
+            object_mapping:
+              concept: ShipDate
+              expression: orders.ship_date
+          - relationship: status
+            object_mapping:
+              concept: OrderStatus
+              expression: orders.status
+          - relationship: shipping_cost
+            object_mapping:
+              concept: ShippingCost
+              expression: orders.shipping_cost
+          - relationship: placed_by
+            object_mapping:
+              concept: Customer
+              referent_mappings:
+                - relationship: id
+                  expression: orders.customer_id
+          - relationship: sold_at
+            object_mapping:
+              concept: Store
+              referent_mappings:
+                - relationship: id
+                  expression: orders.store_id
+          - relationship: handled_by
+            object_mapping:
+              concept: Employee
+              referent_mappings:
+                - relationship: id
+                  expression: orders.employee_id
+  - concept: OrderLine
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: order_items.order_item_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: order_items.order_item_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: OrderLineId
+              expression: order_items.order_item_id
+          - relationship: quantity
+            object_mapping:
+              concept: UnitsSold
+              expression: order_items.quantity
+          - relationship: amount
+            object_mapping:
+              concept: LineAmount
+              expression: order_items.line_total
+          - relationship: discount
+            object_mapping:
+              concept: LineDiscount
+              expression: order_items.discount_pct
+          - relationship: part_of
+            object_mapping:
+              concept: Order
+              referent_mappings:
+                - relationship: id
+                  expression: order_items.order_id
+          - relationship: sells
+            object_mapping:
+              concept: Product
+              referent_mappings:
+                - relationship: id
+                  expression: order_items.product_id
+  - concept: StockLevel
+    object_mappings:
+      - referent_mappings:
+          - relationship: id
+            expression: inventory.inventory_id
+    link_mappings:
+      - object_mapping:
+          referent_mappings:
+            - relationship: id
+              expression: inventory.inventory_id
+        children:
+          - relationship: id
+            object_mapping:
+              concept: StockLevelId
+              expression: inventory.inventory_id
+          - relationship: units_on_hand
+            object_mapping:
+              concept: UnitsOnHand
+              expression: inventory.units_on_hand
+          - relationship: counted_on
+            object_mapping:
+              concept: SnapshotDate
+              expression: inventory.snapshot_date
+          - relationship: of_product
+            object_mapping:
+              concept: Product
+              referent_mappings:
+                - relationship: id
+                  expression: inventory.product_id
+          - relationship: held_at
+            object_mapping:
+              concept: Store
+              referent_mappings:
+                - relationship: id
+                  expression: inventory.store_id
