@@ -3,10 +3,16 @@ import { z } from 'zod';
 import { DataAgentStateType } from '../state';
 import { PlanArtifact, RouterOutput, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
-import { buildRouterPrompt } from '../prompts/router.prompt';
+import { buildRouterPrompt, buildRouterRequiredConceptsSection } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ChartIntentSchema } from '../charts/build-chart-spec';
+import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
+import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
+import { buildRouterInformationSection } from '../prompts/information.prompt';
+import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
+import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
+import { buildRequirementsSection } from '../prompts/requirements.prompt';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -17,6 +23,8 @@ import { ChartIntentSchema } from '../charts/build-chart-spec';
  * - `clarify` → stop and ask (round limit as before)
  * - `simple` → the same call wrote the SQL; the `validate` phase checks it
  * - `analytical` → Planner and the full pipeline
+ * - `information` (DA3.6, information guard on) → Explainer, answered from the
+ *   context pack's definitions without SQL
  *
  * A router failure (after one retry) is not a dead end: the question goes to
  * the analytical tier and the escalation is recorded in metadata.
@@ -68,6 +76,62 @@ export const RouterOutputSchema = z.object({
     .describe('"previous" when the question refers to the previous data answer; null for a new topic'),
   query: RouterQuerySchema.nullable().describe('The query when route is "simple"; null otherwise'),
 });
+
+/**
+ * A concept the question needs (DA3.1, issue #168), labelled by the model
+ * against the context pack. Shared by the router and the Planner.
+ */
+export const RequiredConceptSchema = z.object({
+  phrase: z.string().describe('Words of the question that name the concept, copied from the question'),
+  kind: z
+    .enum(['measure', 'entity', 'attribute', 'filter_value'])
+    .describe('measure = a quantity to compute; entity = a thing counted or grouped by; attribute = a property; filter_value = a value to filter on'),
+  mappedTo: z
+    .string()
+    .nullable()
+    .describe('Dataset, dataset.field or metric name from the context pack that holds the concept, exactly as listed; null when nothing does'),
+});
+
+export const RequiredConceptsSchema = z
+  .array(RequiredConceptSchema)
+  .describe('Every business concept the question needs. A concept with no object in the context pack is missing data (mappedTo null), not an ambiguity.');
+
+/** The router's output with `requiredConcepts`, used when the concept coverage guard is on (DA3.1). */
+export const RouterOutputWithConceptsSchema = RouterOutputSchema.extend({ requiredConcepts: RequiredConceptsSchema });
+
+/** Route values with `information` (DA3.6), used when the information guard is on. */
+const RouteWithInformationSchema = z
+  .enum(['conversational', 'clarify', 'simple', 'analytical', 'information'])
+  .describe('conversational = no data and no ontology content needed; clarify = ask first; simple = one SQL statement answers it; analytical = several queries, Python or statistics; information = what the data contains, what a term or metric means, or how datasets relate (no warehouse values)');
+
+/** The router's output with the `information` route (DA3.6). */
+export const RouterOutputWithInformationSchema = RouterOutputSchema.extend({ route: RouteWithInformationSchema });
+
+/** The router's output with `requiredConcepts` (DA3.1) and the `information` route (DA3.6). */
+export const RouterOutputWithConceptsAndInformationSchema = RouterOutputWithConceptsSchema.extend({ route: RouteWithInformationSchema });
+
+/** The answer-time guards that change the router's or the Planner's structured output. */
+export interface OutputSchemaGuards {
+  /** `requiredConcepts` (DA3.1) */
+  conceptCoverage?: boolean;
+  /** `requirements` (DA3.3) */
+  requirementsCheck?: boolean;
+  /** the `information` route or complexity (DA3.6) */
+  information?: boolean;
+}
+
+/**
+ * The router's structured output for the guards that are on: `requiredConcepts`
+ * (DA3.1), `requirements` (DA3.3) and the `information` route (DA3.6). All off
+ * is `RouterOutputSchema` itself.
+ */
+export function routerOutputSchemaFor(guards: OutputSchemaGuards = {}): z.AnyZodObject {
+  const { conceptCoverage = false, requirementsCheck = false, information = false } = guards;
+  const base: z.AnyZodObject = information
+    ? conceptCoverage ? RouterOutputWithConceptsAndInformationSchema : RouterOutputWithInformationSchema
+    : conceptCoverage ? RouterOutputWithConceptsSchema : RouterOutputSchema;
+  return requirementsCheck ? base.extend({ requirements: QuestionRequirementsSchema }) : base;
+}
 
 /** Question label of a query assumption in the synthesized plan's ambiguities. */
 export const QUERY_ASSUMPTION = 'Assumption made while writing the query';
@@ -164,7 +228,19 @@ export function planFromRouterQuery(
   };
 }
 
-export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer, webSearchTool: Record<string, unknown> | null = null) {
+export function createRouterNode(
+  llm: any,
+  emit: EmitFn,
+  tracer: DataAgentTracer,
+  webSearchTool: Record<string, unknown> | null = null,
+  /** `dataAgent.guards.conceptCoverage.enabled` (DA3.1); off keeps the router as before. */
+  conceptCoverage = false,
+  ambiguousDateGuard: { enabled: boolean } = { enabled: true },
+  /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the router as before. */
+  requirementsCheck = false,
+  /** `dataAgent.guards.information.enabled` (DA3.6); off keeps the four routes as before. */
+  information = false,
+) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'router', description: 'Routing the question' });
 
@@ -199,12 +275,17 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       previousTurn: state.previousTurn,
       conversationContext: state.conversationContext,
       webSearchEnabled: !!webSearchTool,
-    });
+    }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '')
+      + (requirementsCheck ? buildRequirementsSection() : '')
+      + (information ? buildRouterInformationSection() : '');
 
     // No server-side tools here: they break withStructuredOutput (see the Planner).
     let structuredLlm: any;
     try {
-      structuredLlm = llm.withStructuredOutput(RouterOutputSchema, { name: 'route_question', includeRaw: true });
+      structuredLlm = llm.withStructuredOutput(routerOutputSchemaFor({ conceptCoverage, requirementsCheck, information }), {
+        name: 'route_question',
+        includeRaw: true,
+      });
     } catch (error) {
       return escalate(`router unavailable: ${error instanceof Error ? error.message : String(error)}`, {
         prompt: 0,
@@ -232,12 +313,81 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       }
     }
     if (!output) return escalate(`router failed: ${lastFailure}`, tokens);
+    // The information route exists only with its guard on (DA3.6)
+    if (output.route === 'information' && !information) output.route = 'analytical';
 
     // A follow-up needs a previous data turn to follow (DA2.16)
     output.followUpOf = output.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
     const query = output.query ? normalizeRouterQuery(output.query) : null;
+    let conceptCoverageResult: RoutingInfo['conceptCoverage'] | undefined;
+    // Requirements check (DA3.3): keep only requirements grounded in the question
+    const questionRequirements: GroundedRequirements | null =
+      requirementsCheck && output.route !== 'conversational' ? groundRequirements(output.requirements, state.userQuestion) : null;
+
+    // Concept coverage (DA3.1): a measure or an entity the pack does not hold
+    // makes the question unanswerable. Decided in code, before any SQL runs
+    // and instead of a clarifying question. Conversational questions need no data.
+    if (conceptCoverage && output.route !== 'conversational') {
+      const reported = Array.isArray(output.requiredConcepts);
+      const coverage = checkConceptCoverage(output.requiredConcepts, state.contextPack, state.userQuestion);
+      const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
+      if (coverage.missing.length > 0) {
+        const cannotAnswer = noMatchingDataArtifact(coverage, state.contextPack);
+        const routing: RoutingInfo = {
+          fastPath: true,
+          route: output.route,
+          tier: output.route === 'information' ? 'information' : 'analytical',
+          escalated: false,
+          escalationReason: null,
+          repairs: 0,
+          conceptCoverage: info,
+        };
+        const plan = planFromRouter({ ...output, route: 'analytical', clarificationQuestions: [] }, 'simple');
+        emit({ type: 'phase_artifact', phase: 'router', artifact: { routing, intent: output.intent, plan, cannotAnswer } });
+        emit({ type: 'token_update', phase: 'router', tokensUsed: tokens });
+        emit({ type: 'phase_complete', phase: 'router' });
+        return {
+          routing,
+          plan,
+          routerQuery: null,
+          cannotAnswer,
+          conceptCoverage: info,
+          currentPhase: 'router',
+          tokensUsed: tokens,
+        };
+      }
+      conceptCoverageResult = info;
+    }
 
     let route = output.route;
+
+    // Information route (DA3.6): with nothing in the pack to describe, the
+    // answer is DA3.1's no_matching_data refusal (written in code, no LLM call).
+    if (route === 'information' && informationPackIsEmpty(state.contextPack)) {
+      const cannotAnswer = informationNoMatchingData(state.contextPack);
+      const routing: RoutingInfo = {
+        fastPath: true,
+        route: 'information',
+        tier: 'information',
+        escalated: false,
+        escalationReason: null,
+        repairs: 0,
+        ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+      };
+      const plan = planFromRouter({ ...output, clarificationQuestions: [] }, 'information');
+      emit({ type: 'phase_artifact', phase: 'router', artifact: { routing, intent: output.intent, plan, cannotAnswer } });
+      emit({ type: 'token_update', phase: 'router', tokensUsed: tokens });
+      emit({ type: 'phase_complete', phase: 'router' });
+      return {
+        routing,
+        plan,
+        routerQuery: null,
+        cannotAnswer,
+        ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+        currentPhase: 'router',
+        tokensUsed: tokens,
+      };
+    }
     // Clarification needs questions, and the round limit forces the agent to proceed.
     if (route === 'clarify' && (state.clarificationRound >= 3 || !(output.clarificationQuestions?.length > 0))) {
       output.ambiguities = [...(output.ambiguities ?? []), ...(output.clarificationQuestions ?? [])];
@@ -250,6 +400,45 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       escalationReason = 'the router chose the simple tier but returned no query';
     }
 
+    // Ambiguous date or join guard (#147): code, no LLM call. A time question
+    // over several candidate date fields (or a join with parallel
+    // alternatives) that nothing names is asked about instead of answered.
+    let ambiguousDate: AmbiguousDateOutcome | undefined;
+    if (ambiguousDateGuard.enabled) {
+      if (route === 'simple' && query?.sql) {
+        const guard = checkAmbiguousDate({
+          question: state.userQuestion,
+          query,
+          datasets: state.contextPack?.datasets?.length ? state.contextPack.datasets : state.relevantDatasetDetails ?? [],
+          relationships: state.contextPack?.relationships ?? [],
+          preferences: state.userPreferences ?? [],
+          previousSql: state.previousTurn?.sql ?? null,
+        });
+        ambiguousDate = guard.outcome;
+        if (guard.clarification && state.clarificationRound >= 3) {
+          // Round limit: answer with the query's own choice and say so (caveat)
+          ambiguousDate = { ...ambiguousDate, roundLimitReached: true };
+          query.assumptions = [...query.assumptions, guard.clarification.assumption];
+        } else if (guard.clarification) {
+          ambiguousDate = { ...ambiguousDate, clarified: true };
+          route = 'clarify';
+          output.clarificationQuestions = [guard.clarification];
+          output.confidenceLevel = 'low';
+        }
+      } else {
+        ambiguousDate = {
+          checked: false,
+          skippedReason: 'not_simple_tier',
+          timeIntent: hasTimeIntent(state.userQuestion),
+          candidates: [],
+          joinAlternatives: [],
+          resolvedBy: null,
+          resolvedTo: [],
+          clarified: false,
+        };
+      }
+    }
+
     const routing: RoutingInfo = {
       fastPath: true,
       route: output.route,
@@ -257,12 +446,15 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       escalated: escalationReason !== null,
       escalationReason,
       repairs: 0,
+      ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+      ...(ambiguousDate ? { ambiguousDate } : {}),
     };
 
     let plan: PlanArtifact | null = null;
     if (route === 'conversational') plan = planFromRouter(output, 'conversational');
     else if (route === 'clarify') plan = planFromRouter({ ...output, route: 'clarify' }, 'simple');
     else if (route === 'simple') plan = planFromRouterQuery(output, query!);
+    else if (route === 'information') plan = planFromRouter(output, 'information');
 
     emit({
       type: 'phase_artifact',
@@ -277,6 +469,8 @@ export function createRouterNode(llm: any, emit: EmitFn, tracer: DataAgentTracer
       routing,
       plan,
       routerQuery: route === 'simple' ? query : null,
+      ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+      ...(questionRequirements ? { questionRequirements } : {}),
       currentPhase: 'router',
       tokensUsed: tokens,
     };

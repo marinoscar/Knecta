@@ -7,7 +7,7 @@ import { SandboxService } from '../../sandbox/sandbox.service';
 import { DataAgentService } from '../data-agent.service';
 import { buildDataAgentGraph } from './graph';
 import { createWebSearchTool } from './tools';
-import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo } from './types';
+import { DataAgentMessageMetadata, DiscoveryResult, JoinPlanArtifact, RoutingInfo, ConceptCoverageInfo } from './types';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import { GroundingService } from '../../ontologies/grounding/grounding.service';
@@ -15,12 +15,13 @@ import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-r
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import { detectVerifiedQueryUsed } from './utils/verified-query-label';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import { GuardSettings, resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import {
   buildConversationContext,
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
 } from './conversation/conversation-context';
 import { buildTurnSummary } from './conversation/turn-summary';
+import { requirementsMetadata } from './utils/question-requirements';
 
 /**
  * Routing metadata of a message (DA2.13). With the fast path off the Planner
@@ -29,15 +30,26 @@ import { buildTurnSummary } from './conversation/turn-summary';
 export function routingMetadata(
   routing: RoutingInfo | null | undefined,
   plan: { complexity?: string; shouldClarify?: boolean } | null | undefined,
+  /** Concept coverage check of the run (DA3.1); absent when the guard is off. */
+  conceptCoverage?: ConceptCoverageInfo | null,
 ): RoutingInfo {
-  if (routing) return routing;
+  if (routing) return conceptCoverage ? { ...routing, conceptCoverage } : routing;
   const tier: RoutingInfo['tier'] = plan?.shouldClarify
     ? 'clarify'
     : plan?.complexity === 'conversational'
       ? 'conversational'
-      : 'analytical';
+      : plan?.complexity === 'information'
+        ? 'information'
+        : 'analytical';
   // The router always records routing, so none means the fast path was off
-  return { fastPath: false, route: null, tier, escalated: false, repairs: 0 };
+  return {
+    fastPath: false,
+    route: null,
+    tier,
+    escalated: false,
+    repairs: 0,
+    ...(conceptCoverage ? { conceptCoverage } : {}),
+  };
 }
 
 export interface AgentStreamEvent {
@@ -246,6 +258,10 @@ export class DataAgentAgentService {
       webSearchTool,
       // Fast path (DA2.13): router first, simple questions in two LLM calls
       fastPath: agentSettings.fastPathEnabled,
+      // Answer-time guards (epic #166): one switch per guard (concept coverage: DA3.1)
+      guards: agentSettings.guards,
+      // Empty-result probe (DA3.2): no stored values of a denied field
+      valueIndexDenyPatterns: agentSettings.valueIndexDenyPatterns,
     });
 
     try {
@@ -296,7 +312,7 @@ export class DataAgentAgentService {
           startedAt,
           llmCallCount: traces.length,
           discovery: discoveryResult,
-          routing: routingMetadata(finalState.routing, finalState.plan),
+          routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
         };
 
         await this.dataAgentService.updateAssistantMessage(
@@ -387,7 +403,11 @@ export class DataAgentAgentService {
         startedAt,
         llmCallCount: traces.length,
         discovery: discoveryResult,
-        routing: routingMetadata(finalState.routing, finalState.plan),
+        routing: routingMetadata(finalState.routing, finalState.plan, finalState.conceptCoverage),
+        ...(requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements)
+          ? { requirements: requirementsMetadata(finalState.requirementsReport, finalState.questionRequirements) }
+          : {}),
+        ...(explainerOutput?.answerCheck ? { answerCheck: explainerOutput.answerCheck } : {}),
         ...(verifiedQueryUsed ? { verifiedQueryUsed } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
@@ -498,13 +518,25 @@ export class DataAgentAgentService {
   }
 
   /**
-   * `dataAgent.conversation.contextBudgetTokens` and `dataAgent.fastPath.enabled`,
-   * or their defaults when the settings cannot be read.
+   * `dataAgent.conversation.contextBudgetTokens`, `dataAgent.fastPath.enabled`
+   * and `dataAgent.guards` (epic #166), or their defaults when the settings
+   * cannot be read.
    */
-  private async agentSettings(): Promise<{ contextBudgetTokens: number; fastPathEnabled: boolean }> {
+  private async agentSettings(): Promise<{
+    contextBudgetTokens: number;
+    fastPathEnabled: boolean;
+    guards: GuardSettings;
+    valueIndexDenyPatterns: string[];
+  }> {
     const defaults = resolveDataAgentSettings(undefined);
+    const fallback = {
+      contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS,
+      fastPathEnabled: defaults.fastPath.enabled,
+      guards: defaults.guards,
+      valueIndexDenyPatterns: defaults.valueIndex.denyPatterns,
+    };
     if (!this.systemSettingsService) {
-      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+      return fallback;
     }
     try {
       const settings: any = await this.systemSettingsService.getSettings();
@@ -512,10 +544,12 @@ export class DataAgentAgentService {
       return {
         contextBudgetTokens: dataAgent.conversation.contextBudgetTokens,
         fastPathEnabled: dataAgent.fastPath.enabled,
+        guards: dataAgent.guards,
+        valueIndexDenyPatterns: dataAgent.valueIndex.denyPatterns,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
-      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+      return fallback;
     }
   }
 

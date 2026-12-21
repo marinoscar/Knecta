@@ -528,7 +528,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology`, `get_dataset_schema`, `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with optional `missingConcepts`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -629,6 +629,7 @@ Read `docs/specs/DATA_AGENT.md` before changing anything under `apps/api/src/dat
 - **Nothing fails silently.** A fallback, a skipped or inconclusive verification, a repair or a truncated result is recorded in message metadata and shown to the user as a caveat (`utils/result-caveats.ts`). A check that cannot run is `inconclusive`, never `passed`.
 - **Warehouse access is read-only by construction**, not by keyword match alone: `validateReadOnly` before any connection, an engine layer in each driver, and a read-only warehouse role. Agent SQL always goes through `runValidatedQuery` (read-only validator, dry run, at most one repair). Never add a path that sends agent SQL to a warehouse around it.
 - **Value-index values follow the ontology's access rules and are never logged or audited.** Log ids, field names, counts and timings only. `GET /api/ontologies/:id/values` never returns values. Traces store prompts and so can hold them; treat them as sensitive.
+- **Every answer-time guard has a `dataAgent.guards.<name>.enabled` switch and records its outcome in message metadata.** A guard that cannot run is `inconclusive` or `checked: false`, never a pass; with the switch off the agent behaves as before the guard.
 - **A verified query is created only by a signed-in user with `ontologies:write`.** No tool, MCP call, node or model output creates or changes one. `apps/api/test/architecture/verified-queries.spec.ts` enforces it.
 - **Charts are built in code** from the result rows (`charts/build-chart-spec.ts`). The model chooses a chart type and columns; it never re-types numbers.
 - **A change to prompts, routing, grounding or verification runs the benchmark before merge** and the PR states the result (accuracy by category, LLM calls, latency). No category may fall below the last accepted run without an explanation.
@@ -752,6 +753,7 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.conversation.contextBudgetTokens` (6000) - Previous-turn context for follow-ups
 - `dataAgent.valueIndex.enabled` (true), `maxValuesPerField` (1000), `maxFieldsPerOntology` (200), `denyPatterns` - Value index; turning `enabled` off deletes all stored values
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
+- `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
 
 **Build info (build args, not runtime env):**

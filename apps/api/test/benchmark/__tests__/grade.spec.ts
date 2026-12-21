@@ -28,6 +28,15 @@ describe('gradeRun', () => {
     expect(gradeRun(answerQ, metrics(), { reference: rs([[5]]), actual: rs([['5']]) })).toEqual({ correct: true, failureReason: null });
   });
 
+  it('grades an empty_result question: a count of 0 for a genuinely empty slice, the repaired count otherwise (DA3.2)', () => {
+    const q: BenchmarkQuestion = { id: 'er', question: 'How many?', category: 'empty_result', referenceSql: 'SELECT COUNT(*) FROM t' };
+    expect(gradeRun(q, metrics(), { reference: rs([[0]]), actual: rs([['0']]) }).correct).toBe(true);
+    // An unrepaired wrong literal (0) against a reference with rows is wrong
+    expect(gradeRun(q, metrics(), { reference: rs([[3]]), actual: rs([[0]]) }).correct).toBe(false);
+    // Listing no rows is not the same answer as a count of 0
+    expect(gradeRun(q, metrics(), { reference: rs([[0]]), actual: { columns: ['c0'], rows: [] } }).correct).toBe(false);
+  });
+
   it('fails a different result with the comparator reason', () => {
     const g = gradeRun(answerQ, metrics(), { reference: rs([[5]]), actual: rs([[6]]) });
     expect(g.correct).toBe(false);
@@ -62,5 +71,24 @@ describe('gradeRun', () => {
     const clar: BenchmarkQuestion = { id: 'k', question: 'x?', category: 'ambiguous_join', expect: 'clarification' };
     expect(gradeRun(clar, metrics({ outcome: 'clarification' }), {}).correct).toBe(true);
     expect(gradeRun(clar, metrics({ outcome: 'cannot_answer' }), {}).correct).toBe(false);
+  });
+
+  describe('information questions (DA3.6)', () => {
+    const info: BenchmarkQuestion = { id: 'i', question: 'What does net revenue mean?', category: 'information', expect: 'information' };
+
+    it('passes on route information with no SQL', () => {
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: null }), { queryCalls: 0 })).toEqual({ correct: true, failureReason: null });
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: null }), {}).correct).toBe(true);
+    });
+
+    it('fails another route', () => {
+      expect(gradeRun(info, metrics({ outcome: 'answer' }), {}).failureReason).toBe('expected information, got answer');
+      expect(gradeRun(info, metrics({ outcome: 'cannot_answer', finalSql: null }), {}).failureReason).toBe('expected information, got cannot_answer');
+    });
+
+    it('fails when SQL ran', () => {
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: 'SELECT 1' }), {}).failureReason).toMatch(/expected no SQL/);
+      expect(gradeRun(info, metrics({ outcome: 'information', finalSql: null }), { queryCalls: 1 }).failureReason).toMatch(/1 query call/);
+    });
   });
 });

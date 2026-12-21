@@ -15,6 +15,7 @@ import {
   systemSettingsSchema,
   resolveMcpSettings,
   resolveDataAgentSettings,
+  mergeGuardSettings,
 } from '../../common/schemas/settings.schema';
 
 const SETTINGS_KEY = 'global';
@@ -203,6 +204,8 @@ export class SystemSettingsService {
         valueIndex: { ...current.dataAgent.valueIndex, ...(dto.dataAgent.valueIndex ?? {}) },
         verifiedQueries: { ...current.dataAgent.verifiedQueries, ...(dto.dataAgent.verifiedQueries ?? {}) },
         fastPath: { ...current.dataAgent.fastPath, ...(dto.dataAgent.fastPath ?? {}) },
+        // Guards (epic #166): merged per guard, so a patch of one key keeps the others
+        guards: mergeGuardSettings(current.dataAgent.guards, dto.dataAgent.guards),
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;

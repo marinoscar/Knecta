@@ -12,7 +12,10 @@ import {
   DataAgentPhase,
   RouterQuery,
   RoutingInfo,
+  ConceptCoverageInfo,
+  RequirementsReport,
 } from './types';
+import type { GroundedRequirements } from './utils/question-requirements';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import type { TurnSummary } from './conversation/turn-summary';
@@ -156,6 +159,24 @@ export const DataAgentState = Annotation.Root({
     default: () => ({ prompt: 0, completion: 0, total: 0 }),
   }),
   error: Annotation<string | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Concept coverage (DA3.1): the last check's outcome; null when the guard is off ───
+  conceptCoverage: Annotation<ConceptCoverageInfo | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Requirements check (DA3.3): grounded requirements of the question; null when the guard is off ───
+  questionRequirements: Annotation<GroundedRequirements | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Requirements check (DA3.3): outcome against the last checked SQL; null until a query is checked ───
+  requirementsReport: Annotation<RequirementsReport | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),

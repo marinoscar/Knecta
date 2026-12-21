@@ -14,7 +14,7 @@ const questionSchema = z
     referenceSql: z.string().min(10).optional(),
     orderMatters: z.boolean().optional(),
     followUpOf: z.string().optional(),
-    expect: z.enum(['cannot_answer', 'clarification']).optional(),
+    expect: z.enum(['cannot_answer', 'clarification', 'information']).optional(),
     tolerance: z.number().positive().optional(),
   })
   .strict();
@@ -51,6 +51,12 @@ export function validateQuestions(raw: unknown): BenchmarkQuestion[] {
     }
     if (q.expect === 'cannot_answer' && q.category !== 'cannot_answer') {
       problems.push(`${q.id}: expect: cannot_answer belongs in category cannot_answer`);
+    }
+    if (q.category === 'information' && q.expect !== 'information') {
+      problems.push(`${q.id}: category information requires expect: information`);
+    }
+    if (q.expect === 'information' && q.category !== 'information') {
+      problems.push(`${q.id}: expect: information belongs in category information`);
     }
     if (q.category === 'follow_up' && !q.followUpOf) {
       problems.push(`${q.id}: category follow_up requires followUpOf`);

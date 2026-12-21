@@ -22,6 +22,7 @@ jest.mock('./graph', () => ({
 }));
 
 import { buildDataAgentGraph } from './graph';
+import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
 
 describe('DataAgentAgentService', () => {
   let service: DataAgentAgentService;
@@ -655,6 +656,42 @@ describe('DataAgentAgentService', () => {
       expect(ctx).not.toContain('m9 ');
     });
 
+    it('should pass the guards from system settings to the graph (epic #166)', async () => {
+      const settings = {
+        getSettings: jest.fn().mockResolvedValue({
+          dataAgent: { guards: { answerNumbers: { enabled: true }, emptyResultProbe: { maxFilters: 2 } } },
+        }),
+      };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      expect(buildDataAgentGraph).toHaveBeenCalledWith(
+        expect.objectContaining({
+          guards: {
+            ...DEFAULT_GUARD_SETTINGS,
+            answerNumbers: { enabled: true },
+            emptyResultProbe: { enabled: true, maxFilters: 2 },
+          },
+        }),
+      );
+    });
+
+    it('should pass the default guards when the settings cannot be read (epic #166)', async () => {
+      const settings = { getSettings: jest.fn().mockRejectedValue(new Error('db down')) };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      expect(buildDataAgentGraph).toHaveBeenCalledWith(expect.objectContaining({ guards: DEFAULT_GUARD_SETTINGS }));
+    });
+
     it('should build and invoke graph with correct parameters', async () => {
       const onEvent = jest.fn();
 
@@ -682,6 +719,8 @@ describe('DataAgentAgentService', () => {
         tracer: expect.any(Object),
         webSearchTool: null,
         fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
+        guards: DEFAULT_GUARD_SETTINGS, // dataAgent.guards defaults (epic #166)
+        valueIndexDenyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS, // empty-result probe (DA3.2)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({
@@ -959,6 +998,39 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+
+    it('stores the answer numbers check in the message metadata when present, and omits it otherwise (DA3.4)', async () => {
+      const explainerOutput = {
+        narrative: 'Result of the query:',
+        dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },
+        caveats: ['The answer text cited figures that did not match the result, so it was replaced with the result rows.'],
+        charts: [],
+        answerCheck: { outcome: 'fallback', cited: 2, supported: 0 },
+      };
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      let metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata.answerCheck).toEqual({ outcome: 'fallback', cited: 2, supported: 0 });
+      expect(metadata.caveats).toEqual(explainerOutput.caveats);
+
+      mockDataAgentService.updateAssistantMessage.mockClear();
+      const { answerCheck: _omit, ...withoutCheck } = explainerOutput;
+      mockGraph.invoke.mockResolvedValue({
+        plan: { complexity: 'simple', steps: [] },
+        explainerOutput: withoutCheck,
+        toolCalls: [],
+        tokensUsed: { prompt: 0, completion: 0, total: 0 },
+      });
+      await service.executeAgent(mockChatId, mockMessageId, 'What is the count?', mockUserId, jest.fn());
+      metadata = mockDataAgentService.updateAssistantMessage.mock.calls[0][2] as any;
+      expect(metadata).not.toHaveProperty('answerCheck');
+    });
 
     it('labels the answer when the generated SQL matches a retrieved verified query (DA2.15)', async () => {
       const example = {

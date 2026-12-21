@@ -12,6 +12,7 @@ import {
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
+import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS, GuardSettings } from '../../common/schemas/settings.schema';
 
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
@@ -41,15 +42,35 @@ export interface DataAgentGraphDeps {
    * entry point, as before.
    */
   fastPath?: boolean;
+  /**
+   * Answer-time guards (epic #166): one switch per guard from
+   * `dataAgent.guards`. Absent means every guard at its default
+   * (`DEFAULT_GUARD_SETTINGS`); see `resolveGraphGuards`.
+   */
+  guards?: GuardSettings;
+  /**
+   * `dataAgent.valueIndex.denyPatterns` (DA3.2): the empty-result probe offers
+   * no stored values of a field that matches one. Absent means the defaults.
+   */
+  valueIndexDenyPatterns?: string[];
+}
+
+/** The guards a graph runs with: the deps' guards, or the defaults when absent. */
+export function resolveGraphGuards(deps: Pick<DataAgentGraphDeps, 'guards'>): GuardSettings {
+  return deps.guards ?? DEFAULT_GUARD_SETTINGS;
 }
 
 // ─── Conditional routing after the router (fast path) ───
 function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | 'explainer' | '__end__' {
   const tier = state.routing?.tier;
+  // Concept coverage (DA3.1): the ontology does not hold the question's data
+  if (state.cannotAnswer) return 'explainer';
   if (tier === 'clarify' && state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
     return '__end__';
   }
   if (tier === 'conversational' && state.plan?.complexity === 'conversational') return 'explainer';
+  // Information (DA3.6): answered from the context pack, no SQL
+  if (tier === 'information' && state.plan?.complexity === 'information') return 'explainer';
   if (tier === 'simple' && state.routerQuery?.sql) return 'validate';
   // Analytical, an escalation or a router failure: the full pipeline
   return 'planner';
@@ -68,12 +89,20 @@ function routeAfterPlanner(state: DataAgentStateType): 'grounding' | 'explainer'
   if (!state.plan && state.error) {
     return '__end__';
   }
+  // Concept coverage (DA3.1): the ontology does not hold the question's data
+  if (state.cannotAnswer) {
+    return 'explainer';
+  }
   // Clarification needed — terminate graph early
   if (state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
     return '__end__';
   }
   // Conversational — no data needed, answer directly
   if (state.plan?.complexity === 'conversational') {
+    return 'explainer';
+  }
+  // Information (DA3.6): answered from the context pack, no SQL
+  if (state.plan?.complexity === 'information') {
     return 'explainer';
   }
   // Every data question is grounded (no LLM call) before SQL is generated
@@ -127,14 +156,22 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   const { neoOntologyService, joinPathResolver, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
   const m = resolveGraphModels(deps);
   const fastPath = deps.fastPath === true;
+  // Answer-time guards (epic #166), resolved here for the node factories of
+  // the guard issues.
+  const guards = resolveGraphGuards(deps);
+  void guards;
 
   const base = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))
+    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.requirementsCheck.enabled, guards.information.enabled))
     .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
-    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
-    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
+    .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool, guards.requirementsCheck.enabled))
+    .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, {
+      // Empty-result probe (DA3.2, #169)
+      ...guards.emptyResultProbe,
+      denyPatterns: deps.valueIndexDenyPatterns ?? DEFAULT_VALUE_INDEX_DENY_PATTERNS,
+    }))
     .addNode('verifier', createVerifierNode(m.verifier, sandboxService, emit, tracer, webSearchTool))
-    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool));
+    .addNode('explainer', createExplainerNode(m.explainer, sandboxService, emit, tracer, webSearchTool, { answerNumbers: guards.answerNumbers.enabled }));
 
   // The fast path nodes are added on a loosely typed view of the same graph
   // (addNode mutates it): chaining them onto `base` makes the builder's type
@@ -142,8 +179,8 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool))
-      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.requirementsCheck.enabled, guards.information.enabled))
+      .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer, guards.requirementsCheck.enabled))
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {
         validate: 'validate',

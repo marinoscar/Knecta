@@ -698,3 +698,19 @@ These are proposals. No issue below has been filed. Titles follow `[EPIC <CODE>]
 8. Community test of the Unity branch, `https://github.com/Angel-Shresth/unity-ontology-lab` (OSS branch commit `b71d00c`; unofficial; 8 questions, 1 run each).
 9. Knecta, `docs/research/data-agent-v2.md` (benchmark baseline and final figures, section 7 decisions); `docs/specs/DATA_AGENT.md`, `ONTOLOGY.md`, `SEMANTIC-MODELS.md`, `MCP.md`; `AGENTS.md` (Data Agent rules, issue conventions).
 10. Knecta issues: #108, #146, #147, #148, #163, #164 (`github.com/marinoscar/knecta`).
+
+## 15. Results
+
+Epic #166 (DA3, answer-time guards) built the NVIDIA ideas of section 9.1 and the ambiguous-date rule of #147. The code is described in [DATA_AGENT.md](../specs/DATA_AGENT.md#answer-time-guards-epic-166) and the switches in [SETTINGS.md](../specs/SETTINGS.md#data-agent-answer-time-guards-dataagentguards-epic-166).
+
+| Issue | Idea built | Switch | Default |
+|---|---|---|---|
+| #168 (DA3.1) | Concept coverage: refuse when the ontology has nothing for a measure or entity | `conceptCoverage.enabled` | on |
+| #169 (DA3.2) | Empty-result probe: test each filter alone and repair a literal that matches nothing | `emptyResultProbe.enabled`, `maxFilters` 4 | on |
+| #170 (DA3.3) | Requirements check: year, top N, order, ratio and similar are present in the SQL | `requirementsCheck.enabled` | off |
+| #171 (DA3.4) | Answer numbers: figures in the text come from the result rows | `answerNumbers.enabled` | off |
+| #172 (DA3.5) | Name suggestions in the SQL repair prompt (from `run_sql.py`) | none | always on |
+| #173 (DA3.6) | Information route: answer about the data from the ontology, no query | `information.enabled` | on |
+| #147 | Ambiguous date or join: one clarification | `ambiguousDate.enabled` | on |
+
+**Measurement: pending.** The full benchmark run (issue #174) was not made. The repository's benchmark workflow has no LLM API secret, and run 50708492909 failed with "OPENAI_API_KEY is not set". No accuracy, call-count or latency figure exists for DA3. Until a run is made with the owner's approval of the token budget, the v2 final figures in `data-agent-v2.md` remain the last accepted result, the defaults above are proposals, and `requirementsCheck` and `answerNumbers` stay off. The new benchmark categories `empty_result` and `information` and an offline ambiguous-date regression are in place for that run.

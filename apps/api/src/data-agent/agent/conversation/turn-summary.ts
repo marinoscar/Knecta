@@ -97,6 +97,8 @@ export function buildTurnSummary(input: TurnSummaryInput): TurnSummary | null {
   const { plan, joinPlan, querySpecs, stepResults, dataLineage } = input;
   if (!plan && !stepResults?.length && !dataLineage) return null;
   if (plan?.complexity === 'conversational' && !stepResults?.length) return null;
+  // An information answer (DA3.6) ran no query: nothing for a follow-up to build on
+  if (plan?.complexity === 'information' && !stepResults?.length) return null;
 
   const sql = executedSql(stepResults ?? [], querySpecs ?? []);
 

@@ -1,6 +1,6 @@
 import { AIMessage, HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { DataAgentStateType } from '../state';
-import { GroundedStep, JoinPlanArtifact, QuerySpec, RouterQuery, RoutingInfo } from '../types';
+import { GroundedStep, JoinPlanArtifact, QuerySpec, RequirementCheck, RequirementsReport, RouterQuery, RoutingInfo } from '../types';
 import { EmitFn } from '../graph';
 import { buildRouterPrompt } from '../prompts/router.prompt';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
@@ -8,7 +8,9 @@ import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../utils/simple-query-check';
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
+import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
+import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
 
 /**
  * Simple tier checks (fast path, DA2.13; epic #108 section 6.3 VALIDATE).
@@ -20,6 +22,12 @@ import type { DiscoveryService } from '../../../discovery/discovery.service';
  *     specific violations, then every check again.
  *  4. A second failure escalates once to the analytical tier with the
  *     diagnosis (Planner, grounding, SQL Builder...).
+ *
+ * Requirements check (DA3.3, when `dataAgent.guards.requirementsCheck` is on):
+ * a requirement the question states and the query does not meet is a
+ * violation sent with the same single repair. It never escalates on its own:
+ * still unmet after the repair, the query is accepted and the report records
+ * it (a caveat in the answer).
  *
  * On success the node writes what the rest of the pipeline reads: a one-step
  * plan, a version 2 join plan with the edges used, and the query spec
@@ -33,6 +41,8 @@ interface AttemptOutcome {
   violations: string[];
   /** True when the dry run ran and passed (or was skipped by the driver for this statement). */
   dryRunPassed: boolean;
+  /** The warehouse's dry run error, when the dry run failed (DA3.5). */
+  warehouseError?: string;
 }
 
 function messageOf(err: unknown): string {
@@ -49,6 +59,8 @@ export function createValidateNode(
   databaseName: string,
   emit: EmitFn,
   tracer: DataAgentTracer,
+  /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the checks as before. */
+  requirementsCheck = false,
 ) {
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     const started = Date.now();
@@ -63,13 +75,32 @@ export function createValidateNode(
       repairs: 0,
     };
 
+    // Requirements check (DA3.3): the question's grounded requirements against the query
+    const grounded = requirementsCheck ? state.questionRequirements : null;
+    let requirementsReport: RequirementsReport | null = null;
+    const checkQueryRequirements = (q: RouterQuery, sentBack: boolean): RequirementCheck[] => {
+      if (!grounded) return [];
+      const checked = checkRequirements(grounded.requirements, [q.sql], state.contextPack);
+      requirementsReport = buildRequirementsReport(grounded, checked, sentBack);
+      return checked;
+    };
+
     const escalate = (reason: string, routing: Partial<RoutingInfo>): Partial<DataAgentStateType> => {
       const next: RoutingInfo = { ...baseRouting, ...routing, tier: 'analytical', escalated: true, escalationReason: reason };
       emit({ type: 'route_escalated', phase: 'validate', reason });
       emit({ type: 'phase_artifact', phase: 'validate', artifact: { routing: next } });
       emit({ type: 'token_update', phase: 'validate', tokensUsed: tokens });
       emit({ type: 'phase_complete', phase: 'validate' });
-      return { routing: next, plan: null, routerQuery: null, querySpecs: null, joinPlan: null, currentPhase: 'validate', tokensUsed: tokens };
+      return {
+        routing: next,
+        plan: null,
+        routerQuery: null,
+        querySpecs: null,
+        joinPlan: null,
+        ...(requirementsReport ? { requirementsReport } : {}),
+        currentPhase: 'validate',
+        tokensUsed: tokens,
+      };
     };
 
     try {
@@ -107,7 +138,12 @@ export function createValidateNode(
         try {
           const { data } = await discoveryService.validateQuery(connectionId, q.sql, databaseName);
           if (data.ok) return { check, violations: [], dryRunPassed: true };
-          return { check, violations: [`The warehouse dry run failed: ${data.error}`], dryRunPassed: false };
+          return {
+            check,
+            violations: [`The warehouse dry run failed: ${data.error}`],
+            dryRunPassed: false,
+            warehouseError: data.error,
+          };
         } catch (err) {
           if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') {
             return { check, violations: [`The query is not read-only: ${messageOf(err)}`], dryRunPassed: false };
@@ -120,10 +156,14 @@ export function createValidateNode(
       let outcome = await attempt(query);
       let repairs = 0;
       let firstViolations: string[] | undefined;
+      const requirementViolations = unmetRequirementViolations(checkQueryRequirements(query, false));
+      let repairSuggestions: string[] | undefined;
 
-      if (outcome.violations.length > 0) {
-        firstViolations = outcome.violations;
-        emit({ type: 'simple_check_failed', phase: 'validate', attempt: 1, violations: outcome.violations });
+      if (outcome.violations.length > 0 || requirementViolations.length > 0) {
+        // Unmet requirements go with the other violations into the single repair (DA3.3)
+        const sentViolations = [...outcome.violations, ...requirementViolations];
+        firstViolations = sentViolations;
+        emit({ type: 'simple_check_failed', phase: 'validate', attempt: 1, violations: sentViolations });
 
         // ── One repair call with the specific violations ──
         const routerPrompt = buildRouterPrompt({
@@ -138,13 +178,24 @@ export function createValidateNode(
           previousTurn: state.previousTurn,
           conversationContext: state.conversationContext,
         });
+        // DA3.5: closest real names for an unknown table or column in the dry run error (context pack only)
+        const named = outcome.warehouseError
+          ? suggestRepairNames({
+              error: outcome.warehouseError,
+              databaseType: state.databaseType,
+              datasets: packDetails,
+              datasetsUsed: outcome.check.datasets,
+            })
+          : null;
+        if (named) repairSuggestions = named.suggestions;
         const messages = [
           new SystemMessage(routerPrompt),
           new HumanMessage(state.userQuestion),
           new AIMessage(`route: simple\nquery: ${JSON.stringify(query)}`),
           new HumanMessage(
             'The query was rejected by these checks:\n' +
-              outcome.violations.map((v) => `- ${v}`).join('\n') +
+              sentViolations.map((v) => `- ${v}`).join('\n') +
+              (named ? `\n\n${formatNameSuggestions(named)}` : '') +
               '\n\nReturn the corrected query for the same question. Fix every violation; join only through declared relationships, ' +
               'use only columns from the schemas, and report datasetsUsed, relationshipsUsed and measureDatasets exactly.',
           ),
@@ -166,17 +217,20 @@ export function createValidateNode(
         repairs = 1;
         if (!repaired) {
           return escalate(
-            `the query failed its checks and the repair ${repairError ? `call failed (${repairError})` : 'returned no query'}: ${outcome.violations.join(' ')}`,
-            { repairs, violations: firstViolations },
+            `the query failed its checks and the repair ${repairError ? `call failed (${repairError})` : 'returned no query'}: ${sentViolations.join(' ')}`,
+            { repairs, violations: firstViolations, ...(repairSuggestions ? { repairSuggestions } : {}) },
           );
         }
         query = repaired;
         outcome = await attempt(query);
+        // Still unmet after the repair: accepted, recorded, stated as a caveat (no third call)
+        checkQueryRequirements(query, requirementViolations.length > 0);
         if (outcome.violations.length > 0) {
           emit({ type: 'simple_check_failed', phase: 'validate', attempt: 2, violations: outcome.violations });
           return escalate(`the query failed its checks twice: ${outcome.violations.join(' ')}`, {
             repairs,
             violations: firstViolations,
+            ...(repairSuggestions ? { repairSuggestions } : {}),
           });
         }
       }
@@ -245,6 +299,7 @@ export function createValidateNode(
         repairs,
         ...(firstViolations ? { violations: firstViolations } : {}),
         ...(check.fanOut ? { fanOut: check.fanOut.classification } : {}),
+        ...(repairSuggestions ? { repairSuggestions } : {}),
       };
 
       emit({ type: 'phase_artifact', phase: 'validate', artifact: { ...joinPlan, querySpecs: [querySpec], routing } });
@@ -257,6 +312,7 @@ export function createValidateNode(
         plan,
         joinPlan,
         querySpecs: [querySpec],
+        ...(requirementsReport ? { requirementsReport } : {}),
         currentPhase: 'validate',
         tokensUsed: tokens,
       };

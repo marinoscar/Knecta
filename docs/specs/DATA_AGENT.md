@@ -1,6 +1,6 @@
 # Data Agent Specification
 
-This is the specification of the Data Agent, version 2 (epic [#108](https://github.com/marinoscar/Knecta/issues/108)). It describes what the code does. The audit and research that led to this design, and the benchmark numbers, are in [docs/research/data-agent-v2.md](../research/data-agent-v2.md). The graph the agent reads is specified in [ONTOLOGY.md](ONTOLOGY.md).
+This is the specification of the Data Agent, version 2 (epic [#108](https://github.com/marinoscar/Knecta/issues/108)) with the answer-time guards of epic [#166](https://github.com/marinoscar/Knecta/issues/166). It describes what the code does. The audit and research that led to this design, and the benchmark numbers, are in [docs/research/data-agent-v2.md](../research/data-agent-v2.md). The graph the agent reads is specified in [ONTOLOGY.md](ONTOLOGY.md).
 
 ## Table of Contents
 
@@ -45,7 +45,10 @@ flowchart TD
   G0 --> R["Router (LLM, structured)<br/>route, and the SQL for a simple question"]
   R -->|"clarify"| C["Ask the user<br/>(status clarification_needed)"]
   R -->|"conversational"| E
-  R -->|"simple"| V["Validate (no LLM)<br/>datasets, joins, columns, fan-out, dry run"]
+  R -->|"information"| E
+  R -->|"missing concept (guard)"| E
+  R -->|"ambiguous date or join (guard)"| C
+  R -->|"simple"| V["Validate (no LLM)<br/>datasets, joins, columns, fan-out, dry run,<br/>requirements (guard)"]
   V -->|"failed once"| RP["One repair call"]
   RP --> V
   V -->|"passed"| X
@@ -53,18 +56,36 @@ flowchart TD
   R -->|"analytical, or router failed"| P["Planner (LLM, structured)<br/>plan, clarification"]
   P -->|"clarification needed"| C
   P -->|"conversational"| E
+  P -->|"information"| E
+  P -->|"missing concept (guard)"| E
   P -->|"data question"| G["Grounding per step (no LLM)<br/>resolve join tree, fan-out class"]
   G -->|"cannot answer"| E
   G --> S["SQL Builder (LLM, structured)<br/>join check, one regeneration"]
   S -->|"cannot answer"| E
-  S --> X["Executor<br/>read-only check, dry run, one repair,<br/>run with row cap, chart in code"]
+  S --> X["Executor<br/>read-only check, dry run, one repair (with name suggestions),<br/>run with row cap, empty-result probe (guard), chart in code"]
   X --> VF["Verifier<br/>code checks; LLM checks on analytical"]
   VF -->|"failed, fewer than 3 revisions"| S
   VF --> E["Explainer (LLM, streamed)<br/>caveats, lineage"]
-  E --> A["Answer"]
+  E -->|"answer numbers (guard, off by default)"| A["Answer"]
 ```
 
-The first Grounding box is `GroundingService.buildContextPack`; it runs before the graph starts. The second is the graph's `grounding` node, which resolves the join tree of each step the Planner defined. With `dataAgent.fastPath.enabled` off, the graph starts at the Planner and the Router and Validate nodes do not exist. Both grounding stages are described in sections 3 and 4.
+The first Grounding box is `GroundingService.buildContextPack`; it runs before the graph starts. The second is the graph's `grounding` node, which resolves the join tree of each step the Planner defined. With `dataAgent.fastPath.enabled` off, the graph starts at the Planner and the Router and Validate nodes do not exist. Both grounding stages are described in sections 3 and 4. The boxes marked "guard" are the answer-time guards of epic #166 (below); each has a switch under `dataAgent.guards`.
+
+### Answer-time guards (epic #166)
+
+Seven guards act at answer time. Each has a switch under `dataAgent.guards` (see [SETTINGS.md](SETTINGS.md#data-agent-answer-time-guards-dataagentguards-epic-166)), is a pure check or a bounded step, and records its outcome in the message metadata. With a switch off, the agent behaves as before that guard existed.
+
+| Guard | Switch, default | Where it runs | Extra LLM calls | Metadata | Caveat or answer text |
+|---|---|---|---|---|---|
+| Concept coverage (DA3.1, #168) | `conceptCoverage.enabled`, on | After the Router and after the Planner (code check on `requiredConcepts`) | 0 | `routing.conceptCoverage` `{ checked, missing }`; `cannotAnswer.missingConcepts` | Refusal in code: "I cannot answer this question: the data available to me has nothing for ..."; if the model gave no concepts: "The check that the ontology holds every concept of the question did not run; ..." |
+| Ambiguous date (#147) | `ambiguousDate.enabled`, on | Router node, simple tier only | 0 | `routing.ambiguousDate` | Clarification "Which date should the time grouping or filter use: ...?"; at round 3: "The question did not say which date field to use (...); the answer uses ...." |
+| Empty-result probe (DA3.2, #169) | `emptyResultProbe.enabled`, on; `maxFilters` 4 | Executor, after a step with no rows or one 0/NULL aggregate row | 0 or 1 (`empty_result_repair`) | `stepResults[].emptyResultProbe`; Verifier check `empty_result_probe` | "Filter <col> <op> <from> matched no rows; used <to>."; "No rows: the filter on <cols> matches no rows on its own, ..." |
+| Requirements check (DA3.3, #170) | `requirementsCheck.enabled`, **off** | Validate (simple tier), SQL Builder (analytical) | 0 (reuses the one repair or regeneration) | `metadata.requirements` | "The question asks for 2024 (...); the query does not filter on that year." and one per requirement kind |
+| Answer numbers (DA3.4, #171) | `answerNumbers.enabled`, **off** | Explainer, after the stream, data answers only | 0 when ok, 1 on rewrite or fallback (`narrative_rewrite`) | `metadata.answerCheck` | "The answer text was regenerated because its figures did not match the result."; "... was replaced with the result rows." |
+| Repair suggestions (DA3.5, #172) | none (always on) | Executor and Validate repair prompts | 0 | `stepResults[].repairSuggestions`, `routing.repairSuggestions` | none |
+| Information route (DA3.6, #173) | `information.enabled`, on | Router or Planner, then the Explainer | 1 (`information_narrative`, instead of the data path) | `routing.route`/`tier` `information` | "Answered from the ontology's definitions; no data was queried." |
+
+Details are in the sections named under "Where it runs": routing in section 2, repair in section 5, the Executor in section 6, the Verifier in section 7, the Explainer in section 8, metadata in section 11 and caveats in section 15. Two of the guards (`requirementsCheck`, `answerNumbers`) stay off until the benchmark has measured their false alarms (section 14).
 
 ---
 
@@ -77,9 +98,14 @@ With `dataAgent.fastPath.enabled` on (the default), the graph starts at the **Ro
 | `conversational` | No data needed | Router, Explainer | 2 |
 | `clarify` | A critical ambiguity | Router, then the answer is a clarification (section 10) | 1 |
 | `simple` | One SQL statement answers it, any number of joins | Router (with SQL), Validate, Executor, Verifier (code checks), Explainer | 2 (`route`, `narrative`); 3 with one repair |
+| `information` | The question asks what the data contains, what a term or metric means, or how datasets relate (`guards.information.enabled`) | Router (or Planner), Explainer; no grounding step, SQL Builder, Executor, Verifier or warehouse access | 2 (`route`, `information_narrative`) |
 | `analytical` | Several queries, Python or statistics | Router, Planner, grounding, SQL Builder, Executor, Verifier, Explainer | 4 or more |
 
 Rules that follow from the code:
+
+- **Information route (DA3.6).** A fifth route, `information`: "the question asks what the data contains, what a term or metric means, or how datasets relate; it does not ask for values from the warehouse". When unsure the router chooses a data route. The Planner has the same value as `complexity` (also with the fast path off). The Explainer answers from the context pack alone (section 8). With the guard off, the route, schema and prompts are exactly those of before, and a stray `information` from the model becomes `analytical`.
+- **Concept coverage (DA3.1).** With the guard on, the Router and Planner outputs carry `requiredConcepts` (`phrase`, `kind` measure, entity, attribute or filter_value, `mappedTo`). After the Router and after the Planner (non-conversational), `utils/concept-coverage.ts` decides in code: a measure or entity that matches no dataset, field, metric, synonym or retrieval hit is missing, and the run goes to the Explainer with `cannotAnswer` (reason `no_matching_data`, `missingConcepts`); no grounding, SQL or clarification. An attribute or filter value that is not covered is left to the later checks, not refused. A concept that shares no word with the question is ignored. A missing concept is missing data, not an ambiguity: the prompt section "Required Concepts and Missing Data" tells the model not to ask about it and not to substitute another column. New edges: Router to Explainer and Planner to Explainer when `cannotAnswer` is set.
+- **Ambiguous date or join (#147).** With the guard on, the router node checks a simple-tier query in code (no LLM call). If the question has a time grouping or filter (monthly, per year, "in 2024", Q1, last 30 days) and the query's datasets reach two or more date fields (`dimension.is_time` or a date/timestamp type; keys and technical columns such as `created_at` are dropped when a business date exists), or two declared relationships join the same pair of datasets and the query used only some, the route becomes `clarify` with one question, for example "Which date should the time grouping or filter use: order date (orders.order_date) or ship date (orders.ship_date)?". The answer is read from the question, then from a preference, then from the previous turn's SQL (`resolvedBy`). At clarification round 3 the query runs with the assumption stated as a caveat. The analytical tier relies on the prompt rule "Which date field or join" and the Planner's clarification.
 
 - **Clarification.** The router uses the Planner's clarification rules (`prompts/clarification.prompt.ts`). `clarify` without questions, or at clarification round 3 or later, does not ask: the router's query is used when there is one, otherwise the question goes to the Planner.
 - **No query, no simple tier.** A `simple` route without a query escalates to `analytical` (`route_escalated`). If both router attempts fail, the run escalates to the Planner.
@@ -99,13 +125,21 @@ With the setting off, START goes to the Planner and every question takes the Pla
 ```typescript
 metadata.routing?: {
   fastPath: boolean;           // false when the setting was off
-  route: 'simple' | 'analytical' | 'conversational' | 'clarify' | null;  // the router's answer; null: router failed or fast path off
-  tier: 'simple' | 'analytical' | 'conversational';  // where the question was answered
+  route: 'simple' | 'analytical' | 'conversational' | 'information' | 'clarify' | null;  // the router's answer; null: router failed or fast path off
+  tier: 'simple' | 'analytical' | 'conversational' | 'information';  // where the question was answered
   escalated: boolean;
   escalationReason?: string;
   repairs: number;             // 0 or 1
   violations?: string[];       // the first attempt's check failures
   fanOut?: string;             // classification of the simple query's join tree
+  conceptCoverage?: { checked: boolean; missing: string[] };  // DA3.1; absent when the guard is off
+  ambiguousDate?: {            // #147; absent when the guard or the fast path is off
+    checked: boolean; skippedReason?: string; timeIntent: boolean;
+    candidates: string[]; joinAlternatives: string[];   // "dataset.field"
+    resolvedBy: 'question' | 'preference' | 'previous_turn' | null; resolvedTo: string[];
+    clarified: boolean; roundLimitReached?: boolean; assumed?: string;
+  };
+  repairSuggestions?: string[];  // DA3.5; names offered to the simple-query repair
 }
 ```
 
@@ -347,6 +381,7 @@ Before any query runs, the Executor validates it (section 6): the read-only vali
 - A `LIMIT` the repair adds is removed (`stripAddedLimit`).
 - The repaired SQL is dry-run again. If that fails too, the step fails with `SQL Error: ...` and nothing runs unvalidated.
 - A connection error is not repaired.
+- **Name suggestions (DA3.5, #172).** When the error names an unknown column or table, `utils/name-suggestions.ts` reads it per dialect (PostgreSQL, Snowflake, MySQL, SQL Server, Databricks, DuckDB for S3 and Azure Blob) and ranks the names of the context pack (dataset YAML `fields[].name`, query datasets first, then dataset sources) by Damerau-Levenshtein similarity (at least 0.6, at most 3). The repair prompt gets "Unknown name: <x>. Closest names in the ontology: a, b, c." or, when none is close, "Unknown name: <x>. No similar name exists in the ontology. Do not substitute an unrelated column: use only names from the schemas." It sits under "## Unknown Name" after "## Error Message" in the Executor, and is appended to the `simple_query_repair` message in Validate. An unrecognised error leaves the prompt unchanged. There is still at most one repair, no new LLM call, no setting and no caveat. Ported from NVIDIA `run_sql.py` `_suggest` (Apache-2.0).
 - The result records `repaired`, `originalSql` and `repairedSql`, and the Explainer states the repair as a caveat.
 
 ---
@@ -368,6 +403,8 @@ The Executor (`nodes/executor.node.ts`) runs the plan's steps in dependency orde
 **Early results.** As soon as a SQL step returns, the Executor emits `step_result` (`{ stepId, columns, rows (at most 50), rowCount, truncated }`) so the UI can show a table while the Explainer is still writing.
 
 **Charts** are built in code from the rows (section 8). **Python steps** (strategy `python`, or `sql_then_python` without a chart type) still use an LLM-written script (`purpose` `python_gen_step_N`) run in the sandbox service with a 30 s timeout; they are the only part of the Executor that makes a model call besides repair.
+
+**Empty-result probe (DA3.2, #169).** With `dataAgent.guards.emptyResultProbe.enabled` on, a step that returns no rows, or one aggregate row of 0 or NULL with no GROUP BY, whose SQL has a WHERE or HAVING, is probed once (never on an error, a truncated result or a reconcile query). A conservative tokenizer (no SQL parser) extracts the literal filters of the main statement (`=`, `IN`, `LIKE`, `ILIKE`, `BETWEEN`, `>=`, `<=`, `>`, `<`); OR groups, subqueries, expressions, negations, literals on the left, CTE conditions and set operators are skipped and counted (`unparsed`). Up to `maxFilters` filters are run alone, in order, as `SELECT 1 FROM <table> WHERE <filter> LIMIT 1` (`TOP 1` on SQL Server) through `runValidatedQuery` without repair. For a filter that matches nothing, the probe collects evidence: the pack's value index, else `DISTINCT` values by case-insensitive equality, then `LIKE '%literal%'`, then a sample of 5; MIN and MAX for numbers and dates. Fields that match `dataAgent.valueIndex.denyPatterns`, or are sensitive, give no values and are reported unmatched without repair. One repair call (`empty_result_repair`, trace phase `executor`, the `repair` phase model) may change only the unmatched literals (checked token by token); it is kept only if it returns rows. Events: `tool_start` and `tool_end` named `empty_result_probe` (counts and column names); a kept repair adds a `query_database` call with the repaired SQL. The probe time is `warehouse.probeMs`. The probe writes no log or audit entry; literals appear only in message metadata and traces.
 
 A step that fails records its `error` and the other steps still run; every failure reaches the Explainer as `Step N error: ...`. A Python step uses the rows of the latest step it depends on as its input.
 
@@ -403,12 +440,21 @@ A check that cannot run is never `passed` (audit finding F11).
    | `fan_out_reconcile` | For `fan_out` and `multi_fact` steps, the total of each additive measure in the result must equal the reconcile query's total within 0.5%. Not applicable for safe steps, without a reconcile total, or when the result was truncated. | `failed` (states the ratio) |
    | `truncated` | The result hit the row cap. | `finding` |
 
+   A sixth check, `empty_result_probe`, is added when the probe ran (section 6): `ok` for a genuinely empty result, `finding` when a filter was repaired or matches nothing, `not_applicable` when inconclusive; it never fails the report.
+
    Outcomes: `ok` (ran, nothing found), `finding` (a caveat for the Explainer, not a failure), `failed` (the result is wrong), `not_applicable`. Any `failed` check makes the report `failed` with their messages as the diagnosis, and the LLM is not called.
 3. **LLM-written Python, analytical questions only.** When the plan's `complexity` is `analytical` and the plan has acceptance checks that the code checks do not already cover (`uncoveredAcceptanceChecks` filters out row count, uniqueness, null keys, double counting and truncation), one LLM call (`purpose` `verification_code`, the `verifier` phase model) writes Python that runs in the sandbox. Each step's full result is written to a file in the sandbox and available as `RESULT_FILES[stepId]` (JSON with `columns` and `rows`); the prompt lists what the code checks already established. The last stdout line must be JSON `{ passed, checks[] }`. Output that cannot be parsed, no code, or an error gives `inconclusive` (`parse_warning`, `no_code`, `error_bypass`) while the code checks stand.
 
 For a simple question with passing code checks the report is `passed` and no LLM call is made. With no structured result at all it is `inconclusive` (`no_query_result`).
 
 `routeAfterVerifier` returns to the SQL Builder only for `failed` with fewer than 3 revisions used; otherwise the run goes to the Explainer with whatever the report says.
+
+### Requirements check (DA3.3, #170)
+
+With `dataAgent.guards.requirementsCheck.enabled` on (off by default), the Router and Planner outputs also carry `requirements`: what the question states explicitly (kinds `filter_value`, `year`, `date_range`, `relative_window`, `top_n`, `order`, `distinct`, `ratio`, `scale`, `quantifier`, `output`). `utils/question-requirements.ts` grounds each one in the question text (the phrase must appear in it, at most 20 are kept, ungrounded or duplicate ones are dropped and counted) and checks the SQL with a tokenizer (comments ignored, strings matched apart): a year in a literal, `LIMIT`/`TOP`/`FETCH FIRST`/`ROW_NUMBER` for a top N, `ORDER BY`, `DISTINCT` or `GROUP BY`, a division for a ratio, `HAVING` or `NOT EXISTS` for a quantifier, a current-date function or interval for a relative window, a literal or value-index match for a filter value. Each requirement is `met`, `unmet`, `inconclusive` or `not_checked`. There is no new LLM call:
+
+- **Simple tier.** Unmet requirements join the violation list of the existing single repair (`simple_query_repair`). They never escalate on their own; if still unmet after the repair, the query is accepted with a caveat.
+- **Analytical tier.** They are an input to the existing one regeneration (`query_generation_requirements_retry` when only requirements triggered it). A failed regeneration keeps the original with a caveat. A requirement never causes `cannotAnswer`.
 
 ### Caveats from verification
 
@@ -427,9 +473,15 @@ The Explainer (`nodes/explainer.node.ts`) writes the answer. It has four cases:
 | Conversational plan | One LLM call (`conversational_narrative`) from the conversation and preferences; no data. |
 | `cannotAnswer` from `sql_generation_failed` | A fixed text, no LLM call. |
 | Any other `cannotAnswer` | A template that states the reason and lists the available datasets (at most 200); no LLM call. |
+| Concept coverage refusal | Written in code, no LLM call: the missing concepts in the user's words, up to 5 related datasets with their descriptions and a suggestion (DA3.1). |
+| Information plan or route | One streamed call (`information_narrative`, no web search) over a prompt built in code from the context pack only (DA3.6); see below. |
 | Data answer | One LLM call (`narrative`) over the plan, the step results, the verification report, the conversation and the preferences. |
 
 For a data answer the prompt starts with a "Limitations" block that the model **must** state: `buildResultCaveats` (`utils/result-caveats.ts`) produces one line for each of a repaired step, a result truncated at the row cap (500), a step of which only the first 100 rows were used, and a verification that failed, was skipped or was inconclusive. The same lines, followed by `Assumption: ...` for each plan ambiguity, `Step N error: ...` for each failed step and the chart notes, are stored as `metadata.caveats`.
+
+**Information answers (DA3.6).** `buildInformationPrompt` (`utils/information.ts`) takes the model context, every pack dataset (candidates first) with table, description, label, synonyms, matched fields and up to 40 other field names, the matched metrics with expressions and up to 10 others, the declared relationships between pack datasets (or a line saying no declared path exists), the value-index values of pack datasets and, for a follow-up, the conversation. The instructions say: state when nothing relevant exists, never invent, give no warehouse values other than those listed, write no SQL. The caveat is "Answered from the ontology's definitions; no data was queried." The lineage has the datasets and joins, `rowCount` null and no steps; no `turnSummary` is stored. An empty pack (no dataset and no metric) is a `cannotAnswer` (`no_matching_data`, `missingConcepts` `[]`) in code.
+
+**Answer numbers (DA3.4, #171, off by default).** With `dataAgent.guards.answerNumbers.enabled` on, after the stream ends for a data answer `checkAnswerNumbers` (`utils/answer-numbers.ts`, pure code, ported from NVIDIA `answer_numbers.py`) compares the figures the text cites with the full result rows (up to 500, not the 100 of the prompt). Years, dates, times, ordinals, list numbers, integers 0 to 10 and numbers that appear in the question, SQL or caveats are ignored. A figure is supported when it is a cell, the row count, a column sum, minimum, maximum or average, or (up to 20 rows) a difference, ratio, percent change or share of the total, rounded to the written precision or within 1%. The check fails only when the rows hold numbers, the answer cites at least one, and none is supported. Then one non-streamed call (`narrative_rewrite`) rewrites the answer from the rows and the result is rechecked; if it fails again, the answer is replaced by "Result of the query:" and up to 10 rows. The final `text` event replaces the streamed chunks. Outcome `not_applicable` covers no data steps, no numeric rows, a truncated result or more than 24,000 characters of rows.
 
 The Explainer builds `dataLineage` in code (no LLM): the datasets named in the plan, the joins of the join plan with their ON columns, the time window, filters and grain from the plan, and the total row count.
 
@@ -541,15 +593,17 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `toolCalls` | `query_database`, `run_python`, `create_chart` and `reconcile_query` calls with arguments and a short result | kept |
 | `tokensUsed` | summed `prompt`, `completion`, `total` | kept |
 | `datasetsUsed` | names of the datasets in the context pack | kept |
-| `plan` | `PlanArtifact` (complexity, intent, metrics, dimensions, time window, filters, grain, steps with `chartType`, ambiguities, clarification fields, `followUpOf`) | kept |
+| `plan` | `PlanArtifact` (complexity, which may be `information` with no steps, intent, metrics, dimensions, time window, filters, grain, steps with `chartType`, ambiguities, clarification fields, `followUpOf`) | kept |
 | `joinPlan` | `JoinPlanArtifact` version 2: `steps` (grounded steps: status, tree or alternatives, warnings, `relationshipsUsed`), `warnings`, `timings`; older messages have the earlier shape (`relevantDatasets`, `joinPaths`) | changed |
-| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile` | changed |
+| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile`, `emptyResultProbe` (`filters`, `unmatched`, `repaired`, `outcome` genuine_empty, repaired, unmatched or inconclusive, `unparsed`, `overCap`, `probeErrors`, `changes`, `probeMs`), `repairSuggestions` | changed |
 | `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` (code checks add `outcome`, `stepId`, `source`) | changed (`status`, code checks) |
 | `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` | new |
-| `routing` | the tier, route, escalation and repairs (section 2); absent on older messages | new |
+| `routing` | the tier, route, escalation and repairs (section 2); absent on older messages. Adds `conceptCoverage`, `ambiguousDate`, `repairSuggestions` and the `information` route and tier | changed |
+| `requirements` | `extracted`, `dropped`, `checked[]` (`kind`, `phrase`, `outcome`), `sentBack`; only with `requirementsCheck` on, absent on clarification and planning failures (section 7) | new |
+| `answerCheck` | `outcome` (`ok`, `rewritten`, `fallback`, `not_applicable`), `cited`, `supported`; only with `answerNumbers` on, absent on conversational and cannot-answer messages. Logged as `answer_check outcome=... cited=... supported=... messageId=...` | new |
 | `caveats` | the limitations the answer must state (section 8) | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
-| `cannotAnswer` | `reason`, `detail`, missing datasets or joins, available datasets | changed |
+| `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
 | `discovery` | the `discovery_complete` summary | changed |
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
@@ -605,9 +659,9 @@ Prompts in traces contain what the model saw, including schema text and value-in
 
 The benchmark measures the agent on a fixed, invented retail warehouse, so a change to prompts, routing or grounding can be judged on numbers instead of impressions. It lives in `apps/api/test/benchmark/`; the complete usage guide is in [TESTING.md](../TESTING.md#data-agent-benchmark).
 
-**What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up` and `cannot_answer`. The question set is `questions.yaml` (76 questions).
+**What it measures.** For each question and run: whether the result matches the reference (accuracy), duration, time to first text, LLM call count, tokens, revisions, fallbacks, whether the Verifier was bypassed, retrieval recall and the median time of each phase. Reports are grouped by category: `single_table`, `join_2`, `join_3_4`, `metric`, `filter_literal`, `time`, `fan_out`, `ambiguous_join`, `follow_up`, `cannot_answer`, and since epic #166 `empty_result` (3 questions) and `information` (4). The question set is `questions.yaml` (76 questions before epic #166, plus the 7 new ones).
 
-**How questions are graded.** The runner calls `executeAgent`, takes the SQL behind the final answer from the event stream, runs it on the fixture and compares its result with `referenceSql` (`lib/compare.ts`: columns are matched by value rather than by name, rows in any order unless the reference orders them, numbers within a tolerance of 1e-6). Questions with `expect: cannot_answer` or `expect: clarification` pass only when the agent refuses or asks.
+**How questions are graded.** The runner calls `executeAgent`, takes the SQL behind the final answer from the event stream, runs it on the fixture and compares its result with `referenceSql` (`lib/compare.ts`: columns are matched by value rather than by name, rows in any order unless the reference orders them, numbers within a tolerance of 1e-6). Questions with `expect: cannot_answer` or `expect: clarification` pass only when the agent refuses or asks. `expect: information` passes only when the answer is an information answer (tier or `plan.complexity` `information`, no `cannotAnswer`), `finalSql` is null and no `query_database` call was made.
 
 **How to run it.** It needs PostgreSQL, Neo4j and an LLM key, and it spends tokens.
 
@@ -649,7 +703,14 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 `reports/da2-13-comparison.md` compares the fast path off and on over the 50 questions both runs completed: 98.0% against 100%, median LLM calls 4 against 2, median total time 38.8 s against 6.2 s, median time to first text 37.4 s against 5.4 s. The fast-path-off run was stopped at 50 of 76 questions to control cost, so there is no full 76-question run with it off. In the final run 74 questions took 2 LLM calls and 2 took 3 (one repair); the fallback rate and the Verifier bypass rate were 0%.
 
-**Two categories are below the baseline** with the fast path on: `ambiguous_join` (62.5% against 75.0%) and `cannot_answer` (0.0% against 14.3%). The failures are questions that expect a clarification or a refusal and get an answer, plus one result mismatch (`aj_orders_shipped_by_month_2024`). The rule above ("no category may fall below the last accepted run without an explanation") is therefore not met; these are known gaps, not explained away (section 15). The p90 durations include runs that stalled on the network for more than 290 s (2 in the final run), so the p50 values describe the typical question better.
+**Epic #166 (DA3): not measured.** The full run planned in issue #174 was **not run**. The repository's benchmark workflow has no LLM API secret: run 50708492909 failed with "OPENAI_API_KEY is not set". There are therefore no DA3 numbers: the table above is still the last accepted run, and the new categories `empty_result` and `information` have no result. The guards at their proposed defaults (section 1) are unmeasured against the targets (`cannot_answer` at least 14.3%, `ambiguous_join` at least 75.0%, every other category at or above its v2 value, LLM calls p50 of 2, total time p50 within 10% of 6.9 s), and `requirementsCheck` and `answerNumbers` stay off until a run gives their false-alarm, rewrite and fallback counts. The offline ambiguous-date regression (`test/benchmark/__tests__/ambiguous-date.spec.ts`) covers #147 without an LLM.
+
+| | v2 final | DA3 |
+|---|---|---|
+| Accuracy, total time, LLM calls | see above | Not run (no LLM secret) |
+| `cannot_answer`, `ambiguous_join`, `empty_result`, `information` | 0.0%, 62.5%, n/a, n/a | Not run |
+
+**Two categories are below the baseline** with the fast path on: `ambiguous_join` (62.5% against 75.0%) and `cannot_answer` (0.0% against 14.3%). The failures are questions that expect a clarification or a refusal and get an answer, plus one result mismatch (`aj_orders_shipped_by_month_2024`). The rule above ("no category may fall below the last accepted run without an explanation") is therefore not met; these are known gaps, not explained away (section 15). Epic #166 targets both (concept coverage, ambiguous date), but that is not yet shown by a run. The p90 durations include runs that stalled on the network for more than 290 s (2 in the final run), so the p50 values describe the typical question better.
 
 ---
 
@@ -669,6 +730,9 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 - **Dead code left in place.** The `ChartSpecSchema` export in `executor.node.ts`, the Executor's unused `structuredLlm` parameter, the `chart` phase-model key and `TurnSummary.verifiedQueryId` (which nothing sets) are vestigial.
 - **The graph endpoint returns embeddings.** `GET /api/ontologies/:id/graph` includes each node's embedding vector.
 - **Fast path regressions.** With the fast path on, the router answers some questions that should be clarified or refused: `ambiguous_join` is 62.5% (baseline 75.0%) and `cannot_answer` is 0.0% (baseline 14.3%) in the benchmark. Switching `dataAgent.fastPath.enabled` off restores the Planner entry for every question.
+- **The guards are unmeasured.** The DA3 guards (section 1) are covered by unit tests, but no full benchmark run exists for them (section 14). `requirementsCheck` and `answerNumbers` are off for that reason.
+- **Guard limits.** Concept coverage can refuse a question the ontology could answer when its synonyms are sparse (rollback: turn the switch off). The ambiguous-date check can add clarifications on ontologies with sparse metadata, does not inspect alternatives through different bridge tables in code, and covers the simple tier only. The empty-result probe uses a tokenizer, not a SQL parser, so OR groups, subqueries and negations are skipped (`unparsed`), and it adds warehouse queries (up to `maxFilters`). The requirements check is syntactic: it sees that a `LIMIT 5` exists, not that it is right; `scale` and `output` are not checked. The answer-numbers check is narrow: extra figures next to a supported one pass. Name suggestions come only from the context pack.
+- **Caveat texts for the guards** are listed in the guards table in section 1; each is added to `metadata.caveats` with the result caveats of section 8.
 - **Benchmark coverage.** One run per question with a single model; the fast-path-off run is partial (50 of 76 questions); p90 durations include stalled network runs.
 - **Not built.** `Field.dataType` (planned in the epic) is not in the graph. There is no deep-research tier (parallel sub-questions).
 

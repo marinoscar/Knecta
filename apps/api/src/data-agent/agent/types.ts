@@ -42,7 +42,8 @@ export interface PlanStep {
 }
 
 export interface PlanArtifact {
-  complexity: 'simple' | 'analytical' | 'conversational';
+  /** `information` (DA3.6): answered from the context pack's definitions, no SQL; only when the information guard is on. */
+  complexity: 'simple' | 'analytical' | 'conversational' | 'information';
   intent: string;
   metrics: string[];
   dimensions: string[];
@@ -62,6 +63,10 @@ export interface PlanArtifact {
    * older stored plans still parse.
    */
   followUpOf?: 'previous' | null;
+  /** Concepts the question needs, labelled against the context pack (DA3.1); only when the concept coverage guard is on. */
+  requiredConcepts?: RequiredConcept[];
+  /** Explicit requirements the question states (DA3.3); only when the requirements check guard is on. */
+  requirements?: QuestionRequirement[];
 }
 
 // ─── Grounding Artifacts (formerly Navigator) ───
@@ -225,6 +230,14 @@ export interface StepResult {
    * classification is not safe and the SQL Builder supplied `reconcileSql`.
    */
   reconcile?: { sql: string; columns: string[]; row: unknown[] | null; error?: string };
+  /** Empty-result probe (DA3.2): set when the query returned no rows and its filters were probed. */
+  emptyResultProbe?: EmptyResultProbeInfo;
+  /**
+   * Closest ontology names given to the repair call (DA3.5) when the dry run
+   * failed on an unknown table or column; empty when none was similar enough.
+   * Names only. Absent when the error named no unknown table or column.
+   */
+  repairSuggestions?: string[];
 }
 
 /** A step's query result as data (DA2.8), bounded by the row cap. */
@@ -313,6 +326,21 @@ export interface ExplainerOutput {
   dataLineage: DataLineage;
   caveats: string[];
   charts: string[];
+  /** Answer numbers check (DA3.4); set only when `dataAgent.guards.answerNumbers.enabled` and the answer is a data answer */
+  answerCheck?: AnswerCheckMetadata;
+}
+
+/**
+ * Outcome of the answer numbers check (DA3.4, #171): `ok` (the answer cites
+ * supported numbers, or none), `rewritten` (failed, one rewrite passed),
+ * `fallback` (failed twice or the rewrite errored: row-based answer),
+ * `not_applicable` (no numeric rows, truncated or oversized result).
+ * `cited` and `supported` count the numbers of the accepted text's check.
+ */
+export interface AnswerCheckMetadata {
+  outcome: 'ok' | 'rewritten' | 'fallback' | 'not_applicable';
+  cited: number;
+  supported: number;
 }
 
 // ─── Cannot Answer Artifact ───
@@ -325,6 +353,8 @@ export interface CannotAnswerArtifact {
   missingDatasets?: string[];
   missingJoins?: string[];
   availableDatasets?: string[];
+  /** Concepts of the question the ontology does not hold, in the user's words (reason `no_matching_data`, DA3.1). */
+  missingConcepts?: string[];
 }
 
 // ─── Tool Call Tracking ───
@@ -390,8 +420,10 @@ export type DataAgentEventType =
  * - `clarify`: a critical ambiguity; stop and ask (existing framework and round limit)
  * - `simple`: one SQL statement answers the question, any number of joins, no Python
  * - `analytical`: several queries, Python or statistical work (the full pipeline)
+ * - `information` (DA3.6): what the data contains, what a term or metric means,
+ *   how datasets relate; answered from the context pack, no SQL (information guard on)
  */
-export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical';
+export type RouterRoute = 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
 
 /** The query the router writes for the simple tier. */
 export interface RouterQuery {
@@ -420,6 +452,10 @@ export interface RouterOutput {
   clarificationQuestions: Array<{ question: string; assumption: string }>;
   followUpOf?: 'previous' | null;
   query?: RouterQuery | null;
+  /** Concepts the question needs, labelled against the context pack (DA3.1); only when the concept coverage guard is on. */
+  requiredConcepts?: RequiredConcept[];
+  /** Explicit requirements the question states (DA3.3); only when the requirements check guard is on. */
+  requirements?: QuestionRequirement[];
 }
 
 /**
@@ -432,7 +468,7 @@ export interface RoutingInfo {
   fastPath: boolean;
   /** The router's choice; null when the fast path is off or the router failed. */
   route: RouterRoute | null;
-  tier: 'conversational' | 'clarify' | 'simple' | 'analytical';
+  tier: 'conversational' | 'clarify' | 'simple' | 'analytical' | 'information';
   /** True when the simple tier failed its checks twice (or the router failed) and the analytical tier answered. */
   escalated: boolean;
   /** Why the question escalated (the checks that failed, or the router error). */
@@ -443,6 +479,15 @@ export interface RoutingInfo {
   violations?: string[];
   /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
   fanOut?: string;
+  /** Concept coverage check (DA3.1); absent when the guard is off. */
+  conceptCoverage?: ConceptCoverageInfo;
+  /**
+   * Closest ontology names given to the simple tier's repair call (DA3.5)
+   * when the dry run failed on an unknown table or column. Names only.
+   */
+  repairSuggestions?: string[];
+  /** Ambiguous date or join guard (#147); absent when the guard is off or the router did not run. */
+  ambiguousDate?: import('./utils/ambiguous-date').AmbiguousDateOutcome;
 }
 
 // ─── Discovery Result ───
@@ -498,6 +543,10 @@ export interface DataAgentMessageMetadata {
   verifiedExamples?: Array<{ id: string; score: number }>;
   /** Route, tier and escalation of the fast path (DA2.13); absent on older messages. */
   routing?: RoutingInfo;
+  /** Requirements check (DA3.3); absent when the guard is off. */
+  requirements?: RequirementsReport;
+  /** Answer numbers check (DA3.4); absent when the guard is off or the answer is not a data answer. */
+  answerCheck?: AnswerCheckMetadata;
 }
 
 // ─── LLM Tracing ───
@@ -532,4 +581,107 @@ export interface CollectedTrace {
   /** Streaming calls only: ms from the request to the first text delta. */
   timeToFirstTokenMs?: number;
   error?: string;
+}
+
+// ─── Empty-result probe (DA3.2, #169) ───
+
+/**
+ * - `genuine_empty`: every filter matches rows on its own; the combination matches none
+ * - `repaired`: a filter matched nothing; one repair changed its literal and the query returned rows
+ * - `unmatched`: a filter matched nothing and no repair was kept (no evidence, discarded or still empty)
+ * - `inconclusive`: the filters could not all be checked (unparsed, unresolved, probe errors, over the cap)
+ */
+export type EmptyResultProbeOutcome = 'genuine_empty' | 'repaired' | 'unmatched' | 'inconclusive';
+
+export interface EmptyResultProbeInfo {
+  /** Filters probed (at most `dataAgent.guards.emptyResultProbe.maxFilters`). */
+  filters: number;
+  /** Columns (names only) whose filter matched no rows on its own. */
+  unmatched: string[];
+  repaired: boolean;
+  outcome: EmptyResultProbeOutcome;
+  /** Conditions that are not literal filters, plus filters whose column did not resolve to one table. */
+  unparsed: number;
+  /** Literal filters past the cap (not probed). */
+  overCap: number;
+  /** Columns whose probe query failed. */
+  probeErrors: string[];
+  /** Why no repair was kept, or why the outcome is inconclusive. */
+  reason?: string;
+  /** The literal changes of a kept repair (message metadata only; never logged). */
+  changes?: Array<{ column: string; operator: string; from: string; to: string }>;
+  /** The query before the empty-result repair (when repaired). */
+  originalSql?: string;
+  /** The repaired query that produced the result (when repaired). */
+  repairedSql?: string;
+  /** Warehouse time of the probe and evidence queries and of the query not kept. */
+  probeMs: number;
+}
+
+// ─── Concept coverage (DA3.1, epic #166) ───
+
+/** What a concept of the question is: a measure or an entity that is missing makes the question unanswerable. */
+export type RequiredConceptKind = 'measure' | 'entity' | 'attribute' | 'filter_value';
+
+/** A business concept the question needs, as the Router or Planner labelled it. */
+export interface RequiredConcept {
+  /** Words taken from the question. */
+  phrase: string;
+  kind: RequiredConceptKind;
+  /** Dataset, `dataset.field` or metric of the context pack that covers it; null when the pack has nothing. */
+  mappedTo: string | null;
+}
+
+/** `metadata.routing.conceptCoverage`: whether the check ran and the missing concepts (user's words). */
+export interface ConceptCoverageInfo {
+  checked: boolean;
+  missing: string[];
+}
+
+// ─── Requirements check (DA3.3, epic #166) ───
+
+/** What an explicit requirement of the question is about. */
+export type RequirementKind =
+  | 'filter_value'
+  | 'year'
+  | 'date_range'
+  | 'relative_window'
+  | 'top_n'
+  | 'order'
+  | 'distinct'
+  | 'ratio'
+  | 'scale'
+  | 'quantifier'
+  | 'output';
+
+/** A requirement the question states, as the Router or Planner extracted it. */
+export interface QuestionRequirement {
+  kind: RequirementKind;
+  /** Exact words of the question. */
+  phrase: string;
+  /** The stated value ("2024", "5", "desc", "percent", "every", a literal); null when none. */
+  value?: string | null;
+}
+
+/** Outcome of one requirement against the SQL. `inconclusive` is never a pass. */
+export type RequirementOutcome = 'met' | 'unmet' | 'inconclusive' | 'not_checked';
+
+export interface RequirementCheck {
+  kind: RequirementKind;
+  phrase: string;
+  value?: string | null;
+  outcome: RequirementOutcome;
+}
+
+/**
+ * `metadata.requirements` (DA3.3): requirements the model extracted, how many
+ * were dropped as not grounded in the question, and the outcome of each kept
+ * one against the final SQL. `sentBack` is true when an unmet requirement sent
+ * the query back (simple tier repair or SQL Builder regeneration).
+ */
+export interface RequirementsReport {
+  extracted: number;
+  dropped: number;
+  checked: RequirementCheck[];
+  sentBack: boolean;
 }
