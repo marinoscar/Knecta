@@ -28,6 +28,12 @@ interface AgentLogProps {
   runId: string;
   onRetry?: () => void;
   onExit?: () => void;
+  /** Replaces "View Semantic Model" navigation (a regeneration run shown on the model's own page, SMQ.16). */
+  onViewModel?: () => void;
+  /** Label of the button that opens the model. */
+  viewModelLabel?: string;
+  /** Called once when the stream ends with `run_complete` or `run_error`. */
+  onFinished?: (outcome: 'completed' | 'error') => void;
 }
 
 type StreamEvent =
@@ -69,11 +75,13 @@ interface StepSection {
 
 type LogStatus = 'connecting' | 'running' | 'completed' | 'error';
 
-export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
+export function AgentLog({ runId, onRetry, onExit, onViewModel, viewModelLabel, onFinished }: AgentLogProps) {
   const navigate = useNavigate();
   const { notify } = useNotifications();
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
+  const onFinishedRef = useRef(onFinished);
+  onFinishedRef.current = onFinished;
 
   const [status, setStatus] = useState<LogStatus>('connecting');
   const [sections, setSections] = useState<StepSection[]>([]);
@@ -287,6 +295,7 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
 
         case 'run_complete':
           setStatus('completed');
+          onFinishedRef.current?.('completed');
           setSemanticModelId(event.semanticModelId);
           if (event.tokensUsed) {
             setTokensUsed(event.tokensUsed);
@@ -310,6 +319,7 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
 
         case 'run_error':
           setStatus('error');
+          onFinishedRef.current?.('error');
           setErrorMessage(event.message);
           notifyRef.current({
             title: 'Model Generation Failed',
@@ -342,6 +352,10 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
   }, [sections, status]);
 
   const handleViewModel = () => {
+    if (onViewModel) {
+      onViewModel();
+      return;
+    }
     if (semanticModelId) {
       navigate(`/semantic-models/${semanticModelId}`);
     }
@@ -512,14 +526,14 @@ export function AgentLog({ runId, onRetry, onExit }: AgentLogProps) {
             Model generated successfully
             {duration > 0 && ` in ${Math.floor(duration / 1000)}s`}
           </Alert>
-          {semanticModelId && (
+          {(semanticModelId || onViewModel) && (
             <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center' }}>
               <Button
                 variant="contained"
                 onClick={handleViewModel}
                 endIcon={<ArrowForwardIcon />}
               >
-                View Semantic Model
+                {viewModelLabel ?? 'View Semantic Model'}
               </Button>
             </Box>
           )}

@@ -253,6 +253,35 @@ describe('SemanticModelDetailPage', () => {
       expect(within(list).getByRole('button', { name: /returns/ })).toHaveTextContent('Failed');
     });
 
+    it('keeps the model up to date from Overview and the header: failed tables to retry and schema changes (SMQ.16)', async () => {
+      const user = userEvent.setup();
+      serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+      server.use(
+        http.get('*/api/semantic-models/model-1/drift', () =>
+          HttpResponse.json({
+            data: {
+              semanticModelId: 'model-1', modelVersion: 7, checkedAt: '2026-12-21T10:00:00Z', status: 'checked', schemas: [],
+              newTables: [{ table: 'public.refunds', type: 'TABLE', previouslyFailed: false }], removedTables: [], newColumns: [], removedColumns: [], changedTypes: [],
+              inconclusiveTables: [], uncheckedFields: 0, counts: { newTables: 1, removedTables: 0, newColumns: 0, removedColumns: 0, changedTypes: 0 },
+            },
+          }),
+        ),
+      );
+      renderPage();
+      const card = await screen.findByRole('region', { name: 'Keep the model up to date' });
+      expect(within(card).getByText('1 table could not be generated')).toBeInTheDocument();
+      expect(within(card).getByText('public.returns')).toBeInTheDocument();
+      await user.click(within(card).getByRole('button', { name: 'Retry failed tables' }));
+      expect(await screen.findByRole('dialog', { name: 'Retry failed tables' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      await user.click(screen.getByRole('button', { name: 'Schema changes' }));
+      const drift = await screen.findByRole('dialog', { name: 'Schema changes' });
+      expect(await within(drift).findByText('1 change found')).toBeInTheDocument();
+      await user.click(within(drift).getByRole('button', { name: 'Add the new tables' }));
+      expect(await screen.findByRole('dialog', { name: 'Add public.refunds' })).toBeInTheDocument();
+    });
+
     it('validates the stored model against Ossie and lists the problems', async () => {
       const user = userEvent.setup();
       serveModel({});

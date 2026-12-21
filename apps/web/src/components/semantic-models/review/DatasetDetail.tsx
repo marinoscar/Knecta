@@ -3,11 +3,12 @@
  * description, source, primary key, unique keys (with "Proven unique" when a
  * declared constraint says so, "Unique in sampled rows" when only the sample
  * does), synonyms and instructions for AI. Edit opens a form; "Regenerate
- * this dataset" waits for SMQ.16. A table the last run could not generate
- * shows its reason instead.
+ * this dataset" (SMQ.16) asks for confirmation and starts a regeneration
+ * run. A table no run could generate shows its reason and "Retry this table".
  */
-import { Box, Button, Chip, Paper, Tooltip, Typography } from '@mui/material';
-import { Edit as EditIcon, Refresh as RegenerateIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
+import type { ReactNode } from 'react';
+import { Box, Button, Chip, Paper, Typography } from '@mui/material';
+import { Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReviewStatusChip } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
@@ -28,6 +29,12 @@ export interface DatasetDetailProps {
   failed?: FailedTable | null;
   canWrite: boolean;
   onEdit: () => void;
+  /** SMQ.16: `semantic_models:generate`, for "Regenerate this dataset" and "Retry this table". */
+  canGenerate?: boolean;
+  onRegenerate?: () => void;
+  onRetry?: () => void;
+  /** SMQ.16: the "New version available" notice of the dataset, when one waits. */
+  proposalSlot?: ReactNode;
 }
 
 function Keys({ columns }: { columns: string[] }) {
@@ -40,19 +47,23 @@ function Keys({ columns }: { columns: string[] }) {
   );
 }
 
-function RegenerateButton() {
+function RegenerateButton({ onClick }: { onClick: () => void }) {
   return (
-    <Tooltip title="Regenerating one dataset comes in a later release">
-      <span>
-        <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} disabled sx={{ minHeight: 44 }}>
-          Regenerate this dataset
-        </Button>
-      </span>
-    </Tooltip>
+    <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
+      Regenerate this dataset
+    </Button>
   );
 }
 
-export function DatasetDetail({ datasetKey, document, element, failed, canWrite, onEdit }: DatasetDetailProps) {
+function RetryButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
+      Retry this table
+    </Button>
+  );
+}
+
+export function DatasetDetail({ datasetKey, document, element, failed, canWrite, onEdit, canGenerate = false, onRegenerate, onRetry, proposalSlot }: DatasetDetailProps) {
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
 
@@ -63,11 +74,11 @@ export function DatasetDetail({ datasetKey, document, element, failed, canWrite,
           <Typography id="dataset-detail-title" variant="h6" component="h2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
             {failed ? failed.table : datasetKey}
           </Typography>
-          {canWrite && failed && <RegenerateButton />}
+          {canGenerate && failed && onRetry && <RetryButton onClick={onRetry} />}
         </Box>
         <Typography variant="body2" color="text.secondary">
           {failed
-            ? `The last generation run could not build this table. ${reasonSentence(failed.reasonCode) ?? ''}`
+            ? `A generation run could not build this table. ${reasonSentence(failed.reasonCode) ?? ''}`
             : element && !element.inModel
               ? 'This dataset was rejected, so it is not in the model. Its fields left with it.'
               : 'This dataset is not in the model.'}
@@ -96,9 +107,11 @@ export function DatasetDetail({ datasetKey, document, element, failed, canWrite,
               Edit
             </Button>
           )}
-          {canWrite && <RegenerateButton />}
+          {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
         </Box>
       </Box>
+
+      {proposalSlot && <Box sx={{ mb: 1.5 }}>{proposalSlot}</Box>}
 
       {failed && (
         <Typography variant="body2" color="error.main" sx={{ mb: 1.5 }}>

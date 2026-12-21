@@ -24,6 +24,8 @@ export interface MetricPanelProps {
   onClose: () => void;
   /** The heading's id, for the drawer's accessible name. */
   headingId?: string;
+  /** SMQ.16: the "New version available" notice, when a regenerated version waits. */
+  proposalSlot?: React.ReactNode;
 }
 
 /** Where a metric is declared. */
@@ -51,7 +53,7 @@ function DryRunText({ metric }: { metric: ModelElement }) {
   );
 }
 
-export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject, onEdit, onViewYaml, onClose, headingId }: MetricPanelProps) {
+export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject, onEdit, onViewYaml, onClose, headingId, proposalSlot }: MetricPanelProps) {
   const checks = metricChecks(metric.evidence);
   const verdict = metricVerdictSentence(metric);
   const synonyms = metric.summary.synonyms ?? [];
@@ -73,6 +75,7 @@ export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject
           <CloseIcon />
         </IconButton>
       </Box>
+      {proposalSlot}
 
       <PanelField label={<>Expression (Ossie <code>expression</code>)</>}>
         {metric.summary.expression ? <CodeText block>{metric.summary.expression}</CodeText> : <Typography variant="body2" color="text.secondary">No expression</Typography>}

@@ -13,6 +13,10 @@
  *
  * Unsaved changes in the field panel ask before another field or dataset
  * opens, the panel closes or the window unloads.
+ *
+ * SMQ.16: "Regenerate this dataset", "Retry this table" and "Retry failed
+ * tables" start a regeneration through `onRegenerate` (the page's flow);
+ * rows with a regenerated version waiting carry "New version available".
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -42,6 +46,7 @@ import {
   CheckCircleOutline as ReviewedIcon,
   ErrorOutline as FailedIcon,
   HourglassEmpty as WaitingIcon,
+  Replay as RetryIcon,
   Search as SearchIcon,
   TableChartOutlined as DatasetIcon,
 } from '@mui/icons-material';
@@ -53,6 +58,8 @@ import { DatasetDetail, type FailedTable } from './DatasetDetail';
 import { DatasetEditDialog } from './DatasetEditDialog';
 import { FieldPanel } from './FieldPanel';
 import { findDataset, isKeyField } from './datasetDocument';
+import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
+import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
 
 /** Search waits this long after the last keystroke. */
 const SEARCH_DELAY_MS = 300;
@@ -66,7 +73,13 @@ export interface DatasetsReviewTabProps {
   modelVersion: number;
   /** The newest generation run: its failed tables get a "Failed" chip. */
   lastRun?: SemanticModelLastRun | null;
+  /** SMQ.16: tables no run could generate yet; replaces the last run's list when given. */
+  failedTables?: FailedTable[];
   canWrite: boolean;
+  /** SMQ.16: `semantic_models:generate`. */
+  canGenerate?: boolean;
+  /** SMQ.16: start a regeneration (confirm dialog, then the run view). */
+  onRegenerate?: (target: RegenerationTarget) => void;
   /** After a write: reload the model and the summary. */
   onChanged: () => void;
   /** Load the latest model (after a stale-version answer). */
@@ -83,6 +96,7 @@ const range = (page: ElementPage) =>
 export function DatasetChip({ element, failed }: { element: ModelElement | null; failed: boolean }) {
   if (failed) return <Chip size="small" color="error" icon={<FailedIcon aria-hidden />} label="Failed" />;
   if (!element) return null;
+  if (element.regeneratedProposal) return <ProposalChip />;
   if (!element.inModel) return <ReviewStatusChip reviewStatus={element.reviewStatus} checkStatus={element.checkStatus} />;
   const waiting = element.reviewCounts?.needs_review ?? (element.reviewStatus === 'needs_review' ? 1 : 0);
   if (waiting > 0) return <Chip size="small" color="warning" icon={<WaitingIcon aria-hidden />} label={`${waiting.toLocaleString('en-US')} to review`} />;
@@ -100,7 +114,18 @@ function Pager({ page, label, onChange, large }: { page: ElementPage; label: str
   );
 }
 
-export function DatasetsReviewTab({ modelId, document, modelVersion, lastRun, canWrite, onChanged, onReload }: DatasetsReviewTabProps) {
+export function DatasetsReviewTab({
+  modelId,
+  document,
+  modelVersion,
+  lastRun,
+  failedTables: outstanding,
+  canWrite,
+  canGenerate = false,
+  onRegenerate,
+  onChanged,
+  onReload,
+}: DatasetsReviewTabProps) {
   const theme = useTheme();
   const { isPhone, isDesktop } = useBreakpoint();
   const isWide = useMediaQuery(theme.breakpoints.up('lg'));
@@ -129,7 +154,7 @@ export function DatasetsReviewTab({ modelId, document, modelVersion, lastRun, ca
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
 
-  const failedTables: FailedTable[] = useMemo(() => lastRun?.failedTables ?? [], [lastRun]);
+  const failedTables: FailedTable[] = useMemo(() => outstanding ?? lastRun?.failedTables ?? [], [outstanding, lastRun]);
   const failedByName = useMemo(() => new Map(failedTables.map((t) => [tableName(t.table), t])), [failedTables]);
 
   const setDirty = useCallback((d: boolean) => {
@@ -339,7 +364,17 @@ export function DatasetsReviewTab({ modelId, document, modelVersion, lastRun, ca
         </Typography>
       ),
     },
-    { key: 'status', header: 'Status', width: 150, render: (f) => <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      width: 150,
+      render: (f) => (
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
+          <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} />
+          {f.regeneratedProposal && <ProposalChip />}
+        </Box>
+      ),
+    },
   ];
 
   const renderFieldCard = (f: ModelElement) => (
@@ -354,6 +389,11 @@ export function DatasetsReviewTab({ modelId, document, modelVersion, lastRun, ca
             </Box>
             <ReviewStatusChip reviewStatus={f.reviewStatus} checkStatus={f.checkStatus} />
           </Box>
+          {f.regeneratedProposal && (
+            <Box>
+              <ProposalChip />
+            </Box>
+          )}
           <Typography variant="caption" color="text.secondary">
             {f.summary.dataType ?? 'Datatype not recorded'}
           </Typography>
@@ -433,6 +473,17 @@ export function DatasetsReviewTab({ modelId, document, modelVersion, lastRun, ca
           {datasets && datasets.total > 0 && <Pager page={datasets} label="Pages of datasets" onChange={setDsPage} large={isPhone} />}
         </>
       )}
+      {canGenerate && onRegenerate && failedTables.length > 0 && (
+        <Button
+          fullWidth
+          variant="outlined"
+          startIcon={<RetryIcon aria-hidden />}
+          onClick={() => onRegenerate({ scope: 'failed_tables' })}
+          sx={{ mt: 1, minHeight: 44 }}
+        >
+          {failedTables.length === 1 ? 'Retry the failed table' : `Retry ${failedTables.length.toLocaleString('en-US')} failed tables`}
+        </Button>
+      )}
     </Paper>
   );
 
@@ -478,6 +529,21 @@ export function DatasetsReviewTab({ modelId, document, modelVersion, lastRun, ca
         failed={failedSelected}
         canWrite={canWrite}
         onEdit={() => setEditingDataset(true)}
+        canGenerate={canGenerate && !!onRegenerate}
+        onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
+        onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedSelected.table] }) : undefined}
+        proposalSlot={
+          selectedRow?.regeneratedProposal ? (
+            <ProposalNotice
+              modelId={modelId}
+              element={selectedRow}
+              modelVersion={modelVersion}
+              canWrite={canWrite}
+              onResolved={(message) => afterWrite(message)}
+              onReload={onReload}
+            />
+          ) : null
+        }
       />
       {fieldsSection}
     </Box>

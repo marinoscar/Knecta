@@ -290,6 +290,8 @@ export interface SemanticModel {
   specValidatedAt?: string | null;
   /** Outcome and failed tables of the newest generation run (SMQ.2); null without a run. */
   lastRun?: SemanticModelLastRun | null;
+  /** Failed tables of every completed run that no later run recovered (SMQ.16), newest first. */
+  failedTables?: { table: string; reasonCode: string; message: string; runId: string }[];
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
@@ -336,6 +338,8 @@ export interface SemanticModelRun {
   status: RunStatus;
   plan: Record<string, unknown> | null;
   progress: RunProgress | null;
+  /** The run report once the run ended (SMQ.2); a regeneration adds `regeneration` (SMQ.16). */
+  report?: Record<string, unknown> | null;
   errorMessage: string | null;
   startedAt: string | null;
   completedAt: string | null;

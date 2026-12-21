@@ -49,6 +49,7 @@ import { recheckRelationship } from '../../../services/semanticModelRelationship
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
+import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { RelationshipEditDialog } from './RelationshipEditDialog';
 import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
 
@@ -255,7 +256,16 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
         </Typography>
       ),
     },
-    { key: 'status', header: 'Status', render: (r) => <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (r) => (
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
+          <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
+          {r.regeneratedProposal && <ProposalChip />}
+        </Box>
+      ),
+    },
   ];
 
   const renderCard = (r: ModelElement) => (
@@ -268,6 +278,11 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
             </Box>
             <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
           </Box>
+          {r.regeneratedProposal && (
+            <Box>
+              <ProposalChip />
+            </Box>
+          )}
           <Typography variant="body2" color="text.secondary">
             {`${cardinalityLabel(r)} · ${originLabel(r.origin)}`}
           </Typography>
@@ -291,6 +306,9 @@ export function RelationshipsReviewTab({ modelId, document, modelVersion, counts
       onEdit={() => setEditing(true)}
       onRecheck={() => void recheck(selected)}
       onClose={() => setSelected(null)}
+      proposalSlot={
+        <ProposalNotice modelId={modelId} element={selected} modelVersion={modelVersion} canWrite={canWrite} onResolved={afterWrite} onReload={onReload} />
+      }
     />
   ) : null;
 

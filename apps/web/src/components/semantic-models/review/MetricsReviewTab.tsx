@@ -50,6 +50,7 @@ import {
 } from '../../../services/semanticModelElements';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, YamlCodeEditor, useBreakpoint, useConfirm, type Column } from '../../../ui';
 import { CodeText, ReviewStatusChip } from './ReviewParts';
+import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { MetricPanel, metricScope } from './MetricPanel';
 import { MetricEditDialog } from './MetricEditDialog';
 import { metricEvidenceText } from './metricEvidence';
@@ -246,7 +247,17 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
         </Typography>
       ),
     },
-    { key: 'status', header: 'Status', width: 170, render: (m) => <ReviewStatusChip reviewStatus={m.reviewStatus} checkStatus={m.checkStatus} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      width: 170,
+      render: (m) => (
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}>
+          <ReviewStatusChip reviewStatus={m.reviewStatus} checkStatus={m.checkStatus} />
+          {m.regeneratedProposal && <ProposalChip />}
+        </Box>
+      ),
+    },
   ];
 
   const renderCard = (m: ModelElement) => (
@@ -262,6 +273,11 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
             </Box>
             <ReviewStatusChip reviewStatus={m.reviewStatus} checkStatus={m.checkStatus} />
           </Box>
+          {m.regeneratedProposal && (
+            <Box>
+              <ProposalChip />
+            </Box>
+          )}
           <Typography variant="body2" color={m.summary.question ? 'text.primary' : 'text.secondary'}>
             {m.summary.question ?? 'No business question given'}
           </Typography>
@@ -284,6 +300,9 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       onEdit={() => setEditing(true)}
       onViewYaml={() => setYamlOpen(true)}
       onClose={() => setSelected(null)}
+      proposalSlot={
+        <ProposalNotice modelId={modelId} element={selected} modelVersion={modelVersion} canWrite={canWrite} onResolved={afterWrite} onReload={onReload} />
+      }
     />
   ) : null;
 

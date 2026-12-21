@@ -177,7 +177,8 @@ describe('DatasetsReviewTab', () => {
     expect(within(detail).getByText('purchases')).toBeInTheDocument();
     expect(within(detail).getByText('sales orders')).toBeInTheDocument();
     expect(within(detail).getByText('Count orders, not lines.')).toBeInTheDocument();
-    expect(within(detail).getByRole('button', { name: 'Regenerate this dataset' })).toBeDisabled();
+    // SMQ.16: regenerating needs semantic_models:generate (canGenerate); without it there is no button
+    expect(within(detail).queryByRole('button', { name: 'Regenerate this dataset' })).not.toBeInTheDocument();
 
     const table = await screen.findByRole('table', { name: 'Fields of orders' });
     const rows = within(table).getAllByRole('row');
@@ -195,7 +196,7 @@ describe('DatasetsReviewTab', () => {
     const user = userEvent.setup();
     renderTab();
     await user.click(await within(await screen.findByRole('list', { name: 'Datasets of the model' })).findByText('inventory_snapshots'));
-    expect(await screen.findByText(/The last generation run could not build this table. The warehouse did not answer in time./)).toBeInTheDocument();
+    expect(await screen.findByText(/A generation run could not build this table. The warehouse did not answer in time./)).toBeInTheDocument();
   });
 
   it('searches datasets and fields on the server', async () => {
@@ -436,5 +437,38 @@ describe('DatasetsReviewTab', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'orders.order_date' })).not.toBeInTheDocument());
     await user.click(screen.getByRole('button', { name: 'All datasets' }));
     expect(await screen.findByRole('list', { name: 'Datasets of the model' })).toBeInTheDocument();
+  });
+
+  // SMQ.16 (#324)
+  it('regenerates the open dataset, retries a failed table and all of them, with semantic_models:generate', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    const onRegenerate = vi.fn();
+    const failedTables = [{ table: 'public.inventory_snapshots', reasonCode: 'timeout', message: 'timed out', runId: 'run-0' }];
+    renderTab({ canGenerate: true, onRegenerate, failedTables, lastRun: null });
+
+    const detail = await screen.findByRole('region', { name: 'orders' });
+    await user.click(within(detail).getByRole('button', { name: 'Regenerate this dataset' }));
+    expect(onRegenerate).toHaveBeenLastCalledWith({ scope: 'datasets', datasets: ['orders'] });
+
+    await user.click(screen.getByRole('button', { name: 'Retry the failed table' }));
+    expect(onRegenerate).toHaveBeenLastCalledWith({ scope: 'failed_tables' });
+
+    await user.click(within(datasetList()).getByText('inventory_snapshots'));
+    await user.click(await screen.findByRole('button', { name: 'Retry this table' }));
+    expect(onRegenerate).toHaveBeenLastCalledWith({ scope: 'failed_tables', tables: ['public.inventory_snapshots'] });
+  });
+
+  it('marks elements with a regenerated version waiting and shows the dataset notice', async () => {
+    viewport(1400);
+    datasets = [{ ...DATASETS[0], reviewStatus: 'accepted', regeneratedProposal: { runId: 'run-9', summary: {} } }, DATASETS[1]];
+    fields = [FIELDS[0], FIELDS[1], { ...FIELDS[2], regeneratedProposal: { runId: 'run-9', summary: {} } }];
+    renderTab({ lastRun: null });
+    const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+    expect(within(list).getAllByRole('button')[0]).toHaveTextContent('ordersNew version available');
+    const detail = await screen.findByRole('region', { name: 'orders' });
+    expect(await within(detail).findByText(/A regeneration produced a different version of this dataset/)).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Fields of orders' });
+    expect(within(table).getAllByRole('row')[3]).toHaveTextContent('New version available');
   });
 });

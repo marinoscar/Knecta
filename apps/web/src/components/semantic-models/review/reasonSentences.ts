@@ -109,6 +109,8 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   // Fields (SMQ.6, SMQ.12)
   all_empty: 'The column is empty in every profiled row.',
   not_described: 'The model gave no description for this column.',
+  // Schema drift (SMQ.16)
+  discovery_failed: 'The database catalog could not be listed, so this was not checked.',
   // Review
   referenced: 'Other elements of the model use it.',
 };
