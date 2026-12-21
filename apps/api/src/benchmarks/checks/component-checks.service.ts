@@ -25,7 +25,6 @@ import {
   NotFoundException,
   OnApplicationBootstrap,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
 import type { BenchmarkCheckRun, BenchmarkSuiteInstall } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
@@ -37,6 +36,7 @@ import { hashSemanticModel, hashVerifiedExamples } from '../../semantic-models/u
 import { benchmarkCheckRunResultsSchema, type BenchmarkCheckRunResults } from '../benchmarks.schemas';
 import { extractReferenceTables, tableKey } from '../grading/retrieval';
 import { SuiteRegistry } from '../suites/suite-registry';
+import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { LoadedSuite } from '../suites/suite.types';
 import { CHECK_NAMES, type CheckQuestionResult, type CheckResult, inconclusiveCheck } from './check-types';
 import { gradeContextPackQuestion, summarizeContextPackRecall } from './context-pack-recall';
@@ -374,26 +374,27 @@ export class ComponentChecksService implements OnApplicationBootstrap {
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
   /**
-   * The semantics a run measured: the model hash, the verified examples hash
-   * and the ontology build time (§5), hashed into one value.
+   * The semantics a run measured (§8.4): the same fingerprint the runner
+   * records on a benchmark (`computeSemanticsFingerprint`): suite key and
+   * version, current model and verified-examples hashes, data fingerprint.
    */
   private async semanticsFingerprint(install: BenchmarkSuiteInstall): Promise<string | null> {
     if (!install.semanticModelId || !install.ontologyId) return null;
-    const [model, ontology, examples] = await Promise.all([
+    const [model, examples] = await Promise.all([
       this.prisma.semanticModel.findUnique({ where: { id: install.semanticModelId }, select: { model: true } }),
-      this.prisma.ontology.findUnique({ where: { id: install.ontologyId }, select: { sourceModelHash: true, updatedAt: true } }),
       this.prisma.dataAgentVerifiedQuery.findMany({
         where: { ontologyId: install.ontologyId },
         select: { question: true, sql: true, notes: true, status: true },
       }),
     ]);
-    if (!model || !ontology) return null;
-    return semanticsFingerprint(
-      hashSemanticModel(model.model),
-      hashVerifiedExamples(examples),
-      ontology.sourceModelHash,
-      ontology.updatedAt,
-    );
+    if (!model) return null;
+    return computeSemanticsFingerprint({
+      suiteKey: install.suiteKey,
+      suiteVersion: install.suiteVersion,
+      modelHash: hashSemanticModel(model.model),
+      examplesHash: hashVerifiedExamples(examples),
+      dataFingerprint: install.dataFingerprint,
+    });
   }
 
   private view(row: BenchmarkCheckRun) {
@@ -439,17 +440,6 @@ export function goldEdges(model: OSISemanticModel): KeyedEdge[] {
     }
   }
   return edges;
-}
-
-/** `sha256:` of the model hash, the examples hash and the ontology build (§5). */
-export function semanticsFingerprint(
-  modelHash: string,
-  examplesHash: string,
-  ontologySourceModelHash: string | null,
-  ontologyUpdatedAt: Date,
-): string {
-  const text = JSON.stringify([modelHash, examplesHash, ontologySourceModelHash, ontologyUpdatedAt.toISOString()]);
-  return `sha256:${createHash('sha256').update(text).digest('hex')}`;
 }
 
 /** The deployed commit (`KNECTA_GIT_SHA`), or null when not recorded. */
