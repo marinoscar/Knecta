@@ -157,7 +157,9 @@ export function useHomeDashboard(): HomeDashboardData {
     setTotalDatasets(datasetsSum);
     setTotalRelationships(relationshipsSum);
     setProviderCount(enabledProviderCount);
-    setReadyOntologies(readyOntItems);
+    // The hero's chat picker offers only ontologies available in the Data Agent;
+    // counts and totals (setup progress, stats) still cover every ready ontology.
+    setReadyOntologies(readyOntItems.filter((o) => o.dataAgentEnabled !== false));
     setRecentModels(recentModelsItems);
     setRecentOntologies(recentOntItems);
     setRecentChats(recentChatItems);
