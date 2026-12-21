@@ -1,0 +1,408 @@
+import {
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { DiscoveryService } from '../../discovery/discovery.service';
+import { computeModelStats } from '../utils/compute-model-stats';
+import { ossieSpecColumns, checkOssieDocument } from '../agent/osi/ossie-document';
+import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
+import { syncElements } from '../elements/element-sync';
+import { ELEMENT_KINDS } from '../elements/element-document';
+import {
+  DocumentCheck,
+  DocumentDiff,
+  ImportDocumentError,
+  ImportFormat,
+  ImportMode,
+  LocatedProblem,
+  checkDocument,
+  datasetSources,
+  diffDocuments,
+  mergeDocuments,
+  parseImportDocument,
+  parseSource,
+} from './import-document';
+
+/** Most distinct database and schema pairs listed by one source check. */
+export const MAX_SOURCE_CHECK_SCHEMAS = 20;
+
+export interface ImportRequest {
+  document: string | Record<string, unknown>;
+  format?: ImportFormat;
+  mode: ImportMode;
+  dryRun?: boolean;
+}
+
+/** Whether every dataset `source` names a table or view on the model's connection. */
+export interface SourceCheck {
+  /** `checked`: every source was looked up; `inconclusive`: some could not be; `skipped`: no lookup ran. */
+  status: 'checked' | 'inconclusive' | 'skipped';
+  checked: number;
+  missing: { dataset: string; source: string; pointer: string }[];
+  unchecked: { dataset: string; source: string; pointer: string; reason: 'unparsed_source' | 'listing_failed' | 'limit' }[];
+  reason?: 'discovery_unavailable' | 'no_datasets';
+}
+
+export interface ImportResult {
+  dryRun: boolean;
+  mode: ImportMode;
+  /** True when the document passed the Ossie schema and the structural checks. A dry run answers false with problems; an applied import never does (422). */
+  valid: boolean;
+  /** Errors that block the import (dry run only; an applied import answers 422). */
+  problems: LocatedProblem[];
+  /** Non-blocking: structural warnings and sources missing on the connection. */
+  warnings: LocatedProblem[];
+  fixedIssues: string[];
+  diff: DocumentDiff['diff'] | null;
+  counts: DocumentDiff['counts'] | null;
+  modelChanged: boolean;
+  documentChanged: boolean;
+  sources: SourceCheck;
+  normalization: unknown;
+  specVersion: string;
+  /** The model version before (dry run) or after (applied) the import. */
+  modelVersion: number;
+  /** Applied only: what the element reconcile did. */
+  elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
+}
+
+export interface ValidateResult {
+  /** True when the stored model was checked and its spec columns updated. */
+  stored: boolean;
+  modelVersion: number;
+  validatedAt: string;
+  ossie: { specVersion: string; valid: boolean; problems: LocatedProblem[]; truncated: boolean };
+  knecta: {
+    valid: boolean;
+    problems: LocatedProblem[];
+    warnings: LocatedProblem[];
+    fixedIssues: string[];
+    sources: SourceCheck;
+  };
+}
+
+/**
+ * SMQ.15 (#323): import an Ossie 0.1.1 document into a semantic model (replace
+ * or merge, with a dry run) and validate a model against Ossie and Knecta's
+ * own checks. Logs and audit meta hold ids, counts and codes only: never a
+ * document, a description, an expression or a source.
+ */
+@Injectable()
+export class SemanticModelInterchangeService {
+  private readonly logger = new Logger(SemanticModelInterchangeService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly discovery?: DiscoveryService,
+  ) {}
+
+  async importDocument(id: string, request: ImportRequest, expectedVersion: number | undefined, userId: string): Promise<ImportResult> {
+    const dryRun = request.dryRun === true;
+    if (!dryRun && expectedVersion === undefined) {
+      throw new HttpException(
+        { code: 'IF_MATCH_REQUIRED', message: 'If-Match with the model version is required to import a document' },
+        HttpStatus.PRECONDITION_REQUIRED,
+      );
+    }
+    const existing = await this.prisma.semanticModel.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
+
+    let imported: Record<string, any>;
+    try {
+      imported = parseImportDocument(request.document, request.format);
+    } catch (err) {
+      if (err instanceof ImportDocumentError) {
+        throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });
+      }
+      throw err;
+    }
+
+    // The imported document on its own: the schema always, the structure in replace mode
+    const own = checkDocument(imported);
+    const ownBlocking = own.errors.filter((p) => request.mode === 'replace' || p.source === 'ossie');
+    let final: DocumentCheck | null = null;
+    let problems: LocatedProblem[];
+    if (request.mode === 'merge') {
+      ownBlocking.forEach((p) => (p.document = 'imported'));
+      if (ownBlocking.length === 0) {
+        const base = existing.model ? checkOssieDocument(existing.model).document : null;
+        final = checkDocument(mergeDocuments(base, own.checked.document));
+        final.errors.forEach((p) => (p.document = 'result'));
+        final.warnings.forEach((p) => (p.document = 'result'));
+      }
+      problems = [...ownBlocking, ...(final?.errors ?? [])];
+    } else {
+      final = own;
+      problems = ownBlocking;
+    }
+    const truncated = problems.length > MAX_SCHEMA_PROBLEMS;
+    problems = problems.slice(0, MAX_SCHEMA_PROBLEMS);
+
+    if (problems.length > 0 && !dryRun) {
+      this.logger.warn(`Semantic model ${id} import refused (${request.mode}): ${problems.length} problem(s)`);
+      throw new UnprocessableEntityException({
+        code: 'IMPORT_INVALID',
+        message: `The document is not a valid Ossie ${own.checked.schema.specVersion} semantic model: ${problems.length} problem(s)`,
+        details: { specVersion: own.checked.schema.specVersion, problems, truncated },
+      });
+    }
+
+    const next = final && problems.length === 0 ? final.checked.document : null;
+    const delta = next ? diffDocuments(existing.model, next) : null;
+    const sources = next ? await this.checkSources(existing.connectionId, existing.databaseName, next) : this.skippedSources();
+    const warnings = [...(final?.warnings ?? own.warnings), ...this.sourceWarnings(sources)];
+
+    const result: ImportResult = {
+      dryRun,
+      mode: request.mode,
+      valid: problems.length === 0,
+      problems,
+      warnings,
+      fixedIssues: (final ?? own).fixedIssues,
+      diff: delta?.diff ?? null,
+      counts: delta?.counts ?? null,
+      modelChanged: delta?.modelChanged ?? false,
+      documentChanged: delta?.documentChanged ?? false,
+      sources,
+      normalization: (final ?? own).checked.normalization,
+      specVersion: own.checked.schema.specVersion,
+      modelVersion: existing.modelVersion,
+    };
+    if (dryRun || !next || !delta) return result;
+
+    if (delta.documentChanged) {
+      const stats = computeModelStats(next as any);
+      const newVersion = existing.modelVersion + 1;
+      const elements = await this.prisma.$transaction(async (tx) => {
+        const bumped = await tx.semanticModel.updateMany({
+          where: { id, modelVersion: existing.modelVersion },
+          data: {
+            model: next as Prisma.InputJsonValue,
+            modelVersion: newVersion,
+            ...ossieSpecColumns(final!.checked),
+            tableCount: stats.tableCount,
+            fieldCount: stats.fieldCount,
+            relationshipCount: stats.relationshipCount,
+            metricCount: stats.metricCount,
+          },
+        });
+        if (bumped.count === 0) throw this.stale();
+        // A model with no rows yet first gets rows for what it held before the import
+        if (existing.model && (await tx.semanticModelElement.count({ where: { semanticModelId: id } })) === 0) {
+          await syncElements(tx, id, null, existing.model, { origin: 'imported' });
+        }
+        const sync = await syncElements(tx, id, existing.model, next, { origin: 'imported' });
+        // Added and changed elements are new to review: origin imported, needs review, not checked
+        let reset = 0;
+        for (const kind of ELEMENT_KINDS) {
+          const keys = [...delta.diff[kind].added, ...delta.diff[kind].changed];
+          if (keys.length === 0) continue;
+          const r = await tx.semanticModelElement.updateMany({
+            where: { semanticModelId: id, kind, key: { in: keys } },
+            data: {
+              origin: 'imported',
+              reviewStatus: 'needs_review',
+              checkStatus: 'not_checked',
+              reasonCode: null,
+              evidence: {},
+              editedByUser: false,
+              decidedAt: null,
+              decidedByUserId: null,
+              runId: null,
+              inModel: true,
+              proposal: Prisma.DbNull,
+            },
+          });
+          reset += r.count;
+        }
+        return { ...sync.counts, reset };
+      });
+      result.modelVersion = newVersion;
+      result.elements = {
+        created: elements.created,
+        removed: elements.removed,
+        renamed: elements.renamed,
+        reinstated: elements.reinstated,
+        reset: elements.reset,
+      };
+    }
+
+    await this.audit(userId, 'semantic_model.imported', id, {
+      semanticModelId: id,
+      mode: request.mode,
+      format: typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object',
+      documentChanged: delta.documentChanged,
+      added: delta.counts.total.added,
+      changed: delta.counts.total.changed,
+      removed: delta.counts.total.removed,
+      perKind: Object.fromEntries(ELEMENT_KINDS.map((k) => [k, delta.counts[k]])),
+      warnings: warnings.length,
+      sourcesMissing: sources.missing.length,
+      sourceCheck: sources.status,
+      modelVersion: result.modelVersion,
+    });
+    this.logger.log(
+      `Semantic model ${id} imported (${request.mode}) by user ${userId}: +${delta.counts.total.added} ~${delta.counts.total.changed} -${delta.counts.total.removed}, ` +
+        `${sources.missing.length} source(s) missing, source check ${sources.status}`,
+    );
+    return result;
+  }
+
+  /**
+   * Validate against Ossie and Knecta's checks. Without a document, the stored
+   * model is checked and its spec columns are updated (the model version is
+   * unchanged). With a document (YAML or JSON text, or an object), that
+   * document is checked and nothing is stored.
+   */
+  async validate(
+    id: string,
+    body: { document?: string | Record<string, unknown>; format?: ImportFormat },
+  ): Promise<ValidateResult> {
+    const existing = await this.prisma.semanticModel.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    const stored = body.document === undefined;
+    let input: Record<string, any>;
+    if (stored) {
+      if (!existing.model || typeof existing.model !== 'object' || Array.isArray(existing.model)) {
+        throw new UnprocessableEntityException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to validate' });
+      }
+      input = existing.model as Record<string, any>;
+    } else {
+      try {
+        input = parseImportDocument(body.document, body.format);
+      } catch (err) {
+        if (err instanceof ImportDocumentError) {
+          throw new UnprocessableEntityException({ code: err.code, message: err.message, details: { problems: err.problems } });
+        }
+        throw err;
+      }
+    }
+    const check = checkDocument(input);
+    const sources = check.structuralValid
+      ? await this.checkSources(existing.connectionId, existing.databaseName, check.checked.document)
+      : this.skippedSources();
+    const at = new Date();
+    if (stored) {
+      await this.prisma.semanticModel.update({ where: { id }, data: ossieSpecColumns(check.checked, at) });
+    }
+    const ossie = check.errors.filter((p) => p.source === 'ossie');
+    const knecta = check.errors.filter((p) => p.source === 'knecta');
+    this.logger.log(
+      `Semantic model ${id} validated (${stored ? 'stored' : 'given'} document): ${ossie.length} schema problem(s), ` +
+        `${knecta.length} structural error(s), ${sources.missing.length} source(s) missing, source check ${sources.status}`,
+    );
+    return {
+      stored,
+      modelVersion: existing.modelVersion,
+      validatedAt: at.toISOString(),
+      ossie: { specVersion: check.checked.schema.specVersion, valid: check.checked.schema.valid, problems: ossie, truncated: check.checked.schema.truncated },
+      knecta: {
+        valid: check.structuralValid,
+        problems: knecta,
+        warnings: [...check.warnings, ...this.sourceWarnings(sources)],
+        fixedIssues: check.fixedIssues,
+        sources,
+      },
+    };
+  }
+
+  /**
+   * Look up every dataset source on the connection: one table listing per
+   * database and schema (catalog metadata only, read-only), at most
+   * MAX_SOURCE_CHECK_SCHEMAS. A lookup that cannot run leaves its sources
+   * unchecked and the check `inconclusive`, never passed.
+   */
+  async checkSources(connectionId: string, defaultDatabase: string, doc: unknown): Promise<SourceCheck> {
+    const all = datasetSources(doc);
+    const out: SourceCheck = { status: 'checked', checked: 0, missing: [], unchecked: [] };
+    if (all.length === 0) return { ...out, status: 'skipped', reason: 'no_datasets' };
+    if (!this.discovery) return { ...out, status: 'skipped', reason: 'discovery_unavailable' };
+
+    const bySchema = new Map<string, { database: string; schema: string; items: { entry: (typeof all)[number]; table: string }[] }>();
+    for (const entry of all) {
+      const parsed = parseSource(entry.source, defaultDatabase);
+      if (!parsed) {
+        out.unchecked.push({ ...entry, reason: 'unparsed_source' });
+        continue;
+      }
+      const k = `${parsed.database.toLowerCase()}\u0000${parsed.schema.toLowerCase()}`;
+      if (!bySchema.has(k)) bySchema.set(k, { database: parsed.database, schema: parsed.schema, items: [] });
+      bySchema.get(k)!.items.push({ entry, table: parsed.table });
+    }
+    let listed = 0;
+    for (const group of bySchema.values()) {
+      if (listed >= MAX_SOURCE_CHECK_SCHEMAS) {
+        for (const i of group.items) out.unchecked.push({ ...i.entry, reason: 'limit' });
+        continue;
+      }
+      listed += 1;
+      try {
+        const res = await this.discovery.listTables(connectionId, group.database, group.schema);
+        const names = new Set((res.data ?? []).map((t) => t.name.toLowerCase()));
+        for (const i of group.items) {
+          out.checked += 1;
+          if (!names.has(i.table.toLowerCase())) out.missing.push(i.entry);
+        }
+      } catch (err) {
+        this.logger.warn(`Source check: listing a schema of connection ${connectionId} failed (${(err as Error)?.name ?? 'error'})`);
+        for (const i of group.items) out.unchecked.push({ ...i.entry, reason: 'listing_failed' });
+      }
+    }
+    if (out.unchecked.length > 0) out.status = 'inconclusive';
+    return out;
+  }
+
+  private skippedSources(): SourceCheck {
+    return { status: 'skipped', checked: 0, missing: [], unchecked: [] };
+  }
+
+  private sourceWarnings(sources: SourceCheck): LocatedProblem[] {
+    const out: LocatedProblem[] = sources.missing.map((m) => ({
+      source: 'knecta' as const,
+      severity: 'warning' as const,
+      code: 'SOURCE_NOT_FOUND',
+      pointer: m.pointer,
+      message: `Dataset "${m.dataset}": its source is not a table or view on the connection`,
+      element: { kind: 'dataset' as const, key: m.dataset },
+    }));
+    if (sources.status === 'inconclusive') {
+      out.push({
+        source: 'knecta',
+        severity: 'warning',
+        code: 'SOURCE_CHECK_INCONCLUSIVE',
+        pointer: '',
+        message: `${sources.unchecked.length} dataset source(s) could not be checked on the connection`,
+        element: null,
+      });
+    }
+    return out;
+  }
+
+  private stale(modelVersion?: number) {
+    return new ConflictException({
+      code: 'MODEL_VERSION_STALE',
+      message: 'The semantic model changed since you loaded it; reload and try again',
+      ...(modelVersion !== undefined ? { details: { modelVersion } } : {}),
+    });
+  }
+
+  /** Audit meta holds ids, codes and counts only: never a document, a description, an expression or a source. */
+  private async audit(actorUserId: string, action: string, id: string, meta: Record<string, unknown>): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({
+        data: { actorUserId, action, targetType: 'semantic_model', targetId: id, meta: meta as Prisma.InputJsonValue },
+      });
+    } catch (error) {
+      this.logger.warn(`Audit ${action} for semantic model ${id} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
