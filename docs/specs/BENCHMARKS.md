@@ -108,7 +108,7 @@ apps/api/src/benchmarks/packs/knecta-fixture/
 4. Sets the ontology's **Available in the Data Agent** switch to off (§6).
 5. Writes a `benchmark_suite_installs` row with the ids, the factory hashes and status `ready`.
 
-The job is idempotent: running it again on a ready install changes nothing. An audit event `benchmark.suite_installed` is written.
+The job is idempotent: running it again on a ready install changes nothing. An audit event `benchmark.suite_installed` is written. Implementation (BM.6): `SuiteInstallService` (`apps/api/src/benchmarks/suites/suite-install.service.ts`) and `SuiteDatabase` (`suite-database.ts`). Before creating anything it checks the Knecta user's privileges (`CREATEDB` or an existing database it owns, and `CREATEROLE`); a missing one stops the install with the SQL (`CREATE DATABASE … OWNER …;`, `ALTER DATABASE … OWNER TO …;`, `ALTER ROLE … CREATEROLE;`), shown apart as `adminSql`. The read-only login is `<BENCHMARK_DB_NAME>_ro` with a random password stored only in the connection (encrypted), `default_transaction_read_only = on`, CONNECT on the suite database and SELECT on the pack's schema; the install checks it cannot write. The data fingerprint is a SHA-256 over each table's row count and an md5 of its rows, read from the database. Embeddings: `OntologiesService.create` logs a failed embedding run and still reports `ready`; the install does not accept that. Without an embedding provider it stops `failed` before creating anything, and an ontology built with missing embeddings (or a value index that indexed no field) fails the install with the reason. The ontology is switched off as soon as it exists, so a failed install leaves nothing usable in the Data Agent. Verified examples are written through `VerifiedQueriesController` as the starting user, who needs `ontologies:write` as well as `benchmarks:run`.
 
 Benchmark chats are owned by a system user `benchmark@knecta.local`. Today the command-line runner creates it with an upsert (`apps/api/test/benchmark/lib/bootstrap.ts`, `BENCH_EMAIL`, no roles); the install does the same.
 
@@ -125,7 +125,7 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 | Ontology | **Yes** | Rebuilt from the edited model with the existing `POST /api/ontologies/:id/rebuild` (`OntologiesService.rebuild`: keeps the ontology id, schedules the value index, re-validates verified queries); verified queries edited through the existing endpoints. |
 | Questions and reference answers | No | Fixed per suite version, so results stay comparable. |
 
-**Factory or modified.** At install the server stores `factoryModelHash` (SHA-256 of the canonical JSON of the gold model) and `factoryExamplesHash` (of the verified examples). The suite is **modified** when the current hashes differ. `GET /api/benchmarks/suites/:key/changes` returns the differences by element (dataset, field, relationship, metric, verified example) with the factory value and the current value. A model edited after the last ontology build is reported as "ontology out of date" with a Rebuild action; a benchmark cannot start on an out-of-date ontology. The ontology row has no such marker today (`model Ontology` in `apps/api/prisma/schema.prisma`); how it is detected (a hash of the model stored at each build, or a timestamp comparison) is to confirm at implementation.
+**Factory or modified.** At install the server stores `factoryModelHash` (SHA-256 of the canonical JSON of the gold model) and `factoryExamplesHash` (of the verified examples). The suite is **modified** when the current hashes differ. `GET /api/benchmarks/suites/:key/changes` returns the differences by element (dataset, field, relationship, metric, verified example) with the factory value and the current value. A model edited after the last ontology build is reported as "ontology out of date" with a Rebuild action; a benchmark cannot start on an out-of-date ontology. **Decision (BM.6, #243): a hash of the model stored at each build.** `ontologies.source_model_hash` holds the canonical SHA-256 of the semantic model the graph was last built from; `OntologiesService.create` and `rebuild` set it when the build succeeds (any ontology, not only a suite's). The ontology is out of date when that hash differs from the hash of the model now (`model_changed`), or when it is null because the ontology was built before the column existed (`build_not_recorded`; a rebuild sets it). A hash rather than timestamps: a model saved again unchanged, or edited and edited back, is not reported, and the same function gives the factory hash. The hash (`hashSemanticModel` in `apps/api/src/semantic-models/utils/semantic-model-hash.ts`, with tests) sorts object keys and the arrays whose order has no meaning (`semantic_model`, `datasets`, `fields`, `relationships` and `metrics` by name; `custom_extensions`, `dialects`, `synonyms`, outer `unique_keys` by value) and keeps the order of `primary_key`, `from_columns` and `to_columns`. Verified examples are hashed as a set of question, SQL, notes and status (`hashVerifiedExamples`); disabling a factory example is a modification. `changes` also lists model-level properties (name, description, AI context) with kind `model`, so a modified state never has an empty change list.
 
 **Every benchmark records its semantics.** `benchmarks.semanticsState` is `factory` or `modified`, with `semanticsFingerprint` (the two hashes and the ontology build time). The list, the scorecard and the compare page show it. Comparing a factory run with a modified run is allowed and is the point of the feature; the compare page states that the semantics differ.
 
@@ -302,11 +302,11 @@ See §5 and §6.
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `benchmark_suite_installs` | One row per installed suite | `suite_key` (unique), `suite_version`, `status` (installing, ready, failed, restoring), `connection_id`, `semantic_model_id`, `ontology_id`, `database_name`, `factory_model_hash`, `factory_examples_hash`, `data_fingerprint`, `error_message`, `installed_at`, `restored_at` |
+| `benchmark_suite_installs` | One row per installed suite | `suite_key` (unique), `suite_version`, `status` (installing, ready, failed, restoring, reloading), `connection_id`, `semantic_model_id`, `ontology_id`, `database_name`, `factory_model_hash`, `factory_examples_hash`, `data_fingerprint`, `error_message`, `installed_at`, `restored_at` |
 | `benchmarks` | One benchmark | `user_id`, `name`, `suite_key`, `suite_version`, `status` (queued, running, completed, cancelled, failed), `config` (JSON: question ids, arms, trials, budget, timeout, order seed), `semantics_state`, `semantics_fingerprint`, `settings_snapshot` (the `dataAgent.*` and `agentConfigs.dataAgent` values at start), `commit`, `spent_usd`, `summary` (cached scorecard), `baseline_id`, timestamps |
 | `benchmark_trials` | One trial | `benchmark_id` (cascade), `question_id`, `category`, `arm_ref`, `arm_label`, `trial_index`, `slot`, `status`, `verdict`, `failure_reason`, `expected_outcome`, `outcome`, `checks` (JSON), `final_sql`, `result_summary` (JSON: row counts, mismatch kind), `chat_id` and `message_id` (set null on delete), the metrics of §8.3; unique on (`benchmark_id`, `question_id`, `arm_ref`, `trial_index`) |
 | `benchmark_check_runs` | One component-check run | `suite_key`, `suite_version`, `semantics_fingerprint`, `status`, `results` (JSON, per check and per question), `commit`, timestamps |
-| `ontologies` (changed) | Availability switch | `data_agent_enabled` |
+| `ontologies` (changed) | Availability switch; model the graph was built from (§5) | `data_agent_enabled`, `source_model_hash` |
 
 `final_sql` and prompts in linked traces can contain warehouse literals; the trial and trace endpoints carry the permissions of §13.
 
@@ -320,10 +320,10 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `GET /api/benchmarks/suites/:key` | read | Layers, counts, factory or modified |
 | `GET /api/benchmarks/suites/:key/changes` | read | Differences from factory |
 | `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |
-| `POST /api/benchmarks/suites/:key/install` | run | 202 |
-| `POST /api/benchmarks/suites/:key/reload-data` | run | 202 |
-| `POST /api/benchmarks/suites/:key/restore` | run | 202; 409 while a benchmark is live |
-| `DELETE /api/benchmarks/suites/:key` | run | Uninstall |
+| `POST /api/benchmarks/suites/:key/install` | run (+ `ontologies:write`) | 202; idempotent; 409 `SUITE_BUSY` |
+| `POST /api/benchmarks/suites/:key/reload-data` | run (+ `ontologies:write`) | 202; 409 while a benchmark is live |
+| `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live |
+| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200); 409 while a benchmark is live |
 | `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
 | `POST /api/benchmarks/estimate` | read | Trials, spend range, time |
 | `GET /api/benchmarks`, `POST /api/benchmarks` | read, run | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
