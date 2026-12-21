@@ -1,6 +1,7 @@
 import { costOfCall } from '../../../llm/pricing';
 import {
   DEFAULT_TRIAL_PROFILE,
+  armSemantics,
   estimateBenchmark,
   profileFromTrials,
   trialCost,
@@ -126,6 +127,54 @@ describe('estimateBenchmark', () => {
     });
     expect(e.spendUsd).toEqual({ low: 0.001, high: 0.001 });
     expect(e.durationSeconds).toEqual({ low: 1, high: 2 });
+  });
+
+  describe('generated semantics (BM.19)', () => {
+    const arms = [
+      { ref: 'gold', label: 'Gold', provider: 'openai', model: 'm-a', mode: 'ontology' as const },
+      { ref: 'gen', label: 'Generated', provider: 'openai', model: 'm-a', mode: 'ontology' as const, semantics: 'generated' as const },
+      { ref: 'ctl', label: 'Control', provider: 'openai', model: 'm-a', mode: 'schema_only' as const },
+    ];
+    const run = (generation?: Parameters<typeof estimateBenchmark>[0]['generation'], a = arms) =>
+      estimateBenchmark({ questions: 1, trialsPerQuestion: 1, arms: a, basis: basis(), overrides, budgetUsd: 20, generation });
+
+    it('no generation line without a generated arm; semantics per arm (null for schema-only)', () => {
+      const e = run(undefined, [arms[0], arms[2]]);
+      expect(e.generation).toBeNull();
+      expect(e.perArm.map((a) => a.semantics)).toEqual(['gold', null]);
+    });
+
+    it('a separate line with the arms that use it; not part of the trial spend or the budget flag', () => {
+      const generation = { cached: false, needsGeneration: true, usd: 123.456789, known: true, basis: 'last_generation' as const, lastCost: { usd: 123.456789, known: true } };
+      const withLine = run(generation);
+      const without = estimateBenchmark({ questions: 1, trialsPerQuestion: 1, arms, basis: basis(), overrides, budgetUsd: 20 });
+      expect(withLine.perArm.map((a) => a.semantics)).toEqual(['gold', 'generated', null]);
+      expect(withLine.generation).toEqual({ ...generation, usd: 123.4568, arms: ['gen'] });
+      expect(withLine.spendUsd).toEqual(without.spendUsd);
+      expect(withLine.mayExceedBudget).toBe(false);
+    });
+
+    it('a cached variant costs 0; with no basis the line is unknown (usd null)', () => {
+      expect(run({ cached: true, needsGeneration: false, usd: 0, known: true, basis: 'cached', lastCost: null }).generation).toMatchObject({
+        cached: true,
+        usd: 0,
+        known: true,
+      });
+      expect(run(undefined).generation).toEqual({
+        cached: false,
+        needsGeneration: true,
+        usd: null,
+        known: false,
+        basis: 'none',
+        lastCost: null,
+        arms: ['gen'],
+      });
+    });
+
+    it('a schema-only arm marked generated has no semantics', () => {
+      expect(armSemantics({ mode: 'schema_only', semantics: 'generated' })).toBeNull();
+      expect(armSemantics({ mode: 'ontology' })).toBe('gold');
+    });
   });
 
   it('pack defaults are the fixture reference run, median below p90', () => {

@@ -27,6 +27,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { LlmService, type LLMProviderInfo } from '../../llm/llm.service';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { SuiteRegistry } from '../suites/suite-registry';
+import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
 import type { LoadedSuite } from '../suites/suite.types';
 import {
   benchmarkChecksSchema,
@@ -42,6 +43,7 @@ import { isScorecardCurrent, type Scorecard } from '../scorecard';
 import {
   DEFAULT_TRIAL_PROFILE,
   PACK_TRIAL_PROFILES,
+  armSemantics,
   estimateBenchmark,
   profileFromTrials,
   type BenchmarkEstimateResult,
@@ -74,6 +76,8 @@ export interface BenchmarkArmView {
   /** The arm's model; else the provider model of the settings snapshot; null when neither names one. */
   model: string | null;
   mode: 'ontology' | 'schema_only';
+  /** Semantics of an ontology arm (BM.19): gold unless set; null for schema-only. */
+  semantics: 'gold' | 'generated' | null;
 }
 
 export interface BenchmarkListItemView {
@@ -129,6 +133,7 @@ export class BenchmarksApiService {
     private readonly runner: BenchmarksService,
     private readonly systemSettings: SystemSettingsService,
     private readonly llm: LlmService,
+    private readonly generated: GeneratedSemanticsService,
   ) {}
 
   // ─── Benchmarks ───────────────────────────────────────────────────────────
@@ -336,12 +341,17 @@ export class BenchmarksApiService {
       const model = arm.model ?? (typeof configured?.model === 'string' && configured.model ? configured.model : null) ?? info?.model ?? null;
       return {
         ref: arm.ref ?? `arm-${i + 1}`,
-        label: arm.label ?? defaultLabel(resolved, arm.model, arm.mode),
+        label: arm.label ?? defaultLabel(resolved, arm.model, arm.mode, arm.semantics),
         provider: info?.type ?? resolved,
         model,
         mode: arm.mode,
+        semantics: armSemantics(arm),
       };
     });
+    // Generated semantics (BM.19): a separate line, not part of the trial spend
+    const generation = arms.some((a) => a.semantics === 'generated')
+      ? await this.generated.estimate(suiteKey, bs.prices ?? [])
+      : null;
 
     return estimateBenchmark({
       questions: questions.length,
@@ -350,6 +360,7 @@ export class BenchmarksApiService {
       basis: await this.estimateBasis(suite),
       overrides: bs.prices ?? [],
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
+      generation,
     });
   }
 
@@ -406,11 +417,12 @@ export class BenchmarksApiService {
         const provider = this.resolveProvider(arm, providers, true);
         return {
           ...(arm.ref ? { ref: arm.ref } : {}),
-          label: arm.label ?? defaultLabel(provider, arm.model, arm.mode),
+          label: arm.label ?? defaultLabel(provider, arm.model, arm.mode, arm.semantics),
           provider,
           ...(arm.model ? { model: arm.model } : {}),
           mode: arm.mode,
           ...(arm.phases ? { phases: arm.phases } : {}),
+          ...(arm.semantics ? { semantics: arm.semantics } : {}),
         };
       }),
       ...(body.trialsPerQuestion !== undefined ? { trialsPerQuestion: body.trialsPerQuestion } : {}),
@@ -469,7 +481,14 @@ export class BenchmarksApiService {
     const providerModel = configs && isObject(configs[arm.provider]) && typeof configs[arm.provider].model === 'string'
       ? (configs[arm.provider].model as string)
       : null;
-    return { ref: arm.ref, label: arm.label, provider: arm.provider, model: arm.model ?? providerModel ?? null, mode: arm.mode };
+    return {
+      ref: arm.ref,
+      label: arm.label,
+      provider: arm.provider,
+      model: arm.model ?? providerModel ?? null,
+      mode: arm.mode,
+      semantics: armSemantics(arm),
+    };
   }
 
   private listItem(row: Benchmark, scorecard: Scorecard | null): BenchmarkListItemView {
@@ -589,8 +608,14 @@ export class BenchmarksApiService {
   }
 }
 
-/** "<provider> · <model>", with " (control)" for a schema-only arm. */
-export function defaultLabel(provider: string, model: string | undefined, mode: 'ontology' | 'schema_only'): string {
+/** "<provider> · <model>", with " (control)" for a schema-only arm and " (generated)" for generated semantics. */
+export function defaultLabel(
+  provider: string,
+  model: string | undefined,
+  mode: 'ontology' | 'schema_only',
+  semantics?: 'gold' | 'generated',
+): string {
   const base = model ? `${provider} · ${model}` : provider;
-  return (mode === 'schema_only' ? `${base} (control)` : base).slice(0, 255);
+  if (mode === 'schema_only') return `${base} (control)`.slice(0, 255);
+  return (semantics === 'generated' ? `${base} (generated)` : base).slice(0, 255);
 }

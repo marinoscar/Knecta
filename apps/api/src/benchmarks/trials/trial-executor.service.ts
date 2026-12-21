@@ -59,6 +59,8 @@ export interface TrialSuiteTarget {
   connectionId: string;
   ontologyId: string;
   databaseName?: string | null;
+  /** The generated variant's ontology (BM.19); an arm with semantics `generated` answers on it. */
+  generatedOntologyId?: string | null;
 }
 
 export interface TrialRunContext {
@@ -325,13 +327,18 @@ export class TrialExecutor {
   private async loadSuite(suiteKey: string): Promise<TrialSuiteTarget> {
     const install = await this.prisma.benchmarkSuiteInstall.findUnique({
       where: { suiteKey },
-      select: { status: true, connectionId: true, ontologyId: true, databaseName: true },
+      select: { status: true, connectionId: true, ontologyId: true, databaseName: true, generatedOntologyId: true },
     });
     if (!install || !install.connectionId || !install.ontologyId) {
       throw new Error(`suite ${suiteKey} is not installed`);
     }
     if (install.status !== 'ready') throw new Error(`suite ${suiteKey} is ${install.status}`);
-    return { connectionId: install.connectionId, ontologyId: install.ontologyId, databaseName: install.databaseName };
+    return {
+      connectionId: install.connectionId,
+      ontologyId: install.ontologyId,
+      databaseName: install.databaseName,
+      generatedOntologyId: install.generatedOntologyId,
+    };
   }
 
   /** The arm's provider configuration and the price overrides. */
@@ -378,7 +385,7 @@ export class TrialExecutor {
     const chat = await this.dataAgentService.createChat(
       {
         name: `Benchmark ${question.id} · ${arm.label} · #${trial.trialIndex}`.slice(0, 255),
-        ontologyId: suite.ontologyId,
+        ontologyId: ontologyForArm(arm, suite),
         llmProvider: arm.provider,
       } as any,
       userId,
@@ -522,4 +529,17 @@ function parsePrices(raw: unknown): PriceOverride[] {
 function snapshotPrices(snapshot: unknown): PriceOverride[] | null {
   const block = snapshot && typeof snapshot === 'object' ? (snapshot as any).benchmarks : null;
   return block && Array.isArray(block.prices) ? parsePrices(block.prices) : null;
+}
+
+/**
+ * The ontology an arm answers on (BM.19): the generated variant's for
+ * semantics `generated`, else the suite's installed ontology. A generated arm
+ * without a generated ontology fails the trial (never a silent fallback to gold).
+ */
+export function ontologyForArm(arm: Pick<BenchmarkArm, 'semantics'>, suite: TrialSuiteTarget): string {
+  if (arm.semantics === 'generated') {
+    if (!suite.generatedOntologyId) throw new Error('the suite has no generated ontology: generate it first');
+    return suite.generatedOntologyId;
+  }
+  return suite.ontologyId;
 }

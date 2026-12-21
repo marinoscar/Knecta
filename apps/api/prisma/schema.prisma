@@ -572,6 +572,7 @@ model SemanticModel {
   runs          SemanticModelRun[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
+  benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedSemanticModel")
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -592,6 +593,15 @@ model SemanticModelRun {
   plan            Json?
   progress        Json?
   errorMessage    String?    @map("error_message")
+  // BM.19: token usage of the whole run (all LLM calls of the agent), and the
+  // provider type and model it ran on, so its cost can be priced. Null on runs
+  // recorded before the columns existed.
+  promptTokens     Int?      @map("prompt_tokens")
+  completionTokens Int?      @map("completion_tokens")
+  totalTokens      Int?      @map("total_tokens")
+  llmCalls         Int?      @map("llm_calls")
+  llmProvider      String?   @map("llm_provider") @db.VarChar(50)
+  llmModel         String?   @map("llm_model") @db.VarChar(200)
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
@@ -602,6 +612,7 @@ model SemanticModelRun {
   createdByUser User?          @relation("UserSemanticModelRuns", fields: [createdByUserId], references: [id], onDelete: SetNull)
   semanticModel SemanticModel? @relation(fields: [semanticModelId], references: [id], onDelete: SetNull)
   connection    DataConnection @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Cascade)
+  benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -643,6 +654,7 @@ model Ontology {
   fieldValues          OntologyFieldValue[]     @relation("OntologyFieldValues")
   fieldValueStats      OntologyFieldValueStat[] @relation("OntologyFieldValueStats")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallOntology")
+  benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedOntology")
 
   @@index([createdByUserId])
   @@index([semanticModelId])
@@ -979,12 +991,33 @@ model BenchmarkSuiteInstall {
   errorMessage         String?   @map("error_message")
   installedAt          DateTime? @map("installed_at") @db.Timestamptz
   restoredAt           DateTime? @map("restored_at") @db.Timestamptz
+
+  // BM.19: the generated variant. Knecta's semantic-model agent run on the
+  // suite connection, and an ontology built from its model (switched off in
+  // the Data Agent). Cached per suite version, data and settings
+  // (`generated_cache_key`) until regenerated on request.
+  /// none | generating | ready | failed
+  generatedStatus          String    @default("none") @map("generated_status") @db.VarChar(20)
+  generatedSemanticModelId String?   @map("generated_semantic_model_id") @db.Uuid
+  generatedOntologyId      String?   @map("generated_ontology_id") @db.Uuid
+  generatedRunId           String?   @map("generated_run_id") @db.Uuid
+  generatedCacheKey        String?   @map("generated_cache_key") @db.VarChar(100)
+  /// Suite version, data fingerprint, provider, model and agent config the variant was generated with.
+  generatedSettings        Json?     @map("generated_settings")
+  /// Semantic model against gold at generation time (relationships, metrics, primary keys).
+  generatedScore           Json?     @map("generated_score")
+  generatedErrorMessage    String?   @map("generated_error_message")
+  generatedAt              DateTime? @map("generated_at") @db.Timestamptz
+
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   connection    DataConnection? @relation("SuiteInstallConnection", fields: [connectionId], references: [id], onDelete: SetNull)
   semanticModel SemanticModel?  @relation("SuiteInstallSemanticModel", fields: [semanticModelId], references: [id], onDelete: SetNull)
   ontology      Ontology?       @relation("SuiteInstallOntology", fields: [ontologyId], references: [id], onDelete: SetNull)
+  generatedSemanticModel SemanticModel?    @relation("SuiteInstallGeneratedSemanticModel", fields: [generatedSemanticModelId], references: [id], onDelete: SetNull)
+  generatedOntology      Ontology?         @relation("SuiteInstallGeneratedOntology", fields: [generatedOntologyId], references: [id], onDelete: SetNull)
+  generatedRun           SemanticModelRun? @relation("SuiteInstallGeneratedRun", fields: [generatedRunId], references: [id], onDelete: SetNull)
 
   @@index([status])
   @@map("benchmark_suite_installs")

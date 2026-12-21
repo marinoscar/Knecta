@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { armModeSchema, armPhasesSchema } from '../benchmarks.schemas';
+import { armModeSchema, armPhasesSchema, armSemanticsSchema } from '../benchmarks.schemas';
 
 /**
  * Input of `BenchmarksService.start` (BM.9, #246) and of `POST /api/benchmarks`
@@ -19,6 +19,8 @@ export const startBenchmarkArmSchema = z.object({
   provider: z.string().trim().min(1).max(50),
   model: z.string().trim().min(1).max(100).optional(),
   mode: armModeSchema.default('ontology'),
+  /** `gold` (default) or `generated` (BM.19; needs a current generated variant). */
+  semantics: armSemanticsSchema.optional(),
   phases: armPhasesSchema.optional(),
 });
 
