@@ -14,6 +14,7 @@ import type {
   BenchmarkSuiteDetail,
   BenchmarkSuiteOperationResponse,
   BenchmarkSuiteQuestions,
+  BenchmarkTrialTrace,
   CreateBenchmarkBody,
   EstimateBenchmarkBody,
 } from '../types/benchmarks';
@@ -172,6 +173,18 @@ export async function exportBenchmark(id: string, format: BenchmarkExportFormat)
     throw new ApiError(message, response.status, error.code, error.details);
   }
   return { blob: await response.blob(), filename: filenameOf(response.headers.get('Content-Disposition'), `benchmark-${id}.${format}`) };
+}
+
+// ─── Trial trace (BM.25, #281) ───────────────────────────────────────────────
+
+/**
+ * The full LLM trace of one trial (`benchmarks:read` and `data_agent:read`):
+ * the same records as the Data Agent traces route, which is owner-only and so
+ * cannot serve benchmark chats. 404 when the trial has no chat. Prompts can
+ * hold value-index values: never log them.
+ */
+export function getBenchmarkTrialTraces(id: string, trialId: string): Promise<BenchmarkTrialTrace[]> {
+  return api.get<BenchmarkTrialTrace[]>(`/benchmarks/${enc(id)}/trials/${enc(trialId)}/traces`);
 }
 
 // ─── Compare with a baseline (BM.12, #249) ──────────────────────────────────
