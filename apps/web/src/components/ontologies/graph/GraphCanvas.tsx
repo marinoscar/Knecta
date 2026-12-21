@@ -1,0 +1,296 @@
+/**
+ * A Cytoscape canvas that knows nothing about what it draws.
+ *
+ * It owns the Cytoscape instance (create once, destroy on unmount), replaces
+ * the elements in a batch when they change, runs the layout it is given,
+ * fits the view on first render and when new nodes appear, restyles on theme
+ * change, follows container resizes and draws a legend overlay. Views (the
+ * physical graph, the business graph) supply elements, stylesheet, layout
+ * and legend.
+ */
+import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
+import { Box, Paper, Typography, alpha, useTheme } from '@mui/material';
+import cytoscape from 'cytoscape';
+import type { Core, ElementDefinition, EventObject, StylesheetJson } from 'cytoscape';
+
+export const GRAPH_MIN_ZOOM = 0.08;
+export const GRAPH_MAX_ZOOM = 3;
+export const GRAPH_WHEEL_SENSITIVITY = 0.25;
+/** Space kept around the drawing when fitting it to the view. */
+export const GRAPH_FIT_PADDING = 52;
+
+/** How a legend entry draws its swatch; colours come from the theme. */
+export type LegendSwatch =
+  | { type: 'node'; shape: 'round' | 'cut'; borderColor: string; borderWidth: number; fill: string }
+  | { type: 'edge'; color: string; dashed?: boolean; arrow?: boolean };
+
+export interface GraphLegendItem {
+  key: string;
+  label: string;
+  swatch: LegendSwatch;
+}
+
+export interface GraphCanvasProps {
+  elements: ElementDefinition[];
+  stylesheet: StylesheetJson;
+  /** Positions the elements; `aspect` is the canvas width / height. Must not fit the view. */
+  layout: (cy: Core, aspect: number) => void;
+  /** Entries for what is on screen; nothing is drawn when empty. */
+  legend: GraphLegendItem[];
+  onNodeTap?: (data: Record<string, unknown>) => void;
+  onBackgroundTap?: () => void;
+  /** When given, the canvas selects this node (or nothing for null). */
+  selectedId?: string | null;
+  /** Shown instead of the drawing when there are no nodes. */
+  emptyState: ReactNode;
+  /** Accessible name of the drawing. */
+  ariaLabel?: string;
+}
+
+function Swatch({ swatch }: { swatch: LegendSwatch }) {
+  if (swatch.type === 'edge') {
+    return (
+      <svg width={26} height={12} viewBox="0 0 26 12" aria-hidden focusable="false">
+        <line
+          x1={1}
+          y1={6}
+          x2={swatch.arrow ? 19 : 25}
+          y2={6}
+          stroke={swatch.color}
+          strokeWidth={2}
+          strokeDasharray={swatch.dashed ? '4 3' : undefined}
+        />
+        {swatch.arrow && <polygon points="18,2 25,6 18,10" fill={swatch.color} />}
+      </svg>
+    );
+  }
+  const inset = swatch.borderWidth / 2;
+  const w = 26 - swatch.borderWidth;
+  const h = 14 - swatch.borderWidth;
+  const cut = 4;
+  return (
+    <svg width={26} height={14} viewBox="0 0 26 14" aria-hidden focusable="false">
+      {swatch.shape === 'round' ? (
+        <rect x={inset} y={inset} width={w} height={h} rx={3} fill={swatch.fill} stroke={swatch.borderColor} strokeWidth={swatch.borderWidth} />
+      ) : (
+        <polygon
+          points={[
+            [inset + cut, inset],
+            [inset + w - cut, inset],
+            [inset + w, inset + cut],
+            [inset + w, inset + h - cut],
+            [inset + w - cut, inset + h],
+            [inset + cut, inset + h],
+            [inset, inset + h - cut],
+            [inset, inset + cut],
+          ]
+            .map((p) => p.join(','))
+            .join(' ')}
+          fill={swatch.fill}
+          stroke={swatch.borderColor}
+          strokeWidth={swatch.borderWidth}
+        />
+      )}
+    </svg>
+  );
+}
+
+function containerAspect(el: HTMLElement | null): number {
+  const width = el?.clientWidth ?? 0;
+  const height = el?.clientHeight ?? 0;
+  return width > 0 && height > 0 ? width / height : 16 / 9;
+}
+
+function hasSize(el: HTMLElement | null): boolean {
+  return !!el && el.clientWidth > 0 && el.clientHeight > 0;
+}
+
+export function GraphCanvas({
+  elements,
+  stylesheet,
+  layout,
+  legend,
+  onNodeTap,
+  onBackgroundTap,
+  selectedId,
+  emptyState,
+  ariaLabel,
+}: GraphCanvasProps) {
+  const theme = useTheme();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const cyRef = useRef<Core | null>(null);
+  const nodeIdsRef = useRef<Set<string> | null>(null);
+  /**
+   * True while the view shows an automatic fit the user has not changed: a
+   * resize then fits again (the canvas got its size late, the window or the
+   * legend strip changed it). Any pan or zoom by the user clears it.
+   */
+  const autoFitRef = useRef(false);
+  const handlersRef = useRef({ onNodeTap, onBackgroundTap });
+  handlersRef.current = { onNodeTap, onBackgroundTap };
+
+  // Create the instance once per mount; destroy it on unmount.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const cy = cytoscape({
+      container,
+      elements: [],
+      style: stylesheet,
+      minZoom: GRAPH_MIN_ZOOM,
+      maxZoom: GRAPH_MAX_ZOOM,
+      wheelSensitivity: GRAPH_WHEEL_SENSITIVITY,
+      boxSelectionEnabled: false,
+      autoungrabify: false,
+    });
+    cy.on('tap', 'node', (evt: EventObject) => {
+      handlersRef.current.onNodeTap?.(evt.target.data());
+    });
+    cy.on('tap', (evt: EventObject) => {
+      if (evt.target === cy) handlersRef.current.onBackgroundTap?.();
+    });
+    cy.on('dragpan scrollzoom pinchzoom', () => {
+      autoFitRef.current = false;
+    });
+    cyRef.current = cy;
+
+    const observer = new ResizeObserver(() => {
+      cy.resize();
+      if (autoFitRef.current && hasSize(container)) cy.fit(undefined, GRAPH_FIT_PADDING);
+    });
+    observer.observe(container);
+
+    return () => {
+      observer.disconnect();
+      cy.destroy();
+      cyRef.current = null;
+      nodeIdsRef.current = null;
+    };
+    // The stylesheet at mount is applied here; later changes go through the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Replace the elements, lay them out, and fit when new nodes appeared.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    const nextIds = new Set<string>();
+    for (const el of elements) {
+      if (el.group === 'nodes' && el.data.id) nextIds.add(String(el.data.id));
+    }
+    const previous = nodeIdsRef.current;
+    const firstRender = previous === null;
+    let added = false;
+    for (const id of nextIds) {
+      if (!previous?.has(id)) {
+        added = true;
+        break;
+      }
+    }
+
+    cy.batch(() => {
+      cy.elements().remove();
+      cy.add(elements);
+    });
+    layout(cy, containerAspect(containerRef.current));
+    nodeIdsRef.current = nextIds;
+
+    if ((firstRender || added) && nextIds.size > 0) {
+      cy.fit(undefined, GRAPH_FIT_PADDING);
+      autoFitRef.current = true;
+    }
+  }, [elements, layout]);
+
+  // Restyle when the stylesheet (theme) changes.
+  useEffect(() => {
+    cyRef.current?.style(stylesheet);
+  }, [stylesheet]);
+
+  // Controlled selection, when the view asks for it.
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || selectedId === undefined) return;
+    cy.elements(':selected').unselect();
+    if (selectedId) cy.getElementById(selectedId).select();
+  }, [selectedId, elements]);
+
+  const isEmpty = !elements.some((el) => el.group === 'nodes');
+
+  return (
+    <Box
+      sx={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}
+    >
+      <Box sx={{ position: 'relative', flex: '1 1 0', minHeight: 0 }}>
+        <div
+          ref={containerRef}
+          role="img"
+          aria-label={ariaLabel ?? 'Graph'}
+          data-testid="graph-canvas"
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', visibility: isEmpty ? 'hidden' : 'visible' }}
+        />
+
+        {isEmpty && (
+          <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            {emptyState}
+          </Box>
+        )}
+      </Box>
+
+      {!isEmpty && legend.length > 0 && (
+        <Paper
+          variant="outlined"
+          aria-label="Legend"
+          sx={{
+            // Phone: a strip below the drawing, so it never hides a node.
+            // Wider: a small card over the top right corner.
+            flex: 'none',
+            position: { xs: 'static', sm: 'absolute' },
+            top: { sm: 12 },
+            right: { sm: 12 },
+            border: { xs: 0, sm: 1 },
+            borderTop: 1,
+            borderColor: { xs: 'divider', sm: 'divider' },
+            borderRadius: { xs: 0, sm: 1 },
+            px: 1.5,
+            py: { xs: 0.75, sm: 1 },
+            bgcolor: alpha(theme.palette.background.paper, 0.92),
+            pointerEvents: 'none',
+            maxWidth: { sm: 200 },
+          }}
+        >
+          <Typography
+            variant="overline"
+            component="p"
+            color="text.secondary"
+            sx={{ lineHeight: 1.6, display: { xs: 'none', sm: 'block' } }}
+          >
+            Legend
+          </Typography>
+          <Box
+            component="ul"
+            sx={{
+              listStyle: 'none',
+              m: 0,
+              p: 0,
+              display: 'flex',
+              flexDirection: { xs: 'row', sm: 'column' },
+              flexWrap: 'wrap',
+              columnGap: 1.5,
+              rowGap: 0.5,
+            }}
+          >
+            {legend.map((item) => (
+              <Box component="li" key={item.key} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Swatch swatch={item.swatch} />
+                <Typography variant="caption" color="text.primary">
+                  {item.label}
+                </Typography>
+              </Box>
+            ))}
+          </Box>
+        </Paper>
+      )}
+    </Box>
+  );
+}

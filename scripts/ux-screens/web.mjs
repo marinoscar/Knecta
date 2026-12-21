@@ -71,14 +71,33 @@ const ontologies = [
   { id: 'o-3', name: 'Ledger graph', description: 'Accounts and journal entries', semanticModelId: 'm-3', semanticModel: { name: 'General ledger', status: 'generating' }, status: 'creating', nodeCount: 0, relationshipCount: 0, errorMessage: null, createdByUserId: 'u-1', createdAt: ago(3), updatedAt: ago(3) },
 ];
 const DATASETS = ['customers', 'orders', 'order_items', 'products', 'territories', 'sales_reps', 'returns'];
+const DATASET_LABELS = { customers: 'Customers', orders: 'Sales orders', order_items: 'Order line items', products: 'Product catalogue', territories: 'Sales territories', sales_reps: 'Sales representatives', returns: 'Product returns' };
+// Joins as the API returns them: a relationship name and JSON-encoded column lists.
+const JOINS = [
+  ['d1', 'd0', 'orders_to_customers', ['customer_id'], ['customer_id']],
+  ['d2', 'd1', 'order_items_to_orders', ['order_id'], ['order_id']],
+  ['d2', 'd3', 'order_items_to_products', ['product_id'], ['product_id']],
+  ['d0', 'd4', 'customers_to_territories', ['territory_id'], ['territory_id']],
+  ['d5', 'd4', 'sales_reps_to_territories', ['territory_id'], ['territory_id']],
+  ['d6', 'd1', 'returns_to_orders', ['order_id'], ['order_id']],
+  ['d1', 'd5', 'orders_to_sales_reps', ['rep_id'], ['rep_id']],
+];
+// Metrics and the datasets each one uses.
+const METRICS = [
+  ['m0', 'total_revenue', 'Total revenue', ['d2', 'd1']],
+  ['m1', 'average_order_value', 'Average order value', ['d1']],
+  ['m2', 'return_rate', 'Return rate', ['d6', 'd1']],
+];
 const graph = {
   nodes: [
-    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table` } })),
+    ...DATASETS.map((name, i) => ({ id: `d${i}`, label: 'Dataset', name, properties: { label: DATASET_LABELS[name], source: `ANALYTICS.PUBLIC.${name.toUpperCase()}`, description: `${name} table` } })),
     ...['customer_id', 'order_id', 'product_id', 'amount', 'region', 'order_date', 'rep_id', 'sku', 'segment', 'status'].map((name, i) => ({ id: `f${i}`, label: 'Field', name, properties: { datasetName: DATASETS[i % DATASETS.length], expression: name, dataType: 'varchar' } })),
+    ...METRICS.map(([id, name, label]) => ({ id, label: 'Metric', name, properties: { label, expressions: JSON.stringify({ ANSI_SQL: 'SUM(order_items.amount)' }) } })),
   ],
   edges: [
-    ...['d1:d0', 'd2:d1', 'd2:d3', 'd0:d4', 'd5:d4', 'd6:d1', 'd1:d5'].map((pair, i) => ({ id: `r${i}`, source: pair.split(':')[0], target: pair.split(':')[1], type: 'RELATES_TO', properties: { name: pair } })),
+    ...JOINS.map(([source, target, name, fromColumns, toColumns], i) => ({ id: `r${i}`, source, target, type: 'RELATES_TO', properties: { name, fromColumns: JSON.stringify(fromColumns), toColumns: JSON.stringify(toColumns), relationship: 'many_to_one' } })),
     ...Array.from({ length: 10 }, (_, i) => ({ id: `h${i}`, source: `d${i % DATASETS.length}`, target: `f${i}`, type: 'HAS_FIELD', properties: {} })),
+    ...METRICS.flatMap(([id, , , uses]) => uses.map((target) => ({ id: `u-${id}-${target}`, source: id, target, type: 'USES', properties: {} }))),
   ],
 };
 const imports = [
@@ -276,7 +295,7 @@ const SHOTS = [
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop'], modes: ['light', 'dark'] },
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
-  { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'ontology-detail', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },

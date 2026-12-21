@@ -6,6 +6,7 @@ import { server } from '../mocks/server';
 import { render } from '../utils/test-utils';
 import OntologyDetailPage from '../../pages/OntologyDetailPage';
 import { ConfirmProvider } from '../../ui';
+import { cyInstances, lastCy } from '../helpers/cytoscapeMock';
 
 let mockCanWrite = true;
 
@@ -24,18 +25,9 @@ vi.mock('../../hooks/usePermissions', () => ({
   }),
 }));
 
-// The graph draws on a canvas; render its nodes as plain elements.
-vi.mock('react-force-graph-2d', () => ({
-  default: ({ graphData }: any) => (
-    <div data-testid="force-graph">
-      {graphData.nodes.map((node: any) => (
-        <span key={node.id} data-testid={`node-${node.id}`}>
-          {node.name}
-        </span>
-      ))}
-    </div>
-  ),
-}));
+// The graph draws on a canvas: use the shared fake Cytoscape.
+vi.mock('cytoscape', () => import('../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
+vi.mock('cytoscape-dagre', () => import('../helpers/cytoscapeMock').then((m) => m.dagreModule()));
 
 function renderPage() {
   return render(
@@ -130,9 +122,12 @@ describe('OntologyDetailPage — Rebuild', () => {
     );
 
     renderPage();
-    expect(await screen.findByTestId('node-9')).toBeInTheDocument();
+    // The graph loads lazily, then draws the metric card
+    await waitFor(() => expect(cyInstances.length).toBeGreaterThan(0));
+    await waitFor(() => expect(lastCy().nodeIds()).toContain('9'));
     await user.click(screen.getByLabelText('Show Metrics'));
-    expect(screen.queryByTestId('node-9')).not.toBeInTheDocument();
+    await waitFor(() => expect(lastCy().nodeIds()).not.toContain('9'));
+    expect(lastCy().nodeIds()).toContain('1');
   });
 });
 

@@ -1146,7 +1146,20 @@ Row actions (test, edit, delete) are icon buttons with `aria-label="Delete conne
 <td align="center"><b>Ontology detail (graph canvas), light</b><br><img src="ux/screenshots/web-ontology-detail-desktop-light.png" width="420" alt="Ontology detail, light"></td>
 <td align="center"><b>Ontology detail, dark</b><br><img src="ux/screenshots/web-ontology-detail-desktop-dark.png" width="420" alt="Ontology detail, dark"></td>
 </tr>
+<tr>
+<td align="center"><b>Ontology detail, phone, light</b><br><img src="ux/screenshots/web-ontology-detail-phone-light.png" width="200" alt="Ontology detail on a phone, light"></td>
+<td align="center"><b>Ontology detail, phone, dark</b><br><img src="ux/screenshots/web-ontology-detail-phone-dark.png" width="200" alt="Ontology detail on a phone, dark"></td>
+</tr>
 </table>
+
+**Graph canvas (ontology detail, Data Agent join graph).** The graph is drawn with Cytoscape in `apps/web/src/components/ontologies/graph/`, loaded as its own chunk (`React.lazy`; the fallback is a centred `CircularProgress`).
+
+- **Cards, not dots.** Each node is a card sized to its text (`graphLabel.ts` wraps and clamps lines in code, measured in the body font): the display name, up to two lines, then the technical name when it differs. Datasets: rounded rectangle, 2 px `primary.main` border, semibold. Metrics: cut-corner rectangle, 2 px `secondary.main` border, so shape alone tells them apart. Fields (Show Fields): small card, 1 px `divider` border, `text.secondary`. Card fill `background.paper`, text `text.primary`, canvas `background.default`; the selected card takes a 3.5 px `text.primary` border.
+- **Edges.** Joins: solid `text.secondary` with an arrow; metric uses: dashed `secondary.main` with an arrow; has-field: thin `divider`, no arrow. Bezier curves.
+- **Layout.** Layered, top to bottom (dagre), one connected component at a time; the components are then shelf-packed into rows that follow the canvas shape, so unconnected datasets never form one long row. The same graph gives the same picture on every load. The view fits the canvas (52 px padding) on first render, when nodes are added and on resize, until the user pans or zooms; turning a switch off keeps their zoom.
+- **Legend.** Lists only the kinds on screen, with swatches drawn like the cards and edges. Desktop and tablet: a small outlined card over the top right corner. Phone: a strip under the drawing, so it never hides a card.
+- **Empty.** A graph with nothing to draw shows the kit `EmptyState`, not a blank canvas.
+- **Colour.** Every colour comes from the theme (`graphStyle.ts`); no hex or rgba literal in the graph files.
 
 ### 9.3 Wizard (New semantic model, New data import)
 
@@ -1564,7 +1577,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet>-<light|dark>.png`
 | `semantic-models` | `/semantic-models` | desktop | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light |
 | `ontologies` | `/ontologies` | desktop, phone | light |
-| `ontology-detail` | `/ontologies/o-1` | desktop | light, dark |
+| `ontology-detail` | `/ontologies/o-1` | desktop, phone | light, dark |
 | `agent` | `/agent/ch-1` | desktop, phone | light, dark |
 | `data-imports` | `/data-imports` | desktop | light |
 | `settings-hub` | `/settings` | desktop, phone | light |
