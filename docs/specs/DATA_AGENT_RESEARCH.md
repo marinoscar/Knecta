@@ -2,7 +2,7 @@
 
 This is the specification of the Deep research mode of the Data Agent (epic [#333](https://github.com/marinoscar/Knecta/issues/333), issue #335). It is the contract the other children of the epic build against. The reasoning, the audit and the measurements behind it are in [docs/research/data-agent-deep-research.md](../research/data-agent-deep-research.md). The Standard mode it extends is specified in [DATA_AGENT.md](DATA_AGENT.md); the business layer it reads is specified in [ONTOLOGY.md](ONTOLOGY.md) ("Business layer").
 
-**Status.** Nothing in this document is built yet. As each child issue merges it checks this file against the code and fixes any difference (each child lists that in its acceptance criteria). The semantic query compiler (#339, #340) is deferred and is not specified here.
+**Status.** Built so far: the SQL analysis (#336), the concept tools (#341), the research benchmark questions (#350) and the scope stage (#342, section 2, "Scope as built"). As each child issue merges it checks this file against the code and fixes any difference (each child lists that in its acceptance criteria). The semantic query compiler (#339, #340) is deferred and is not specified here.
 
 ## Table of Contents
 
@@ -87,6 +87,62 @@ flowchart TD
 | 4 Corroborate | Raw findings | `Finding.status`, `reason`, checks added to `evidence.checks` | Code only, no model call. Total check and second route through `runValidatedQuery` with no repair; the sub-run's verification and guard outcomes taken as they are | counts against `maxQueries`; no room means `inconclusive` with reason `budget` |
 | 5 Report | Brief, findings with status, value slots, caveats, unanswered parts | `ResearchReport`, stored at `metadata.research.report`, event `report` | Model: one streamed call writes Markdown with slot ids. Code: replaces slots with formatted values, runs the answer-number check, builds evidence | one rewrite, then a fallback that shows the rows |
 
+### Scope as built (#342)
+
+Code: `apps/api/src/data-agent/agent/research/scope.node.ts` and `research/prompts/scope.prompt.ts`; types in `research/types.ts`. The node is not wired into any graph yet: the research graph (#348) builds it, and Standard mode never loads it.
+
+**Signature.**
+
+```ts
+createResearchScopeNode({
+  llm,          // the research_scope phase model: resolveGraphModels(deps).researchScope
+  emit, tracer, // the run's EmitFn and DataAgentTracer
+  ontologyId,   // the chat's ontology
+  readService,  // BusinessOntologyReadService (loadLayer, getConcept)
+  slices,       // BusinessSlicesService (summary, overview, neighbourhood, hierarchy)
+  search,       // BusinessSearchService (search)
+  limits: { maxConceptToolCalls, maxSubQuestions },  // from dataAgent.research, read once per run
+}) => (input: { question, conversationContext?, userPreferences?, clarificationRound?, signal? }) => Promise<ResearchScopeResult>
+
+interface ResearchScopeResult {
+  outcome: 'brief' | 'clarification' | 'cannot_answer' | 'failed';
+  brief: ResearchBrief | null;            // null only when failed; store at metadata.research.brief
+  cannotAnswer?: CannotAnswerArtifact;    // outcome cannot_answer: no_data_yet or no_matching_data
+  clarificationQuestions?: Array<{ question: string; assumption: string; options: Array<{ label: string; interpretation: string }> }>;
+  caveats: string[];                      // exploration cut at a cap, starting search failed, sub-questions cut
+  error?: string;                         // outcome failed
+  toolCalls: ConceptToolCallRecord[];     // names and outcomes only
+  llmCalls: number;                       // loop turns and brief attempts: count them against maxLlmCalls
+  tokensUsed: { prompt: number; completion: number; total: number };
+  durationMs: number;
+}
+```
+
+**What #348 does with each outcome.**
+
+| Outcome | Meaning | Next |
+|---|---|---|
+| `brief` | The brief is checked | Locate (#343) |
+| `clarification` | `brief.alternatives` holds two or more readings | End the run as a clarification: `clarification_requested` with `clarificationQuestions` (one question whose `options` are the readings, the most likely first; `assumption` is the most likely reading), message status `clarification_needed`, `metadata.clarificationQuestions`. The user's reply starts a new run with `clarificationRound` + 1. From round 3 on, the node does not pause: it adds "Read as: <most likely reading>" to `assumptions` and returns `brief` (as Standard mode's round limit) |
+| `cannot_answer` | No measure or entity concept has data | End with `cannotAnswer` metadata as today, `stoppedBy: 'refused'` |
+| `failed` | The business layer could not be read (`business_layer_unavailable`), or the brief call returned no valid brief twice | `message_error`; no brief is invented |
+
+An ontology whose business layer has no concept ends in `cannot_answer` (`no_matching_data`) with no model call.
+
+**Steps.**
+
+1. Read the layer once (`loadLayer`, with the semantic model) and the summary slice (domains with counts).
+2. Starting concepts: one `BusinessSearchService.search` on the question (cut to 200 characters; types `concept`, limit 10). Each hit that exists in the layer goes in the prompt with display name, type, domain, status and definition (cut to 600 characters), wrapped as data.
+3. Tool loop, only when `maxConceptToolCalls` > 0 and the model supports tools: at most 6 model turns (purpose `research_scope`). It stops when the model calls no tool, when the cap is used, after 6 turns, or when `signal` aborts. A tool input the schema refuses does not count and the model is told the input was invalid (the error text, which could echo input, is not passed on).
+4. One structured call writes the brief (purpose `research_brief`, one retry `research_brief_retry`). Its prompt holds the starting concepts and the text of every tool result with outcome `ok`, not the loop's messages, so it works with every provider.
+5. Code checks the brief (`finalizeBrief`, pure): drops concepts, `noData` names and sub-questions that name a concept neither the starting search nor a tool returned (`brief.dropped`); a concept a tool only named inside a relationship sentence is not "returned" (only the record's `concepts` count); sets `displayName`, `status`, `definition` (1,200 characters) and `source` (`semantic_model` for a seeded concept, else `business_model`) from the layer; puts every `none` concept in `noData` and removes `none` concepts from sub-questions (a sub-question left with only `none` concepts is removed; it is listed through `noData`); adds to `concepts` a returned concept a sub-question names but the model did not list; renumbers sub-question ids `sq1`… and keeps only `dependsOn` on earlier kept sub-questions; cuts to `maxSubQuestions` with a caveat; refuses when no measure or entity concept has data (`no_data_yet` when every one is a known concept with status `none`, else `no_matching_data` naming the missing ones; with no measure or entity at all it refuses only when no concept has data); synthesizes one sub-question from the question when none is left.
+
+**Prompts.** The prompt holds the business summary, the starting concepts, user preferences and the conversation context reduced in code (`scopeConversationContext`: fenced blocks and the turn-summary lines `Datasets`, `Relationships used`, `Metrics`, `Metric definition`, `Filters`, `Grain`, `Result`, `Route`, `Verified query`, `SQL` are removed; at most 4,000 characters). No dataset, table, column, mapping or SQL reaches it; a test on the built prompts checks it against the fixture.
+
+**Tracing and events.** Every call is traced with phase `research_scope`. The loop's traces store each tool call with its name and, in place of the arguments, the record (`outcome`, `concepts`, `truncated`, `used`, `max`, `durationMs`): search text never reaches a trace. Events: `phase_start research_scope`, per tool call `tool_start` (`args: {}`) and `tool_end` (`outcome`, `result: "<n> concepts"`), `research_brief` (for `brief`, `clarification` and `cannot_answer`), `token_update`, `phase_complete`. The log line holds the ontology id, outcome, counts and timing only.
+
+**Phase key.** `research_scope` is a phase of `DATA_AGENT_PHASES` (settings `agentConfigs.dataAgent.<provider>.phases.research_scope`), default effort the planner's (`provider`), a structured-output phase (thinking off on Anthropic). The admin page's per-phase list does not show it yet (web, #357 or later).
+
 ### Rules that hold in every stage
 
 - **No model call navigates the physical ontology.** Only stage 1 navigates, and only the business layer (section 4). Datasets, fields, joins and SQL reach a model only through grounding, the concept mappings and the join path resolver.
@@ -161,6 +217,9 @@ These types are the shared contract. They live in `apps/api/src/data-agent/agent
 type AgentMode = 'standard' | 'deep_research';
 
 type ConceptStatus = 'full' | 'partial' | 'none';   // from deriveStatus, never typed by a model
+// As built (#342): mapped → full; partial or conflicting → partial; none → none. A value type (no status of
+// its own) takes the best status of the attribute relationships that use it, none when no mapped one does.
+// A calculated concept counts as partial.
 
 interface ResearchBrief {
   interpretation: string;                       // one sentence restating the question
@@ -185,6 +244,7 @@ interface ResearchBrief {
   assumptions: string[];
   alternatives?: Array<{ label: string; interpretation: string }>;  // when the question has several readings
   dropped: { concepts: number; subQuestions: number };  // removed by code because no tool returned the concept
+  toolCalls: number;                            // concept tool calls the scope stage used (#342)
 }
 
 interface LocatedSubQuestion {
@@ -328,7 +388,7 @@ A relationship sentence keeps concept names so the model can pass them to `get_c
 
 A whole tool result, preamble and markers included, is also capped at 6,000 characters (`CONCEPT_TOOL_RESULT_MAX_CHARS`): items are dropped from the longest list first, then the definition is cut. Anything cut sets `truncated: true` in the result so the model knows.
 
-The caller builds the tools once per run: `createConceptTools({ ontologyId, readService, slices, search, budget: createConceptToolBudget(settings.research.maxConceptToolCalls), onToolCall })`, all exported from `research/tools/index.ts`. `OntologiesModule` exports only `BusinessOntologyReadService` today; the scope stage (#342) also needs `BusinessSlicesService` and `BusinessSearchService` exported.
+The caller builds the tools once per run: `createConceptTools({ ontologyId, readService, slices, search, budget: createConceptToolBudget(settings.research.maxConceptToolCalls), onToolCall })`, all exported from `research/tools/index.ts`. `OntologiesModule` exports `BusinessOntologyReadService`, `BusinessSlicesService` and `BusinessSearchService` (the last two since #342), never the write service.
 
 ### Code proposes, the model expands
 
@@ -407,7 +467,7 @@ A run ends in exactly one of these ways.
 |---|---|---|---|
 | Enough evidence | Reflect returns `stop`, or every planned sub-question is done | `null` (reflect `stop` is recorded in `reflections`; the report does not call it a cap) | none |
 | A cap | The budget object reports `maxSubQuestions`, `maxQueries`, `maxLlmCalls`, `maxDurationSeconds` or `budgetUsd` before the next sub-run or model call. A sub-run already in flight finishes its current statement and is then abandoned if it has no result | the cap's name | `research_stopped` with `cap` |
-| Concept tool cap | `maxConceptToolCalls` reached in scope. This does not end the run: scope writes the brief with what it has | `null` | none; recorded as a caveat on the brief ("concept exploration was cut at the cap") |
+| Concept tool cap | `maxConceptToolCalls` reached in scope (or its 6 model turns). This does not end the run: scope writes the brief with what it has | `null` | none; recorded as a caveat in the scope result's `caveats` ("Concept exploration was cut at the cap (maxConceptToolCalls = N)."), which the report lists |
 | Answer now | The user presses the button | `user` | `research_stopped` with `cap: 'user'` |
 | A refusal | Scope finds no concept with data (`cannotAnswer` with `no_data_yet` or `no_matching_data`), or every finding is `not_answerable` | `refused` | none; `cannotAnswer` metadata as today |
 | A clarification | The brief has `alternatives` (section 10) | not set | `clarification_requested`; the run ends and the user's reply starts a new run |

@@ -348,12 +348,12 @@ Each Data Agent provider entry (`agentConfigs.dataAgent[provider]`) may carry a 
 
 ```typescript
 phases?: Partial<Record<
-  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart',
+  'router' | 'planner' | 'sql' | 'repair' | 'verifier' | 'explainer' | 'chart' | 'research_scope',
   { model?: string /* max 100 */; reasoningLevel?: string /* max 50 */; temperature?: number /* 0–2 */ }
 >>
 ```
 
-- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner` and `sql`; `low` for `verifier`). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
+- A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql` and `research_scope`; `low` for `verifier`). `research_scope` is the scope stage of Deep research (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode never calls it, and it is a structured-output phase (thinking off on Anthropic). See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort".
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
 - The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
