@@ -211,7 +211,7 @@ export class SemanticModelElementsService {
       where = { semanticModelId, id: { in: body.ids }, ...(body.kind ? { kind: body.kind } : {}) };
     } else {
       // "Accept all" without ids accepts only elements whose checks passed
-      if (body.action === 'accept') (filter as any).check = 'passed';
+      if (body.action === 'accept') (filter as any).check = ['passed'];
       where = this.whereFor(semanticModelId, model.model, body.kind, filter);
     }
     const rows = await this.prisma.semanticModelElement.findMany({ where });
@@ -487,12 +487,16 @@ export class SemanticModelElementsService {
     semanticModelId: string,
     doc: unknown,
     kind: ElementKind | undefined,
-    filter: { status?: ReviewStatus; check?: string; q?: string; dataset?: string },
+    filter: { status?: ReviewStatus; check?: string | string[]; origin?: string[]; q?: string; dataset?: string },
   ): Prisma.SemanticModelElementWhereInput {
     const and: Prisma.SemanticModelElementWhereInput[] = [{ semanticModelId }];
     if (kind) and.push({ kind });
     if (filter.status) and.push({ reviewStatus: filter.status });
-    if (filter.check) and.push({ checkStatus: filter.check as any });
+    if (filter.check) {
+      const checks = Array.isArray(filter.check) ? filter.check : [filter.check];
+      and.push(checks.length === 1 ? { checkStatus: checks[0] as any } : { checkStatus: { in: checks as any } });
+    }
+    if (filter.origin) and.push({ origin: { in: filter.origin as any } });
     if (filter.q) {
       // The key, or (SMQ.11) the question a metric in the document answers
       const q = filter.q.toLowerCase();
@@ -500,10 +504,19 @@ export class SemanticModelElementsService {
         .filter((e) => e.kind === 'metric' && (!kind || kind === 'metric'))
         .filter((e) => metricContext(e.fragment).question?.toLowerCase().includes(q))
         .map((e) => e.key);
+      // SMQ.13: a relationship by the datasets and columns it joins
+      const byJoin = extractElements(doc)
+        .filter((e) => e.kind === 'relationship' && (!kind || kind === 'relationship'))
+        .filter((e) =>
+          [e.fragment.from, e.fragment.to, ...(Array.isArray(e.fragment.from_columns) ? e.fragment.from_columns : []), ...(Array.isArray(e.fragment.to_columns) ? e.fragment.to_columns : [])]
+            .some((v) => typeof v === 'string' && v.toLowerCase().includes(q)),
+        )
+        .map((e) => e.key);
       and.push({
         OR: [
           { key: { contains: filter.q, mode: 'insensitive' } },
           ...(byQuestion.length > 0 ? [{ kind: 'metric' as const, key: { in: byQuestion } }] : []),
+          ...(byJoin.length > 0 ? [{ kind: 'relationship' as const, key: { in: byJoin } }] : []),
         ],
       });
     }
