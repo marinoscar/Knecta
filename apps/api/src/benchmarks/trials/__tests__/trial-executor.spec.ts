@@ -402,6 +402,72 @@ describe('TrialExecutor', () => {
   });
 });
 
+describe('TrialExecutor, deep_research arm (DA4.15)', () => {
+  const RESEARCH_ARM: BenchmarkArm = { ...ARM, agentMode: 'deep_research' };
+  const researchMetadata = (sql: string) => ({
+    caveats: [],
+    mode: 'deep_research',
+    research: {
+      report: {
+        findings: [
+          {
+            id: 'f1',
+            subQuestionId: 'sq1',
+            status: 'confirmed',
+            primary: true,
+            evidence: { queries: [{ sql, engine: 'warehouse', rowCount: 1 }] },
+          },
+        ],
+        unanswered: [],
+        stoppedBy: null,
+        totals: { subQuestions: 1, queries: 1, llmCalls: 4 },
+      },
+    },
+  });
+
+  it('runs one stubbed research trial end to end: the mode reaches the message and executeAgent, the report is graded', async () => {
+    const sql = 'SELECT COUNT(*) AS n FROM orders';
+    const { executor, prisma, dataAgentService, agentService } = setup({
+      agent: (emit) => {
+        emit({ type: 'message_start', startedAt: Date.now() });
+        emit({ type: 'research_brief', brief: { subQuestions: [{ id: 'sq1' }] } });
+        emit({ type: 'sub_question_start', subQuestionId: 'sq1', index: 0, total: 1 });
+        // The sub-run's own events (grounding, SQL, query), tagged with the sub-question as the tracer does
+        answerEvents((e) => {
+          if (['message_start', 'text', 'message_complete'].includes(e.type)) return;
+          emit({ ...e, subQuestionId: 'sq1' });
+        }, sql);
+        emit({ type: 'sub_question_complete', subQuestionId: 'sq1', findingId: 'f1', status: 'confirmed' });
+        emit({ type: 'report', report: {} });
+        emit({ type: 'text', content: 'There are 3 orders.' });
+        emit({ type: 'message_complete', content: 'There are 3 orders.', metadata: {} });
+      },
+      metadata: researchMetadata(sql),
+    });
+
+    const result = await executor.run(trial(), { ...ctx(), arm: RESEARCH_ARM });
+
+    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, {
+      allowDisabled: true,
+      mode: 'deep_research',
+    });
+    const call = agentService.executeAgent.mock.calls[0];
+    expect(call[7]).toBe(false);
+    expect(call[8]).toEqual({ mode: 'deep_research' });
+    expect(result.grade.verdict).toBe('pass');
+    const data = savedData(prisma);
+    expect(data.finalSql).toBe(sql);
+    expect(data.resultSummary.research).toEqual(expect.objectContaining({ subQuestions: 1, findings: 1 }));
+  });
+
+  it('keeps the standard call for a standard arm (no options argument)', async () => {
+    const { executor, dataAgentService, agentService } = setup({ agent: (emit) => answerEvents(emit) });
+    await executor.run(trial(), { ...ctx(), arm: { ...ARM, agentMode: 'standard' } });
+    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, { allowDisabled: true });
+    expect(agentService.executeAgent.mock.calls[0]).toHaveLength(8);
+  });
+});
+
 describe('TrialExecutor, schema-only control arm (BM.18)', () => {
   const CONTROL: BenchmarkArm = { ref: 'c1', label: 'Control', provider: 'openai', model: 'gpt-5-mini', mode: 'schema_only' };
   const controlCtx = (question: BenchmarkQuestion = ANSWER_Q) => ({ ...ctx(question), arm: CONTROL });

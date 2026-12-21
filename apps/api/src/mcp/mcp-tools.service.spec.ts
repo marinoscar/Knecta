@@ -74,6 +74,7 @@ describe('McpToolsService', () => {
       createChat: jest.fn().mockResolvedValue({ id: 'chat-1' }),
       createMessagePair: jest.fn().mockResolvedValue({ assistantMessage: { id: 'msg-1' } }),
       claimMessage: jest.fn().mockResolvedValue(true),
+      isResearchEnabled: jest.fn().mockResolvedValue(true),
     };
     agent = { executeAgent: jest.fn() };
     userSettings = { getSettings: jest.fn().mockResolvedValue({ defaultProvider: 'openai' }) };
@@ -407,6 +408,134 @@ describe('McpToolsService', () => {
       await jest.advanceTimersByTimeAsync(60_000);
       finishAgent();
       expect(notifications.length).toBe(sent);
+    });
+
+    describe('mode deep_research (DA4.15)', () => {
+      const finding = (over: Record<string, unknown> = {}) => ({
+        id: 'f1',
+        subQuestionId: 'sq1',
+        statement: 'EU leads with 40% of revenue',
+        status: 'confirmed',
+        primary: true,
+        columns: ['region', 'revenue'],
+        rowCount: 3,
+        truncated: false,
+        evidence: { datasets: ['orders'], queries: [{ queryId: 'q1', sql: 'SELECT 1' }] },
+        ...over,
+      });
+      const researchMessage = (findings: unknown[]) => ({
+        type: 'message_complete',
+        status: 'complete',
+        content: 'EU leads.',
+        metadata: {
+          mode: 'deep_research',
+          research: {
+            report: {
+              answer: 'EU leads.',
+              findings,
+              unanswered: [{ what: 'Margin by region', reason: 'no data is mapped to margin yet' }],
+              assumptions: ['Calendar year 2025'],
+              stoppedBy: null,
+              totals: { subQuestions: 2 },
+              writer: 'model',
+            },
+          },
+        },
+      });
+
+      it('declares mode in the input and report in the output schema; annotations and scope unchanged', () => {
+        const handlers = register();
+        expect(handlers.ask_question.config.inputSchema).toHaveProperty('mode');
+        expect(handlers.ask_question.config.outputSchema).toHaveProperty('report');
+        expect(handlers.ask_question.config.annotations).toEqual(
+          expect.objectContaining({ readOnlyHint: false, destructiveHint: false }),
+        );
+      });
+
+      it('runs the research mode and returns the report with findings, status, evidence and unanswered parts', async () => {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent(researchMessage([finding()]));
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why does EU lead?', mode: 'deep_research' }, {});
+
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why does EU lead?', 'user-1', { mode: 'deep_research' });
+        const call = agent.executeAgent.mock.calls[0];
+        expect(call[7]).toBe(false);
+        expect(call[8]).toEqual({ mode: 'deep_research' });
+        expect(result.isError).toBeUndefined();
+        expect(result.structuredContent).toEqual(
+          expect.objectContaining({
+            status: 'complete',
+            mode: 'deep_research',
+            report: {
+              answer: 'EU leads.',
+              findings: [
+                {
+                  id: 'f1',
+                  statement: 'EU leads with 40% of revenue',
+                  status: 'confirmed',
+                  primary: true,
+                  columns: ['region', 'revenue'],
+                  rowCount: 3,
+                  evidence: { datasets: ['orders'], queries: [{ queryId: 'q1', sql: 'SELECT 1' }] },
+                },
+              ],
+              unanswered: [{ what: 'Margin by region', reason: 'no data is mapped to margin yet' }],
+              assumptions: ['Calendar year 2025'],
+              stoppedBy: null,
+            },
+          }),
+        );
+        expect(result.content[0].text).toContain('Margin by region');
+        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'success');
+        expect(JSON.stringify(prisma.auditEvent.create.mock.calls)).not.toContain('EU');
+      });
+
+      it('keeps the standard call unchanged when no mode is given', async () => {
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', 'user-1');
+        expect(agent.executeAgent.mock.calls[0]).toHaveLength(7);
+        expect(result.structuredContent).not.toHaveProperty('report');
+        expect(result.structuredContent).not.toHaveProperty('mode');
+        expect(dataAgent.isResearchEnabled).not.toHaveBeenCalled();
+      });
+
+      it('answers a tool error RESEARCH_DISABLED while research is switched off, before creating a chat', async () => {
+        dataAgent.isResearchEnabled.mockResolvedValue(false);
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why?', mode: 'deep_research' }, {});
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain('RESEARCH_DISABLED');
+        expect(dataAgent.createChat).not.toHaveBeenCalled();
+        expect(agent.executeAgent).not.toHaveBeenCalled();
+        expect(metrics.toolCalled).toHaveBeenCalledWith('ask_question', 'error');
+      });
+
+      it('carries the options of a research clarification', async () => {
+        const questions = [{ question: 'Which revenue?', assumption: 'Net', options: [{ label: 'Net', interpretation: 'after refunds' }] }];
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent({ type: 'message_complete', status: 'clarification_needed', metadata: { mode: 'deep_research', clarificationQuestions: questions } });
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Revenue?', mode: 'deep_research' }, {});
+        expect(result.structuredContent).toEqual(
+          expect.objectContaining({ status: 'clarification_needed', mode: 'deep_research', clarificationQuestions: questions }),
+        );
+        expect(result.content[0].text).toContain('after refunds');
+      });
+
+      it('drops the findings\' evidence first when the report is over the size cap', async () => {
+        const big = { datasets: ['orders'], queries: [{ queryId: 'q1', sql: 'x'.repeat(120_000) }] };
+        agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
+          onEvent(researchMessage([finding({ evidence: big })]));
+        });
+        const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why?', mode: 'deep_research' }, {});
+        const report = (result.structuredContent as any).report;
+        expect((result.structuredContent as any).truncated).toBe(true);
+        expect(report.findings[0]).not.toHaveProperty('evidence');
+        expect(report.findings[0].statement).toBe('EU leads with 40% of revenue');
+      });
     });
 
     it('reports clarification questions', async () => {
