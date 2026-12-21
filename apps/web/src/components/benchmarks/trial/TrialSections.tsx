@@ -171,13 +171,98 @@ export function SqlSection({ trial }: { trial: BenchmarkTrialDetail }) {
   );
 }
 
-/** Guards and the other answer-time signals of §8.3. */
+const PLAIN_LIST = { padding: 0, margin: 0, listStyle: 'none' } as const;
+
+/**
+ * The context pack's datasets (needed ones marked with a chip, not colour
+ * alone) and the join path the resolver returned (BM.27, #293). Names only.
+ */
+function ContextPackAndJoins({ grounding }: { grounding: BenchmarkTrialDetail['grounding'] }) {
+  if (!grounding) {
+    return (
+      <Box sx={{ mb: 2 }}>
+        <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
+          Context pack and join path
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Not recorded
+        </Typography>
+      </Box>
+    );
+  }
+  const { datasets, neededKnown, joinPath } = grounding;
+  const neededCount = datasets.filter((d) => d.needed).length;
+  return (
+    <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, mb: 2 }}>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
+          Context pack
+        </Typography>
+        {datasets.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            No dataset was recorded in the context pack.
+          </Typography>
+        ) : (
+          <>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              {neededKnown
+                ? `${datasets.length} ${datasets.length === 1 ? 'dataset' : 'datasets'} in pack order · ${neededCount} needed by the reference SQL`
+                : `${datasets.length} ${datasets.length === 1 ? 'dataset' : 'datasets'} in pack order · needed datasets are unknown: the question has no reference SQL`}
+            </Typography>
+            <Stack component="ol" spacing={0.5} style={PLAIN_LIST} aria-label="Context-pack datasets">
+              {datasets.map((d, i) => (
+                <Stack key={`${d.name}-${i}`} component="li" direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere', minWidth: 0 }}>
+                    {d.name}
+                  </Typography>
+                  {neededKnown && d.needed && (
+                    <Chip size="small" variant="outlined" color="success" icon={<CheckCircleOutlineIcon aria-hidden />} label="Needed" />
+                  )}
+                </Stack>
+              ))}
+            </Stack>
+          </>
+        )}
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
+          Join path
+        </Typography>
+        {joinPath === null ? (
+          <Typography variant="body2" color="text.secondary">
+            Not recorded
+          </Typography>
+        ) : joinPath.length === 0 ? (
+          <Typography variant="body2" color="text.secondary">
+            Single dataset, no joins
+          </Typography>
+        ) : (
+          <Stack component="ol" spacing={0.5} style={{ margin: 0, paddingLeft: 20 }} aria-label="Join path">
+            {joinPath.map((j, i) => (
+              <li key={`${j.from}-${j.to}-${j.relationship}-${i}`}>
+                <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                  <Box component="span" sx={{ fontFamily: 'monospace' }}>
+                    {j.from} → {j.to}
+                  </Box>{' '}
+                  <Box component="span" sx={{ color: 'text.secondary' }}>
+                    via {j.relationship}
+                  </Box>
+                </Typography>
+              </li>
+            ))}
+          </Stack>
+        )}
+      </Box>
+    </Box>
+  );
+}
+
+/** Context pack, join path, guards and the other answer-time signals of §8.3. */
 export function GroundingSection({ trial }: { trial: BenchmarkTrialDetail }) {
   const m = trial.metrics;
   const guards = guardViews(m.guards);
   const facts: string[] = [];
   if (trial.armMode === 'ontology' && typeof m.retrievalRecall === 'number') facts.push(`Context-pack recall ${formatShare(m.retrievalRecall)}`);
-  if (trial.armMode === 'schema_only') facts.push('Schema-only arm: no ontology, no context pack');
   if (typeof m.revisionsUsed === 'number') facts.push(`${m.revisionsUsed} ${m.revisionsUsed === 1 ? 'revision' : 'revisions'}`);
   if (typeof m.caveatCount === 'number') facts.push(`${m.caveatCount} ${m.caveatCount === 1 ? 'caveat' : 'caveats'} shown`);
   if (m.fallbackOccurred === true) facts.push('A fallback occurred');
@@ -188,6 +273,13 @@ export function GroundingSection({ trial }: { trial: BenchmarkTrialDetail }) {
           {facts.join(' · ')}
         </Typography>
       )}
+      {trial.armMode === 'schema_only' ? (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Schema-only control arm: it has no ontology grounding, so there is no context pack and no join path.
+        </Typography>
+      ) : (
+        <ContextPackAndJoins grounding={trial.grounding} />
+      )}
       <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
         Guards
       </Typography>
@@ -196,7 +288,7 @@ export function GroundingSection({ trial }: { trial: BenchmarkTrialDetail }) {
           No guard recorded an outcome on this answer.
         </Typography>
       ) : (
-        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }} component="ul" style={{ padding: 0, margin: 0, listStyle: 'none' }} aria-label="Guards">
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }} component="ul" style={PLAIN_LIST} aria-label="Guards">
           {guards.map((g) => (
             <li key={g.key}>
               <Chip
