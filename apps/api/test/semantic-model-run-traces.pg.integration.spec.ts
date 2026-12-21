@@ -64,13 +64,14 @@ describeIfDb('Semantic model run traces on PostgreSQL (integration)', () => {
     await client.query(
       `INSERT INTO llm_traces (id, message_id, semantic_model_run_id, phase, call_index, purpose, provider, model,
          temperature, reasoning_effort, structured_output, prompt_messages, response_content, tool_calls,
-         prompt_tokens, completion_tokens, total_tokens, started_at, completed_at, duration_ms, error)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+         prompt_tokens, completion_tokens, total_tokens, started_at, completed_at, duration_ms, error, semantic_model_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
       [
         randomUUID(), row.messageId ?? null, row.semanticModelRunId ?? null, row.phase, row.callIndex, row.purpose,
         row.provider, row.model, row.temperature, row.reasoningEffort, row.structuredOutput,
         JSON.stringify(row.promptMessages), row.responseContent, row.toolCalls ? JSON.stringify(row.toolCalls) : null,
         row.promptTokens, row.completionTokens, row.totalTokens, row.startedAt, row.completedAt, row.durationMs, row.error,
+        row.semanticModelId ?? null,
       ],
     );
   }
@@ -125,5 +126,40 @@ describeIfDb('Semantic model run traces on PostgreSQL (integration)', () => {
         durationMs: 0, error: null,
       }),
     ).rejects.toThrow(/check constraint/i);
+  });
+
+  /** SMS.2 (#461): a suggestion call's trace belongs to the model itself. */
+  const suggestRow = (extra: Record<string, unknown>) => ({
+    phase: 'suggest', callIndex: 0, purpose: 'suggest_synonyms', provider: 'openai', model: 'm', temperature: 0.4,
+    reasoningEffort: null, structuredOutput: true, promptMessages: [], responseContent: '',
+    promptTokens: 0, completionTokens: 0, totalTokens: 0, startedAt: new Date(), completedAt: new Date(),
+    durationMs: 0, error: null, ...extra,
+  });
+
+  async function createModel(): Promise<{ modelId: string; runId: string }> {
+    const runId = await createRun();
+    const { rows } = await client.query('SELECT connection_id FROM semantic_model_runs WHERE id = $1', [runId]);
+    const modelId = randomUUID();
+    await client.query(
+      `INSERT INTO semantic_models (id, name, connection_id, database_name, updated_at) VALUES ($1, 'it', $2, 'db', now())`,
+      [modelId, rows[0].connection_id],
+    );
+    return { modelId, runId };
+  }
+
+  it('stores a suggestion trace linked to the model only, and removes it with the model (SMS.2)', async () => {
+    const { modelId } = await createModel();
+    await insertRow(suggestRow({ semanticModelId: modelId }));
+    const listed = await client.query('SELECT phase, message_id, semantic_model_run_id FROM llm_traces WHERE semantic_model_id = $1', [modelId]);
+    expect(listed.rows).toEqual([{ phase: 'suggest', message_id: null, semantic_model_run_id: null }]);
+
+    await client.query('DELETE FROM semantic_models WHERE id = $1', [modelId]);
+    const left = await client.query('SELECT count(*)::int AS n FROM llm_traces WHERE semantic_model_id = $1', [modelId]);
+    expect(left.rows[0].n).toBe(0);
+  });
+
+  it('refuses a trace tied to both a run and a model (SMS.2)', async () => {
+    const { modelId, runId } = await createModel();
+    await expect(insertRow(suggestRow({ semanticModelId: modelId, semanticModelRunId: runId }))).rejects.toThrow(/check constraint/i);
   });
 });
