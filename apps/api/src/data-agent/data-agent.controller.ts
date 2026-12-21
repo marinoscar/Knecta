@@ -126,6 +126,11 @@ export class DataAgentController {
   @ApiResponse({ status: 201, description: 'Chat created' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'Ontology not ready, or switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE)',
+  })
   async createChat(
     @Body() dto: CreateChatDto,
     @CurrentUser('id') userId: string,
@@ -213,6 +218,11 @@ export class DataAgentController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 201, description: 'Message sent, assistant response pending' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
+  @ApiResponse({
+    status: 409,
+    description:
+      "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE)",
+  })
   async sendMessage(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendMessageDto,
