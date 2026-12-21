@@ -25,10 +25,11 @@ import {
 } from './agent/osi/ossie-03';
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
-import * as jsYaml from 'js-yaml';
 
 /** One semantic model export (`GET /api/semantic-models/:id/export`). */
 export interface SemanticModelExport {
+  /** The model's name (not a file name). */
+  name: string;
   body: string;
   contentType: string;
   fileName: string;
@@ -326,31 +327,19 @@ export class SemanticModelsService {
   }
 
   /**
-   * Export semantic model as YAML
+   * The editor's YAML read (`GET /:id/yaml`): delegates to the export code
+   * (stored Ossie 0.1.1 shape, YAML) and answers JSON. Not refused when the
+   * document does not conform: the web editor loads a model through it to
+   * fix it. Not audited: it is the editor's read, not a download.
    */
   async exportYaml(id: string) {
-    // Get model
-    const model = await this.getById(id);
-
-    if (!model.model) {
-      throw new BadRequestException('Semantic model has no data to export');
-    }
-
-    // Export the normalized document (Knecta values in the extension, root
-    // version) and say whether it conforms. Not refused when it does not: the
-    // web editor loads a model through this export to fix it.
-    const checked = checkOssieDocument(model.model);
-    if (!checked.schema.valid) {
-      this.logger.warn(`Semantic model ${id} exported with ${checked.schema.problems.length} Ossie schema problem(s)`);
-    }
-    const yamlString = toYaml(checked.document as any);
-
+    const out = await this.exportDocument(id, { format: 'yaml', spec: '0.1.1' });
     return {
-      yaml: yamlString,
-      name: model.name,
-      specVersion: checked.schema.specVersion,
-      specValid: checked.schema.valid,
-      problems: checked.schema.problems,
+      yaml: out.body,
+      name: out.name,
+      specVersion: out.specVersion,
+      specValid: out.schemaValid,
+      problems: out.problems,
     };
   }
 
@@ -358,9 +347,11 @@ export class SemanticModelsService {
    * Export a semantic model as YAML or JSON, in the stored Ossie 0.1.1 shape
    * or the Ossie 0.3.0.dev0 development shape (SMQ.17). Not refused when the
    * document does not pass the target schema: the result says so. Logs ids,
-   * the spec, counts and the validity only.
+   * the spec, counts and the validity only. With a user id (the download
+   * route) the export is audited as `semantic_model.exported` (ids, format,
+   * spec, counts; never the document).
    */
-  async exportDocument(id: string, query: ExportModelQuery): Promise<SemanticModelExport> {
+  async exportDocument(id: string, query: ExportModelQuery, userId?: string): Promise<SemanticModelExport> {
     const model = await this.getById(id);
     if (!model.model) {
       throw new BadRequestException('Semantic model has no data to export');
@@ -404,9 +395,25 @@ export class SemanticModelsService {
     }
 
     const json = query.format === 'json';
-    const body = json ? `${JSON.stringify(document, null, 2)}\n` : jsYaml.dump(document, { indent: 2, lineWidth: 120, noRefs: true, sortKeys: false });
+    const body = json ? `${JSON.stringify(document, null, 2)}\n` : toYaml(document as any);
     const suffix = query.spec === '0.3' ? '.ossie-0.3' : '';
+    if (userId) {
+      await this.createAuditEvent(userId, 'semantic_model.exported', 'semantic_model', id, {
+        semanticModelId: id,
+        format: query.format,
+        spec: query.spec,
+        specVersion,
+        schemaValid,
+        problems: problems.length,
+        datasets: model.tableCount ?? null,
+        fields: model.fieldCount ?? null,
+        relationships: model.relationshipCount ?? null,
+        metrics: model.metricCount ?? null,
+        lossyMappings: findings.filter((f) => f.lossy).length,
+      });
+    }
     return {
+      name: model.name,
       body,
       contentType: json ? 'application/json; charset=utf-8' : 'application/yaml; charset=utf-8',
       fileName: `${exportFileStem(model.name)}${suffix}.${json ? 'json' : 'yaml'}`,

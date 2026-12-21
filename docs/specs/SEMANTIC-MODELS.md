@@ -29,7 +29,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **Real-Time Progress**: Direct SSE streaming provides log-style progress view with per-table status
 - **Multi-Provider LLM Support**: Pluggable architecture supports OpenAI, Anthropic, and Azure OpenAI
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
-- **YAML Export**: Models can be exported in standard YAML format
+- **Import, export and validate**: Ossie 0.1.1 documents are imported (replace or merge, with a dry run), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
 - **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
 
@@ -436,24 +436,9 @@ GET /api/semantic-models/:id/yaml
 
 **Permission:** `semantic_models:read`
 
-**Response (200):** `{ yaml, name, specVersion, specValid, problems }`. The YAML is the normalized document (root `version: "0.1.1"`, Knecta values in `custom_extensions`). An export is not refused when the stored model does not conform: the web editor loads a model through it to fix it, so `specValid: false` and `problems` say so instead.
-```yaml
-version: "1.0"
-datasets:
-  - name: customers
-    description: Customer information
-    table: public.customers
-    fields:
-      - name: customer_id
-        type: integer
-        description: Unique customer identifier
-        primary_key: true
-# ... full OSI YAML structure
-```
+**Response (200):** `{ yaml, name, specVersion, specValid, problems }`: the YAML editor's read. It delegates to the export code (`SemanticModelsService.exportDocument`, `format=yaml`, `spec=0.1.1`), so the YAML is byte for byte the downloaded file: the normalized document (root `version: "0.1.1"`, Knecta values in `custom_extensions`). An export is not refused when the stored model does not conform: the web editor loads a model through it to fix it, so `specValid: false` and `problems` say so instead. Not audited (downloads use `GET /:id/export`, audited `semantic_model.exported`).
 
-**Content-Type:** `application/x-yaml`
-
-**Response (404):** Model not found or model has no generated content
+**Response (404):** Model not found. **Response (400):** the model has no document.
 
 ---
 
@@ -519,6 +504,39 @@ Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `
 **Tracking upstream.** What to watch in `apache/ossie`: the dated list of spec changes (changelog) and the roadmap in the repository, tags (the next release is `0.3.0-incubating`; no tag carries `0.3.0.dev0`), and any change to `core-spec/ossie-schema.json` on `main`. Because 0.3.0.dev0 is mutable, a schema change can make the export invalid without any Knecta change; the pin keeps CI stable and a re-pin shows the difference. The business layer (`docs/specs/ONTOLOGY.md`) follows the same development version at an earlier commit; the two pins are independent and are moved on purpose.
 
 **Rule.** Storage moves to 0.3 only after a **tagged release**, in its own epic (migration of stored models, validator and generation agent). Importing 0.3 is out of scope here.
+
+### Import, export and validate (SMQ.15)
+
+Issue [#323](https://github.com/marinoscar/knecta/issues/323), epic #308. The semantic model is an Ossie 0.1.1 document that can be brought in safely, taken out as YAML or JSON, and checked on demand. Request and response shapes: [`docs/API.md`](../API.md#post-semantic-modelsidimport).
+
+```
+POST /api/semantic-models/:id/import      (semantic_models:write; If-Match to apply)
+POST /api/semantic-models/:id/validate    (semantic_models:write)
+GET  /api/semantic-models/:id/export      (semantic_models:read; audited semantic_model.exported)
+```
+
+**Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, merge, diff, sources) and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
+
+**Import pipeline.**
+1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` is refused with `OSSIE_VERSION_UNSUPPORTED`: importing the 0.3 shape is a later decision.
+2. **Check.** The same steps as a PATCH: the structural validator on a copy (auto-fixes recorded in `fixedIssues`), normalization, then the pinned Ossie 0.1.1 schema. Structural messages are turned into JSON Pointers (`Dataset[i].fields[j]` → `/semantic_model/0/datasets/i/fields/j`); every problem carries the element it falls in, so a screen can jump to it.
+3. **Merge** (mode `merge`). The imported document must pass the schema on its own; it is merged into the stored (normalized) document by name and the result must pass both checks. Merge never removes an element: model-level and dataset properties given replace the stored ones and those left out stay; fields, dataset metrics, relationships and model metrics are replaced whole by name; new names are appended in import order.
+4. **Diff.** Per kind (`dataset`, `field`, `relationship`, `metric`) the added, changed and removed element keys, with the same keys and content comparison as the element rows (SMQ.5; Knecta values compared in one shape, key order ignored), plus `modelChanged` (model-level properties) and `documentChanged`.
+5. **Sources.** Each dataset `source` is looked up on the model's connection through the discovery service (catalog listing, read-only, one call per database and schema, at most 20). Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
+6. **Apply** (not on a dry run; `If-Match` required). In one transaction the version is compared and set (409 when another write came first), the document, stats and Ossie columns are stored, and `syncElements` reconciles the rows (origin `imported` for new rows; renames keep their row). Rows of added and changed elements are then reset to `origin: imported`, `needs_review`, `not_checked`, with evidence and decision cleared. A no-op import writes nothing and keeps the version.
+
+**Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema, with its version) and `knecta` (structural and reference checks and the sources).
+
+**Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec, counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
+
+**Web** (`apps/web/src/components/semantic-models/interchange/`, service `apps/web/src/services/semanticModelInterchange.ts`):
+- **Import** (`ImportModelDialog`, full screen below `sm`): choose a file (or drop one; `.yaml`, `.yml`, `.json`, at most 1 MB, the format follows the extension) or paste the text; format YAML or JSON; mode **Merge** (the default; the label says merge never removes an element) or **Replace**. **Dry run** sends `dryRun: true` and shows the totals, a table of added, changed and removed per kind with the element keys, the source check (all found, N not found, *inconclusive* or *not checked*: never shown as passed), the warnings, the auto-fixes and the problems. **Apply import** is enabled only after a valid dry run of the same text, format and mode that changes something; it sends `If-Match: <modelVersion>`. A 409 offers **Reload**; a 422 shows the API's message and `details.problems`. Afterwards the page reloads the model and the review counts.
+- **Problems** (`ProblemList`) show the check that found each one (Ossie schema, Knecta, parse), the pointer, the line in the text (pasted or chosen YAML, through `yamlPointer.ts`) and, where the element is on the model page, a link to its tab: `/semantic-models/:id/<datasets|relationships|metrics>?element=<key>`. In the import dialog an element the import would add has no link.
+- **Validate against Ossie** (`OssieValidationDialog`) calls `POST /validate` without a body, shows the two results (Ossie schema with its version; Knecta problems, warnings, auto-fixes and the source check), and the page reloads so the header chips show the stored result.
+- **Export** is a header menu: YAML or JSON, Ossie 0.1.1 or Ossie 0.3 (marked development, export only). It downloads `GET /export?format=&spec=` and reads its headers: a development version, `X-Ossie-Lossy-Mappings` above 0 or `X-Ossie-Schema-Valid: false` turn the confirmation into a warning that says so.
+- Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
+
+**Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
 
 ---
 
@@ -2089,7 +2107,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
-**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import** (disabled until SMQ.15), **Export YAML**, **Delete** (the write actions need `semantic_models:write`).
+**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import**, **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
@@ -2099,7 +2117,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Relationships**: the review screen of SMQ.13 below.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportTab`, SMQ.14): see "Run report tab" below.
-- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
+- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
 
 #### Run report tab (`RunReportTab`, SMQ.14, #322)
 

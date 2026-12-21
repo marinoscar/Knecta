@@ -66,18 +66,55 @@ describe('SemanticModelDetailPage', () => {
     expect(screen.getByRole('link', { name: /semantic models/i })).toHaveAttribute('href', '/semantic-models');
   });
 
-  it('offers Export YAML and Delete actions', async () => {
+  it('offers an Export menu (YAML or JSON, Ossie 0.1.1 or 0.3 development) and Delete', async () => {
+    const user = userEvent.setup();
     renderPage();
 
-    expect(await screen.findByRole('button', { name: /export yaml/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^export/i }));
+    for (const label of ['YAML · Ossie 0.1.1', 'JSON · Ossie 0.1.1', 'YAML · Ossie 0.3 (development)', 'JSON · Ossie 0.3 (development)']) {
+      expect(screen.getByRole('menuitem', { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it('exports through the export route and warns about lossy 0.3 mappings from the headers', async () => {
+    const user = userEvent.setup();
+    const created = vi.fn(() => 'blob:mock');
+    global.URL.createObjectURL = created;
+    global.URL.revokeObjectURL = vi.fn();
+    let query = '';
+    server.use(
+      http.get('*/api/semantic-models/model-1/export', ({ request }) => {
+        query = new URL(request.url).search;
+        return new HttpResponse('version: 0.3.0.dev0\n', {
+          headers: {
+            'Content-Type': 'application/yaml',
+            'Content-Disposition': 'attachment; filename="retail_sales.ossie-0.3.yaml"',
+            'X-Ossie-Spec-Version': '0.3.0.dev0',
+            'X-Ossie-Spec-Status': 'development',
+            'X-Ossie-Schema-Valid': 'true',
+            'X-Ossie-Lossy-Mappings': '2',
+          },
+        });
+      }),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: /^export/i }));
+    await user.click(screen.getByRole('menuitem', { name: 'YAML · Ossie 0.3 (development)' }));
+
+    expect(await screen.findByText(/Saved retail_sales\.ossie-0\.3\.yaml/)).toHaveTextContent(
+      'Ossie 0.3.0.dev0 is a development version and may still change; 2 mappings could not carry all information portably',
+    );
+    expect(query).toBe('?format=yaml&spec=0.3');
+    expect(created).toHaveBeenCalled();
   });
 
   it('hides Delete without the delete permission', async () => {
     mockCanDelete = false;
     renderPage();
 
-    await screen.findByRole('button', { name: /export yaml/i });
+    await screen.findByRole('button', { name: /^export/i });
     expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
   });
 
@@ -143,10 +180,11 @@ describe('SemanticModelDetailPage', () => {
       renderPage();
 
       await screen.findByRole('heading', { level: 1, name: 'Test Semantic Model' });
-      expect(screen.queryByRole('button', { name: /export yaml/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^export/i })).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'More' }));
-      expect(screen.getByRole('menuitem', { name: /export yaml/i })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Export · YAML · Ossie 0.1.1' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Import' })).toBeInTheDocument();
       expect(screen.getByRole('menuitem', { name: /delete/i })).toBeInTheDocument();
     } finally {
       restore();
@@ -253,23 +291,53 @@ describe('SemanticModelDetailPage', () => {
       expect(within(list).getByRole('button', { name: /returns/ })).toHaveTextContent('Failed');
     });
 
-    it('validates the stored model against Ossie and lists the problems', async () => {
+    it('validates the stored model against Ossie and Knecta and links each problem to its element', async () => {
       const user = userEvent.setup();
       serveModel({});
+      let body: unknown = null;
       server.use(
-        http.post('*/api/semantic-models/validate', () =>
-          HttpResponse.json({
-            data: { isValid: false, fatalIssues: [], fixedIssues: [], warnings: [], specVersion: '0.1.1', specValid: false, problems: [{ pointer: '/semantic_model/0/name', message: 'must be string' }] },
-          }),
-        ),
+        http.post('*/api/semantic-models/model-1/validate', async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({
+            data: {
+              stored: true,
+              modelVersion: 7,
+              validatedAt: '2026-12-21T16:00:00.000Z',
+              ossie: {
+                specVersion: '0.1.1',
+                valid: false,
+                truncated: false,
+                problems: [{ source: 'ossie', severity: 'error', pointer: '/semantic_model/0/metrics/0/name', message: 'must be string', element: { kind: 'metric', key: 'revenue' } }],
+              },
+              knecta: {
+                valid: true,
+                problems: [],
+                warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source', message: 'Source public.notes was not found on the connection', element: { kind: 'dataset', key: 'notes' } }],
+                fixedIssues: [],
+                sources: { status: 'checked', checked: 2, missing: [{ dataset: 'notes', source: 'public.notes', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+              },
+            },
+          });
+        }),
       );
       renderPage();
-      // Import is wired in SMQ.15: shown, disabled, with its reason as a tooltip
-      expect(await screen.findByRole('button', { name: 'Import' })).toBeDisabled();
-      await user.click(screen.getByRole('button', { name: 'Validate against Ossie' }));
+      await user.click(await screen.findByRole('button', { name: 'Validate against Ossie' }));
       const dialog = await screen.findByRole('dialog', { name: 'Validate against Ossie' });
-      expect(dialog).toHaveTextContent('1 problem');
-      expect(dialog).toHaveTextContent('/semantic_model/0/name: must be string');
+      expect(body).toEqual({});
+      expect(dialog).toHaveTextContent('1 schema problem');
+      expect(dialog).toHaveTextContent('/semantic_model/0/metrics/0/name');
+      expect(within(dialog).getByRole('link', { name: 'Go to metric revenue' })).toHaveAttribute('href', '/semantic-models/model-1/metrics?element=revenue');
+      expect(within(dialog).getByTestId('source-check')).toHaveTextContent('1 dataset source not found on the connection.');
+      expect(within(dialog).getByRole('link', { name: 'Go to dataset notes' })).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('its Ossie result was saved');
+    });
+
+    it('opens the import dialog from the header', async () => {
+      const user = userEvent.setup();
+      serveModel({});
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Import' }));
+      expect(await screen.findByRole('dialog', { name: 'Import an Ossie document' })).toBeInTheDocument();
     });
 
     it('without semantic_models:write hides Validate and Import and makes the YAML read only', async () => {

@@ -2044,7 +2044,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Semantic Models
 
-Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4) and the Ossie 0.3 export (SMQ.17).
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, export and validate (SMQ.15).
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
 
@@ -2053,8 +2053,10 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. A success response adds `validation.normalization` |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
-| GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; exports the normalized document and is not refused when it does not conform |
-| GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; see below |
+| GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
+| GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
+| POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
+| POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
 
 - `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
@@ -2073,7 +2075,64 @@ Export a semantic model as an Ossie document, sent as an attachment. **Permissio
 | `format` | `yaml`, `json` | `yaml` |
 | `spec` | `0.1.1` (the stored shape), `0.3` (Ossie `0.3.0.dev0`, produced by the export adapter) | `0.1.1` |
 
-Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
+#### POST /semantic-models/:id/import
+
+Import an Ossie 0.1.1 document into a semantic model (SMQ.15). **Permission:** `semantic_models:write`.
+
+```json
+{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false }
+```
+
+- `document`: text up to 1,000,000 characters, or an object; the request body limit is 1 MiB (413 above). Text is read as YAML (which also reads JSON) with the core schema, so a date-like value stays a string; `format: "json"` reads it as strict JSON. A parsed document may expand to at most 200,000 values (YAML aliases count each time).
+- `mode: replace` makes the document the model. `mode: merge` adds and updates by name and never removes: model-level properties and a dataset's own properties given by the import replace the stored ones (those left out are kept); fields, dataset metrics, relationships and model metrics are replaced whole by name, new names are appended.
+- The document is checked like a PATCH: the structural validator (fixes what it can), normalization (root `version`, Knecta values into `custom_extensions`), then the pinned Ossie 0.1.1 schema. In `merge` the imported document must pass the schema and the merged result both checks.
+- `dryRun: true` saves nothing and answers 200 even when the document has problems (`valid: false`, `problems`, `diff: null`). Applying needs `If-Match: <modelVersion>`: 428 `IF_MATCH_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale (also on a dry run that sends a stale one).
+- Every dataset `source` (`database.schema.table`, or `schema.table` in the model's database) is looked up on the model's connection with one catalog listing per schema (at most 20). A missing one is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
+- Applied: the document, stats and Ossie columns are stored and the model version goes up by one, with the element rows reconciled in the same transaction. Added and changed elements get `origin: imported`, `reviewStatus: needs_review`, `checkStatus: not_checked` (evidence and decision cleared); removed ones lose their rows (replace only). An import that changes nothing (`documentChanged: false`) writes nothing and keeps the version. Audited `semantic_model.imported` with `{ semanticModelId, mode, format, documentChanged, added, changed, removed, perKind, warnings, sourcesMissing, sourceCheck, modelVersion }`; a dry run is not audited.
+
+Response (200):
+
+```json
+{
+  "dryRun": true, "mode": "replace", "valid": true,
+  "problems": [], "warnings": [{ "source": "knecta", "severity": "warning", "code": "SOURCE_NOT_FOUND", "pointer": "/semantic_model/0/datasets/2/source", "message": "...", "element": { "kind": "dataset", "key": "products" } }],
+  "fixedIssues": ["..."],
+  "diff": { "dataset": { "added": ["products"], "changed": [], "removed": ["notes"] }, "field": { "added": [], "changed": ["orders.amount"], "removed": [] }, "relationship": { "...": [] }, "metric": { "...": [] } },
+  "counts": { "dataset": { "added": 1, "changed": 0, "removed": 1 }, "field": { "...": 0 }, "relationship": { "...": 0 }, "metric": { "...": 0 }, "total": { "added": 4, "changed": 1, "removed": 3 } },
+  "modelChanged": false, "documentChanged": true,
+  "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] },
+  "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
+  "specVersion": "0.1.1", "modelVersion": 4,
+  "elements": { "created": 3, "removed": 3, "renamed": 0, "reinstated": 0, "reset": 4 }
+}
+```
+
+`modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
+
+**Problems** (`problems`, `warnings`, and `details.problems` of a 422): `{ source: "ossie" | "knecta" | "parse", severity: "error" | "warning", pointer, message, code?, element?: { kind, key } | null, document?: "imported" | "result", line?, column? }`. `pointer` is a JSON Pointer; `element` is the dataset, field, relationship or metric it falls in; `document` (merge only) says whether the pointer is into the imported document or the merged result; `line` and `column` (1-based) locate a parse error. Messages name elements and keys, never document text.
+
+Errors: 400 invalid body; 404 unknown model; 409 `MODEL_VERSION_STALE`; 422 `IMPORT_UNREADABLE` (not YAML or JSON, or not an object), `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED` (a `version` other than `0.1.1`; importing the 0.3 shape is out of scope), `IMPORT_INVALID` (`details: { specVersion, problems, truncated }`, at most 200 problems); 428 `IF_MATCH_REQUIRED`.
+
+#### POST /semantic-models/:id/validate
+
+Validate a semantic model against Ossie and Knecta's checks (SMQ.15). **Permission:** `semantic_models:write`.
+
+- No body (or `{}`): checks the stored model and stores the Ossie result (`specVersion`, `specValid`, `specProblems`, `specValidatedAt`); the model version does not change.
+- `{ document, format? }` (text or object, as for import): checks that document (for example the YAML tab's unsaved text) and stores nothing.
+
+Response (200):
+
+```json
+{
+  "stored": true, "modelVersion": 4, "validatedAt": "2026-12-21T16:00:00.000Z",
+  "ossie": { "specVersion": "0.1.1", "valid": true, "problems": [], "truncated": false },
+  "knecta": { "valid": true, "problems": [], "warnings": [], "fixedIssues": [], "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] } }
+}
+```
+
+`ossie` is the pinned 0.1.1 JSON Schema on the structurally fixed, normalized document; `knecta` is the structural and reference checks (names, references, relationship columns) plus the dataset sources on the connection (`SOURCE_NOT_FOUND` warnings; skipped when the structure is invalid). Problems have the shape above. Errors: 400 invalid body, 404 unknown model, 422 `MODEL_EMPTY` (no stored document) or a given document that does not parse (`IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`).
 
 #### Element review (SMQ.5)
 

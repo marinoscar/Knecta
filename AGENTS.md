@@ -440,8 +440,10 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/semantic-models/:id` - Get semantic model by ID
 - `PATCH /api/semantic-models/:id` - Update semantic model (a `model` body is checked against the Ossie 0.1.1 schema: 422 `OSSIE_SCHEMA_INVALID` with `details.problems`)
 - `DELETE /api/semantic-models/:id` - Delete semantic model
-- `GET /api/semantic-models/:id/yaml` - Export as YAML
-- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`)
+- `GET /api/semantic-models/:id/yaml` - Export as YAML (same code as export, not audited)
+- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`; audited `semantic_model.exported`)
+- `POST /api/semantic-models/:id/import` - Import an Ossie 0.1.1 document (YAML or JSON), `mode` replace|merge (merge never removes), `dryRun` returns problems, diff and counts per kind and a source check (`semantic_models:write`; `If-Match` model version to apply, a stale one is 409 `MODEL_VERSION_STALE` also on a dry run, absent is 428; 422 `IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`, `IMPORT_INVALID`; audited `semantic_model.imported`, applied imports only)
+- `POST /api/semantic-models/:id/validate` - Check against the Ossie schema and Knecta's rules: no body checks and stores the stored model's result (`spec_*`); `{ document, format? }` checks that text and stores nothing (`semantic_models:write`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
 - `GET /api/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` - Review state of datasets, fields, relationships and metrics (`semantic_models:read`; 50 per page, at most 100; rows created lazily for older models)
 - `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
