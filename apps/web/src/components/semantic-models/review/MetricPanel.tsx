@@ -1,6 +1,6 @@
 /**
  * The side panel of one metric (SMQ.11, mock 1): expression, question, dry
- * run, each check with its outcome, the plain reason sentence, synonyms, and
+ * run (its outcome and timing: the API stores no warehouse value), each check with its outcome, the plain reason sentence, synonyms, and
  * Accept, Reject, Edit and View YAML. Write buttons only with
  * `semantic_models:write`. The page puts it beside the list from `md` up and
  * in a full-screen drawer on a phone.
@@ -9,7 +9,7 @@ import { Box, Button, Chip, IconButton, Stack, Tooltip, Typography } from '@mui/
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CheckOutcome, CodeText, PanelField, ReviewStatusChip } from './ReviewParts';
-import { formatValue, metricChecks, metricDryRun, metricReasonCode, metricReasonParams, metricVerdictSentence } from './metricEvidence';
+import { dryRunText, metricChecks, metricDryRun, metricReasonCode, metricReasonParams, metricVerdictSentence } from './metricEvidence';
 import { reasonSentence } from './reasonSentences';
 
 export interface MetricPanelProps {
@@ -34,7 +34,14 @@ export function metricScope(metric: Pick<ModelElement, 'dataset'>): string {
 function DryRunText({ metric }: { metric: ModelElement }) {
   const dry = metricDryRun(metric.evidence);
   if (!dry || dry.status === 'not_checked') return <Typography variant="body2" color="text.secondary">Not run</Typography>;
-  if (dry.status === 'passed') return <CodeText>{formatValue(dry.value)}</CodeText>;
+  if (dry.status === 'passed') {
+    return (
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+        <CheckOutcome status="passed" />
+        <Typography variant="body2">{dryRunText(dry)}</Typography>
+      </Box>
+    );
+  }
   const sentence = reasonSentence(dry.reasonCode) ?? (dry.status === 'failed' ? 'The dry run failed.' : 'The dry run could not run.');
   return (
     <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -99,7 +106,7 @@ export function MetricPanel({ metric, canWrite, busy = false, onAccept, onReject
                 <Box sx={{ minWidth: 0 }}>
                   <Typography variant="body2">{c.label}</Typography>
                   {c.status !== 'passed' && c.reasonCode && (
-                    <Typography variant="caption" color="text.secondary">
+                    <Typography variant="caption" component="p" color="text.secondary" sx={{ lineHeight: 1.4 }}>
                       {reasonSentence(c.reasonCode, metricReasonParams(metric))}
                     </Typography>
                   )}

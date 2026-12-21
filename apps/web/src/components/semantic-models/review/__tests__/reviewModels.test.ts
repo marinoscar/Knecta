@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { reasonSentence, reviewChip, REASON_SENTENCES } from '../reasonSentences';
-import { formatValue, metricChecks, metricDryRun, metricEvidenceText, metricVerdictSentence } from '../metricEvidence';
+import { dryRunText, metricChecks, metricDryRun, metricEvidenceText, metricReasonParams, metricVerdictSentence } from '../metricEvidence';
 import { applyMetricEdit, findMetric, metricEditValues } from '../metricDocument';
 
 describe('reason sentences (one map for every review tab)', () => {
   it('gives the plain sentence of a code, with the values it names', () => {
     expect(reasonSentence('aggregates_key')).toBe('It sums a key. The total has no meaning.');
     expect(reasonSentence('duplicate', { other: 'order_count' })).toBe('Same expression as order_count.');
-    expect(reasonSentence('plain_aggregate', { field: 'orders.tax_amount' })).toBe(
+    expect(reasonSentence('plain_aggregate', { field: 'orders.tax_amount', aggregation: 'sum' })).toBe(
       'A plain sum of one column. Kept as the default aggregation of orders.tax_amount instead of a metric.',
     );
     // relationship codes of SMQ.13 live in the same map
@@ -27,50 +27,86 @@ describe('reason sentences (one map for every review tab)', () => {
   });
 });
 
-describe('metric evidence', () => {
+describe('metric evidence (the shape check_metrics writes)', () => {
+  const ALL_PASSED = {
+    parses: 'passed',
+    columns_exist: 'passed',
+    join_path: 'passed',
+    not_key: 'passed',
+    not_code: 'passed',
+    not_plain_aggregate: 'passed',
+    not_duplicate: 'passed',
+    dry_run: 'passed',
+  };
   const passed = {
     reasonCode: null,
     checkStatus: 'passed' as const,
-    evidence: {
-      checks: [
-        { check: 'not_duplicate', status: 'passed' },
-        { check: 'parses', status: 'passed' },
-        { check: 'columns_exist', status: 'passed' },
-      ],
-      dryRun: { status: 'passed', value: 4821330.5 },
-    },
+    evidence: { checks: ALL_PASSED, datasetsUsed: ['orders'], dryRun: { outcome: 'passed', rows: 1, ms: 42 } },
   };
 
-  it('reads checks in reading order, from a list or an object', () => {
-    expect(metricChecks(passed.evidence).map((c) => c.label)).toEqual(['SQL parses', 'Every column exists', 'Not a duplicate']);
-    const fromObject = metricChecks({ checks: { not_key: { status: 'failed', reasonCode: 'aggregates_key' }, parses: 'passed', odd_one: 'weird' } });
-    expect(fromObject.map((c) => [c.id, c.status])).toEqual([
+  it('reads the check record in reading order, not_run as not checked', () => {
+    const checks = metricChecks({ checks: { ...ALL_PASSED, not_key: 'failed', not_code: 'passed', not_plain_aggregate: 'passed', not_duplicate: 'passed', dry_run: 'not_run' } });
+    expect(checks.map((c) => c.id)).toEqual(['parses', 'columns_exist', 'join_path', 'not_key', 'not_code', 'not_plain_aggregate', 'not_duplicate', 'dry_run']);
+    expect(checks.find((c) => c.id === 'not_key')).toMatchObject({ status: 'failed', reasonCode: 'aggregates_key', label: 'Not a sum or average of a key' });
+    expect(checks.find((c) => c.id === 'dry_run')).toMatchObject({ status: 'not_checked', reasonCode: null });
+  });
+
+  it('still reads the older list form, and an unknown status as not checked', () => {
+    const fromList = metricChecks({ checks: [{ check: 'not_duplicate', status: 'passed' }, { check: 'parses', status: 'passed' }, { check: 'odd_one', status: 'weird' }] });
+    expect(fromList.map((c) => [c.id, c.status])).toEqual([
       ['parses', 'passed'],
-      ['not_key', 'failed'],
+      ['not_duplicate', 'passed'],
       ['odd_one', 'not_checked'],
     ]);
   });
 
-  it('summarises a passed metric with the dry-run value', () => {
-    expect(metricEvidenceText(passed)).toBe('Passed 3 of 3 checks. Returned 4,821,330.5');
-    expect(metricDryRun(passed.evidence)).toEqual({ status: 'passed', value: 4821330.5, reasonCode: null });
-    expect(formatValue('0.047')).toBe('0.047');
-    expect(formatValue(null)).toBe('No value');
+  it('summarises a passed metric with its dry run, never a value', () => {
+    expect(metricEvidenceText(passed)).toBe('Passed 8 of 8 checks. Dry run returned one value.');
+    const dry = metricDryRun(passed.evidence)!;
+    expect(dry).toEqual({ status: 'passed', reasonCode: null, rows: 1, ms: 42 });
+    expect(dryRunText(dry)).toBe('Returned one value in 42 ms');
+    expect(dryRunText({ status: 'passed', reasonCode: null, rows: null, ms: null })).toBe('Returned one value');
   });
 
-  it('gives the reason sentence of a failed metric, from the row or its first failed check', () => {
+  it('maps dry-run reasons to reason codes', () => {
+    expect(metricDryRun({ dryRun: { outcome: 'failed', reason: 'no_rows', rows: 0 } })?.reasonCode).toBe('returns_null');
+    expect(metricDryRun({ dryRun: { outcome: 'failed', reason: 'query_failed', stage: 'execute' } })?.reasonCode).toBe('dry_run_failed');
+    expect(metricDryRun({ dryRun: { outcome: 'inconclusive', reason: 'dry_run_disabled' } })?.reasonCode).toBe('dry_run_disabled');
+    expect(metricChecks({ checks: { dry_run: 'failed' }, dryRun: { outcome: 'failed', reason: 'returns_null', rows: 1 } })[0].reasonCode).toBe('returns_null');
+  });
+
+  it('names the field, basis and datasets in the reason sentence', () => {
+    const key = { reasonCode: 'aggregates_key', checkStatus: 'failed' as const, evidence: { checks: { ...ALL_PASSED, not_key: 'failed', dry_run: 'not_run' }, field: 'orders.store_id', basis: 'foreign_key' } };
+    expect(metricEvidenceText(key)).toBe('It sums or averages orders.store_id, a key (a foreign key). The result has no meaning.');
     expect(metricEvidenceText({ reasonCode: 'aggregates_code', checkStatus: 'failed', evidence: {} })).toBe('It averages a code. The average has no meaning.');
     expect(
-      metricEvidenceText({ reasonCode: null, checkStatus: 'failed', evidence: { checks: [{ check: 'not_duplicate', status: 'failed', reasonCode: 'duplicate' }], duplicateOf: 'order_count' } }),
+      metricEvidenceText({ reasonCode: 'plain_aggregate', checkStatus: 'failed', evidence: { defaultAggregation: { field: 'orders.tax_amount', aggregation: 'sum' } } }),
+    ).toBe('A plain sum of one column. Kept as the default aggregation of orders.tax_amount instead of a metric.');
+    expect(metricEvidenceText({ reasonCode: 'column_missing', checkStatus: 'failed', evidence: { missingColumns: ['orders.amt', 'orders.qty'] } })).toBe(
+      'Columns it names do not exist: orders.amt and orders.qty.',
+    );
+    expect(metricEvidenceText({ reasonCode: 'no_join_path', checkStatus: 'failed', evidence: { disconnected: ['stores'] } })).toBe(
+      'No relationship of the model joins stores to the other datasets it uses.',
+    );
+    expect(metricReasonParams({ evidence: { duplicateOf: 'order_count' } }).other).toBe('order_count');
+  });
+
+  it('gives the reason of a failed metric from its first failed check when the row has none', () => {
+    expect(
+      metricEvidenceText({ reasonCode: null, checkStatus: 'failed', evidence: { checks: { parses: 'passed', not_duplicate: 'failed' }, duplicateOf: 'order_count' } }),
     ).toBe('Same expression as order_count.');
   });
 
   it('never reads an inconclusive or unchecked metric as passed', () => {
-    expect(metricVerdictSentence({ reasonCode: null, checkStatus: 'inconclusive', evidence: { dryRun: { status: 'inconclusive', reasonCode: 'query_failed' } } })).toBe(
-      'A check could not run. A query on the warehouse failed, so the check could not run.',
+    expect(
+      metricVerdictSentence({ reasonCode: 'dry_run_disabled', checkStatus: 'inconclusive', evidence: { checks: { ...ALL_PASSED, dry_run: 'inconclusive' }, dryRun: { outcome: 'inconclusive', reason: 'dry_run_disabled' } } }),
+    ).toBe('A check could not run. The dry run is switched off, so the result was not checked.');
+    expect(metricVerdictSentence({ reasonCode: null, checkStatus: 'inconclusive', evidence: { dryRun: { outcome: 'inconclusive', reason: 'dry_run_error' } } })).toBe(
+      'A check could not run. The warehouse did not answer the dry run (a timeout or a permission error), so the result was not checked.',
     );
     expect(metricEvidenceText({ reasonCode: null, checkStatus: 'not_checked', evidence: {} })).toBe('Not checked yet.');
     expect(metricEvidenceText({ reasonCode: null, checkStatus: 'not_checked', evidence: null })).toBe('Not checked yet.');
+    expect(metricEvidenceText({ reasonCode: null, checkStatus: 'not_checked', evidence: { checks: { parses: 'not_run' } } })).toBe('Passed 0 of 1 checks.');
   });
 });
 

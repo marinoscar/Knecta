@@ -29,7 +29,11 @@ const DOCUMENT = {
   ],
 };
 
-const fiveChecks = ['parses', 'columns_exist', 'not_key', 'not_duplicate', 'not_plain_aggregate'];
+const CHECK_IDS = ['parses', 'columns_exist', 'join_path', 'not_key', 'not_code', 'not_plain_aggregate', 'not_duplicate', 'dry_run'];
+/** The check record check_metrics writes: every check passed but the ones given. */
+function checks(over: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(CHECK_IDS.map((c) => [c, over[c] ?? 'passed']));
+}
 
 function metric(over: Partial<ModelElement>): ModelElement {
   return {
@@ -59,7 +63,7 @@ const revenue = metric({
   key: 'total_revenue',
   name: 'total_revenue',
   summary: { expression: 'SUM(orders.amount)', question: 'What was revenue last quarter?', synonyms: ['sales'] },
-  evidence: { checks: fiveChecks.map((check) => ({ check, status: 'passed' })), dryRun: { status: 'passed', value: 4821330.5 } },
+  evidence: { checks: checks(), datasetsUsed: ['orders'], dryRun: { outcome: 'passed', rows: 1, ms: 42 } },
 });
 const sumStoreId = metric({
   id: 'm-2',
@@ -72,8 +76,10 @@ const sumStoreId = metric({
   reasonCode: 'aggregates_key',
   inModel: false,
   evidence: {
-    checks: fiveChecks.map((check) => (check === 'not_key' ? { check, status: 'failed', reasonCode: 'aggregates_key' } : { check, status: 'passed' })),
-    dryRun: { status: 'passed', value: 1402118 },
+    checks: checks({ not_key: 'failed', dry_run: 'not_run' }),
+    datasetsUsed: ['orders'],
+    field: 'orders.store_id',
+    basis: 'foreign_key',
   },
 });
 const ALL = [revenue, sumStoreId];
@@ -131,11 +137,11 @@ describe('MetricsReviewTab', () => {
     const rows = within(table()).getAllByRole('row');
     expect(rows).toHaveLength(3); // header + 2
     expect(within(rows[1]).getByText('Model metric')).toBeInTheDocument();
-    expect(within(rows[1]).getByText('Passed 5 of 5 checks. Returned 4,821,330.5')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('Passed 8 of 8 checks. Dry run returned one value.')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Needs review')).toBeInTheDocument();
     expect(within(rows[2]).getByText('Dataset metric · orders')).toBeInTheDocument();
     expect(within(rows[2]).getByText('No business question given')).toBeInTheDocument();
-    expect(within(rows[2]).getByText('It sums a key. The total has no meaning.')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('It sums or averages orders.store_id, a key (a foreign key). The result has no meaning.')).toBeInTheDocument();
     expect(within(rows[2]).getByText('Rejected by checks')).toBeInTheDocument();
     expect(listCalls[0].get('kind')).toBe('metric');
     expect(listCalls[0].get('pageSize')).toBe('50');
@@ -176,17 +182,22 @@ describe('MetricsReviewTab', () => {
     expect(within(panel).getByRole('heading', { name: 'sum_store_id' })).toBeInTheDocument();
     expect(within(panel).getByText('SUM(orders.store_id)')).toBeInTheDocument();
     expect(within(panel).getByText('No business question given')).toBeInTheDocument();
-    expect(within(panel).getByText('1,402,118')).toBeInTheDocument();
+    // The dry run did not run (an earlier check failed): never a value, never passed
+    expect(within(panel).getByText('Not run')).toBeInTheDocument();
     const checks = within(panel).getByRole('list', { name: 'Checks' });
     const items = within(checks).getAllByRole('listitem');
+    const KEY = 'It sums or averages orders.store_id, a key (a foreign key). The result has no meaning.';
     expect(items.map((i) => i.textContent)).toEqual([
       'SQL parsesPassed',
       'Every column existsPassed',
-      expect.stringMatching(/^Not a sum or average of a keyIt sums a key\. The total has no meaning\.Failed$/),
+      'The datasets are joined by relationships of the modelPassed',
+      `Not a sum or average of a key${KEY}Failed`,
+      'Not a sum or average of a codePassed',
       'Not a plain aggregate of one columnPassed',
       'Not a duplicatePassed',
+      'Dry run returns one valueNot checked',
     ]);
-    expect(within(panel).getByRole('note')).toHaveTextContent('It sums a key. The total has no meaning.');
+    expect(within(panel).getByRole('note')).toHaveTextContent(KEY);
     expect(within(panel).getByText('None')).toBeInTheDocument();
     // Rejected and out of the model: Accept, no Reject, Edit and View YAML disabled
     expect(within(panel).getByRole('button', { name: 'Accept' })).toBeEnabled();
@@ -210,6 +221,7 @@ describe('MetricsReviewTab', () => {
     const { onChanged } = renderTab();
     await user.click(await screen.findByText('total_revenue'));
     const panel = await screen.findByRole('complementary');
+    expect(within(panel).getByText('Returned one value in 42 ms')).toBeInTheDocument();
     await user.click(within(panel).getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(sent).toEqual({ body: { reviewStatus: 'accepted' }, ifMatch: '"7"' }));
     expect(onChanged).toHaveBeenCalled();

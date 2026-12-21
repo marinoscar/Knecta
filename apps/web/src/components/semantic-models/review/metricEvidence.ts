@@ -2,16 +2,25 @@
  * Reads the evidence of a metric element (SMQ.8 writes it, SMQ.11 shows it).
  * Pure: no React, no API.
  *
- * Shape read (docs/research/semantic-model-quality.md §5.6; the API stores
- * counts and check outcomes, never a warehouse row):
+ * Shape written by the API (`check_metrics`, apps/api/src/semantic-models/
+ * agent/metrics/metric-checks.ts, `MetricEvidence`; stored on the element by
+ * elements/metric-elements.ts). It holds check outcomes, `dataset.field`
+ * names, counts and timings: never a warehouse value.
  *
- *   evidence.checks   [{ check, status, reasonCode? }]  or  { <check>: status | { status, reasonCode? } }
- *   evidence.dryRun   { status, value?, reasonCode? }   (the single value the dry run returned)
- *   evidence.duplicateOf               the metric with the same expression
- *   evidence.defaultAggregationField   the column a plain aggregate was kept on
+ *   evidence.checks            { parses | columns_exist | join_path | not_key | not_code |
+ *                                not_plain_aggregate | not_duplicate | dry_run: passed | failed | inconclusive | not_run }
+ *   evidence.dryRun            { outcome, reason?, stage?, rows?, ms? }
+ *   evidence.missingColumns    names a column_missing failure found
+ *   evidence.disconnected      datasets no relationship joins (no_join_path)
+ *   evidence.field, .basis     the field a key or code check failed on, and why
+ *   evidence.duplicateOf       the kept metric with the same expression
+ *   evidence.defaultAggregation { field, aggregation }  (plain_aggregate)
+ *   evidence.parseReason       the parser's short reason
  *
- * Anything missing reads as "not checked"; nothing is ever shown as passed
- * that the evidence does not say passed.
+ * Reading is tolerant: an older list form (`[{ check, status, reasonCode }]`)
+ * and a dry run with `status`/`reasonCode` are read too. Anything missing,
+ * `not_run` or unknown reads "Not checked"; nothing is shown as passed that
+ * the evidence does not say passed.
  */
 import type { CheckStatus, ModelElement } from '../../../services/semanticModelElements';
 import { reasonSentence, type ReasonParams } from './reasonSentences';
@@ -25,16 +34,19 @@ export interface MetricCheck {
 
 export interface DryRun {
   status: CheckStatus;
-  /** The value returned, as stored (a number or its text). */
-  value: number | string | null;
+  /** Reason code of a failed or inconclusive dry run (a key of the reason sentences). */
   reasonCode: string | null;
+  /** Rows the dry run returned (the metric query returns one). */
+  rows: number | null;
+  /** How long it took, in milliseconds. */
+  ms: number | null;
 }
 
 /** The checks of a metric, in the order a reader goes through them. */
 export const METRIC_CHECK_LABELS: Record<string, string> = {
   parses: 'SQL parses',
   columns_exist: 'Every column exists',
-  join_path: 'The datasets are joined by proven relationships',
+  join_path: 'The datasets are joined by relationships of the model',
   not_key: 'Not a sum or average of a key',
   not_code: 'Not a sum or average of a code',
   not_plain_aggregate: 'Not a plain aggregate of one column',
@@ -45,6 +57,18 @@ const ORDER = Object.keys(METRIC_CHECK_LABELS);
 
 const STATUSES: CheckStatus[] = ['passed', 'failed', 'inconclusive', 'not_checked'];
 
+/** The reason code of each check when it fails (the API's `CHECK_REASON`). */
+export const CHECK_REASON: Record<string, string> = {
+  parses: 'parse_error',
+  columns_exist: 'column_missing',
+  join_path: 'no_join_path',
+  not_key: 'aggregates_key',
+  not_code: 'aggregates_code',
+  not_plain_aggregate: 'plain_aggregate',
+  not_duplicate: 'duplicate',
+};
+
+/** `passed`, `failed` and `inconclusive` as written; `not_run`, missing or unknown is "not checked". */
 function asStatus(v: unknown): CheckStatus {
   return typeof v === 'string' && (STATUSES as string[]).includes(v) ? (v as CheckStatus) : 'not_checked';
 }
@@ -63,47 +87,84 @@ function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
 }
 
-/** The checks recorded on a metric, known ones first in their order. */
-export function metricChecks(evidence: ModelElement['evidence']): MetricCheck[] {
-  const raw = isObj(evidence) ? evidence.checks : undefined;
-  const out: MetricCheck[] = [];
-  if (Array.isArray(raw)) {
-    for (const c of raw) {
-      if (!isObj(c)) continue;
-      const id = str(c.check) ?? str(c.name) ?? str(c.id);
-      if (!id) continue;
-      out.push({ id, label: label(id), status: asStatus(c.status), reasonCode: str(c.reasonCode) });
-    }
-  } else if (isObj(raw)) {
-    for (const [id, v] of Object.entries(raw)) {
-      const status = isObj(v) ? asStatus(v.status) : asStatus(v);
-      out.push({ id, label: label(id), status, reasonCode: isObj(v) ? str(v.reasonCode) : null });
-    }
-  }
-  const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
-  return out.sort((a, b) => rank(a.id) - rank(b.id));
+function num(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x !== '') : [];
+}
+
+/** A dry-run reason as a reason code: an empty result reads as "returned no value", a failed query as "the dry run failed". */
+function dryRunReasonCode(reason: string | null, status: CheckStatus): string | null {
+  if (reason === 'no_rows' || reason === 'returns_null') return 'returns_null';
+  if (reason === 'query_failed') return 'dry_run_failed';
+  if (reason) return reason;
+  return status === 'failed' ? 'dry_run_failed' : null;
 }
 
 /** The dry run of a metric, or null when none was recorded. */
 export function metricDryRun(evidence: ModelElement['evidence']): DryRun | null {
   const d = isObj(evidence) ? evidence.dryRun : undefined;
   if (!isObj(d)) return null;
-  const value = typeof d.value === 'number' || typeof d.value === 'string' ? d.value : null;
-  return { status: asStatus(d.status), value, reasonCode: str(d.reasonCode) };
+  const status = asStatus(d.outcome ?? d.status);
+  return {
+    status,
+    reasonCode: status === 'failed' || status === 'inconclusive' ? dryRunReasonCode(str(d.reason) ?? str(d.reasonCode), status) : null,
+    rows: num(d.rows),
+    ms: num(d.ms),
+  };
+}
+
+/** The checks recorded on a metric, known ones first in their order. */
+export function metricChecks(evidence: ModelElement['evidence']): MetricCheck[] {
+  const raw = isObj(evidence) ? evidence.checks : undefined;
+  const out: MetricCheck[] = [];
+  const reasonOf = (id: string, status: CheckStatus, given: string | null): string | null => {
+    if (status !== 'failed' && status !== 'inconclusive') return null;
+    if (given) return given;
+    if (id === 'dry_run') return metricDryRun(evidence)?.reasonCode ?? (status === 'failed' ? 'dry_run_failed' : null);
+    return status === 'failed' ? CHECK_REASON[id] ?? null : null;
+  };
+  if (Array.isArray(raw)) {
+    for (const c of raw) {
+      if (!isObj(c)) continue;
+      const id = str(c.check) ?? str(c.name) ?? str(c.id);
+      if (!id) continue;
+      const status = asStatus(c.status ?? c.outcome);
+      out.push({ id, label: label(id), status, reasonCode: reasonOf(id, status, str(c.reasonCode)) });
+    }
+  } else if (isObj(raw)) {
+    for (const [id, v] of Object.entries(raw)) {
+      const status = isObj(v) ? asStatus(v.status ?? v.outcome) : asStatus(v);
+      out.push({ id, label: label(id), status, reasonCode: reasonOf(id, status, isObj(v) ? str(v.reasonCode) : null) });
+    }
+  }
+  const rank = (id: string) => (ORDER.includes(id) ? ORDER.indexOf(id) : ORDER.length);
+  return out.sort((a, b) => rank(a.id) - rank(b.id));
 }
 
 /** Values the reason sentence of a metric can name. */
 export function metricReasonParams(element: Pick<ModelElement, 'evidence'>): ReasonParams {
   const e = isObj(element.evidence) ? element.evidence : {};
-  return { other: str(e.duplicateOf) ?? undefined, field: str(e.defaultAggregationField) ?? undefined };
+  const agg = isObj(e.defaultAggregation) ? e.defaultAggregation : {};
+  const columns = strings(e.missingColumns);
+  const datasets = strings(e.disconnected);
+  return {
+    other: str(e.duplicateOf) ?? undefined,
+    field: str(agg.field) ?? str(e.field) ?? str(e.defaultAggregationField) ?? undefined,
+    aggregation: str(agg.aggregation) ?? undefined,
+    basis: str(e.basis) ?? undefined,
+    columns: columns.length > 0 ? columns : undefined,
+    datasets: datasets.length > 0 ? datasets : undefined,
+    detail: str(e.parseReason) ?? undefined,
+  };
 }
 
-/** A dry-run value for reading: 4821330.5 → "4,821,330.5". */
-export function formatValue(value: number | string | null): string {
-  if (value === null) return 'No value';
-  if (typeof value === 'number') return value.toLocaleString('en-US', { maximumFractionDigits: 4 });
-  const n = Number(value);
-  return value.trim() !== '' && Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 4 }) : value;
+/** A dry run for reading: "Returned one value in 42 ms". */
+export function dryRunText(dry: DryRun): string {
+  const what = dry.rows === null || dry.rows === 1 ? 'Returned one value' : `Returned ${dry.rows.toLocaleString('en-US')} rows`;
+  return dry.ms === null ? what : `${what} in ${dry.ms.toLocaleString('en-US')} ms`;
 }
 
 /** The reason code that explains the metric's check status: the row's own, else the first check that did not pass. */
@@ -124,13 +185,13 @@ export function metricVerdictSentence(element: Pick<ModelElement, 'reasonCode' |
   return sentence ?? 'A check failed.';
 }
 
-/** The Evidence cell of a metric row: "Passed 5 of 5 checks. Returned 86.42", or the reason. */
+/** The Evidence cell of a metric row: "Passed 8 of 8 checks. Dry run returned one value", or the reason. */
 export function metricEvidenceText(element: Pick<ModelElement, 'reasonCode' | 'evidence' | 'checkStatus'>): string {
   const verdict = metricVerdictSentence(element);
   if (verdict) return verdict;
   const checks = metricChecks(element.evidence);
   const dry = metricDryRun(element.evidence);
-  const returned = dry && dry.status === 'passed' ? ` Returned ${formatValue(dry.value)}` : '';
+  const returned = dry && dry.status === 'passed' ? ' Dry run returned one value.' : '';
   if (checks.length > 0) {
     const passed = checks.filter((c) => c.status === 'passed').length;
     return `Passed ${passed} of ${checks.length} checks.${returned}`;

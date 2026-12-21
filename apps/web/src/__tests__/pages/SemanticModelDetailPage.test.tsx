@@ -8,6 +8,15 @@ import { mockViewportWidth } from '../utils/viewport';
 import SemanticModelDetailPage from '../../pages/SemanticModelDetailPage';
 import { ConfirmProvider } from '../../ui';
 
+// The YAML tab runs the real CodeMirror (its accessible name comes from an
+// extension). It measures text through Range rects, which jsdom lacks: without
+// these, a measure after a test ends throws an uncaught error.
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  const empty = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  Range.prototype.getClientRects = () => Object.assign([] as DOMRect[], { item: () => null }) as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => empty;
+}
+
 const mockNavigate = vi.fn();
 let mockCanDelete = true;
 let mockCanWrite = true;
