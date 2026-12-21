@@ -423,6 +423,14 @@ It stays **off** until the Data Agent benchmark has run with it on (not run yet:
 
 The evidence receipt itself (`metadata.evidence`) is always built for a data answer; this switch only decides whether its metric definitions reach the prompt. It stays **off** until the benchmark has run with it (not run: no LLM key). PATCH merges the block: `{ "dataAgent": { "evidence": { "inPrompt": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#evidence-receipt-da44-337).
 
+### Suggested questions (`dataAgent.suggestions`, DA4.22)
+
+| Key | Default | Issue | When on | When off |
+|-----|---------|-------|---------|----------|
+| `suggestions.enabled` | `true` | DA4.22, #356 | `GET /api/data-agent/ontologies/:id/starter-questions` returns up to 6 starter questions (active verified queries first, then "{metric} by {dimension}" templates), and a data answer stores up to 3 `metadata.followUps` (`drill`, `compare`, `detail`), all built in code. | The endpoint returns an empty list (still 409 for a switched-off ontology) and no `followUps` is stored. |
+
+No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
+
 ### Deep research (`dataAgent.research`, epic #333)
 
 The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).
@@ -437,7 +445,7 @@ The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341)
 | `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
 | `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
 | `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
-| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step; over it the step is refused |
+| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step (the warehouse aggregates first; it bounds what enters API memory). Over it the dependent step is refused with `input_truncated` and never combined (#345) |
 
 PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Only `maxConceptToolCalls` is read by code today (the concept tools of #341); the other caps are read by the research run as its issues land.
 

@@ -18,6 +18,7 @@ import { BusinessProjectionService } from './business/business-projection.servic
 import { BusinessSeedService } from './business/business-seed.service';
 import { BusinessSlicesService } from './business/business-slices.service';
 import { BusinessSearchService } from './business/business-search.service';
+import { StarterQuestionsService } from './suggestions/starter-questions.service';
 
 // VerifiedQueriesService is deliberately not exported (DA2.15): only its
 // controller writes verified queries. Likewise BusinessOntologyService (BO.4):
@@ -35,6 +36,7 @@ import { BusinessSearchService } from './business/business-search.service';
     BusinessTermsReader,
     ValueIndexService,
     VerifiedQueriesService,
+    StarterQuestionsService,
     BusinessOntologyService,
     BusinessOntologyReadService,
     BusinessProjectionService,
@@ -53,6 +55,8 @@ import { BusinessSearchService } from './business/business-search.service';
     // Read-only slices and search, for the research scope stage (DA4.9, #342).
     BusinessSlicesService,
     BusinessSearchService,
+    // Starter questions of a new chat (DA4.22, #356): reads verified queries, never writes them
+    StarterQuestionsService,
   ],
 })
 export class OntologiesModule {}

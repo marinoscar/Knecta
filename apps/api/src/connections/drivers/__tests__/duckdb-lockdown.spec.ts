@@ -11,6 +11,15 @@ const mockConn = {
   all: jest.fn(),
 };
 
+function mockDuckdbInstalled(): boolean {
+  try {
+    require.resolve('duckdb');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 jest.mock(
   'duckdb',
   () => ({
@@ -19,7 +28,9 @@ jest.mock(
       close: jest.fn(),
     })),
   }),
-  { virtual: true },
+  // Virtual only where the native module is not installed: a virtual mock of an
+  // installed module is ignored once another suite in the worker has loaded it
+  { virtual: !mockDuckdbInstalled() },
 );
 
 import { DuckDBSession } from '../duckdb.util';
@@ -44,6 +55,18 @@ describe('DuckDBSession.lockDown', () => {
       'SET autoload_known_extensions = false;',
       'SET lock_configuration = true;',
     ]);
+  });
+
+  it('sets the memory and thread limits first, before credentials and the lock (#345, D1)', async () => {
+    mockExecCalls.length = 0;
+    const session = await DuckDBSession.create({
+      storageType: 's3',
+      credentials: { accessKeyId: 'a', secretAccessKey: 'b', region: 'us-east-1' },
+    });
+    await session.lockDown();
+    expect(mockExecCalls.slice(0, 2)).toEqual(["SET memory_limit = '1GB';", 'SET threads = 2;']);
+    expect(mockExecCalls.indexOf('SET threads = 2;')).toBeLessThan(mockExecCalls.indexOf('INSTALL httpfs;'));
+    expect(mockExecCalls.indexOf('SET threads = 2;')).toBeLessThan(mockExecCalls.indexOf('SET lock_configuration = true;'));
   });
 
   it('runs after credentials are configured (extensions are installed first)', async () => {

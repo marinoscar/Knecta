@@ -124,7 +124,15 @@ const chatDetail = {
     {
       id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(29),
       content: 'Your top five customers brought in **$4.82M** last quarter, 31% of revenue.\n\n| Customer | Q3 revenue | Change vs Q2 |\n|---|---:|---:|\n| Northwind Energy | $1.42M | +12% |\n| Contoso Drilling | $1.10M | +4% |\n| Fabrikam Midstream | $0.91M | −6% |\n| Tailspin Logistics | $0.74M | +21% |\n| Adatum Services | $0.65M | +2% |\n\nTailspin grew fastest, driven by two new contracts in the Permian territory. Fabrikam is the only one that shrank.',
-      metadata: { datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 } },
+      metadata: {
+        datasetsUsed: ['customers', 'orders', 'territories'], durationMs: 8400, tokensUsed: { prompt: 5120, completion: 640, total: 5760 },
+        // DA4.22: next questions built in code from the answer's receipt.
+        followUps: [
+          { text: 'Top 5 customers by revenue by sales territory', kind: 'drill' },
+          { text: 'Same question for the quarter before', kind: 'compare' },
+          { text: 'Northwind Energy revenue last quarter', kind: 'detail' },
+        ],
+      },
     },
   ],
 };
@@ -274,11 +282,65 @@ const evidenceChatDetail = {
     },
   ],
 };
+// DA4.21 (#355): the same answer as a card. Result rows and labelled columns
+// are stored per step, the chart says which types it can switch to.
+const overdueRows = [
+  ['Permian', 128, 9.4], ['Eagle Ford', 97, 7.1], ['Bakken', 64, 12.8],
+  ['Marcellus', 41, 5.2], ['Haynesville', 33, 6.0], ['Gulf Coast', 18, 3.7],
+];
+const overdueCardSql = "SELECT a.region, COUNT(*) AS overdue_orders,\n  ROUND(AVG(CURRENT_DATE - w.due_date), 1) AS avg_days_overdue\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const answerCardChatDetail = {
+  ...evidenceChatDetail, id: 'ch-5',
+  messages: [
+    { ...evidenceChatDetail.messages[0], id: 'msg-7', chatId: 'ch-5' },
+    {
+      ...evidenceChatDetail.messages[1], id: 'msg-8', chatId: 'ch-5',
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\nEagle Ford follows with 97. Bakken has fewer, but the longest delays (12.8 days on average).\n\n| Region | Overdue orders | Avg days overdue |\n|---|---:|---:|\n' + overdueRows.map((r) => `| ${r.join(' | ')} |`).join('\n'),
+      metadata: {
+        ...evidenceChatDetail.messages[1].metadata,
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueCardSql }, result: '6 rows' }],
+        verifiedQueryUsed: { id: 'vq-9', question: 'Overdue work orders by region for a month' },
+        evidence: {
+          ...evidenceChatDetail.messages[1].metadata.evidence,
+          queries: [{ queryId: 'step-1', sql: overdueCardSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+        },
+        stepResults: [{
+          stepId: 1, description: 'Overdue work orders by region', strategy: 'sql',
+          sqlResult: { rowCount: 6, columns: ['region', 'overdue_orders', 'avg_days_overdue'], data: '', truncated: false, rows: overdueRows },
+          columns: [
+            { name: 'region', label: 'Region', type: 'string' },
+            { name: 'overdue_orders', label: 'overdue_orders', type: 'number' },
+            { name: 'avg_days_overdue', label: 'avg_days_overdue', type: 'number' },
+          ],
+          chartSpec: {
+            type: 'bar', title: 'Overdue work orders by region', xAxisLabel: 'Region', yAxisLabel: 'Overdue orders', layout: 'horizontal',
+            categories: overdueRows.map((r) => r[0]), series: [{ label: 'Overdue orders', data: overdueRows.map((r) => r[1]) }],
+            alternatives: ['bar', 'line', 'pie'],
+          },
+        }],
+      },
+    },
+  ],
+};
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
   { id: 'vq-3', ontologyId: 'o-1', question: 'Open returns by product line', sql: 'SELECT p.line, COUNT(*) AS open_returns\nFROM sales.returns r\nJOIN sales.products p ON p.id = r.product_id\nWHERE r.status = \'open\'\nGROUP BY p.line', notes: null, status: 'disabled', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: 'relation "sales.returns" does not exist', createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 9), updatedAt: ago(80) },
 ];
+// DA4.22: starter questions per ontology (verified query questions first, then templates).
+const STARTER_QUESTIONS = {
+  'o-1': [
+    { text: 'Net revenue by region for a quarter', source: 'verified_query' },
+    { text: 'Average order value per customer segment', source: 'verified_query' },
+    { text: 'Total revenue by sales territory', source: 'template' },
+    { text: 'Return rate by product line', source: 'template' },
+  ],
+  'o-2': [
+    { text: 'Overdue work orders by region', source: 'template' },
+    { text: 'Mean time to repair by equipment type', source: 'template' },
+    { text: 'Work order count by crew', source: 'template' },
+  ],
+};
 const llmProviders = [
   { id: 'p-1', type: 'anthropic', name: 'Anthropic', enabled: true, isDefault: true, model: 'claude-sonnet', lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK' },
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK' },
@@ -505,6 +567,12 @@ async function openEvidenceReceipt(p) {
   await p.waitForTimeout(400);
 }
 
+/** Bring a part of the answer card to the top of the thread (DA4.21 shots). */
+async function scrollAnswerTo(p, testId) {
+  await p.getByTestId(testId).first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(600);
+}
+
 // BO.11: the problem the YAML editor shows in the edit shot.
 const YAML_PROBLEM = {
   severity: 'error', code: 'unknown_reference', document: 'ontology', suggestion: 'Territory',
@@ -652,7 +720,8 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)\/runs$/, () => []],
     [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
     [/^\/semantic-models\/([^/]+)$/, (m) => models.find((x) => x.id === m[1]) ?? models[0]],
-    [/^\/ontologies$/, () => page(ontologies)],
+    // The Data Agent welcome screen asks for ready ontologies only (status=ready).
+    [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
@@ -679,10 +748,11 @@ function respond(method, path) {
     [/^\/data-imports\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)\/runs$/, () => page([])],
     [/^\/data-imports\/([^/]+)$/, (m) => imports.find((x) => x.id === m[1]) ?? imports[0]],
+    [/^\/data-agent\/ontologies\/([^/]+)\/starter-questions$/, (m) => ({ ontologyId: m[1], questions: STARTER_QUESTIONS[m[1]] ?? [] })],
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail })[m[1]] ?? chatDetail],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -745,10 +815,14 @@ const SHOTS = [
   { name: 'ontology-concept-yaml', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-concept-download', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop'], modes: ['light', 'dark'], settle: 2500, action: async (p) => { await p.getByRole('button', { name: 'Download' }).first().click(); await p.waitForTimeout(500); } },
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
+  { name: 'agent-welcome', path: '/agent', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
+  // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
+  { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
+  { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
   // DA4.20 (#353): the SQL queries at the top of the Insights panel, with Copy and Copy all.

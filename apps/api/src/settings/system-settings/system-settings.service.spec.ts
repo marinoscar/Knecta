@@ -279,6 +279,21 @@ describe('SystemSettingsService', () => {
       expect(result.dataAgent.research.maxSubQuestions).toBe(8);
     });
 
+    it('should patch the suggestions switch and keep the other blocks (DA4.22)', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.patchSettings({ dataAgent: { suggestions: { enabled: false } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent.suggestions).toEqual({ enabled: false });
+      expect(result.dataAgent.evidence).toEqual({ inPrompt: false });
+    });
+
     describe('value index switch (DA2.14)', () => {
       beforeEach(() => {
         (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({

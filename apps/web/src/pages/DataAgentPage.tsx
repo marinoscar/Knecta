@@ -13,6 +13,7 @@ import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../components/data-agent/insightsPrefs';
+import { focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -149,7 +150,7 @@ export default function DataAgentPage() {
   }, []);
 
   const handleOntologySelect = useCallback(
-    async (ontologyId: string, ontologyName: string) => {
+    async (ontologyId: string, ontologyName: string, initialQuestion?: string) => {
       try {
         const timestamp = new Date().toLocaleString('en-US', {
           month: 'short',
@@ -166,7 +167,9 @@ export default function DataAgentPage() {
           llmProvider: defaultProvider,
         });
 
-        navigate(`/agent/${newChat.id}`);
+        // A starter question (DA4.22) is sent by the initial-question effect above,
+        // through the normal send path, once the new chat has loaded.
+        navigate(`/agent/${newChat.id}`, initialQuestion ? { state: { initialQuestion } } : undefined);
 
         if (isMobile) {
           setSidebarOpen(false);
@@ -271,6 +274,18 @@ export default function DataAgentPage() {
     }
   }, [insightsPanelOpen]);
 
+  // "View SQL" on an answer card (DA4.21): the panel for that message, at its SQL section
+  const [sqlFocusRequest, setSqlFocusRequest] = useState(0);
+  const handleViewSql = useCallback((messageId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setSqlFocusRequest((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (sqlFocusRequest === 0) return undefined;
+    return focusInsightsSql();
+  }, [sqlFocusRequest]);
+
   // The panel opens as the user last left it (#357), on large screens only: on
   // a smaller screen it is a sheet over the chat, so it starts closed.
   const insightsUserId = useInsightsUserId();
@@ -371,10 +386,12 @@ export default function DataAgentPage() {
               onToggleInsightsPanel={() => setInsightsOpenByUser(!insightsPanelOpen)}
               selectedMessageId={selectedMessageId ?? undefined}
               onMessageSelect={handleMessageSelect}
+              onViewSql={handleViewSql}
               onClarificationAnswer={handleClarificationAnswer}
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={() => setShareDialogOpen(true)}
+              onFollowUp={ontologyUnavailable ? undefined : sendMessage}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
             />
@@ -405,6 +422,7 @@ export default function DataAgentPage() {
       {/* Right Pane - Agent Insights */}
       {!showWelcome && isLargeScreen && insightsPanelOpen && (
         <Box
+          data-insights-panel
           sx={{
             width: 360,
             flexShrink: 0,
@@ -435,6 +453,8 @@ export default function DataAgentPage() {
             role: 'dialog',
             'aria-modal': true,
             'aria-label': 'Insights',
+            // Found by "View SQL" (DA4.21, insightsFocus.ts)
+            ...({ 'data-insights-panel': true } as object),
           }}
         >
           <AgentInsightsPanel

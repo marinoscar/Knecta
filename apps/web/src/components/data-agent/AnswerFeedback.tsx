@@ -1,16 +1,18 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import {
   Box,
   Button,
   Checkbox,
   Collapse,
   FormControl,
+  IconButton,
   FormControlLabel,
   FormLabel,
   Radio,
   RadioGroup,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -33,6 +35,12 @@ export interface AnswerFeedbackProps {
   messageId: string;
   /** What the user said before (`message.feedback`), or nothing. */
   initial?: AnswerFeedbackValue | null;
+  /**
+   * Inside the answer card's status row (DA4.21): no divider or margin of its
+   * own, and 44 px icon buttons with their names as tooltips, so the row stays
+   * on one line where it fits. The form opens below the buttons.
+   */
+  inline?: boolean;
 }
 
 export const FEEDBACK_REASONS: { value: AnswerFeedbackReason; label: string }[] = [
@@ -46,6 +54,58 @@ export const FEEDBACK_REASONS: { value: AnswerFeedbackReason; label: string }[] 
 export const COMMENT_MAX = 1000;
 
 const BUTTON_SX = { minHeight: { xs: 44, sm: 32 }, textTransform: 'none' } as const;
+const ICON_BUTTON_SX = { width: 44, height: 44 } as const;
+
+interface FeedbackButtonProps {
+  inline: boolean;
+  label: string;
+  icon: ReactNode;
+  active: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  expanded?: boolean;
+  controls?: string;
+}
+
+/** One feedback action: a labelled button, or in the inline row a 44 px icon button with the same name. */
+function FeedbackButton({ inline, label, icon, active, disabled, onClick, expanded, controls }: FeedbackButtonProps) {
+  const aria = {
+    'aria-pressed': active,
+    ...(expanded !== undefined ? { 'aria-expanded': expanded, 'aria-controls': controls } : {}),
+  };
+  if (inline) {
+    return (
+      <Tooltip title={label}>
+        <span>
+          <IconButton
+            aria-label={label}
+            {...aria}
+            color={active ? 'primary' : 'default'}
+            disabled={disabled}
+            onClick={onClick}
+            sx={{ ...ICON_BUTTON_SX, ...(active ? { bgcolor: 'action.selected' } : {}) }}
+          >
+            {icon}
+          </IconButton>
+        </span>
+      </Tooltip>
+    );
+  }
+  return (
+    <Button
+      size="small"
+      variant={active ? 'contained' : 'outlined'}
+      color={active ? 'primary' : 'inherit'}
+      startIcon={icon}
+      {...aria}
+      disabled={disabled}
+      onClick={onClick}
+      sx={BUTTON_SX}
+    >
+      {label}
+    </Button>
+  );
+}
 
 /**
  * The feedback row at the foot of a completed answer (DA4.18): "Helpful",
@@ -55,7 +115,7 @@ const BUTTON_SX = { minHeight: { xs: 44, sm: 32 }, textTransform: 'none' } as co
  * Review tab. Clicking "Helpful" again, or "Remove feedback" in the form,
  * removes it.
  */
-export function AnswerFeedback({ chatId, messageId, initial = null }: AnswerFeedbackProps) {
+export function AnswerFeedback({ chatId, messageId, initial = null, inline = false }: AnswerFeedbackProps) {
   const formId = useId();
   const [saved, setSaved] = useState<AnswerFeedbackValue | null>(initial);
   const [formOpen, setFormOpen] = useState(false);
@@ -138,54 +198,47 @@ export function AnswerFeedback({ chatId, messageId, initial = null }: AnswerFeed
       data-testid="answer-feedback"
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
-      sx={{ mt: 1.5, pt: 1, borderTop: 1, borderColor: 'divider' }}
+      data-variant={inline ? 'inline' : undefined}
+      sx={
+        inline
+          ? { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', width: { xs: '100%', sm: 'auto' } }
+          : { mt: 1.5, pt: 1, borderTop: 1, borderColor: 'divider' }
+      }
     >
       <Stack
         direction="row"
-        spacing={1}
+        spacing={inline ? 0.5 : 1}
         useFlexGap
         sx={{ flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}
         role="group"
         aria-label="Feedback on this answer"
       >
-        <Button
-          size="small"
-          variant={isUp ? 'contained' : 'outlined'}
-          color={isUp ? 'primary' : 'inherit'}
-          startIcon={<ThumbUpIcon />}
-          aria-pressed={isUp}
+        <FeedbackButton
+          inline={inline}
+          label="Helpful"
+          icon={<ThumbUpIcon fontSize={inline ? 'small' : undefined} />}
+          active={isUp}
           disabled={saving}
           onClick={handleHelpful}
-          sx={BUTTON_SX}
-        >
-          Helpful
-        </Button>
-        <Button
-          size="small"
-          variant={isDown ? 'contained' : 'outlined'}
-          color={isDown ? 'primary' : 'inherit'}
-          startIcon={<ThumbDownIcon />}
-          aria-pressed={isDown}
-          aria-expanded={formOpen}
-          aria-controls={formId}
+        />
+        <FeedbackButton
+          inline={inline}
+          label="Not right"
+          icon={<ThumbDownIcon fontSize={inline ? 'small' : undefined} />}
+          active={isDown}
+          expanded={formOpen}
+          controls={formId}
           disabled={saving}
           onClick={handleNotRight}
-          sx={BUTTON_SX}
-        >
-          Not right
-        </Button>
-        <Button
-          size="small"
-          variant={saved?.reviewRequested ? 'contained' : 'outlined'}
-          color={saved?.reviewRequested ? 'primary' : 'inherit'}
-          startIcon={<ReviewIcon />}
-          aria-pressed={Boolean(saved?.reviewRequested)}
+        />
+        <FeedbackButton
+          inline={inline}
+          label={saved?.reviewRequested ? 'Review requested' : 'Request review'}
+          icon={<ReviewIcon fontSize={inline ? 'small' : undefined} />}
+          active={Boolean(saved?.reviewRequested)}
           disabled={saving}
           onClick={() => openForm(true)}
-          sx={BUTTON_SX}
-        >
-          {saved?.reviewRequested ? 'Review requested' : 'Request review'}
-        </Button>
+        />
       </Stack>
 
       {(notice || error) && !formOpen && (
@@ -200,7 +253,7 @@ export function AnswerFeedback({ chatId, messageId, initial = null }: AnswerFeed
         </Typography>
       )}
 
-      <Collapse in={formOpen} unmountOnExit>
+      <Collapse in={formOpen} unmountOnExit sx={inline ? { width: { xs: '100%', sm: 420 }, maxWidth: '100%' } : undefined}>
         <Box
           id={formId}
           component="form"

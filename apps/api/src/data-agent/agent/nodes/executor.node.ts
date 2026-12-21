@@ -16,6 +16,7 @@ import { Logger } from '@nestjs/common';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
+import { buildColumnLabelIndex, describeResultColumns, storedRows } from '../utils/result-columns';
 import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
 import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
 import { z } from 'zod';
@@ -141,6 +142,10 @@ export function createExecutorNode(
     const structuredResults = new Map<number, StepResultData>();
     const groundedById = new Map((state.joinPlan?.steps ?? []).map((g) => [g.stepId, g]));
     const resultDataOf = (): Record<number, StepResultData> => Object.fromEntries(structuredResults);
+    // Business labels of result columns (DA4.21): field labels of the pack's dataset YAML
+    let columnLabels: Map<string, string> | null = null;
+    const labelsOf = () =>
+      (columnLabels ??= buildColumnLabelIndex(state.contextPack?.datasets ?? state.joinPlan?.relevantDatasets ?? []));
     // DA4.20: every statement this attempt sends to the warehouse, in run order (never logged)
     const recorder = new ExecutedQueryRecorder(dialectOf(state.databaseType), queryIds);
 
@@ -389,7 +394,10 @@ export function createExecutorNode(
                 rowCap,
                 // Reported by the driver: it reads maxRows + 1 rows at the warehouse
                 truncated: data.truncated,
+                // The rows the answer card's table shows (DA4.21); same cap as `data`
+                rows: storedRows(data.rows, STATE_ROW_LIMIT),
               };
+              stepResult.columns = describeResultColumns(data.columns, data.rows.slice(0, STATE_ROW_LIMIT), labelsOf());
               structuredResults.set(step.id, {
                 columns: data.columns,
                 rows: data.rows,
@@ -431,6 +439,7 @@ export function createExecutorNode(
               }
             } else {
               stepResult.error = `SQL Error: ${outcome.error}`;
+              stepResult.failedStage = outcome.stage;
               // A statement that reached the warehouse and failed is still listed (DA4.20)
               const failedQuery = answerQuery as ExecutedQuery | null;
               if (failedQuery) stepResult.queryId = failedQuery.id;

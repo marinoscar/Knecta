@@ -35,6 +35,10 @@ export function phaseForTrace(input: Pick<LlmTraceInput, 'phase' | 'purpose'>): 
     case 'research_reflect':
       // Deep research reflection (DA4.11)
       return 'research_reflect';
+    case 'research_report':
+    case 'research_outside_context':
+      // Deep research report (DA4.14): the explainer phase model
+      return 'explainer';
     case 'executor':
       if (input.purpose.startsWith('sql_repair')) return 'repair';
       if (input.purpose.includes('chart')) return 'chart';

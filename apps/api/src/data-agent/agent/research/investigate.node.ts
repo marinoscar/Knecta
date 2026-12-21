@@ -2,10 +2,21 @@ import { Logger } from '@nestjs/common';
 import type { DataAgentGraphDeps } from '../graph';
 import { resolveGraphModels } from '../phase-models';
 import { FULL_QUERY_ROW_CAP } from '../utils/result-caveats';
-import { ResearchBudget } from './budget';
+import { ResearchBudget, runInSubQuestion, type BudgetCounter } from './budget';
+import {
+  buildDependencyContext,
+  combineFindings,
+  combineInputOf,
+  dependencyOf,
+  pushDownFailedValidation,
+  type CombineDependency,
+  type CombineOutcome,
+  type CombineSession,
+} from './combine';
 import type { LocateResult, LocateSubQuestionInput } from './locate';
 import { createResearchReflectNode } from './reflect.node';
 import { runSubQuestion, type SubRunResult } from './sub-run';
+import type { StepResult } from '../types';
 import type {
   FindingStatus,
   LocatedSubQuestion,
@@ -30,6 +41,11 @@ import type { ReflectFindingLine, ReflectLatestResult } from './prompts/reflect.
  *    its row cap (`input_truncated`) make it `not_answerable` without a run.
  * 2. A sub-run (`runSubQuestion`) is the Standard data path; a result that
  *    another sub-question depends on keeps up to `intermediateRowCap` rows.
+ *    A dependent sub-question is pushed down first (#345): its prompts get
+ *    the dependencies' SQL to reuse as CTEs, one warehouse statement. It is
+ *    combined in DuckDB (`combine.ts`) over the dependencies' complete rows
+ *    when a dependency was itself produced by DuckDB (no sub-run), or when
+ *    the push-down statement failed validation twice.
  * 3. After the batch, one reflection call decides `continue`, `add`, `drop`
  *    or `stop`. An added sub-question names concepts of the brief, or a
  *    concept one more scope tool call fetches within `maxConceptToolCalls`.
@@ -71,6 +87,8 @@ export interface ResearchInvestigateDeps {
    * is refused.
    */
   fetchConcept?: (name: string) => Promise<ResearchBriefConcept | null>;
+  /** Opens the in-memory DuckDB session of a combine (#345); default `DuckDBSession.createInMemory`. Tests may stub it. */
+  openCombineSession?: () => Promise<CombineSession>;
 }
 
 export interface ResearchInvestigateInput {
@@ -80,7 +98,7 @@ export interface ResearchInvestigateInput {
   userId: string;
   userPreferences: Array<{ key: string; value: string; source: string }>;
   ontologyDatasetNames: string[];
-  /** Context for every sub-run's prompts; default empty (#345 adds the dependencies' findings). */
+  /** Context for every sub-run's prompts; default empty (a dependent sub-run also gets its dependencies' SQL, #345). */
   conversationContext?: string;
 }
 
@@ -209,6 +227,95 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       return out;
     };
 
+    /**
+     * DuckDB combine (#345, rule 2) of a dependent sub-question; the outcome
+     * goes on `raw`. Returns true when the combine produced a result.
+     */
+    const runCombine = async (
+      sq: ResearchSubQuestion,
+      raw: ResearchFindingRaw,
+      inputs: CombineDependency[],
+      reason: 'dependency_from_duckdb' | 'push_down_failed_validation',
+    ): Promise<CombineOutcome> => {
+      const counter: BudgetCounter = { queries: 0, llmCalls: 0 };
+      const models = resolveGraphModels(deps.graph);
+      const outcome = await runInSubQuestion(sq.id, () =>
+        combineFindings(
+          { subQuestion: sq, dependencies: inputs, rowCap: raw.rowCap, reason },
+          {
+            writeLlm: models.executorCode,
+            repairLlm: models.repair,
+            tracer: budget.wrapTracer(deps.graph.tracer, counter),
+            emit: (event) => emit(event.subQuestionId === undefined ? { ...event, subQuestionId: sq.id } : event),
+            budget,
+            counter,
+            ...(deps.openCombineSession ? { openSession: deps.openCombineSession } : {}),
+            warehouse: {
+              discoveryService: budget.wrapDiscovery(deps.graph.discoveryService, counter),
+              connectionId: deps.graph.connectionId,
+              databaseName: deps.graph.databaseName,
+            },
+          },
+        ),
+      );
+      raw.combine = outcome.combine;
+      raw.queries += counter.queries;
+      raw.llmCalls += counter.llmCalls;
+      raw.tokensUsed = {
+        prompt: raw.tokensUsed.prompt + outcome.tokensUsed.prompt,
+        completion: raw.tokensUsed.completion + outcome.tokensUsed.completion,
+        total: raw.tokensUsed.total + outcome.tokensUsed.total,
+      };
+      const names = inputs.map((d) => d.subQuestionId).join(', ');
+      if (outcome.data) {
+        const data = outcome.data;
+        const header = data.columns.join(' | ');
+        const lines = data.rows.slice(0, 100).map((r) => r.map((v) => (v === null || v === undefined ? 'NULL' : String(v))).join(' | '));
+        const step: StepResult = {
+          stepId: 1,
+          description: sq.text,
+          strategy: 'sql',
+          sqlResult: {
+            rowCount: data.rowCount,
+            columns: data.columns,
+            data: [header, data.columns.map(() => '---').join(' | '), ...lines].join('\n'),
+            rowCap: raw.rowCap,
+            truncated: data.truncated,
+          },
+          executedAt: outcome.combine.query?.executedAt,
+        };
+        // The combine statement is the finding's only statement (`combine.query`); the failed push-down is a caveat
+        raw.querySpecs = [];
+        raw.stepResults = [step];
+        raw.resultData = { 1: data };
+        raw.truncated = data.truncated;
+        raw.engine = 'duckdb';
+        raw.outcome = 'answered';
+        delete raw.reason;
+        raw.caveats = [
+          ...raw.caveats,
+          `This result was computed from the complete results of ${names} in a separate combine step (DuckDB), not by one database query.`,
+          ...(data.truncated ? [`The combined result was cut at ${raw.rowCap} rows.`] : []),
+        ];
+      } else if (outcome.refused) {
+        raw.outcome = 'not_answerable';
+        raw.reason = outcome.refused.reason;
+        raw.caveats = [...raw.caveats, outcome.refused.detail];
+      } else if (outcome.stoppedBy) {
+        raw.outcome = 'abandoned';
+        raw.reason = outcome.stoppedBy.cap;
+      } else if (outcome.cannotCombine !== undefined) {
+        raw.outcome = 'not_answerable';
+        raw.reason = 'cannot_combine';
+        raw.caveats = [...raw.caveats, `The results of ${names} could not be combined to answer this sub-question: ${outcome.cannotCombine}`];
+      } else {
+        raw.outcome = 'failed';
+        raw.reason = outcome.error ?? 'the combine step failed';
+        raw.caveats = [...raw.caveats, `Combining the results of ${names} failed.`];
+      }
+      return outcome;
+    };
+
     const runOne = async (sq: ResearchSubQuestion, index: number): Promise<ResearchFindingRaw> => {
       const sqStarted = Date.now();
       const rowCap = needed(sq.id) ? limits.intermediateRowCap : FULL_QUERY_ROW_CAP;
@@ -249,6 +356,19 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         index,
         total: brief.subQuestions.length,
       });
+
+      // Results this one builds on (#345): pushed down as CTEs, or combined in DuckDB
+      const inputs = deps_.map(dependencyOf).filter((d): d is CombineDependency => d !== null);
+      const allInputs = inputs.length > 0 && inputs.length === sq.dependsOn.length && raw.dependencyIssues.length === 0;
+      if (allInputs && inputs.some((d) => d.engine === 'duckdb')) {
+        // Rule 2: a result produced by DuckDB cannot be pushed down to the warehouse
+        await runCombine(sq, raw, inputs, 'dependency_from_duckdb');
+        raw.durationMs = Date.now() - sqStarted;
+        return raw;
+      }
+      const pushDown = inputs.filter((d) => d.engine === 'warehouse');
+      if (pushDown.length > 0) raw.combine = { mode: 'push_down', inputs: pushDown.map(combineInputOf) };
+
       const result: SubRunResult = await runSubQuestion(sq, loc, {
         graph: deps.graph,
         budget,
@@ -261,6 +381,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           ontologyDatasetNames: input.ontologyDatasetNames,
         },
         conversationContext: input.conversationContext,
+        ...(pushDown.length > 0 ? { dependencyContext: buildDependencyContext(pushDown) } : {}),
       });
       Object.assign(raw, {
         querySpecs: result.querySpecs,
@@ -275,8 +396,14 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
         llmCalls: result.llmCalls,
         tokensUsed: result.tokensUsed,
         truncated: result.stepResults.some((s) => s.sqlResult?.truncated === true),
+        // Graph state for corroboration (#346): the evidence and the checks read them
+        pack: loc.pack,
+        plan: result.plan,
+        joinPlan: result.joinPlan,
+        requirementsReport: result.requirementsReport,
       });
       const hasResult = result.stepResults.some((s) => !!s.sqlResult);
+      if (hasResult) raw.engine = 'warehouse';
       const stepError = result.stepResults.find((s) => s.error)?.error;
       if (hasResult) {
         raw.outcome = 'answered';
@@ -293,6 +420,11 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
       } else {
         raw.outcome = 'failed';
         raw.reason = result.clarificationAsAssumption ? 'clarification_not_available' : 'no result';
+      }
+      // Rule 2: the push-down statement failed validation twice; combine the complete results in DuckDB
+      if (!hasResult && allInputs && pushDownFailedValidation(result)) {
+        raw.caveats = [...raw.caveats, `One database statement over the results of ${inputs.map((d) => d.subQuestionId).join(', ')} failed validation twice.`];
+        await runCombine(sq, raw, inputs, 'push_down_failed_validation');
       }
       raw.durationMs = Date.now() - sqStarted;
       return raw;
