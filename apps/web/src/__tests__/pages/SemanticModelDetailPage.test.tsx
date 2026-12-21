@@ -280,6 +280,17 @@ describe('SemanticModelDetailPage', () => {
       expect(screen.getByText('This model has no metrics')).toBeInTheDocument();
     });
 
+    it('opens the dataset editor on the Datasets tab (SMQ.12)', async () => {
+      serveModel({});
+      mockParams = { id: 'model-1', tab: 'datasets' };
+      renderPage();
+      expect(await screen.findByRole('tab', { name: /datasets/i })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('searchbox', { name: 'Search datasets and fields' })).toBeInTheDocument();
+      // The table the last run could not build is listed, failed
+      const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+      expect(within(list).getByRole('button', { name: /returns/ })).toHaveTextContent('Failed');
+    });
+
     it('validates the stored model against Ossie and Knecta and links each problem to its element', async () => {
       const user = userEvent.setup();
       serveModel({});

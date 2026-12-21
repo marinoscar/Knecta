@@ -5,8 +5,8 @@
  * progress card, and tabs that are route segments, so a link opens one:
  * `/semantic-models/:id/<overview|datasets|relationships|metrics|run-report|yaml>`.
  *
- * Built here: the shell and the Metrics tab. Datasets and Relationships keep
- * their tables until SMQ.12 and SMQ.13; the Run report shows the last run's
+ * Built here: the shell and the Metrics tab; the Datasets tab is SMQ.12.
+ * Relationships keep their table until SMQ.13; the Run report shows the last run's
  * outcome until SMQ.14. Write controls need `semantic_models:write`.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -19,7 +19,6 @@ import {
   Chip,
   CircularProgress,
   Divider,
-  Paper,
   Snackbar,
   Tab,
   Table,
@@ -48,10 +47,10 @@ import { ImportModelDialog } from '../components/semantic-models/interchange/Imp
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
 import { EXPORT_CHOICES, downloadModelExport, type ExportChoice } from '../components/semantic-models/interchange/modelExport';
 import { usePermissions } from '../hooks/usePermissions';
-import { ModelViewer } from '../components/semantic-models/ModelViewer';
 import { YamlEditor } from '../components/semantic-models/YamlEditor';
 import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
 import { MetricsReviewTab } from '../components/semantic-models/review/MetricsReviewTab';
+import { DatasetsReviewTab } from '../components/semantic-models/review/DatasetsReviewTab';
 import { RunReportSummary } from '../components/semantic-models/review/RunReportSummary';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader, StatusChip, useConfirm } from '../ui';
 
@@ -429,9 +428,15 @@ export default function SemanticModelDetailPage() {
       <Box role="tabpanel" aria-label={TAB_LABEL[tab]}>
         {tab === 'overview' && <OverviewTab model={model} />}
         {tab === 'datasets' && (
-          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
-            <ModelViewer model={osiDef || {}} />
-          </Paper>
+          <DatasetsReviewTab
+            modelId={model.id}
+            document={model.model}
+            modelVersion={model.modelVersion}
+            lastRun={model.lastRun}
+            canWrite={canWrite}
+            onChanged={() => void refresh()}
+            onReload={() => void refresh()}
+          />
         )}
         {tab === 'relationships' && <RelationshipsTable relationships={relationships} />}
         {tab === 'metrics' && (

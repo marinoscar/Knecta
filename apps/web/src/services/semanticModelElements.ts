@@ -52,6 +52,8 @@ export interface ModelElement {
   decidedAt: string | null;
   runId: string | null;
   updatedAt: string;
+  /** Datasets only (SMQ.12): review states of the dataset and its fields together. */
+  reviewCounts?: { total: number; needs_review: number; accepted: number; rejected: number };
 }
 
 export interface ElementPage {

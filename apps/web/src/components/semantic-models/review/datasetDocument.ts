@@ -1,0 +1,341 @@
+/**
+ * Datasets and fields inside the Ossie document of a semantic model (SMQ.12):
+ * find one by its element key, read the values the editor shows, and write a
+ * form edit or a YAML fragment into a copy. Pure. The API validates and
+ * stores the edited document (`PATCH /semantic-models/:id` with `If-Match`).
+ *
+ * Keys: `dataset` and `dataset.field`. Knecta's own values (column type,
+ * primary key flag, sample data, dataset label) live in one
+ * `custom_extensions` entry since SMQ.4 (`{ vendor_name: COMMON, data:
+ * '{"knecta":{...}}' }`); older documents keep them inside `ai_context` (and
+ * the dataset `label` at the top). Readers accept both places.
+ */
+
+type Obj = Record<string, any>;
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+// ------------------------------------------------------------------ Knecta values
+
+const KNECTA_VENDOR = 'COMMON';
+const KNECTA_KEY = 'knecta';
+
+function knectaData(entry: unknown): Obj | null {
+  if (!isObj(entry) || typeof entry.data !== 'string') return null;
+  const vendor = typeof entry.vendor_name === 'string' ? entry.vendor_name.toUpperCase() : '';
+  if (vendor !== KNECTA_VENDOR && vendor !== 'KNECTA') return null;
+  try {
+    const parsed = JSON.parse(entry.data);
+    return isObj(parsed) && isObj(parsed[KNECTA_KEY]) ? parsed[KNECTA_KEY] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One Knecta value of an element: the extension first, then `ai_context.<key>`, then the element's own key. */
+export function knectaValue(element: unknown, key: string): unknown {
+  if (!isObj(element)) return undefined;
+  for (const entry of Array.isArray(element.custom_extensions) ? element.custom_extensions : []) {
+    const data = knectaData(entry);
+    if (data && data[key] !== undefined) return data[key];
+  }
+  if (isObj(element.ai_context) && element.ai_context[key] !== undefined) return element.ai_context[key];
+  if (key === 'label' && element.label !== undefined) return element.label;
+  return undefined;
+}
+
+/** Set (or remove, with undefined) one Knecta value in the element's extension entry. Mutates `element`. */
+function setKnectaValue(element: Obj, key: string, value: unknown): void {
+  const list: unknown[] = Array.isArray(element.custom_extensions) ? element.custom_extensions : [];
+  const index = list.findIndex((e) => knectaData(e) !== null);
+  const data: Obj = index >= 0 ? { ...knectaData(list[index]) } : {};
+  if (value === undefined) delete data[key];
+  else data[key] = value;
+  // The pre-SMQ.4 place no longer holds it
+  if (isObj(element.ai_context)) delete element.ai_context[key];
+  const entry = { vendor_name: KNECTA_VENDOR, data: JSON.stringify({ [KNECTA_KEY]: data }) };
+  if (index >= 0) {
+    if (Object.keys(data).length === 0) list.splice(index, 1);
+    else list[index] = { ...(list[index] as Obj), ...entry };
+  } else if (Object.keys(data).length > 0) {
+    list.push(entry);
+  }
+  if (list.length > 0) element.custom_extensions = list;
+  else delete element.custom_extensions;
+}
+
+// ------------------------------------------------------------------ finding
+
+function definition(doc: unknown): Obj | null {
+  if (!isObj(doc) || !Array.isArray(doc.semantic_model)) return null;
+  const def = doc.semantic_model[0];
+  return isObj(def) ? def : null;
+}
+
+interface Located {
+  datasetIndex: number;
+  fieldIndex: number;
+}
+
+function locate(doc: unknown, key: string, kind: 'dataset' | 'field'): Located | null {
+  const def = definition(doc);
+  if (!def || !Array.isArray(def.datasets)) return null;
+  const datasetName = kind === 'dataset' ? key : key.slice(0, key.indexOf('.'));
+  const fieldName = kind === 'dataset' ? '' : key.slice(key.indexOf('.') + 1);
+  if (kind === 'field' && key.indexOf('.') < 0) return null;
+  const datasetIndex = def.datasets.findIndex((d: unknown) => isObj(d) && d.name === datasetName);
+  if (datasetIndex < 0) return null;
+  if (kind === 'dataset') return { datasetIndex, fieldIndex: -1 };
+  const fields = def.datasets[datasetIndex].fields;
+  const fieldIndex = Array.isArray(fields) ? fields.findIndex((f: unknown) => isObj(f) && f.name === fieldName) : -1;
+  return fieldIndex < 0 ? null : { datasetIndex, fieldIndex };
+}
+
+/** The dataset's Ossie object, or null when it is not in the document. */
+export function findDataset(doc: unknown, key: string): Obj | null {
+  const at = locate(doc, key, 'dataset');
+  return at ? definition(doc)!.datasets[at.datasetIndex] : null;
+}
+
+/** The field's Ossie object (`dataset.field`), or null when it is not in the document (a rejected proposal). */
+export function findField(doc: unknown, key: string): Obj | null {
+  const at = locate(doc, key, 'field');
+  return at ? definition(doc)!.datasets[at.datasetIndex].fields[at.fieldIndex] : null;
+}
+
+/** JSON Pointer of a field in the document (`/semantic_model/0/datasets/2/fields/5`), or null. */
+export function fieldPointer(doc: unknown, key: string): string | null {
+  const at = locate(doc, key, 'field');
+  return at ? `/semantic_model/0/datasets/${at.datasetIndex}/fields/${at.fieldIndex}` : null;
+}
+
+// ------------------------------------------------------------------ reading
+
+function aiContext(element: Obj | null): Obj {
+  if (!element) return {};
+  if (isObj(element.ai_context)) return element.ai_context;
+  return typeof element.ai_context === 'string' && element.ai_context.trim() ? { instructions: element.ai_context } : {};
+}
+
+/** The first expression of a field (ANSI_SQL first). */
+export function fieldExpression(field: Obj | null): string {
+  const dialects = isObj(field?.expression) && Array.isArray(field!.expression.dialects) ? field!.expression.dialects : [];
+  const d = dialects.find((x: unknown) => isObj(x) && x.dialect === 'ANSI_SQL') ?? dialects[0];
+  return isObj(d) && typeof d.expression === 'string' ? d.expression : '';
+}
+
+export interface DatasetView {
+  name: string;
+  label: string;
+  description: string;
+  source: string;
+  primaryKey: string[];
+  uniqueKeys: string[][];
+  synonyms: string[];
+  instructions: string;
+}
+
+export function datasetView(dataset: Obj | null, fallbackName: string): DatasetView {
+  const ctx = aiContext(dataset);
+  return {
+    name: typeof dataset?.name === 'string' ? dataset.name : fallbackName,
+    label: text(knectaValue(dataset, 'label')),
+    description: text(dataset?.description),
+    source: text(dataset?.source),
+    primaryKey: strings(dataset?.primary_key),
+    uniqueKeys: Array.isArray(dataset?.unique_keys) ? dataset!.unique_keys.map(strings).filter((k: string[]) => k.length > 0) : [],
+    synonyms: strings(ctx.synonyms),
+    instructions: text(ctx.instructions),
+  };
+}
+
+export interface FieldValues {
+  label: string;
+  description: string;
+  /** Knecta `data_type`: from the catalog when the model was generated. */
+  dataType: string;
+  isTime: boolean;
+  expression: string;
+  synonyms: string[];
+  instructions: string;
+  /** `ai_context.examples`, one per line in the form. */
+  examples: string[];
+}
+
+export function fieldValues(field: Obj | null): FieldValues {
+  const ctx = aiContext(field);
+  return {
+    label: text(field?.label),
+    description: text(field?.description),
+    dataType: text(knectaValue(field, 'data_type')),
+    isTime: isObj(field?.dimension) && field!.dimension.is_time === true,
+    expression: fieldExpression(field),
+    synonyms: strings(ctx.synonyms),
+    instructions: text(ctx.instructions),
+    examples: strings(ctx.examples),
+  };
+}
+
+/** Sample values the model document stores for a field (Knecta `sample_data`); never fetched from the profile. */
+export function fieldSampleData(field: Obj | null): string[] {
+  const v = knectaValue(field, 'sample_data');
+  return Array.isArray(v) ? v.map((x) => String(x)) : [];
+}
+
+/** Whether the field is the dataset's primary key (or part of it). */
+export function isKeyField(dataset: Obj | null, fieldName: string, field?: Obj | null): boolean {
+  return strings(dataset?.primary_key).includes(fieldName) || knectaValue(field, 'is_primary_key') === true;
+}
+
+// ------------------------------------------------------------------ writing
+
+const clean = (list: string[]) => {
+  const seen = new Set<string>();
+  return list.map((s) => s.trim()).filter((s) => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()));
+};
+
+/** Write synonyms, instructions and examples into `ai_context`, keeping its other keys. Mutates `element`. */
+function writeContext(element: Obj, edit: { synonyms?: string[]; instructions?: string; examples?: string[] }): void {
+  const ctx: Obj = { ...aiContext(element) };
+  if (edit.synonyms !== undefined) {
+    const s = clean(edit.synonyms);
+    if (s.length > 0) ctx.synonyms = s;
+    else delete ctx.synonyms;
+  }
+  if (edit.instructions !== undefined) {
+    if (edit.instructions.trim()) ctx.instructions = edit.instructions.trim();
+    else delete ctx.instructions;
+  }
+  if (edit.examples !== undefined) {
+    const e = edit.examples.map((x) => x.trim()).filter(Boolean);
+    if (e.length > 0) ctx.examples = e;
+    else delete ctx.examples;
+  }
+  if (Object.keys(ctx).length > 0) element.ai_context = ctx;
+  else delete element.ai_context;
+}
+
+function setText(element: Obj, key: string, value: string): void {
+  if (value.trim()) element[key] = value.trim();
+  else delete element[key];
+}
+
+const copyOf = (doc: unknown): Obj => JSON.parse(JSON.stringify(doc)) as Obj;
+
+export interface DatasetEdit {
+  label: string;
+  description: string;
+  synonyms: string[];
+  instructions: string;
+}
+
+/** A copy of the document with the dataset's display name, description, synonyms and instructions changed. */
+export function applyDatasetEdit(doc: unknown, key: string, edit: DatasetEdit): Obj {
+  const copy = copyOf(doc);
+  const at = locate(copy, key, 'dataset');
+  if (!at) throw new Error(`Dataset ${key} is not in the model`);
+  const ds = definition(copy)!.datasets[at.datasetIndex] as Obj;
+  // The dataset label lives in the Knecta extension (Ossie 0.1.1 has no key for it)
+  delete ds.label;
+  setKnectaValue(ds, 'label', edit.label.trim() || undefined);
+  setText(ds, 'description', edit.description);
+  writeContext(ds, { synonyms: edit.synonyms, instructions: edit.instructions });
+  return copy;
+}
+
+/**
+ * A copy of the document with the field changed. The name stays (it is the
+ * column); the datatype is written only when the catalog gave none.
+ */
+export function applyFieldEdit(doc: unknown, key: string, edit: FieldValues): Obj {
+  const copy = copyOf(doc);
+  const at = locate(copy, key, 'field');
+  if (!at) throw new Error(`Field ${key} is not in the model`);
+  const field = definition(copy)!.datasets[at.datasetIndex].fields[at.fieldIndex] as Obj;
+  setText(field, 'label', edit.label);
+  setText(field, 'description', edit.description);
+  if (!text(knectaValue(field, 'data_type')) && edit.dataType.trim()) setKnectaValue(field, 'data_type', edit.dataType.trim());
+
+  const dimension: Obj = isObj(field.dimension) ? { ...field.dimension } : {};
+  if (edit.isTime) dimension.is_time = true;
+  else delete dimension.is_time;
+  if (Object.keys(dimension).length > 0) field.dimension = dimension;
+  else delete field.dimension;
+
+  const dialects = isObj(field.expression) && Array.isArray(field.expression.dialects) ? field.expression.dialects : [];
+  const d = dialects.findIndex((x: unknown) => isObj(x) && x.dialect === 'ANSI_SQL');
+  if (dialects.length === 0) field.expression = { dialects: [{ dialect: 'ANSI_SQL', expression: edit.expression.trim() }] };
+  else dialects[d >= 0 ? d : 0] = { ...dialects[d >= 0 ? d : 0], expression: edit.expression.trim() };
+
+  writeContext(field, { synonyms: edit.synonyms, instructions: edit.instructions, examples: edit.examples });
+  return copy;
+}
+
+/** A copy of the document with the field replaced by `fragment` (the YAML tab). */
+export function replaceField(doc: unknown, key: string, fragment: Obj): Obj {
+  const copy = copyOf(doc);
+  const at = locate(copy, key, 'field');
+  if (!at) throw new Error(`Field ${key} is not in the model`);
+  definition(copy)!.datasets[at.datasetIndex].fields[at.fieldIndex] = fragment;
+  return copy;
+}
+
+/** Whether two field value sets differ (the form's dirty flag). */
+export function fieldValuesDiffer(a: FieldValues, b: FieldValues): boolean {
+  return JSON.stringify(a) !== JSON.stringify(b);
+}
+
+// ------------------------------------------------------------------ evidence
+
+export interface UniqueKeyEvidence {
+  columns: string[];
+  basis: 'declared' | 'sample';
+}
+
+/** Unique keys the generation run recorded with their basis (dataset element evidence, SMQ.12). */
+export function uniqueKeyEvidence(evidence: Record<string, unknown> | null | undefined): UniqueKeyEvidence[] {
+  const list = evidence && Array.isArray(evidence.uniqueKeys) ? evidence.uniqueKeys : [];
+  return list
+    .filter((k): k is Obj => isObj(k) && Array.isArray(k.columns) && (k.basis === 'declared' || k.basis === 'sample'))
+    .map((k) => ({ columns: strings(k.columns), basis: k.basis }));
+}
+
+const sameColumns = (a: string[], b: string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase());
+
+/** How a unique key of the dataset is known to be unique, or null when nothing says so. */
+export function uniqueKeyBasis(evidence: Record<string, unknown> | null | undefined, columns: string[]): 'declared' | 'sample' | null {
+  return uniqueKeyEvidence(evidence).find((k) => sameColumns(k.columns, columns))?.basis ?? null;
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** One line of the "Evidence from the data" box. */
+export interface EvidenceLine {
+  label: string;
+  value: string;
+}
+
+/**
+ * The counts the generation run stored for a field, in words: distinct
+ * values, empty share, unique on the sample, date format. Never a value.
+ */
+export function fieldEvidenceLines(evidence: Record<string, unknown> | null | undefined): EvidenceLine[] {
+  if (!evidence) return [];
+  const out: EvidenceLine[] = [];
+  const sampled = num(evidence.sampledRows);
+  const distinct = num(evidence.distinctCount);
+  const emptyShare = num(evidence.emptyShare);
+  if (evidence.allEmpty === true) out.push({ label: 'Empty', value: 'in every profiled row' });
+  if (distinct !== null) out.push({ label: 'Distinct values', value: distinct.toLocaleString('en-US') });
+  if (emptyShare !== null && evidence.allEmpty !== true) {
+    const pct = emptyShare * 100;
+    out.push({ label: 'Empty', value: `${pct > 0 && pct < 1 ? '<1' : Math.round(pct)}%` });
+  }
+  if (evidence.isUnique === true) out.push({ label: 'Unique', value: 'in every profiled row' });
+  if (typeof evidence.dateFormat === 'string' && evidence.dateFormat) out.push({ label: 'Date format', value: evidence.dateFormat });
+  if (sampled !== null && out.length > 0) out.push({ label: 'Rows profiled', value: sampled.toLocaleString('en-US') });
+  if (evidence.profileStatus === 'inconclusive') out.push({ label: 'Profile', value: 'inconclusive for this column' });
+  return out;
+}

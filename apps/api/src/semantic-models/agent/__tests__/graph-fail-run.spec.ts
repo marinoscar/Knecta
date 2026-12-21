@@ -205,7 +205,10 @@ function relationshipsAnswer(badModel: boolean): string {
 
 function responder(opts: { badModel?: boolean; failOrders?: boolean }): Responder {
   return (prompt) => {
-    if (prompt.startsWith('Review this OSI semantic model')) return 'QUALITY_ISSUES:\n1. Field descriptions are thin';
+    // SMQ.9: the reviewer answers one finding tied to an element, without a fix (no repair)
+    if (prompt.startsWith('You review a semantic model')) {
+      return JSON.stringify({ findings: [{ elementKey: 'customers.name', kind: 'wrong_description', message: 'Field descriptions are thin', suggestedFix: null }] });
+    }
     if (prompt.startsWith('You are finalizing an OSI semantic model')) {
       if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ selected_candidate_ids: [] });
       return relationshipsAnswer(!!opts.badModel);
@@ -240,7 +243,7 @@ async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveR
 
 const PHASES = [
   'profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships',
-  'prove_relationships', 'propose_metrics', 'check_metrics', 'assemble_model', 'validate_model',
+  'prove_relationships', 'propose_metrics', 'check_metrics', 'assemble_model', 'verify_model',
 ];
 
 describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
@@ -271,7 +274,7 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     // Fields a later version wrote are kept
     expect(report.futureField).toEqual({ kept: true });
     expect(report.phases.map((p) => p.name)).toEqual(PHASES);
-    expect(report.phases.find((p) => p.name === 'validate_model')?.status).toBe('failed');
+    expect(report.phases.find((p) => p.name === 'verify_model')?.status).toBe('failed');
   });
 
   it('completes with warnings when one table fails after one retry, listing it with a reason code', async () => {
@@ -290,7 +293,9 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     });
     expect(report.validation.fatal).toEqual([]);
     expect(report.review.ran).toBe(true);
-    expect(report.review.findings).toEqual([{ message: 'Field descriptions are thin' }]);
+    expect(report.review.findings).toEqual([
+      expect.objectContaining({ elementKey: 'customers.name', elementKind: 'field', source: 'reviewer', kind: 'wrong_description', message: 'Field descriptions are thin', status: 'open' }),
+    ]);
 
     const profile = report.phases.find((p) => p.name === 'profile_tables')!;
     expect(profile).toMatchObject({ status: 'done', llmCalls: 0 });
