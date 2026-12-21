@@ -47,10 +47,67 @@ export interface RunValidationReport {
   autoFixes: string[];
 }
 
+/**
+ * One finding of `verify_model` (SMQ.9) as the report holds it. Older reports
+ * have `{ message }` only. Never a suggested fix text.
+ */
+export interface RunReviewFinding {
+  elementKey?: string;
+  elementKind?: string;
+  source?: 'consistency' | 'reviewer';
+  kind?: string;
+  message: string;
+  status?: 'open' | 'repaired';
+  pass?: number;
+  informational?: boolean;
+  hasSuggestedFix?: boolean;
+}
+
+/** One pass of `verify_model` (SMQ.9): what the reviewer call did. */
+export interface RunVerifyPass {
+  pass: number;
+  /** `ran`: every group reviewed; `partial`: some groups skipped or failed; `skipped`: none reviewed. */
+  reviewer: 'ran' | 'partial' | 'skipped';
+  skippedReason?: string;
+  calls: number;
+  groups: number;
+  groupsSkipped: number;
+  failedCalls: number;
+  consistencyFindings: number;
+  reviewerFindings: number;
+  /** Reviewer findings for an element key not in the document. */
+  droppedFindings: number;
+  /** Reviewer entries that did not match the finding schema. */
+  invalidFindings: number;
+  /** Consistency checks that could not run for want of a profile. */
+  inconclusiveChecks: number;
+}
+
 export interface RunReviewReport {
   ran: boolean;
   skippedReason?: string;
-  findings: { elementKey?: string; message: string }[];
+  findings: RunReviewFinding[];
+  /** SMQ.9: one entry per verify pass (at most two). */
+  passes?: RunVerifyPass[];
+}
+
+/** `repair_model` (SMQ.9): at most one pass. Property names, keys and reason codes only. */
+export interface RunRepairsReport {
+  attempted: boolean;
+  /** The repair call answered. */
+  ran: boolean;
+  skippedReason?: string;
+  applied: number;
+  notApplied: number;
+  /** Edits for an element key not in the document. */
+  dropped: number;
+  items: {
+    elementKey: string;
+    elementKind: string;
+    status: 'applied' | 'not_applied';
+    fields: string[];
+    reason?: string;
+  }[];
 }
 
 /** Profile of the selected tables (SMQ.6): flags, counts and column names, never a value. */
@@ -121,6 +178,8 @@ export interface SemanticModelRunReport {
   profile?: RunProfileReport;
   /** SMQ.6 */
   describe?: RunDescribeReport;
+  /** SMQ.9: the single repair pass, when one was attempted */
+  repairs?: RunRepairsReport;
 }
 
 /** Review skip reasons (`review.skippedReason`). */
@@ -130,6 +189,8 @@ export const REVIEW_SKIPPED = {
   reviewError: 'review_error',
   noModel: 'no_model',
   runFailed: 'run_failed',
+  /** SMQ.9: `semanticModel.verifier.enabled` is off */
+  verifierDisabled: 'verifier_disabled',
 } as const;
 
 /** Most entries kept per validation list; the rest are counted in a last line. */
@@ -200,7 +261,8 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     : deriveOutcome({
         fatal: fatal.length,
         failedTables: failed.length,
-        reviewRan: review.ran,
+        // SMQ.9: a verifier switched off by an administrator is recorded, not a warning
+        reviewRan: review.ran || review.skippedReason === REVIEW_SKIPPED.verifierDisabled,
         hasModel: !!state.semanticModel,
         metricsFailed: state.metricsProposal?.answer === 'failed',
       });
@@ -227,7 +289,12 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     review,
     phases: state.phases ?? [],
     ...profileAndDescribe(state),
+    ...(state.repairs ? { repairs: capRepairs(state.repairs) } : {}),
   };
+}
+
+function capRepairs(repairs: RunRepairsReport): RunRepairsReport {
+  return { ...repairs, items: repairs.items.slice(0, MAX_REPORT_LIST) };
 }
 
 /** The metric section (SMQ.8): counts, the answer, reason codes and names. Pure. */

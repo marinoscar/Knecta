@@ -4,7 +4,7 @@ import type { SemanticModelPhaseKey } from '../../llm/llm.service';
 /**
  * Models per semantic model generation phase (SMQ.3, #311), built by
  * `LlmService.getSemanticModelPhaseModels`. `default` is the provider-level
- * model. `repair` is resolved but no node uses it yet.
+ * model. `repair` is used by `repair_model` (SMQ.9).
  */
 export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, BaseChatModel>>;
 
@@ -14,12 +14,16 @@ export type SemanticModelPhaseModelMap = Partial<Record<SemanticModelPhaseKey, B
  * phase:
  * - `describe_datasets` describes a dataset and its fields → `describe` (SMQ.6)
  * - `generate_relationships` names relationships and model metrics → `relationships`
- * - `validate_model` runs the LLM quality review of the assembled model → `verifier`
+ * - `verify_model` runs the reviewer call over the assembled model → `verifier` (SMQ.9)
+ * - `repair_model` proposes the single repair pass → `repair` (SMQ.9)
  * - `propose_metrics` proposes the model's business metrics → `metrics` (SMQ.8)
+ * - `validate_model` is the node name before SMQ.9 (kept for traces of older runs)
  */
 export const NODE_PHASES: Readonly<Record<string, SemanticModelPhaseKey>> = {
   describe_datasets: 'describe',
   generate_relationships: 'relationships',
+  verify_model: 'verifier',
+  repair_model: 'repair',
   validate_model: 'verifier',
   propose_metrics: 'metrics',
 };
@@ -38,9 +42,10 @@ export function resolveGenerationModels(llm: BaseChatModel | SemanticModelPhaseM
   relationships: BaseChatModel;
   verifier: BaseChatModel;
   metrics: BaseChatModel;
+  repair: BaseChatModel;
 } {
   if (isSingleModel(llm)) {
-    return { describe: llm, relationships: llm, verifier: llm, metrics: llm };
+    return { describe: llm, relationships: llm, verifier: llm, metrics: llm, repair: llm };
   }
   const fallback = llm.default as BaseChatModel;
   return {
@@ -48,6 +53,7 @@ export function resolveGenerationModels(llm: BaseChatModel | SemanticModelPhaseM
     relationships: llm.relationships ?? fallback,
     verifier: llm.verifier ?? fallback,
     metrics: llm.metrics ?? fallback,
+    repair: llm.repair ?? fallback,
   };
 }
 
