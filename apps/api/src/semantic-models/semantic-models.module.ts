@@ -8,11 +8,32 @@ import { AgentStreamController } from './agent-stream.controller';
 import { SemanticModelsService } from './semantic-models.service';
 import { AgentService } from './agent/agent.service';
 import { OsiSpecService } from './agent/osi';
+import { SemanticModelElementsController } from './elements/semantic-model-elements.controller';
+import { SemanticModelElementsService } from './elements/semantic-model-elements.service';
+import { SemanticModelInterchangeService } from './interchange/semantic-model-interchange.service';
+import { RelationshipRecheckController } from './elements/relationship-recheck.controller';
+import { RelationshipRecheckService } from './elements/relationship-recheck.service';
+import { SemanticModelRegenerationController } from './regeneration/regeneration.controller';
+import { SemanticModelRegenerationService } from './regeneration/regeneration.service';
 
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule],
-  controllers: [SemanticModelsController, AgentStreamController],
-  providers: [SemanticModelsService, AgentService, OsiSpecService],
-  exports: [SemanticModelsService, AgentService],
+  controllers: [
+    SemanticModelsController,
+    AgentStreamController,
+    SemanticModelElementsController,
+    RelationshipRecheckController,
+    SemanticModelRegenerationController,
+  ],
+  providers: [
+    SemanticModelsService,
+    AgentService,
+    OsiSpecService,
+    SemanticModelElementsService,
+    SemanticModelInterchangeService,
+    RelationshipRecheckService,
+    SemanticModelRegenerationService,
+  ],
+  exports: [SemanticModelsService, AgentService, SemanticModelElementsService],
 })
 export class SemanticModelsModule {}

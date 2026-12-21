@@ -2042,6 +2042,125 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Semantic Models
+
+Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, export and validate (SMQ.15).
+
+Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16) |
+| PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. A success response adds `validation.normalization` |
+| POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
+| GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
+| GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
+| POST | `/semantic-models/:id/import` | `semantic_models:write` | Import an Ossie 0.1.1 document, `replace` or `merge`, with `dryRun`; `If-Match` required to apply; audited `semantic_model.imported`; see below |
+| POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
+
+- `lastRun.outcome` is `completed`, `completed_with_warnings`, `failed` or `null` (no report); `failedTables` is `[{ table, reasonCode, message }]` with `reasonCode` one of `discovery_failed`, `llm_error`, `invalid_response`, `unknown_error`.
+- Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
+- `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`.
+- `POST /semantic-models/runs/:runId/stream` (SSE): a model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run as `failed`, **no `ready` model is saved**, and the stream sends `run_error` `{ message, report }`. Otherwise `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`.
+- `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`; 400 unless the run is `pending`, `planning` or `executing`) sets the run to `cancelled` and stops it (SMQ.14): the stream reads the status every 2 seconds, aborts the graph, sends `run_cancelled` `{ message }` and ends. No model is saved, the run stays `cancelled` (never turned into `completed` or `failed`) and has no report. A person can reopen a running run by polling `GET /semantic-models/runs/:runId` (its `progress` holds the current step, percent, tables done and tokens); the stream is not called again, since calling it starts the run.
+
+`pointer` is a JSON Pointer into the document; `message` never contains a value from it. Models stored before SMQ.4 are converted once with `node scripts/backfill-semantic-model-extensions.mjs [--dry-run]`.
+
+#### GET /semantic-models/:id/export
+
+Export a semantic model as an Ossie document, sent as an attachment. **Permission:** `semantic_models:read`.
+
+| Query | Values | Default |
+|---|---|---|
+| `format` | `yaml`, `json` | `yaml` |
+| `spec` | `0.1.1` (the stored shape), `0.3` (Ossie `0.3.0.dev0`, produced by the export adapter) | `0.1.1` |
+
+Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. Each download is audited `semantic_model.exported` with `{ semanticModelId, format, spec, specVersion, schemaValid, problems, datasets, fields, relationships, metrics, lossyMappings }` (counts only, never the document). See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
+#### POST /semantic-models/:id/import
+
+Import an Ossie 0.1.1 document into a semantic model (SMQ.15). **Permission:** `semantic_models:write`.
+
+```json
+{ "document": "<YAML or JSON text> | { ...object }", "format": "yaml | json (optional)", "mode": "replace | merge", "dryRun": false }
+```
+
+- `document`: text up to 1,000,000 characters, or an object; the request body limit is 1 MiB (413 above). Text is read as YAML (which also reads JSON) with the core schema, so a date-like value stays a string; `format: "json"` reads it as strict JSON. A parsed document may expand to at most 200,000 values (YAML aliases count each time).
+- `mode: replace` makes the document the model. `mode: merge` adds and updates by name and never removes: model-level properties and a dataset's own properties given by the import replace the stored ones (those left out are kept); fields, dataset metrics, relationships and model metrics are replaced whole by name, new names are appended.
+- The document is checked like a PATCH: the structural validator (fixes what it can), normalization (root `version`, Knecta values into `custom_extensions`), then the pinned Ossie 0.1.1 schema. In `merge` the imported document must pass the schema and the merged result both checks.
+- `dryRun: true` saves nothing and answers 200 even when the document has problems (`valid: false`, `problems`, `diff: null`). Applying needs `If-Match: <modelVersion>`: 428 `IF_MATCH_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale (also on a dry run that sends a stale one).
+- Every dataset `source` (`database.schema.table`, or `schema.table` in the model's database) is looked up on the model's connection with one catalog listing per schema (at most 20). A missing one is a warning `SOURCE_NOT_FOUND`; a lookup that cannot run leaves `sources.status: "inconclusive"` and a `SOURCE_CHECK_INCONCLUSIVE` warning, never a pass.
+- Applied: the document, stats and Ossie columns are stored and the model version goes up by one, with the element rows reconciled in the same transaction. Added and changed elements get `origin: imported`, `reviewStatus: needs_review`, `checkStatus: not_checked` (evidence and decision cleared); removed ones lose their rows (replace only). An import that changes nothing (`documentChanged: false`) writes nothing and keeps the version. Audited `semantic_model.imported` with `{ semanticModelId, mode, format, documentChanged, added, changed, removed, perKind, warnings, sourcesMissing, sourceCheck, modelVersion }`; a dry run is not audited.
+
+Response (200):
+
+```json
+{
+  "dryRun": true, "mode": "replace", "valid": true,
+  "problems": [], "warnings": [{ "source": "knecta", "severity": "warning", "code": "SOURCE_NOT_FOUND", "pointer": "/semantic_model/0/datasets/2/source", "message": "...", "element": { "kind": "dataset", "key": "products" } }],
+  "fixedIssues": ["..."],
+  "diff": { "dataset": { "added": ["products"], "changed": [], "removed": ["notes"] }, "field": { "added": [], "changed": ["orders.amount"], "removed": [] }, "relationship": { "...": [] }, "metric": { "...": [] } },
+  "counts": { "dataset": { "added": 1, "changed": 0, "removed": 1 }, "field": { "...": 0 }, "relationship": { "...": 0 }, "metric": { "...": 0 }, "total": { "added": 4, "changed": 1, "removed": 3 } },
+  "modelChanged": false, "documentChanged": true,
+  "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] },
+  "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
+  "specVersion": "0.1.1", "modelVersion": 4,
+  "elements": { "created": 3, "removed": 3, "renamed": 0, "reinstated": 0, "reset": 4 }
+}
+```
+
+`modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
+
+**Problems** (`problems`, `warnings`, and `details.problems` of a 422): `{ source: "ossie" | "knecta" | "parse", severity: "error" | "warning", pointer, message, code?, element?: { kind, key } | null, document?: "imported" | "result", line?, column? }`. `pointer` is a JSON Pointer; `element` is the dataset, field, relationship or metric it falls in; `document` (merge only) says whether the pointer is into the imported document or the merged result; `line` and `column` (1-based) locate a parse error. Messages name elements and keys, never document text.
+
+Errors: 400 invalid body; 404 unknown model; 409 `MODEL_VERSION_STALE`; 422 `IMPORT_UNREADABLE` (not YAML or JSON, or not an object), `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED` (a `version` other than `0.1.1`; importing the 0.3 shape is out of scope), `IMPORT_INVALID` (`details: { specVersion, problems, truncated }`, at most 200 problems); 428 `IF_MATCH_REQUIRED`.
+
+#### POST /semantic-models/:id/validate
+
+Validate a semantic model against Ossie and Knecta's checks (SMQ.15). **Permission:** `semantic_models:write`.
+
+- No body (or `{}`): checks the stored model and stores the Ossie result (`specVersion`, `specValid`, `specProblems`, `specValidatedAt`); the model version does not change.
+- `{ document, format? }` (text or object, as for import): checks that document (for example the YAML tab's unsaved text) and stores nothing.
+
+Response (200):
+
+```json
+{
+  "stored": true, "modelVersion": 4, "validatedAt": "2026-12-21T16:00:00.000Z",
+  "ossie": { "specVersion": "0.1.1", "valid": true, "problems": [], "truncated": false },
+  "knecta": { "valid": true, "problems": [], "warnings": [], "fixedIssues": [], "sources": { "status": "checked", "checked": 3, "missing": [], "unchecked": [] } }
+}
+```
+
+`ossie` is the pinned 0.1.1 JSON Schema on the structurally fixed, normalized document; `knecta` is the structural and reference checks (names, references, relationship columns) plus the dataset sources on the connection (`SOURCE_NOT_FOUND` warnings; skipped when the structure is invalid). Problems have the shape above. Errors: 400 invalid body, 404 unknown model, 422 `MODEL_EMPTY` (no stored document) or a given document that does not parse (`IMPORT_UNREADABLE`, `IMPORT_TOO_LARGE`, `OSSIE_VERSION_UNSUPPORTED`).
+
+#### Element review (SMQ.5)
+
+Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#element-review-state-smq5). Changes need `If-Match: <modelVersion>` (428 `PRECONDITION_REQUIRED` absent, 400 `INVALID_IF_MATCH` unreadable, 409 `MODEL_VERSION_STALE` stale); `PATCH /semantic-models/:id` accepts it optionally.
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| GET | `/semantic-models/:id/elements?kind=&status=&check=&origin=&q=&dataset=&page=&pageSize=` | `semantic_models:read` | 200 `{ items, total, page, pageSize, totalPages, modelVersion }`; 50 per page, at most 100. Item: `id, kind, key, name, dataset, summary, origin, reviewStatus, checkStatus, reasonCode, evidence, inModel, editedByUser, decidedByUserId, decidedAt, runId, updatedAt`; a dataset item also has `reviewCounts { total, needs_review, accepted, rejected }` for the dataset and its fields (SMQ.12). `check` and `origin` (SMQ.13) take one value or a comma list (`check=inconclusive,failed,not_checked`, `origin=inferred,model_suggested`). `q` matches the key, a metric's question (SMQ.11), a dataset's or field's name, display name, description or synonyms (a matching field also finds its dataset, SMQ.12), and the datasets and columns a relationship joins (SMQ.13). A relationship's `summary` also carries `cardinality` and `note` (its `ai_context`) |
+| GET | `/semantic-models/:id/elements/summary` | `semantic_models:read` | 200 `{ modelVersion, total, needs_review, accepted, rejected, checks: { passed, failed, inconclusive, not_checked }, byKind: { dataset, field, relationship, metric } }`, each kind with the same counts |
+| PATCH | `/semantic-models/:id/elements/:elementId` | `semantic_models:write` | Body `{ reviewStatus: needs_review\|accepted\|rejected }`; 200 `{ changed, modelVersion, keys, element }`. Reject removes the element from the document and keeps it as a proposal; accept restores it at its old index. 404 unknown element |
+| POST | `/semantic-models/:id/elements/bulk` | `semantic_models:write` | Body `{ action: accept\|reject\|delete_rejected, kind?, ids? (1-1000), filter?: { status, check, origin, q, dataset } }`; 200 `{ changed \| deleted, modelVersion, keys }`. All or nothing. `accept` with a filter and no ids accepts only `check_status: passed` |
+| POST | `/semantic-models/:id/elements/:elementId/recheck` | `semantic_models:write` | SMQ.13: run the relationship proof (SMQ.7) again on the relationship as stored now (in the document, or a rejected proposal's fragment), read-only against the warehouse. 200 `{ element, modelVersion }`: new `checkStatus`, `reasonCode` and `evidence` (counts and ratios, plus `recheckedAt`); the proof's cardinality and check status go into the relationship's Knecta extension. Never moves the relationship in or out of the model and never changes a review decision. A statement that cannot run gives `inconclusive` with its reason (`timeout`, `permission_denied`, `query_failed`, ...). `If-Match` required; 400 `NOT_A_RELATIONSHIP`; 404 unknown element; 409 `ELEMENT_NOT_FOUND_IN_MODEL`. Audited `semantic_model.relationship_rechecked` (ids, key, outcome, reason code, statement count, ms) |
+
+Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved. Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13).
+
+#### Regenerating part of a model and schema drift (SMQ.16)
+
+Regenerate datasets, retry failed tables or add new tables of an existing model without losing review work; spec: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#regenerating-part-of-a-model-smq16).
+
+| Method | Path | Permission | Notes |
+|--------|------|------------|-------|
+| POST | `/semantic-models/:id/runs` | `semantic_models:generate` | Body `{ scope: datasets\|failed_tables\|new_tables, datasets? (1-200 names; required for datasets), tables? (1-200 schema.table; required for new_tables, optional for failed_tables), instructions? (≤ 2000), includeMetrics? (default false) }`; optional `If-Match`. 201 the run (same shape as `GET /semantic-models/runs/:runId`, `status: pending`, `semanticModelId` set, `plan: { kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`). Execute it with `POST /semantic-models/runs/:runId/stream`. 409 `MODEL_EMPTY`, `MODEL_VERSION_STALE`, `RUN_IN_PROGRESS` (`details.runId`), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`); 404 unknown model |
+| GET | `/semantic-models/:id/drift` | `semantic_models:read` | 200 `{ semanticModelId, modelVersion, checkedAt, status: checked\|partial\|inconclusive, schemas, newTables[{ table, type, previouslyFailed }], removedTables[{ dataset, table }], newColumns[{ dataset, table, column, dataType }], removedColumns[{ dataset, table, field, column }], changedTypes[{ dataset, table, field, column, modelType, liveType }], inconclusiveTables[{ dataset, table, reasonCode }], uncheckedFields, counts, failedTables }`. Read-only catalog reads, no model call, no values; 409 `MODEL_EMPTY` |
+| GET | `/semantic-models/:id/elements/:elementId` | `semantic_models:read` | 200 the element row with `fragment` (as in the model, or a rejected element's stored fragment), `regeneratedProposal: { runId, fragment } \| null` and `modelVersion`. List items also carry `regeneratedProposal: { runId, summary } \| null` |
+| POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited); `dismiss` keeps the model. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
+
+Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create`, the merge `semantic_models:run:merge` (ids and counts only).
+
 ### Ontologies
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
@@ -2504,6 +2623,11 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 - 410 Gone - Share link has been revoked or has expired
 
 ---
+
+### Semantic Model Run Traces
+
+#### GET /semantic-models/runs/:runId/traces
+The stored LLM calls of one semantic model generation run (SMQ.3, #311), `semantic_models:read`. Returns `{ "data": [...] }` in call order. Each trace has `phase` (`describe`, `relationships`, `metrics`, `verifier`, `repair` or `default`), `callIndex`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, `promptMessages`, `responseContent`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs` and `error`. Prompts can hold warehouse sample values: treat the response as sensitive; it is never logged. **Error Cases:** 400 not a UUID; 403 missing permission; 404 unknown run. Models per phase are set in `agentConfigs.semanticModel.<provider>.phases` (`docs/specs/SETTINGS.md`).
 
 ### Benchmarks
 
@@ -3094,6 +3218,7 @@ Deployed version information. The git commit is the version; there is no product
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
 | `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `OSSIE_SCHEMA_INVALID` | 422 | A semantic model does not conform to the Ossie 0.1.1 JSON Schema; `details.problems` lists `{ pointer, message }` |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 

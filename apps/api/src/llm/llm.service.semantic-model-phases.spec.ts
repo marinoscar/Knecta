@@ -1,0 +1,77 @@
+import { ConfigService } from '@nestjs/config';
+import { ChatAnthropic } from '@langchain/anthropic';
+import { LlmService } from './llm.service';
+import { LlmProviderService } from './llm-provider.service';
+
+/**
+ * Per-phase models of semantic model generation (SMQ.3, #311). Real LangChain
+ * clients are built (no network) so the request parameters can be read back.
+ */
+describe('LlmService semantic model phases', () => {
+  let service: LlmService;
+
+  beforeEach(() => {
+    const dbConfigs: Record<string, any> = {
+      openai: { apiKey: 'sk-test', model: 'gpt-5.2' },
+      anthropic: { apiKey: 'sk-ant-test', model: 'claude-sonnet-4-6' },
+    };
+    const configService = { get: jest.fn().mockReturnValue(undefined) } as unknown as ConfigService;
+    const providerService = {
+      getDecryptedConfig: jest.fn(async (type: string) => dbConfigs[type] ?? null),
+      getDefaultProviderType: jest.fn().mockResolvedValue('openai'),
+      getEnabledProviders: jest.fn().mockResolvedValue([]),
+    } as unknown as LlmProviderService;
+    service = new LlmService(configService, providerService);
+  });
+
+  const params = (m: any) => m.completions.invocationParams({});
+
+  it('builds the default model and one per phase', async () => {
+    const { models, info } = await service.getSemanticModelPhaseModels('openai', undefined);
+    expect(Object.keys(models).sort()).toEqual(
+      ['default', 'describe', 'metrics', 'relationships', 'repair', 'verifier'].sort(),
+    );
+    expect(info.describe.model).toBe('gpt-5.2');
+  });
+
+  it('adds no code-default effort: a phase sends what the single run model sent before', async () => {
+    const before = params(await service.getChatModel('openai', { temperature: 0.2 }));
+    const { models } = await service.getSemanticModelPhaseModels('openai', { temperature: 0.2 });
+    for (const phase of ['describe', 'relationships', 'verifier'] as const) {
+      expect(params(models[phase]).reasoning_effort).toEqual(before.reasoning_effort);
+      expect(params(models[phase]).temperature).toEqual(before.temperature);
+    }
+    // Phases that resolve to the same settings share one instance
+    expect(models.describe).toBe(models.verifier);
+  });
+
+  it('a phase entry wins over the provider-level model, effort and temperature', async () => {
+    const { models, info } = await service.getSemanticModelPhaseModels('openai', {
+      model: 'gpt-5.5',
+      reasoningLevel: 'medium',
+      phases: { describe: { model: 'gpt-5.2', reasoningLevel: 'high' } },
+    });
+    expect(params(models.describe).model).toBe('gpt-5.2');
+    expect(params(models.describe).reasoning_effort).toBe('high');
+    expect(params(models.relationships).model).toBe('gpt-5.5');
+    expect(params(models.relationships).reasoning_effort).toBe('medium');
+    expect(info.describe).toMatchObject({ model: 'gpt-5.2', reasoningEffort: 'high' });
+
+    const { config } = await service.resolveSemanticModelPhaseConfig(
+      'openai',
+      { temperature: 0.4, phases: { verifier: { temperature: 0.9 } } },
+      'verifier',
+    );
+    expect(config.temperature).toBe(0.9);
+  });
+
+  it('keeps thinking off for the structured relationships call on Anthropic', async () => {
+    const { models, info } = await service.getSemanticModelPhaseModels('anthropic', {
+      reasoningLevel: 'adaptive',
+      phases: { relationships: { reasoningLevel: '4096' } },
+    });
+    expect((models.relationships as ChatAnthropic).thinking?.type ?? 'disabled').toBe('disabled');
+    expect(info.relationships.reasoningEffort).toBeNull();
+    expect((models.describe as ChatAnthropic).thinking).toEqual({ type: 'adaptive' });
+  });
+});

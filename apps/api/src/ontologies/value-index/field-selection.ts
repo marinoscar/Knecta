@@ -12,6 +12,7 @@
  * `maxFieldsPerOntology` fields, lowest distinct count first.
  */
 import type { OSIAIContextValue, OSICustomExtension, OSIDataset, OSIField, OSISemanticModel } from '../../semantic-models/agent/osi/types';
+import { knectaValue } from '../../semantic-models/agent/osi/knecta-extensions';
 import type { SkippedField, ValueFieldCandidate } from './value-index.types';
 
 /** Column types (from `ai_context.data_type`) that hold text. */
@@ -121,14 +122,15 @@ export function staticSkipReason(
   keyColumns: Set<string>,
   deny: RegExp[],
 ): SkippedField['reason'] | null {
-  const ctx = aiContextObject(field.ai_context);
-  const dataType = typeof ctx.data_type === 'string' ? ctx.data_type : '';
+  // Knecta values: the extension (SMQ.4) or ai_context (models stored before)
+  const rawType = knectaValue(field, 'data_type');
+  const dataType = typeof rawType === 'string' ? rawType : '';
   if (isMarkedSensitive(dataset) || isMarkedSensitive(field)) return 'sensitive';
   if (deny.some((re) => re.test(field.name) || (field.label ? re.test(field.label.replace(/\s+/g, '_')) : false))) return 'deny_pattern';
   const column = columnOf(field);
   if (!column) return 'calculated';
   if (
-    ctx.is_primary_key === true ||
+    knectaValue(field, 'is_primary_key') === true ||
     keyColumns.has(field.name.toLowerCase()) ||
     keyColumns.has(column.toLowerCase()) ||
     KEY_NAME.test(field.name)
@@ -200,7 +202,10 @@ export function selectFieldCandidates(
         schema: location!.schema,
         table: location!.table,
         column: columnOf(field)!,
-        typeKnown: typeof aiContextObject(field.ai_context).data_type === 'string' && aiContextObject(field.ai_context).data_type !== '',
+        typeKnown: (() => {
+          const t = knectaValue(field, 'data_type');
+          return typeof t === 'string' && t !== '';
+        })(),
       });
     }
   }

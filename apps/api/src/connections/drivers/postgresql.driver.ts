@@ -200,24 +200,83 @@ export class PostgreSQLDriver implements DiscoveryDriver {
     }
   }
 
+  /** Table or view comment from the catalog (`COMMENT ON TABLE`), or null (SMQ.6). */
+  async getTableComment(params: ConnectionParams, database: string, schema: string, table: string): Promise<string | null> {
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query(
+        `SELECT obj_description(c.oid, 'pg_class') AS comment
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = $1 AND c.relname = $2
+         LIMIT 1`,
+        [schema, table],
+      );
+      const comment = result.rows[0]?.comment;
+      return typeof comment === 'string' && comment.trim() !== '' ? comment : null;
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  /** Declared UNIQUE constraints of a table, columns in key order (SMQ.6). */
+  async listUniqueConstraints(params: ConnectionParams, database: string, schema: string, table: string): Promise<string[][]> {
+    const client = await this.createClient(params, database);
+    try {
+      const result = await client.query(
+        `SELECT array_agg(a.attname::text ORDER BY k.ord) AS columns
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+         JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+         WHERE con.contype = 'u' AND n.nspname = $1 AND c.relname = $2
+         GROUP BY con.oid
+         ORDER BY con.oid`,
+        [schema, table],
+      );
+      return result.rows.map((r) => r.columns as string[]);
+    } finally {
+      try {
+        await client.end();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
   async listForeignKeys(params: ConnectionParams, database: string, schema: string): Promise<ForeignKeyInfo[]> {
     const client = await this.createClient(params, database);
     try {
       const result = await client.query(
-        `SELECT tc.constraint_name AS "constraintName",
-                kcu.table_schema AS "fromSchema",
-                kcu.table_name AS "fromTable",
-                array_agg(kcu.column_name ORDER BY kcu.ordinal_position) AS "fromColumns",
-                ccu.table_schema AS "toSchema",
-                ccu.table_name AS "toTable",
-                array_agg(ccu.column_name ORDER BY kcu.ordinal_position) AS "toColumns"
-         FROM information_schema.table_constraints tc
-         JOIN information_schema.key_column_usage kcu
-           ON tc.constraint_name = kcu.constraint_name AND tc.constraint_schema = kcu.constraint_schema
-         JOIN information_schema.constraint_column_usage ccu
-           ON tc.constraint_name = ccu.constraint_name AND tc.constraint_schema = ccu.constraint_schema
-         WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = $1
-         GROUP BY tc.constraint_name, kcu.table_schema, kcu.table_name, ccu.table_schema, ccu.table_name`,
+        // SMQ.7: from the catalog, one row per constraint with its columns in
+        // key order as text[] (information_schema returned sql_identifier[],
+        // which the driver does not parse into an array, and paired every
+        // column of a composite key with every referenced column).
+        `SELECT c.conname::text AS "constraintName",
+                ns.nspname::text AS "fromSchema",
+                cl.relname::text AS "fromTable",
+                ARRAY(SELECT a.attname::text
+                        FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+                       ORDER BY k.ord) AS "fromColumns",
+                fns.nspname::text AS "toSchema",
+                fcl.relname::text AS "toTable",
+                ARRAY(SELECT a.attname::text
+                        FROM unnest(c.confkey) WITH ORDINALITY AS k(attnum, ord)
+                        JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum
+                       ORDER BY k.ord) AS "toColumns"
+         FROM pg_constraint c
+         JOIN pg_class cl ON cl.oid = c.conrelid
+         JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+         JOIN pg_class fcl ON fcl.oid = c.confrelid
+         JOIN pg_namespace fns ON fns.oid = fcl.relnamespace
+         WHERE c.contype = 'f' AND ns.nspname = $1
+         ORDER BY cl.relname, c.conname`,
         [schema]
       );
       return result.rows;

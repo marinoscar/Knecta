@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { prepareOssieDocument } from '../semantic-models/agent/osi/ossie-document';
 import {
   EMBEDDING_BATCH_SIZE,
   GRAPH_RESPONSE_HIDDEN_PROPERTIES,
@@ -850,6 +851,34 @@ describe('NeoOntologyService', () => {
         nodeCount: 12,
         relationshipCount: 10,
       });
+    });
+
+    it('writes the same graph whether Knecta values are in ai_context or in the Knecta extension (SMQ.4)', async () => {
+      const legacy = JSON.parse(JSON.stringify(v2Model));
+      // The label sits after source, as in the gold model and the generator's output
+      const { name, source, ...restOfOrders } = legacy.semantic_model[0].datasets[0];
+      legacy.semantic_model[0].datasets[0] = { name, source, label: 'Customer Orders', ...restOfOrders };
+      const orders = legacy.semantic_model[0].datasets[0];
+      orders.fields[0].ai_context = { ...(orders.fields[0].ai_context ?? {}), data_type: 'integer', is_primary_key: true };
+      orders.fields[1].ai_context = { ...(orders.fields[1].ai_context ?? {}), data_type: 'date', sample_data: ['2024-01-01'] };
+      legacy.semantic_model[0].relationships[0].ai_context = {
+        notes: 'Every order has one customer.',
+        column_types: { from_columns: { customer_id: { data_type: 'integer' } } },
+      };
+      const { document, normalization } = prepareOssieDocument(legacy);
+      expect(normalization.knectaValuesMoved.values).toBe(6);
+
+      const graphRuns = () => runs.filter((r) => !r.query.startsWith('CREATE INDEX')).map((r) => r.params);
+      await service.createGraph('ont-1', legacy);
+      const before = graphRuns();
+      runs = [];
+      await service.createGraph('ont-1', document);
+      expect(graphRuns()).toEqual(before);
+
+      const ds = findRun('CREATE (ds:Dataset')!.params.datasets[0];
+      expect(ds.label).toBe('Customer Orders');
+      expect(ds.yaml).toContain('data_type: integer');
+      expect(ds.yaml).not.toContain('custom_extensions');
     });
 
     it('loads a model without metrics (no Metric query, meta still written)', async () => {

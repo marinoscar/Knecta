@@ -1,0 +1,78 @@
+/**
+ * Small pieces shared by the review screens of a semantic model (SMQ.11 to
+ * SMQ.14): the review status chip and a check outcome. Colour is never the
+ * only signal: each carries an icon and words.
+ */
+import { Box, Chip, Typography } from '@mui/material';
+import {
+  CheckCircleOutline as PassedIcon,
+  ErrorOutline as FailedIcon,
+  HelpOutline as InconclusiveIcon,
+  RemoveCircleOutline as NotCheckedIcon,
+  HourglassEmpty as WaitingIcon,
+  Block as RejectedIcon,
+} from '@mui/icons-material';
+import type { CheckStatus, ReviewStatus } from '../../../services/semanticModelElements';
+import { CHECK_STATUS_COLOR, CHECK_STATUS_LABEL, reviewChip } from './reasonSentences';
+
+const CHECK_ICON: Record<CheckStatus, typeof PassedIcon> = {
+  passed: PassedIcon,
+  failed: FailedIcon,
+  inconclusive: InconclusiveIcon,
+  not_checked: NotCheckedIcon,
+};
+
+/** "Needs review", "Accepted", "Rejected by checks" or "Rejected", as a chip. */
+export function ReviewStatusChip({ reviewStatus, checkStatus }: { reviewStatus: ReviewStatus; checkStatus: CheckStatus }) {
+  const chip = reviewChip(reviewStatus, checkStatus);
+  const Icon = reviewStatus === 'accepted' ? PassedIcon : reviewStatus === 'rejected' ? (checkStatus === 'failed' ? FailedIcon : RejectedIcon) : WaitingIcon;
+  return <Chip size="small" color={chip.color} icon={<Icon aria-hidden />} label={chip.label} data-review={reviewStatus} sx={{ maxWidth: '100%' }} />;
+}
+
+/** A check outcome in words with its icon, coloured from the theme. */
+export function CheckOutcome({ status }: { status: CheckStatus }) {
+  const Icon = CHECK_ICON[status];
+  const color = CHECK_STATUS_COLOR[status];
+  return (
+    <Box
+      component="span"
+      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, flexShrink: 0, fontWeight: 600, color: color === 'default' ? 'text.secondary' : `${color}.main` }}
+    >
+      <Icon aria-hidden fontSize="small" />
+      <Typography component="span" variant="body2" sx={{ fontWeight: 600, color: 'inherit' }}>
+        {CHECK_STATUS_LABEL[status]}
+      </Typography>
+    </Box>
+  );
+}
+
+/** A label over a value in a panel ("Question it answers"). */
+export function PanelField({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <Box>
+      <Typography variant="caption" component="p" color="text.secondary" sx={{ mb: 0.5 }}>
+        {label}
+      </Typography>
+      {children}
+    </Box>
+  );
+}
+
+/** Code shown as text (an expression, a key): monospace, wraps, never scrolls the page sideways. */
+export function CodeText({ children, block = false }: { children: React.ReactNode; block?: boolean }) {
+  return (
+    <Typography
+      component={block ? 'pre' : 'code'}
+      variant="body2"
+      sx={{
+        fontFamily: 'monospace',
+        overflowWrap: 'anywhere',
+        whiteSpace: block ? 'pre-wrap' : undefined,
+        m: 0,
+        ...(block ? { bgcolor: 'action.hover', border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 } : {}),
+      }}
+    >
+      {children}
+    </Typography>
+  );
+}

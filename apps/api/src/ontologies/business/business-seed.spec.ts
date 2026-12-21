@@ -10,6 +10,7 @@ import {
   singularize,
 } from './business-seed';
 import { validateBusinessModel, isValid } from './business-validator';
+import { prepareOssieDocument } from '../../semantic-models/agent/osi/ossie-document';
 import type { ConceptDocument } from './business.types';
 
 const seedFixture = () =>
@@ -103,6 +104,26 @@ describe('business seed (pure)', () => {
       expect(pp.relationships!.filter((r) => r.multiplicity === 'OneToOne')).toEqual([]);
       const cm = seed.mapping.concept_mappings.find((m) => m.concept === 'ProductPromotion')!;
       expect(cm.object_mappings![0].referent_mappings).toHaveLength(2);
+    });
+  });
+
+  describe('Knecta values in the extension (SMQ.4)', () => {
+    it('seeds the same business model from the normalized gold model (dataset label moved)', () => {
+      const normalized = prepareOssieDocument(buildOsiModel()).document as any;
+      expect(normalized.semantic_model[0].datasets[0].label).toBeUndefined();
+      const fromNormalized = seedBusinessModel({ semanticModel: normalized, ontologyName: 'Retail', semanticModelName: 'knecta_benchmark_retail' });
+      expect(dump(fromNormalized.ontology)).toBe(dump(seedFixture().ontology));
+      expect(dump(fromNormalized.mapping)).toBe(dump(seedFixture().mapping));
+    });
+
+    it('reads data_type from the extension, and from ai_context for older models', () => {
+      const legacy = { semantic_model: [{ name: 'm', datasets: [{ name: 't', source: 's.t', primary_key: ['n'], fields: [{ name: 'n', ai_context: { data_type: 'integer' } }] }] }] };
+      const moved = prepareOssieDocument(legacy).document as any;
+      expect(moved.semantic_model[0].datasets[0].fields[0].ai_context).toEqual({});
+      for (const semanticModel of [legacy, moved]) {
+        const seed = seedBusinessModel({ semanticModel, ontologyName: 'X' });
+        expect(concept(seed.ontology.concepts, 'TN').extends).toEqual(['Integer']);
+      }
     });
   });
 

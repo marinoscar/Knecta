@@ -8,21 +8,45 @@ import { mockViewportWidth } from '../utils/viewport';
 import SemanticModelDetailPage from '../../pages/SemanticModelDetailPage';
 import { ConfirmProvider } from '../../ui';
 
+// The YAML tab runs the real CodeMirror (its accessible name comes from an
+// extension). It measures text through Range rects, which jsdom lacks: without
+// these, a measure after a test ends throws an uncaught error.
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  const empty = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  Range.prototype.getClientRects = () => Object.assign([] as DOMRect[], { item: () => null }) as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => empty;
+}
+
+// The regeneration run view (AgentLog) scrolls to its last line; jsdom has no scrollIntoView
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => undefined;
+}
+
 const mockNavigate = vi.fn();
 let mockCanDelete = true;
+let mockCanWrite = true;
+let mockCanGenerate = true;
+let mockParams: { id: string; tab?: string } = { id: 'model-1' };
 
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual('react-router-dom');
   return {
     ...actual,
     useNavigate: () => mockNavigate,
-    useParams: () => ({ id: 'model-1' }),
+    useParams: () => mockParams,
   };
 });
 
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
-    hasPermission: (perm: string) => perm !== 'semantic_models:delete' || mockCanDelete,
+    hasPermission: (perm: string) =>
+      perm === 'semantic_models:delete'
+        ? mockCanDelete
+        : perm === 'semantic_models:write'
+          ? mockCanWrite
+          : perm === 'semantic_models:generate'
+            ? mockCanGenerate
+            : true,
   }),
 }));
 
@@ -39,6 +63,9 @@ describe('SemanticModelDetailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCanDelete = true;
+    mockCanWrite = true;
+    mockCanGenerate = true;
+    mockParams = { id: 'model-1' };
   });
 
   it('shows a loading skeleton, then the model name, status and back link', async () => {
@@ -52,18 +79,55 @@ describe('SemanticModelDetailPage', () => {
     expect(screen.getByRole('link', { name: /semantic models/i })).toHaveAttribute('href', '/semantic-models');
   });
 
-  it('offers Export YAML and Delete actions', async () => {
+  it('offers an Export menu (YAML or JSON, Ossie 0.1.1 or 0.3 development) and Delete', async () => {
+    const user = userEvent.setup();
     renderPage();
 
-    expect(await screen.findByRole('button', { name: /export yaml/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^export/i }));
+    for (const label of ['YAML · Ossie 0.1.1', 'JSON · Ossie 0.1.1', 'YAML · Ossie 0.3 (development)', 'JSON · Ossie 0.3 (development)']) {
+      expect(screen.getByRole('menuitem', { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it('exports through the export route and warns about lossy 0.3 mappings from the headers', async () => {
+    const user = userEvent.setup();
+    const created = vi.fn(() => 'blob:mock');
+    global.URL.createObjectURL = created;
+    global.URL.revokeObjectURL = vi.fn();
+    let query = '';
+    server.use(
+      http.get('*/api/semantic-models/model-1/export', ({ request }) => {
+        query = new URL(request.url).search;
+        return new HttpResponse('version: 0.3.0.dev0\n', {
+          headers: {
+            'Content-Type': 'application/yaml',
+            'Content-Disposition': 'attachment; filename="retail_sales.ossie-0.3.yaml"',
+            'X-Ossie-Spec-Version': '0.3.0.dev0',
+            'X-Ossie-Spec-Status': 'development',
+            'X-Ossie-Schema-Valid': 'true',
+            'X-Ossie-Lossy-Mappings': '2',
+          },
+        });
+      }),
+    );
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: /^export/i }));
+    await user.click(screen.getByRole('menuitem', { name: 'YAML · Ossie 0.3 (development)' }));
+
+    expect(await screen.findByText(/Saved retail_sales\.ossie-0\.3\.yaml/)).toHaveTextContent(
+      'Ossie 0.3.0.dev0 is a development version and may still change; 2 mappings could not carry all information portably',
+    );
+    expect(query).toBe('?format=yaml&spec=0.3');
+    expect(created).toHaveBeenCalled();
   });
 
   it('hides Delete without the delete permission', async () => {
     mockCanDelete = false;
     renderPage();
 
-    await screen.findByRole('button', { name: /export yaml/i });
+    await screen.findByRole('button', { name: /^export/i });
     expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
   });
 
@@ -129,13 +193,286 @@ describe('SemanticModelDetailPage', () => {
       renderPage();
 
       await screen.findByRole('heading', { level: 1, name: 'Test Semantic Model' });
-      expect(screen.queryByRole('button', { name: /export yaml/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^export/i })).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'More' }));
-      expect(screen.getByRole('menuitem', { name: /export yaml/i })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Export · YAML · Ossie 0.1.1' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Import' })).toBeInTheDocument();
       expect(screen.getByRole('menuitem', { name: /delete/i })).toBeInTheDocument();
     } finally {
       restore();
     }
+  });
+
+  describe('shell (SMQ.11)', () => {
+    const counts = (total: number, needs: number, accepted: number, rejected: number, failed: number) => ({
+      total,
+      needs_review: needs,
+      accepted,
+      rejected,
+      checks: { passed: total - failed, failed, inconclusive: 0, not_checked: 0 },
+    });
+
+    function serveModel(extra: Record<string, unknown>) {
+      server.use(
+        http.get('*/api/semantic-models/model-1', () =>
+          HttpResponse.json({
+            data: {
+              id: 'model-1',
+              name: 'retail_sales',
+              description: 'Orders, customers and stores',
+              connectionId: 'conn-1',
+              databaseName: 'retail',
+              status: 'ready',
+              model: { version: '0.1.1', semantic_model: [{ name: 'retail_sales', datasets: [], relationships: [], metrics: [] }] },
+              modelVersion: 7,
+              tableCount: 12,
+              fieldCount: 90,
+              relationshipCount: 14,
+              metricCount: 10,
+              createdByUserId: 'u1',
+              createdAt: '2026-12-01T10:00:00Z',
+              updatedAt: '2026-12-20T10:00:00Z',
+              specVersion: '0.1.1',
+              specValid: true,
+              specProblems: [],
+              lastRun: { id: 'run-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'returns', reasonCode: 'timeout', message: 'x' }] },
+              ...extra,
+            },
+          }),
+        ),
+        http.get('*/api/semantic-models/model-1/elements/summary', () =>
+          HttpResponse.json({
+            data: {
+              modelVersion: 7,
+              ...counts(63, 14, 33, 8, 8),
+              byKind: { dataset: counts(12, 0, 12, 0, 0), field: counts(27, 4, 23, 0, 0), relationship: counts(14, 5, 6, 3, 3), metric: counts(10, 5, 0, 5, 5) },
+            },
+          }),
+        ),
+      );
+    }
+
+    it('shows the Ossie spec version, the schema result, the edit version and the review progress', async () => {
+      serveModel({});
+      renderPage();
+      expect(await screen.findByRole('heading', { level: 1, name: 'retail_sales' })).toBeInTheDocument();
+      expect(screen.getByText('Ossie 0.1.1')).toBeInTheDocument();
+      expect(screen.getByText('Valid against the Ossie schema')).toBeInTheDocument();
+      expect(screen.getByText('Version 7')).toBeInTheDocument();
+      const progress = screen.getByRole('region', { name: 'Review progress' });
+      expect(await within(progress).findByText('41 of 63 elements reviewed')).toBeInTheDocument();
+      expect(within(progress).getByText('14 need review')).toBeInTheDocument();
+      expect(within(progress).getByText('8 rejected by checks')).toBeInTheDocument();
+      expect(within(progress).getByText('1 table failed')).toBeInTheDocument();
+    });
+
+    it('counts the schema problems of an invalid model', async () => {
+      serveModel({ specValid: false, specProblems: [{ pointer: '/a', message: 'x' }, { pointer: '/b', message: 'y' }] });
+      renderPage();
+      expect(await screen.findByText('2 schema problems')).toBeInTheDocument();
+    });
+
+    it('makes every tab a link to its route segment, with counts', async () => {
+      serveModel({});
+      renderPage();
+      const metrics = await screen.findByRole('tab', { name: /metrics/i });
+      expect(metrics).toHaveAttribute('href', '/semantic-models/model-1/metrics');
+      await waitFor(() => expect(metrics).toHaveTextContent('Metrics10'));
+      expect(screen.getByRole('tab', { name: /overview/i })).toHaveAttribute('href', '/semantic-models/model-1');
+      expect(screen.getByRole('tab', { name: /run report/i })).toHaveAttribute('href', '/semantic-models/model-1/run-report');
+      expect(screen.getByRole('tab', { name: /overview/i })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('opens the tab its address names', async () => {
+      serveModel({});
+      mockParams = { id: 'model-1', tab: 'metrics' };
+      renderPage();
+      expect(await screen.findByRole('tab', { name: /metrics/i })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('button', { name: 'All · 10' })).toBeInTheDocument();
+      expect(screen.getByText('This model has no metrics')).toBeInTheDocument();
+    });
+
+    it('opens the dataset editor on the Datasets tab (SMQ.12)', async () => {
+      serveModel({});
+      mockParams = { id: 'model-1', tab: 'datasets' };
+      renderPage();
+      expect(await screen.findByRole('tab', { name: /datasets/i })).toHaveAttribute('aria-selected', 'true');
+      expect(await screen.findByRole('searchbox', { name: 'Search datasets and fields' })).toBeInTheDocument();
+      // The table the last run could not build is listed, failed
+      const list = await screen.findByRole('list', { name: 'Datasets of the model' });
+      expect(within(list).getByRole('button', { name: /returns/ })).toHaveTextContent('Failed');
+    });
+
+    it('keeps the model up to date from Overview and the header: failed tables to retry and schema changes (SMQ.16)', async () => {
+      const user = userEvent.setup();
+      serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+      server.use(
+        http.get('*/api/semantic-models/model-1/drift', () =>
+          HttpResponse.json({
+            data: {
+              semanticModelId: 'model-1', modelVersion: 7, checkedAt: '2026-12-21T10:00:00Z', status: 'checked', schemas: [],
+              newTables: [{ table: 'public.refunds', type: 'TABLE', previouslyFailed: false }], removedTables: [], newColumns: [], removedColumns: [], changedTypes: [],
+              inconclusiveTables: [], uncheckedFields: 0, counts: { newTables: 1, removedTables: 0, newColumns: 0, removedColumns: 0, changedTypes: 0 },
+            },
+          }),
+        ),
+      );
+      renderPage();
+      const card = await screen.findByRole('region', { name: 'Keep the model up to date' });
+      expect(within(card).getByText('1 table could not be generated')).toBeInTheDocument();
+      expect(within(card).getByText('public.returns')).toBeInTheDocument();
+      await user.click(within(card).getByRole('button', { name: 'Retry failed tables' }));
+      expect(await screen.findByRole('dialog', { name: 'Retry failed tables' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      await user.click(screen.getByRole('button', { name: 'Schema changes' }));
+      const drift = await screen.findByRole('dialog', { name: 'Schema changes' });
+      expect(await within(drift).findByText('1 change found')).toBeInTheDocument();
+      await user.click(within(drift).getByRole('button', { name: 'Add the new tables' }));
+      expect(await screen.findByRole('dialog', { name: 'Add public.refunds' })).toBeInTheDocument();
+    });
+
+    describe('Run report: Retry this table (SMQ.16)', () => {
+      const report = {
+        version: 1,
+        outcome: 'completed_with_warnings',
+        datasets: { selected: 13, generated: 12, failed: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x' }] },
+        relationships: { kept: 14, rejected: 0 },
+        metrics: { kept: 0, rejected: 0 },
+        validation: { fatal: [], warnings: [], autoFixes: [] },
+        review: { ran: false, findings: [] },
+        phases: [],
+      };
+      function serveRuns() {
+        const created: unknown[] = [];
+        server.use(
+          http.get('*/api/semantic-models/model-1/runs', () =>
+            HttpResponse.json({
+              data: [
+                {
+                  id: 'run-1', semanticModelId: 'model-1', connectionId: 'conn-1', databaseName: 'retail', selectedSchemas: ['public'], selectedTables: [],
+                  status: 'completed', plan: null, progress: null, errorMessage: null, startedAt: '2026-12-21T09:14:00Z', completedAt: '2026-12-21T09:18:12Z',
+                  createdAt: '2026-12-21T09:13:58Z', updatedAt: '2026-12-21T09:18:12Z', report,
+                },
+              ],
+            }),
+          ),
+          http.get('*/api/semantic-models/model-1/elements', () => HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 10, totalPages: 0, modelVersion: 7 } })),
+          http.post('*/api/semantic-models/model-1/runs', async ({ request }) => {
+            created.push(await request.json());
+            return HttpResponse.json({ data: { id: 'run-9', status: 'pending' } }, { status: 201 });
+          }),
+          http.post('*/api/semantic-models/runs/run-9/stream', () => new HttpResponse(null, { status: 500 })),
+        );
+        return created;
+      }
+
+      it('opens the retry of that one table and starts a failed_tables run', async () => {
+        const user = userEvent.setup();
+        serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+        const created = serveRuns();
+        mockParams = { id: 'model-1', tab: 'run-report' };
+        renderPage();
+        const review = await screen.findByRole('region', { name: 'Review these first' });
+        await user.click(within(review).getByRole('button', { name: 'Retry this table' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Retry public.returns' });
+        await user.click(within(dialog).getByRole('button', { name: 'Retry' }));
+        await waitFor(() => expect(created).toEqual([{ scope: 'failed_tables', tables: ['public.returns'], includeMetrics: false }]));
+      });
+
+      it('hides the button without semantic_models:generate', async () => {
+        mockCanGenerate = false;
+        serveModel({ failedTables: [{ table: 'public.returns', reasonCode: 'timeout', message: 'x', runId: 'run-1' }] });
+        serveRuns();
+        mockParams = { id: 'model-1', tab: 'run-report' };
+        renderPage();
+        await screen.findByRole('region', { name: 'Review these first' });
+        expect(screen.getByText('public.returns')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Retry this table' })).not.toBeInTheDocument();
+      });
+    });
+
+    it('validates the stored model against Ossie and Knecta and links each problem to its element', async () => {
+      const user = userEvent.setup();
+      serveModel({});
+      let body: unknown = null;
+      server.use(
+        http.post('*/api/semantic-models/model-1/validate', async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({
+            data: {
+              stored: true,
+              modelVersion: 7,
+              validatedAt: '2026-12-21T16:00:00.000Z',
+              ossie: {
+                specVersion: '0.1.1',
+                valid: false,
+                truncated: false,
+                problems: [{ source: 'ossie', severity: 'error', pointer: '/semantic_model/0/metrics/0/name', message: 'must be string', element: { kind: 'metric', key: 'revenue' } }],
+              },
+              knecta: {
+                valid: true,
+                problems: [],
+                warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source', message: 'Source public.notes was not found on the connection', element: { kind: 'dataset', key: 'notes' } }],
+                fixedIssues: [],
+                sources: { status: 'checked', checked: 2, missing: [{ dataset: 'notes', source: 'public.notes', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+              },
+            },
+          });
+        }),
+      );
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Validate against Ossie' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Validate against Ossie' });
+      expect(body).toEqual({});
+      expect(dialog).toHaveTextContent('1 schema problem');
+      expect(dialog).toHaveTextContent('/semantic_model/0/metrics/0/name');
+      expect(within(dialog).getByRole('link', { name: 'Go to metric revenue' })).toHaveAttribute('href', '/semantic-models/model-1/metrics?element=revenue');
+      expect(within(dialog).getByTestId('source-check')).toHaveTextContent('1 dataset source not found on the connection.');
+      expect(within(dialog).getByRole('link', { name: 'Go to dataset notes' })).toBeInTheDocument();
+      expect(dialog).toHaveTextContent('its Ossie result was saved');
+    });
+
+    it('opens the import dialog from the header', async () => {
+      const user = userEvent.setup();
+      serveModel({});
+      renderPage();
+      await user.click(await screen.findByRole('button', { name: 'Import' }));
+      expect(await screen.findByRole('dialog', { name: 'Import an Ossie document' })).toBeInTheDocument();
+    });
+
+    it('without semantic_models:write hides Validate and Import and makes the YAML read only', async () => {
+      serveModel({});
+      mockCanWrite = false;
+      mockParams = { id: 'model-1', tab: 'yaml' };
+      renderPage();
+      expect(await screen.findByText('Read only')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Validate against Ossie' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /copy/i })).toBeInTheDocument();
+    });
+
+    it('sends the model version with a YAML save and says so when it is stale', async () => {
+      const user = userEvent.setup();
+      serveModel({});
+      mockParams = { id: 'model-1', tab: 'yaml' };
+      let ifMatch: string | null = null;
+      server.use(
+        http.get('*/api/semantic-models/model-1/yaml', () => HttpResponse.json({ data: { yaml: 'semantic_model:\n  - name: retail_sales\n', name: 'retail_sales' } })),
+        http.patch('*/api/semantic-models/model-1', ({ request }) => {
+          ifMatch = request.headers.get('if-match');
+          return HttpResponse.json({ code: 'MODEL_VERSION_STALE', message: 'stale' }, { status: 409 });
+        }),
+      );
+      renderPage();
+      const editor = await screen.findByRole('textbox', { name: 'Semantic model YAML' });
+      await user.click(editor);
+      await user.keyboard('x');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByText(/Someone changed this model since you opened it/)).toBeInTheDocument();
+      expect(ifMatch).toBe('"7"');
+    });
   });
 });

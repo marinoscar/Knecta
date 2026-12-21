@@ -1,0 +1,80 @@
+/**
+ * Runs the whole semantic model generation graph (SMQ.10, #318) on the
+ * built-in fixture suite with a given chat model (the replay of recorded
+ * answers, or a recording wrapper around a real model) and returns what the
+ * run persisted: the model, its element rows (SMQ.5) and the run report
+ * (SMQ.2). The warehouse is `fixture-warehouse.ts`. No connection row, no
+ * Prisma: persistence is captured in memory.
+ */
+import { buildAgentGraph } from '../../../src/semantic-models/agent/graph';
+import { FIXTURE_SCHEMA, TABLE_ORDER } from '../../../src/benchmarks/packs/knecta-fixture/data';
+import type { FixtureDiscovery } from './fixture-warehouse';
+
+export interface ReplayResult {
+  status: string;
+  model: any;
+  elements: Array<{ kind: string; key: string; inModel: boolean; reasonCode: string | null; checkStatus: string }>;
+  report: any;
+  errorMessage: string | null;
+}
+
+function capturePrisma() {
+  const self: any = {
+    created: null as any,
+    runUpdates: [] as any[],
+    elements: [] as any[],
+    semanticModel: { create: async (args: any) => (self.created = { id: 'replay-model', ...args.data }) },
+    semanticModelRun: {
+      update: async (args: any) => {
+        self.runUpdates.push(args.data);
+        return {};
+      },
+      findUnique: async () => ({ report: null }),
+    },
+    $transaction: async (fn: (tx: any) => unknown) => fn(self),
+    semanticModelElement: {
+      findMany: async () => [],
+      createMany: async ({ data }: any) => {
+        self.elements.push(...data);
+        return { count: data.length };
+      },
+    },
+  };
+  return self;
+}
+
+export async function runReplay(llm: unknown, discovery: FixtureDiscovery): Promise<ReplayResult> {
+  const prisma = capturePrisma();
+  const service = { updateRunProgress: async () => undefined };
+  const tables = TABLE_ORDER.map((t) => `${FIXTURE_SCHEMA}.${t}`);
+  const graph = buildAgentGraph(
+    llm as any,
+    discovery as any,
+    prisma as any,
+    service as any,
+    'replay-connection',
+    'replay-user',
+    'fixture',
+    [FIXTURE_SCHEMA],
+    tables,
+    'replay-run',
+    () => undefined,
+  );
+  await graph.invoke({
+    connectionId: 'replay-connection',
+    userId: 'replay-user',
+    databaseName: 'fixture',
+    selectedSchemas: [FIXTURE_SCHEMA],
+    selectedTables: tables,
+    runId: 'replay-run',
+    modelName: 'knecta_fixture_generated',
+  });
+  const last = prisma.runUpdates.at(-1) ?? {};
+  return {
+    status: last.status ?? 'unknown',
+    model: prisma.created?.model ?? null,
+    elements: prisma.elements,
+    report: last.report ?? null,
+    errorMessage: last.errorMessage ?? null,
+  };
+}

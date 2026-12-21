@@ -5,12 +5,12 @@
 /**
  * Supported SQL dialects for expressions
  */
-export type OSIDialect = 'ANSI_SQL' | 'SNOWFLAKE' | 'MDX' | 'TABLEAU' | 'DATABRICKS';
+export type OSIDialect = 'ANSI_SQL' | 'SNOWFLAKE' | 'MDX' | 'TABLEAU' | 'DATABRICKS' | 'MAQL';
 
 /**
  * Supported vendors for custom extensions
  */
-export type OSIVendor = 'COMMON' | 'SNOWFLAKE' | 'SALESFORCE' | 'DBT' | 'DATABRICKS';
+export type OSIVendor = 'COMMON' | 'SNOWFLAKE' | 'SALESFORCE' | 'DBT' | 'DATABRICKS' | 'GOODDATA';
 
 /**
  * A dialect-specific expression
@@ -74,6 +74,11 @@ export interface OSIField {
 export interface OSIDataset {
   name: string;
   source: string; // e.g., "database.schema.table"
+  /**
+   * Not an Ossie 0.1.1 key: the generator still produces it, and
+   * `prepareOssieDocument` moves it into the Knecta extension before a write.
+   * Read it with `datasetLabel()`.
+   */
   label?: string;
   primary_key?: string[];
   unique_keys?: string[][];
@@ -124,5 +129,7 @@ export interface OSISemanticModelDefinition {
  * Root document structure
  */
 export interface OSISemanticModel {
+  /** Ossie spec version; required by the 0.1.1 schema (always "0.1.1" in Knecta). */
+  version?: string;
   semantic_model: OSISemanticModelDefinition[];
 }
