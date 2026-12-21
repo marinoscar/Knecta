@@ -15,7 +15,7 @@ import { JoinPathResolverService } from '../../ontologies/join-paths/join-path-r
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 import { detectVerifiedQueryUsed } from './utils/verified-query-label';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
+import { GuardSettings, resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import {
   buildConversationContext,
   DEFAULT_CONVERSATION_BUDGET_TOKENS,
@@ -246,6 +246,8 @@ export class DataAgentAgentService {
       webSearchTool,
       // Fast path (DA2.13): router first, simple questions in two LLM calls
       fastPath: agentSettings.fastPathEnabled,
+      // Answer-time guards (epic #166); no node reads them yet
+      guards: agentSettings.guards,
     });
 
     try {
@@ -498,13 +500,23 @@ export class DataAgentAgentService {
   }
 
   /**
-   * `dataAgent.conversation.contextBudgetTokens` and `dataAgent.fastPath.enabled`,
-   * or their defaults when the settings cannot be read.
+   * `dataAgent.conversation.contextBudgetTokens`, `dataAgent.fastPath.enabled`
+   * and `dataAgent.guards` (epic #166), or their defaults when the settings
+   * cannot be read.
    */
-  private async agentSettings(): Promise<{ contextBudgetTokens: number; fastPathEnabled: boolean }> {
+  private async agentSettings(): Promise<{
+    contextBudgetTokens: number;
+    fastPathEnabled: boolean;
+    guards: GuardSettings;
+  }> {
     const defaults = resolveDataAgentSettings(undefined);
+    const fallback = {
+      contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS,
+      fastPathEnabled: defaults.fastPath.enabled,
+      guards: defaults.guards,
+    };
     if (!this.systemSettingsService) {
-      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+      return fallback;
     }
     try {
       const settings: any = await this.systemSettingsService.getSettings();
@@ -512,10 +524,11 @@ export class DataAgentAgentService {
       return {
         contextBudgetTokens: dataAgent.conversation.contextBudgetTokens,
         fastPathEnabled: dataAgent.fastPath.enabled,
+        guards: dataAgent.guards,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
-      return { contextBudgetTokens: DEFAULT_CONVERSATION_BUDGET_TOKENS, fastPathEnabled: defaults.fastPath.enabled };
+      return fallback;
     }
   }
 

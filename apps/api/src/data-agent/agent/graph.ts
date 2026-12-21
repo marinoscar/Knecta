@@ -12,6 +12,7 @@ import {
 } from './nodes';
 import { DataAgentTracer } from './utils/data-agent-tracer';
 import { PhaseModelMap, resolveGraphModels } from './phase-models';
+import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../common/schemas/settings.schema';
 
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
@@ -41,6 +42,17 @@ export interface DataAgentGraphDeps {
    * entry point, as before.
    */
   fastPath?: boolean;
+  /**
+   * Answer-time guards (epic #166): one switch per guard from
+   * `dataAgent.guards`. Absent means every guard at its default
+   * (`DEFAULT_GUARD_SETTINGS`); see `resolveGraphGuards`.
+   */
+  guards?: GuardSettings;
+}
+
+/** The guards a graph runs with: the deps' guards, or the defaults when absent. */
+export function resolveGraphGuards(deps: Pick<DataAgentGraphDeps, 'guards'>): GuardSettings {
+  return deps.guards ?? DEFAULT_GUARD_SETTINGS;
 }
 
 // ─── Conditional routing after the router (fast path) ───
@@ -127,6 +139,10 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   const { neoOntologyService, joinPathResolver, discoveryService, sandboxService, ontologyId, connectionId, databaseName, databaseType, emit, tracer, webSearchTool } = deps;
   const m = resolveGraphModels(deps);
   const fastPath = deps.fastPath === true;
+  // Answer-time guards (epic #166), resolved here for the node factories of
+  // the guard issues; no node reads them yet.
+  const guards = resolveGraphGuards(deps);
+  void guards;
 
   const base = new StateGraph(DataAgentState)
     .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))

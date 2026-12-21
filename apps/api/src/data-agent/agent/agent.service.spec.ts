@@ -22,6 +22,7 @@ jest.mock('./graph', () => ({
 }));
 
 import { buildDataAgentGraph } from './graph';
+import { DEFAULT_GUARD_SETTINGS } from '../../common/schemas/settings.schema';
 
 describe('DataAgentAgentService', () => {
   let service: DataAgentAgentService;
@@ -655,6 +656,42 @@ describe('DataAgentAgentService', () => {
       expect(ctx).not.toContain('m9 ');
     });
 
+    it('should pass the guards from system settings to the graph (epic #166)', async () => {
+      const settings = {
+        getSettings: jest.fn().mockResolvedValue({
+          dataAgent: { guards: { answerNumbers: { enabled: true }, emptyResultProbe: { maxFilters: 2 } } },
+        }),
+      };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      expect(buildDataAgentGraph).toHaveBeenCalledWith(
+        expect.objectContaining({
+          guards: {
+            ...DEFAULT_GUARD_SETTINGS,
+            answerNumbers: { enabled: true },
+            emptyResultProbe: { enabled: true, maxFilters: 2 },
+          },
+        }),
+      );
+    });
+
+    it('should pass the default guards when the settings cannot be read (epic #166)', async () => {
+      const settings = { getSettings: jest.fn().mockRejectedValue(new Error('db down')) };
+      const withSettings = new DataAgentAgentService(
+        mockPrisma as any, mockLlmService, mockGroundingService as any, mockJoinPathResolver as any, mockNeoOntologyService,
+        mockDiscoveryService, mockSandboxService, mockDataAgentService, settings as any,
+      );
+
+      await withSettings.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn());
+
+      expect(buildDataAgentGraph).toHaveBeenCalledWith(expect.objectContaining({ guards: DEFAULT_GUARD_SETTINGS }));
+    });
+
     it('should build and invoke graph with correct parameters', async () => {
       const onEvent = jest.fn();
 
@@ -682,6 +719,7 @@ describe('DataAgentAgentService', () => {
         tracer: expect.any(Object),
         webSearchTool: null,
         fastPath: true, // dataAgent.fastPath.enabled defaults to on (DA2.13)
+        guards: DEFAULT_GUARD_SETTINGS, // dataAgent.guards defaults (epic #166)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({

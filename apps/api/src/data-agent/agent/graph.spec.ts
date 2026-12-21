@@ -4,7 +4,9 @@ import {
   routeAfterGrounding,
   routeAfterSqlBuilder,
   routeAfterVerification,
+  resolveGraphGuards,
 } from './graph';
+import { DEFAULT_GUARD_SETTINGS } from '../../common/schemas/settings.schema';
 import {
   createPlannerNode,
   createGroundingNode,
@@ -613,5 +615,16 @@ describe('buildDataAgentGraph', () => {
         expect(routeAfterSqlBuilder(state)).toBe('executor');
       });
     });
+  });
+});
+
+describe('resolveGraphGuards (epic #166)', () => {
+  it('defaults every guard when the deps carry none', () => {
+    expect(resolveGraphGuards({})).toEqual(DEFAULT_GUARD_SETTINGS);
+  });
+
+  it('keeps the guards the deps carry', () => {
+    const guards = { ...DEFAULT_GUARD_SETTINGS, requirementsCheck: { enabled: true } };
+    expect(resolveGraphGuards({ guards })).toBe(guards);
   });
 });
