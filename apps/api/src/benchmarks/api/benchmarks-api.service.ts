@@ -17,9 +17,11 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { Benchmark, BenchmarkTrial } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -49,6 +51,8 @@ import {
   type EstimateBasis,
 } from './estimate';
 import { scorecardToCsv } from './scorecard-csv';
+import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
+import { OwnOntologySuiteService } from '../own-ontology/own-ontology-suite.service';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -129,6 +133,8 @@ export class BenchmarksApiService {
     private readonly runner: BenchmarksService,
     private readonly systemSettings: SystemSettingsService,
     private readonly llm: LlmService,
+    /** Ontology suites (BM.20); always provided by BenchmarksModule. */
+    @Optional() private readonly ownOntology?: OwnOntologySuiteService,
   ) {}
 
   // ─── Benchmarks ───────────────────────────────────────────────────────────
@@ -153,6 +159,7 @@ export class BenchmarksApiService {
   }
 
   async start(body: CreateBenchmarkBody, caller: Caller): Promise<BenchmarkDetailView> {
+    this.assertSuiteAccess((body.suiteKey ?? body.suite)!, caller);
     const input = await this.toStartInput(body);
     const created = await this.runner.start(input, { id: caller.id });
     return this.get(created.id);
@@ -320,10 +327,14 @@ export class BenchmarksApiService {
 
   // ─── Estimate ─────────────────────────────────────────────────────────────
 
-  async estimate(body: EstimateBenchmarkBody): Promise<BenchmarkEstimateResult> {
+  async estimate(body: EstimateBenchmarkBody, caller?: Caller): Promise<BenchmarkEstimateResult> {
     const suiteKey = (body.suiteKey ?? body.suite)!;
-    const suite = this.registry.load(suiteKey); // 404 for an unknown suite
-    const questions = selectBenchmarkQuestions(suite.questions, body.questionIds, body.categories);
+    if (caller) this.assertSuiteAccess(suiteKey, caller);
+    // 404 for an unknown suite; an ontology suite's questions are its active verified queries (BM.20).
+    const all = isOntologySuiteKey(suiteKey)
+      ? await this.ontologySuites().questions(suiteKey)
+      : this.registry.load(suiteKey).questions;
+    const questions = selectBenchmarkQuestions(all, body.questionIds, body.categories);
     const settings = await this.systemSettings.getSettings();
     const bs = settings.benchmarks;
     const providers = await this.llm.getEnabledProviders().catch(() => [] as LLMProviderInfo[]);
@@ -347,15 +358,15 @@ export class BenchmarksApiService {
       questions: questions.length,
       trialsPerQuestion: body.trialsPerQuestion ?? bs.defaultTrials,
       arms,
-      basis: await this.estimateBasis(suite),
+      basis: await this.estimateBasis(suiteKey),
       overrides: bs.prices ?? [],
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
     });
   }
 
-  private async estimateBasis(suite: LoadedSuite): Promise<EstimateBasis> {
+  private async estimateBasis(suiteKey: string): Promise<EstimateBasis> {
     const recent = await this.prisma.benchmark.findMany({
-      where: { suiteKey: suite.manifest.key, status: 'completed' },
+      where: { suiteKey, status: 'completed' },
       orderBy: [{ completedAt: 'desc' }, { createdAt: 'desc' }],
       take: ESTIMATE_LOOKBACK,
       select: { id: true, name: true, completedAt: true, config: true },
@@ -386,9 +397,26 @@ export class BenchmarksApiService {
       benchmarkName: null,
       completedAt: null,
       description: 'No completed benchmark on this suite yet: the pack defaults (median and 90th percentile per question of the reference run)',
-      profile: PACK_TRIAL_PROFILES[suite.manifest.key] ?? DEFAULT_TRIAL_PROFILE,
+      profile: PACK_TRIAL_PROFILES[suiteKey] ?? DEFAULT_TRIAL_PROFILE,
       schemaOnlyProfile: null,
     };
+  }
+
+  // ─── Ontology suites (BM.20) ──────────────────────────────────────────────
+
+  /** An ontology suite (`ontology:<id>`) also needs `ontologies:read`: its questions are the ontology's verified queries. */
+  private assertSuiteAccess(suiteKey: string, caller: Caller): void {
+    if (isOntologySuiteKey(suiteKey) && !caller.permissions.includes(PERMISSIONS.ONTOLOGIES_READ)) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'A benchmark of an ontology needs the ontologies:read permission as well as benchmarks:run',
+      });
+    }
+  }
+
+  private ontologySuites(): OwnOntologySuiteService {
+    if (!this.ownOntology) throw new Error('Ontology suites are not available (OwnOntologySuiteService missing)');
+    return this.ownOntology;
   }
 
   // ─── Mapping ──────────────────────────────────────────────────────────────

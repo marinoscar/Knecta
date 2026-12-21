@@ -1,7 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { armModeSchema, armPhasesSchema } from '../../benchmarks.schemas';
-import { suiteKeyParamSchema } from '../../suites/dto/suite-key.dto';
+import { BENCHMARK_SUITE_KEY_PATTERN } from '../../own-ontology/ontology-suite';
 
 /**
  * Inputs of the benchmark routes (BM.11, #248; docs/specs/BENCHMARKS.md §13).
@@ -36,7 +36,12 @@ export const benchmarkArmBodySchema = z
   .strict()
   .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] });
 
-const suiteKey = suiteKeyParamSchema.shape.key;
+/** A built-in pack key, or `ontology:<ontologyId>` for an ontology's own verified queries (BM.20). */
+const suiteKey = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(BENCHMARK_SUITE_KEY_PATTERN, 'suite is a pack key (lowercase letters, digits, hyphens) or ontology:<ontologyId>');
 
 const benchmarkBodyShape = {
   name: z.string().trim().min(1).max(255),

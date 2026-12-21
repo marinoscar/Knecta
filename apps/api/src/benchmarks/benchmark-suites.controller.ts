@@ -1,11 +1,13 @@
-import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { SuiteInstallService } from './suites/suite-install.service';
 import { SuiteKeyParamDto } from './suites/dto/suite-key.dto';
+import { OwnOntologySuiteService } from './own-ontology/own-ontology-suite.service';
+import { ListSuitesQueryDto } from './own-ontology/list-suites-query.dto';
 
 /**
  * Benchmark suites (BM.6, #243; docs/specs/BENCHMARKS.md §4.2, §5, §13):
@@ -17,14 +19,25 @@ import { SuiteKeyParamDto } from './suites/dto/suite-key.dto';
 @ApiTags('Benchmarks')
 @Controller('benchmarks/suites')
 export class BenchmarkSuitesController {
-  constructor(private readonly service: SuiteInstallService) {}
+  constructor(
+    private readonly service: SuiteInstallService,
+    private readonly ontologySuites: OwnOntologySuiteService,
+  ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.BENCHMARKS_READ] })
-  @ApiOperation({ summary: 'List benchmark suites with their install state (benchmarks:read)' })
-  @ApiResponse({ status: 200, description: 'Built-in suites, each with install status and factory or modified state' })
-  async list() {
-    return this.service.list();
+  @ApiOperation({
+    summary: 'List benchmark suites: built-in suites and ontology suites (benchmarks:read)',
+    description:
+      'Built-in suites (kind built_in) with install status and factory or modified state, then, for a caller who also has ontologies:read, one entry per ready ontology (kind ontology, key ontology:<id>): its active verified query count, minVerifiedQueries (5), available (true from 5 up), state (available, too_few_verified_queries, ontology_out_of_date), version (hash of the active queries) and dataAgentEnabled. Never a question or SQL. kind narrows the list.',
+  })
+  @ApiQuery({ name: 'kind', required: false, enum: ['built_in', 'ontology'] })
+  @ApiResponse({ status: 200, description: 'Built-in suites, then ontology suites' })
+  async list(@Query() query: ListSuitesQueryDto, @CurrentUser() user: RequestUser) {
+    const builtIn = query.kind === 'ontology' ? [] : await this.service.list();
+    const canReadOntologies = user.permissions.includes(PERMISSIONS.ONTOLOGIES_READ);
+    const own = query.kind === 'built_in' || !canReadOntologies ? [] : await this.ontologySuites.list();
+    return [...builtIn, ...own];
   }
 
   @Get(':key')

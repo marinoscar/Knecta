@@ -50,6 +50,7 @@ import type { BenchmarkQuestion, ResultSet, RunMetrics, TimedEvent } from '../gr
 import { buildArmProviderConfig, providerConfigFromSettings, snapshotHasAgentConfigs } from './arm-config';
 import { ensureBenchmarkSystemUser } from './benchmark-system-user';
 import { caveatCount, guardOutcomes, joinViolationsOf, modelsOf } from './trial-metrics';
+import { runReadOnlyQuery } from '../own-ontology/read-only-query';
 
 /** Rows the reference and the re-run final SQL may return. */
 export const TRIAL_RESULT_ROW_CAP = 10_000;
@@ -69,6 +70,17 @@ export interface TrialRunContext {
   timeoutMs: number;
   /** The suite install; read from `benchmark_suite_installs` when absent. */
   suite?: TrialSuiteTarget;
+  /**
+   * An ontology suite (BM.20, `own-ontology/`): the owner's warehouse.
+   * - The reference SQL runs first, through `runValidatedQuery`; when it
+   *   fails the trial is an `error` (`reference_error`) and the agent is not
+   *   called, so every arm records the same validation error.
+   * - The final SQL is re-run the same way; execution errors are redacted.
+   * - `heldOutVerifiedQueryIds` are left out of the verified examples of this
+   *   trial's prompts (the query under test never sees its own answer).
+   * Rows are compared in memory only: the trial keeps counts and the mismatch kind.
+   */
+  ownOntology?: { heldOutVerifiedQueryIds: string[] };
 }
 
 export interface TrialExecutionResult {
@@ -157,6 +169,14 @@ export class TrialExecutor {
     let chatId: string | null = null;
     let messageId: string | null = null;
 
+    // ── Ontology suite: the reference SQL must run before any model call ──
+    let ownReference: ResultSet | null = null;
+    if (ctx.ownOntology) {
+      const pre = await this.ownReference(ctx);
+      if (pre.grade) return this.save(trial.id, { chatId, messageId, grade: pre.grade, startedAt: startedAtDate });
+      ownReference = pre.reference;
+    }
+
     // ── Setup: suite, system user, chat, message pair ──
     let suite: TrialSuiteTarget;
     let userId: string;
@@ -212,7 +232,11 @@ export class TrialExecutor {
           providerConfig,
           onEvent,
         })
-      : this.agentService.executeAgent(chatId, messageId, question.question, userId, onEvent, arm.provider, providerConfig, false);
+      : ctx.ownOntology
+        ? this.agentService.executeAgent(chatId, messageId, question.question, userId, onEvent, arm.provider, providerConfig, false, {
+            excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds,
+          })
+        : this.agentService.executeAgent(chatId, messageId, question.question, userId, onEvent, arm.provider, providerConfig, false);
     const agentRun = run
       .catch((err) => {
         if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: messageOf(err) } });
@@ -268,12 +292,23 @@ export class TrialExecutor {
       let actual: ResultSet | null = null;
       let actualError: string | null = null;
       if (!infraError && !question.expect && metrics.outcome === 'answer') {
-        if (question.referenceSql) {
+        if (ctx.ownOntology) {
+          // Ran (and passed) before the agent; kept in memory only.
+          reference = ownReference;
+          if (metrics.finalSql) {
+            ({ result: actual, error: actualError } = await runReadOnlyQuery(
+              this.discoveryService,
+              suite,
+              metrics.finalSql,
+              TRIAL_RESULT_ROW_CAP,
+            ));
+          }
+        } else if (question.referenceSql) {
           ({ result: reference, error: referenceError } = await this.query(suite, question.referenceSql, 'reference'));
         } else {
           referenceError = 'the question has no reference SQL';
         }
-        if (metrics.finalSql && !referenceError) {
+        if (!ctx.ownOntology && metrics.finalSql && !referenceError) {
           ({ result: actual, error: actualError } = await this.query(suite, metrics.finalSql, 'final'));
         }
       }
@@ -319,6 +354,42 @@ export class TrialExecutor {
       caveats: caveatCount(metadata),
       models: modelsOf(traces),
     });
+  }
+
+  /**
+   * Ontology suite (BM.20): runs the reference SQL on the owner's warehouse
+   * before the agent. A failure (validation, execution, row cap, no SQL) is
+   * the trial's `error` verdict with the reason in a `reference` check; a
+   * connection failure is `warehouse_unreachable`. The rows stay in memory.
+   */
+  private async ownReference(ctx: TrialRunContext): Promise<{ reference: ResultSet | null; grade: TrialGrade | null }> {
+    const { question, arm } = ctx;
+    const fail = (reason: 'reference_error' | 'warehouse_unreachable' | 'grader_error', message: string) => ({
+      reference: null,
+      grade: gradeTrial({
+        question,
+        armMode: arm.mode,
+        outcome: 'error',
+        finalSql: null,
+        queryCalls: 0,
+        joinViolations: [],
+        infraError: { reason, message, check: 'reference' },
+      }),
+    });
+    if (!ctx.suite) return fail('grader_error', 'the ontology suite has no warehouse target');
+    if (!question.referenceSql) return fail('reference_error', 'the verified query has no SQL');
+    try {
+      const r = await runReadOnlyQuery(this.discoveryService, ctx.suite, question.referenceSql, TRIAL_RESULT_ROW_CAP);
+      if (r.error !== null) {
+        if (r.stage === 'execute' && isWarehouseUnreachable(r.error)) {
+          return fail('warehouse_unreachable', `reference SQL: ${r.error}`);
+        }
+        return fail('reference_error', `reference SQL failed (${r.stage ?? 'execute'}): ${r.error}`);
+      }
+      return { reference: r.result, grade: null };
+    } catch (err) {
+      return fail('grader_error', `reference SQL could not run: ${messageOf(err)}`);
+    }
   }
 
   /** The installed suite's connection and ontology (`benchmark_suite_installs`). */
