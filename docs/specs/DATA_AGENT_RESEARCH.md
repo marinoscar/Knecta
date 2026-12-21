@@ -699,7 +699,8 @@ Rules:
 - A DuckDB combine statement reads temporary `finding_<id>` tables and cannot run on the user's database as it is. `standaloneSql` is built in code when every dependency ran on the same warehouse and the combine statement uses only that dialect's syntax (checked by a dry run, no execution): the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement. When that is not possible `standaloneSql` is absent, `runnableOnSource` is false and the panel says the step ran on combined results and cannot run on the database as one statement.
 - The panel's Copy button copies `standaloneSql` when present, else `sql`.
 - In a research message, queries are grouped by finding; `probe`, `corroboration` and `reconcile` are collapsed under "Supporting queries".
-- The share view keeps `sql`, `kind`, `origin` and `rowCount`, and drops ids and timings (section 9).
+- The share view keeps `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`, so a combine can still be copied), and drops ids and timings (section 9).
+- Implemented in #353 (`apps/api/src/data-agent/agent/executed-queries/`: `ExecutedQueryRecorder`, the `onExecuted` hook of `runValidatedQuery`, and `attachStandaloneSql` with `warehouseDryRun`, which the combine stage of #345 calls). Details, including how the empty-result repair relabels statements, are in [DATA_AGENT.md](DATA_AGENT.md), section 11, "Executed queries".
 - `executedQueries` is never logged. It is message metadata and follows its access rules (chat owner; share link).
 
 ---
@@ -738,7 +739,7 @@ Research adds LLM calls with purposes `research_scope`, `research_brief`, `resea
 
 The public share view (`GET /api/data-agent/share/:shareToken`) of a research message shows the report and keeps the read-only evidence the reader needs, with the same stripping as for a Standard message:
 
-- **Kept:** `report.answer`, `findings` (statement, status, reason, columns, row count, chart, evidence concepts, path, mappings, datasets, joins, filters, time window, grain, metrics names and usage, checks, caveats), `unanswered`, `assumptions`, `stoppedBy`, the brief's interpretation, concepts, sub-question texts and `noData`, `caveats`, `durationMs`, and from `executedQueries` only `sql`, `kind`, `origin` and `rowCount`.
+- **Kept:** `report.answer`, `findings` (statement, status, reason, columns, row count, chart, evidence concepts, path, mappings, datasets, joins, filters, time window, grain, metrics names and usage, checks, caveats), `unanswered`, `assumptions`, `stoppedBy`, the brief's interpretation, concepts, sub-question texts and `noData`, `caveats`, `durationMs`, and from `executedQueries` only `sql`, `kind`, `origin` and `rowCount` (plus `runnableOnSource` and `standaloneSql`).
 - **Dropped:** every id (`queryId`, `findingId` links, `subQuestionId` in queries, verified query ids and the names of who verified it), timings and `executedAt`, token usage, cost (`totals.costUsd`), `limits`, `reflections`, `located` internals, tool calls, discovery internals and traces.
 - The share view cannot call `answer-now`, cannot open traces and shows no "Investigate further".
 - Revoking the link removes access to the report as for any chat.

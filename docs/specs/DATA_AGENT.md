@@ -567,7 +567,7 @@ Every data answer carries `metadata.evidence`, an `Evidence` object built in cod
 | `filters[].resolvedFrom` | `empty_result_repair` when the empty-result probe's kept repair changed that literal; `value_index` when a value-index match of the pack has that dataset, field and value |
 | `metrics` | Pack metrics. `verbatim`: the expression after `normalizeSql` (`ontologies/verified-queries/verified-query-match.ts`) is in a statement, also compared with table qualifiers dropped on both sides (`SUM(orders.amount)` matches `SUM(o.amount)`). `adapted`: no statement holds it, but one names it as an output column (`AS <metric name>`). A metric neither applied nor named is not listed. `fingerprint` is the SHA-256 (hex) of the normalized expression |
 | `timeWindow` | The plan's time window |
-| `queries` | One per statement: `queryId` (`step-<stepId>`), `sql`, `engine` (`warehouse`), `rowCount`, `truncated`, `executedAt` (recorded by the Executor) |
+| `queries` | One per statement: `queryId` (the id of the step's `answer` entry in `metadata.executedQueries`, section 11; `step-<stepId>` on answers stored before DA4.20), `sql`, `engine` (`warehouse`), `rowCount`, `truncated`, `executedAt` (recorded by the Executor). The receipt links to the executed queries; it is not a second source of the panel's SQL |
 | `verifiedQuery` | The verified query the SQL matched (DA2.15): id, question, `verifiedBy` (display name of the person who saved it, never the email) and `verifiedAt` (when it was saved), read with the pack's verified examples |
 | `checks` | The verification report's checks (`name (step N)`, outcome, message), `join_check (step N)` (`ok` when the statement's joins were checked, `inconclusive` on the declaration alone), `sql_analysis (step N)` (`inconclusive`) for a statement that was not parsed, and `metric_conformance` (below) |
 | `caveats` | The message's final caveats |
@@ -684,8 +684,8 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 | `step_complete` | `stepId` | kept |
 | `step_result` | `stepId`, `columns`, `rows` (at most 50), `rowCount`, `truncated` | new |
 | `tool_start` | `phase`, `stepId`, `name` (`query_database`, `run_python`), `args`; a repaired query emits a second `tool_start` | kept |
-| `tool_end` | as above plus `result`; `query_database` also `warehouse` (`validateMs`, `connectMs`, `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`) and charts emit `create_chart` | changed |
-| `tool_error` | `name`, `error`, `warehouse` for queries | kept |
+| `tool_end` | as above plus `result`; `query_database` also `warehouse` (`validateMs`, `connectMs`, `executeMs`, `rows`, `truncated`, `reused`, `validateSkipped`, `repaired`), and (DA4.20) `queryId` and `executedQuery`, the `ExecutedQuery` record of the statement that answered the step, so the Insights panel fills live; charts emit `create_chart` | changed |
+| `tool_error` | `name`, `error`, `warehouse` for queries; a `query_database` statement that reached the warehouse and failed also carries `queryId` and `executedQuery` (DA4.20) | changed |
 | `join_check_failed` | `phase: 'sql_builder'`, `attempt` (1 or 2), `violations[]` | new |
 | `simple_check_failed` | `phase: 'validate'`, `attempt` (1 or 2), `violations[]` | new |
 | `route_escalated` | `phase` (`router` or `validate`), `reason` | new |
@@ -713,7 +713,8 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `datasetsUsed` | names of the datasets in the context pack | kept |
 | `plan` | `PlanArtifact` (complexity, which may be `information` with no steps, intent, metrics, dimensions, time window, filters, grain, steps with `chartType`, ambiguities, clarification fields, `followUpOf`) | kept |
 | `joinPlan` | `JoinPlanArtifact` version 2: `steps` (grounded steps: status, tree or alternatives, warnings, `relationshipsUsed`), `warnings`, `timings`; older messages have the earlier shape (`relevantDatasets`, `joinPaths`) | changed |
-| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile`, `emptyResultProbe` (`filters`, `unmatched`, `repaired`, `outcome` genuine_empty, repaired, unmatched or inconclusive, `unparsed`, `overCap`, `probeErrors`, `changes`, `probeMs`), `repairSuggestions`, `executedAt`, `metricRepair` (DA4.4) | changed |
+| `stepResults` | per step: `sqlResult` (row count, columns, the first 100 rows as text, `rowCap`, `truncated`), `pythonResult`, `chartSpec`, `chartCaveats`, `error`, `repaired`, `originalSql`, `repairedSql`, `reconcile`, `emptyResultProbe` (`filters`, `unmatched`, `repaired`, `outcome` genuine_empty, repaired, unmatched or inconclusive, `unparsed`, `overCap`, `probeErrors`, `changes`, `probeMs`), `repairSuggestions`, `executedAt`, `metricRepair` (DA4.4), `queryId` (DA4.20: the step's `answer` entry in `executedQueries`) | changed |
+| `executedQueries` | every statement that ran for the answer, in run order (DA4.20; below). Absent on older messages and on answers that ran no query | new |
 | `verificationReport` | `status` (`passed`, `failed`, `skipped`, `inconclusive`), `passed`, `checks[]` (code checks add `outcome`, `stepId`, `source`) | changed (`status`, code checks) |
 | `fanOut` | per SQL step: `stepId`, `classification`, `measureDatasets`, `reasons` | new |
 | `routing` | the tier, route, escalation and repairs (section 2); absent on older messages. Adds `conceptCoverage`, `ambiguousDate`, `repairSuggestions` and the `information` route and tier | changed |
@@ -732,7 +733,38 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `clarificationQuestions` | on a `clarification_needed` message | kept |
 | `error` | `no_datasets`, `planning_failed` on failed messages | kept |
 
-The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed` and `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`).
+The public share view strips ids, tool calls, token usage and discovery internals and keeps `plan`, `stepResults`, `verificationReport`, `dataLineage`, a reduced `joinPlan` (dataset names and descriptions and `joinPaths`), `cannotAnswer`, `caveats`, `durationMs`, `revisionsUsed`, `evidence` without ids, timings or names (`shareEvidence`: no `queries[].queryId` or `executedAt`, and `verifiedQuery` reduced to `question` and `verifiedAt`) and `executedQueries` reduced to `sql`, `kind`, `origin`, `rowCount`, plus `runnableOnSource` and `standaloneSql` so a combine statement can still be copied (`shareExecutedQueries`: no ids, step or finding links, timings, dialect or error).
+
+### Executed queries (DA4.20, #353)
+
+`metadata.executedQueries` is the one source of truth for the SQL a user sees and copies: the statements that ran, in run order, each with exactly the text sent to the engine after any repair. The SQL Queries section of the Insights panel, the evidence receipt's `queries[].queryId` and the research report link to these entries; none keeps a second copy of the SQL. Types in `agent/executed-queries/types.ts` (web mirror `ExecutedQuery` in `apps/web/src/types/index.ts`).
+
+```ts
+interface ExecutedQuery {
+  id: string;                                  // q1, q2, ... unique within the message
+  stepId: number | null; subQuestionId: string | null; findingId: string | null;
+  kind: 'answer' | 'reconcile' | 'probe' | 'corroboration' | 'combine';
+  origin: 'model' | 'compiled' | 'repaired' | 'code';
+  engine: 'warehouse' | 'duckdb';
+  dialect: string;                             // connection type (`postgresql`, ...); `duckdb` for file sources and DuckDB
+  sql: string;                                 // exactly the text sent to the engine, after any repair
+  runnableOnSource: boolean;                   // false for a DuckDB combine over finding tables
+  standaloneSql?: string;                      // combine only, see below
+  rowCount: number | null; truncated: boolean; // rowCount null when the statement failed
+  durationMs: number;                          // execution time; the dry run is not counted
+  executedAt: string;
+  error?: string;                              // the engine error of a statement that ran and failed
+}
+```
+
+- **How it is written.** `runValidatedQuery` takes an `onExecuted` callback, called once when the statement is sent for execution (after it ran or failed), with the text that ran. A statement stopped at its dry run never ran and is not listed. Every caller that runs a statement for an answer passes `ExecutedQueryRecorder.hook(...)` (`agent/executed-queries/recorder.ts`): the Executor's step query (`answer`), the fan-out reconcile query (`reconcile`), and the empty-result probe's probe and evidence queries (`probe`, origin `code`) and its literal repair (origin `repaired`). The record never changes the query's outcome, and nothing in it is logged.
+- **Origin.** `model` for text the model wrote; `repaired` when the one repair (dry-run failure or metric conformance) or the empty-result literal repair changed it, or code changed a model-written reconcile query's literals to follow that repair; `code` for statements built in code (probes, later corroboration totals). `compiled` is accepted for a later SQL compiler; nothing produces it yet.
+- **Kind.** `answer` and `combine` make the answer; `reconcile`, `probe` and `corroboration` support it. When the empty-result probe repairs a step, the repaired statement becomes the step's `answer` and the first, empty statement becomes a supporting `probe`. `StepResult.queryId` names the step's `answer` entry.
+- **Revisions.** A failed verification re-runs the Executor; the list then holds the statements of the attempt the answer comes from (the state field is replaced). Ids keep counting across attempts, so an id streamed live is never reused within the answer.
+- **Combine and `standaloneSql`.** A DuckDB combine (#345) reads temporary `finding_<id>` tables and has `engine: 'duckdb'`, `runnableOnSource: false`. `attachStandaloneSql` (`agent/executed-queries/standalone-sql.ts`) builds one statement the user can run on the warehouse: the dependencies' SQL as CTEs named `finding_<id>`, then the combine statement (its own `WITH` merged into the same clause). It is built only when every dependency ran on the run's warehouse (same dialect, `runnableOnSource`), succeeded and was not truncated (a truncated finding table holds only the capped rows), the combine reads only dependency tables and is not recursive, the source is not a file source, and, on SQL Server, no dependency has its own `WITH` or an `ORDER BY`. It is kept only when a dry run on the warehouse passes (`warehouseDryRun`: the read-only validator and the driver's dry run, never an execution; a skipped dry run does not count). Otherwise `standaloneSql` is absent and the panel says: "This step ran on combined results. Run the queries above first; it cannot run on your database as one statement." The builder is pure and is called by the combine stage of #345.
+- **Older messages** have no `executedQueries`: the panel falls back to the trace parser, unchanged, and the evidence receipt keeps `step-<stepId>` ids.
+
+Tests: `agent/executed-queries/__tests__/` (the Standard answer, repair, reconcile, failed and stopped statements, ids across revisions, the evidence link, the share view; the builder and the same rows on the DuckDB copy of the fixture), the empty-result probe spec (supporting probes and the repaired answer), and `test/standalone-sql.pg.integration.spec.ts` (opt-in `STANDALONE_SQL_IT=1`: the standalone statement returns the combine's rows on the PostgreSQL fixture warehouse).
 
 ---
 
@@ -773,6 +805,8 @@ Prompts in traces contain what the model saw, including schema text and value-in
 ### The Insights panel
 
 `AgentInsightsPanel` (web) shows, live while streaming and from stored metadata afterwards: the dataset discovery summary (retrieval mode, matched datasets, timings), the **Grounding** section (join status per step, tree edges with the relationships the SQL used, alternatives, warnings, retrieval hits), the execution plan, a collapsible card per phase, the SQL queries that ran, the LLM traces (`LlmTracesSection`, with a dialog for the full prompt and response), the join graph (`JoinGraphDialog`), the verification checks and the data lineage, plus token totals and duration. A live `step_result` shows in `StepResultPreview` before the answer arrives.
+
+The **SQL Queries** section (DA4.20) reads `metadata.executedQueries` (section 11), and live the `executedQuery` of each `query_database` `tool_end`; a message stored before DA4.20 falls back to the trace parser (`extractSqlQueriesFromTraces`), unchanged. One entry per query with its label (step or sub-question), a chip for `kind` and for `origin` ("Compiled", "Repaired"), row count and duration, and a **Copy** button (copies `standaloneSql` when present, else `sql`); **Copy all** copies the `answer` and `combine` queries in order, each after a comment line naming it. In a research message the queries are grouped by finding; `probe`, `corroboration` and `reconcile` queries are collapsed under "Supporting queries".
 
 ---
 
