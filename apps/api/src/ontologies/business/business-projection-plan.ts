@@ -170,7 +170,11 @@ export function buildBusinessProjection(input: ProjectionInput, only?: ReadonlyS
   // Counts over the whole layer.
   const linkCount = new Map<string, number>();
   const neighbours = new Map<string, Set<string>>();
-  const statuses = new Map(docs.map((d) => [d.name, deriveStatus(d, mappingOf.get(d.name) ?? null, model, docs)]));
+  // Name to type, first declaration winning as a search of the array would: one
+  // lookup per role instead of a scan of the layer (BO.18).
+  const types = new Map<string, ConceptDocument['type']>();
+  for (const d of docs) if (!types.has(d.name)) types.set(d.name, d.type);
+  const statuses = new Map(docs.map((d) => [d.name, deriveStatus(d, mappingOf.get(d.name) ?? null, model, types)]));
   for (const doc of docs) {
     const st = statuses.get(doc.name)!;
     for (const rel of st.relationships) {

@@ -8,6 +8,7 @@
  * Lazy-loaded by the ontology page (the graph library is its own chunk).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Box, Button, Chip, Divider, Paper, ToggleButton, ToggleButtonGroup, Typography, alpha, useTheme } from '@mui/material';
 import {
   AccountTreeOutlined as GraphIcon,
@@ -31,10 +32,10 @@ import {
   countBusinessElements,
 } from './businessGraphModel';
 import type { BusinessView } from './businessGraphModel';
-import { buildBusinessLegend, buildBusinessStylesheet, toBusinessCardElements } from './businessGraphStyle';
+import { FAR_ZOOM, buildBusinessLegend, buildBusinessStylesheet, toBusinessCardElements } from './businessGraphStyle';
 import { CardLabelLayer } from './CardLabelLayer';
 import { GraphToolbar } from './GraphToolbar';
-import type { GraphEntry, GraphViewMode } from './GraphToolbar';
+import type { GraphEntry, GraphViewMode, ToolbarAction } from './GraphToolbar';
 
 export type NeighbourhoodDepth = 1 | 2 | 3;
 export const NEIGHBOURHOOD_DEPTHS: NeighbourhoodDepth[] = [1, 2, 3];
@@ -66,6 +67,34 @@ export interface BusinessGraphProps {
   unconnected?: UnconnectedShelf | null;
   /** "Show all" in the shelf: the Browse filter (BO.12). Hidden when absent. */
   onShowAllUnconnected?: () => void;
+  // --- BO.12 (scale views) ---
+  /** Entries enabled on the entry switch. */
+  availableEntries?: GraphEntry[];
+  /** The toolbar's search control (search by meaning). */
+  search?: ReactNode;
+  /** Replaces the count text ("Showing 10 of 412 concepts"). */
+  countText?: string;
+  /** Extra toolbar buttons, after "Re-arrange". */
+  toolbarActions?: ToolbarAction[];
+  /** A relationship key (`Owner.name`) to highlight: the search result chosen. */
+  highlightRelationship?: string | null;
+}
+
+/** Mark relationship elements of `key` (lines and relationship nodes) as the search hit. */
+export function markSearchHit(cy: Core, key: string | null | undefined): void {
+  cy.elements().removeClass('search-hit');
+  if (!key) return;
+  cy.elements()
+    .filter((el) => (el.data() as Record<string, unknown>).relationshipKey === key)
+    .addClass('search-hit');
+}
+
+/** Concepts become dots below FAR_ZOOM (the level of detail of BO.12). */
+export function applyLevelOfDetail(cy: Core): void {
+  const far = cy.zoom() < FAR_ZOOM;
+  const concepts = cy.nodes().filter((el) => (el.data() as Record<string, unknown>).kind === 'concept');
+  if (far) concepts.addClass('far');
+  else concepts.removeClass('far');
 }
 
 interface HoverCard {
@@ -215,6 +244,11 @@ export function BusinessGraph({
   onExpandGroup,
   unconnected,
   onShowAllUnconnected,
+  availableEntries,
+  search,
+  countText: countTextOverride,
+  toolbarActions = [],
+  highlightRelationship,
 }: BusinessGraphProps) {
   const theme = useTheme();
   const fontFamily = graphFontFamily(theme);
@@ -237,7 +271,7 @@ export function BusinessGraph({
   const stylesheet = useMemo(() => buildBusinessStylesheet(theme), [theme]);
   const legend = useMemo(() => buildBusinessLegend(businessLegendEntries(model), theme), [model, theme]);
   const counts = countBusinessElements(model);
-  const countText = businessCountText(counts, view, neighbourhood.truncated);
+  const countText = countTextOverride ?? businessCountText(counts, view, neighbourhood.truncated);
 
   const handleCy = useCallback((instance: Core | null) => {
     setCy(instance);
@@ -250,7 +284,15 @@ export function BusinessGraph({
     instance.on('mouseover', 'edge.link, edge.loop, edge.role, node.relationshipNode, node.concept', show);
     instance.on('mouseout', 'edge, node', hide);
     instance.on('viewport', hide);
+    instance.on('zoom', () => applyLevelOfDetail(instance));
   }, []);
+
+  // After every redraw: the search hit and the level of detail.
+  useEffect(() => {
+    if (!cy) return;
+    markSearchHit(cy, highlightRelationship);
+    applyLevelOfDetail(cy);
+  }, [cy, elements, highlightRelationship]);
 
   const handleNodeTap = useCallback(
     (data: Record<string, unknown>) => {
@@ -312,6 +354,8 @@ export function BusinessGraph({
               onViewChange={onViewChange}
               entry={entry}
               onEntryChange={onEntryChange}
+              availableEntries={availableEntries}
+              search={search}
               onFit={() => fitGraph(cy)}
               onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
               onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
@@ -328,6 +372,7 @@ export function BusinessGraph({
                     ]
                   : []),
                 { key: 'relayout', label: 'Re-arrange', Icon: RelayoutIcon, onClick: relayout },
+                ...toolbarActions,
               ]}
               countText={countText}
             />

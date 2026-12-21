@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, Suspense, lazy } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Box,
   Paper,
@@ -21,6 +21,13 @@ import { usePermissions } from '../hooks/usePermissions';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { ImportBusinessDialog } from '../components/ontologies/business/ImportBusinessDialog';
 import type { MetricGroupSelection } from '../components/ontologies/OntologyGraph';
+
+// The Glossary tab (BO.12): its own chunk, loaded when opened.
+const GlossaryPanel = lazy(() => import('../components/ontologies/business/GlossaryPanel'));
+
+/** Page sections; the URL's `?section=` (the Graph tab when absent). */
+type Section = 'graph' | 'glossary' | 'verified';
+const SECTIONS: Section[] = ['graph', 'glossary', 'verified'];
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, PageHeader, StatusChip, useConfirm, type PageAction } from '../ui';
 
 /** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
@@ -54,7 +61,11 @@ export default function OntologyDetailPage() {
   const [rebuilding, setRebuilding] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [tab, setTab] = useState<'graph' | 'verified'>('graph');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const sectionParam = searchParams.get('section') as Section | null;
+  const tab: Section = sectionParam && SECTIONS.includes(sectionParam) ? sectionParam : 'graph';
+  // A section starts clean: the other sections' URL state is dropped.
+  const setTab = (next: Section) => setSearchParams(next === 'graph' ? {} : { section: next }, { replace: true });
   const [verifiedReloadKey, setVerifiedReloadKey] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   /** Bumped after an import: the graph panel loads the business model again. */
@@ -313,13 +324,27 @@ export default function OntologyDetailPage() {
       {ontology.status !== 'creating' && (
         <Tabs
           value={tab}
-          onChange={(_e, value: 'graph' | 'verified') => setTab(value)}
+          onChange={(_e, value: Section) => setTab(value)}
+          variant="scrollable"
+          allowScrollButtonsMobile
           aria-label="Ontology sections"
           sx={{ flex: 'none', mb: 1, borderBottom: 1, borderColor: 'divider' }}
         >
           <Tab value="graph" label="Graph" />
+          <Tab value="glossary" label="Glossary" />
           <Tab value="verified" label="Verified queries" />
         </Tabs>
+      )}
+
+      {tab === 'glossary' && ontology.status !== 'creating' && (
+        <Suspense fallback={<CardSkeleton rows={3} />}>
+          <GlossaryPanel
+            ontologyId={ontology.id}
+            ontologyName={ontology.name}
+            q={searchParams.get('gq') ?? ''}
+            onSearch={(gq) => setSearchParams(gq ? { section: 'glossary', gq } : { section: 'glossary' }, { replace: true })}
+          />
+        </Suspense>
       )}
 
       {tab === 'verified' && ontology.status !== 'creating' && (

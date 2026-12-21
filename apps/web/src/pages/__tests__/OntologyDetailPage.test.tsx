@@ -450,6 +450,23 @@ describe('OntologyDetailPage - RDF Export', () => {
     expect(getNeighbourhood).toHaveBeenCalledWith('test-ontology-id', 'Order', expect.anything());
   });
 
+  it('opens the Glossary tab from the URL (?section=glossary) and goes back to the graph', async () => {
+    vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+    render(
+      <MemoryRouter initialEntries={['/?section=glossary']}>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('tab', { name: 'Glossary' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('No concepts yet')).toBeInTheDocument();
+    expect(listConcepts).toHaveBeenCalledWith('test-ontology-id', expect.objectContaining({ sort: 'name', pageSize: 100 }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Graph' }));
+    expect(await screen.findByTestId('mock-business-graph')).toBeInTheDocument();
+  });
+
   it('draws the dataset graph in the Physical view (?view=physical)', async () => {
     vi.mocked(getOntology).mockResolvedValue(mockReadyOntology);
     vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);

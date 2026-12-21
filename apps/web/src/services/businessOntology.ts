@@ -5,7 +5,7 @@
 //
 // Shapes: BO.4 (#206) `GET /business`, `GET /business/concepts/:name`;
 // BO.5 (#207) `POST /business/seed`; BO.6 (#208) status on concepts and
-// relationships; BO.7 (#209) the slice endpoints.
+// relationships; BO.7 (#209) the slice endpoints; BO.8 (#210) search.
 import { api } from './api';
 
 const enc = encodeURIComponent;
@@ -140,13 +140,17 @@ export interface ConceptMappingResponse {
 // --- GET /business/summary (BO.7) ---------------------------------------------
 
 export interface BusinessSummary {
+  /** Entity concepts. */
   concepts: number;
   valueTypes: number;
   attributes: number;
   links: number;
+  /** Concepts without a domain are counted under "Unassigned". */
   domains: Array<{ name: string; concepts: number; attention: { none: number; partial: number; conflicting: number } }>;
+  /** Links between two different domains, counted once per pair. */
   domainLinks: Array<{ from: string; to: string; count: number }>;
   status: Record<MappingStatus, number>;
+  /** Entity concepts with no link to another concept (the "Not connected" filter of Browse). */
   notConnected: number;
   calculated: number;
 }
@@ -158,34 +162,53 @@ export interface BusinessOverview {
   /** Index into `domains`, per concept. */
   domain: number[];
   degree: number[];
-  /** Index into MAPPING_STATUSES (or -1 for none), per concept. */
+  /** A code of OVERVIEW_STATUSES per concept; -1 without status (calculated). */
   status: number[];
+  /** Domain names, in summary order. */
   domains: string[];
-  /** Flat index pairs: [a0, b0, a1, b1, ...]. */
+  /** Flat index pairs into `names`: [a0, b0, a1, b1, ...]. */
   links: number[];
+}
+
+/** `overview.status` codes: the index is the code (0 none, 1 partial, 2 conflicting, 3 mapped). */
+export const OVERVIEW_STATUSES: MappingStatus[] = ['none', 'partial', 'conflicting', 'mapped'];
+
+/** The status of an `overview.status` code; null for -1 (or an unknown code). */
+export function overviewStatus(code: number): MappingStatus | null {
+  return OVERVIEW_STATUSES[code] ?? null;
 }
 
 // --- GET /business/concepts (BO.7) ---------------------------------------------
 
 export interface ConceptListRow {
   name: string;
+  type: 'entity' | 'value';
   displayName: string | null;
   domain: string | null;
+  /** Supertypes, nearest first (transitive). */
   kindOf: string[];
   /** First 160 characters of the description. */
   summary: string | null;
   linkCount: number;
   attributeCount: number;
+  /** Links plus "kind of" edges: how connected the concept is. */
+  degree: number;
   status: MappingStatus | null;
+  statusReason: MappingStatusReason | null;
   calculated: boolean;
+  /** Not in the BO.7 row; shown by the Glossary when the API returns it. */
+  synonyms?: string[];
 }
 
 export interface ConceptListQuery {
   page?: number;
   pageSize?: number;
+  /** Prefix or contains, case-insensitive, on name, display name and synonyms. */
   q?: string;
+  /** A domain name; `Unassigned` matches concepts without one. */
   domain?: string;
-  status?: MappingStatus;
+  /** One status or several (sent comma-separated). */
+  status?: MappingStatus | MappingStatus[];
   kindOf?: string;
   calculated?: boolean;
   connected?: boolean;
@@ -198,6 +221,7 @@ export interface ConceptListPage {
   total: number;
   page: number;
   pageSize: number;
+  totalPages: number;
 }
 
 // --- GET /business/concepts/:name/neighbourhood (BO.7) --------------------------
@@ -214,7 +238,12 @@ export interface NeighbourhoodMember {
   status?: MappingStatus | null;
 }
 
-export interface NeighbourhoodConcept extends ConceptListRow {
+export interface NeighbourhoodConcept extends Omit<ConceptListRow, 'type' | 'degree' | 'statusReason'> {
+  type?: 'entity' | 'value';
+  degree?: number;
+  statusReason?: MappingStatusReason | null;
+  /** Hops from the centre (0 for the centre). */
+  depth?: number;
   /** Flags (relationships with no additional role), shown as chips on the card. */
   flags?: NeighbourhoodMember[];
   /** Attributes, shown inside the card (BO.10 lists them in the drawer). */
@@ -264,6 +293,8 @@ export interface Neighbourhood {
   relationships: NeighbourhoodRelationship[];
   groups: NeighbourhoodGroup[];
   truncated: boolean;
+  /** Distinct concepts within `depth` of the centre, groups expanded and nothing cut (centre included). */
+  total?: number;
 }
 
 export interface NeighbourhoodQuery {
@@ -275,6 +306,7 @@ export interface NeighbourhoodQuery {
 
 // --- GET /business/hierarchy (BO.7) ---------------------------------------------
 
+/** One row of a hierarchy level; a concept with several parents is listed under each. */
 export interface HierarchyNode {
   name: string;
   displayName: string | null;
@@ -283,16 +315,64 @@ export interface HierarchyNode {
   parents: string[];
 }
 
+export interface HierarchyLevel {
+  rows: HierarchyNode[];
+  /** Rows of the level before `limit` (the X-Total-Count header). */
+  total: number;
+}
+
+// --- GET /business/search (BO.8) ------------------------------------------------
+
+export type BusinessSearchType = 'concept' | 'relationship' | 'kpi' | 'rule';
+export type BusinessSearchMatch = 'meaning' | 'name' | 'synonym' | 'sentence';
+
+export const BUSINESS_SEARCH_TYPES: BusinessSearchType[] = ['concept', 'relationship', 'kpi', 'rule'];
+/** Shortest query the API accepts. */
+export const BUSINESS_SEARCH_MIN_QUERY = 2;
+export const BUSINESS_SEARCH_MAX_QUERY = 200;
+
+export interface BusinessSearchResult {
+  type: BusinessSearchType;
+  /** Concept name, relationship `Owner.name`, KPI name, or rule key. */
+  key: string;
+  title: string;
+  subtitle: string | null;
+  snippet: string | null;
+  /** Normalised to (0, 1]. */
+  score: number;
+  matchedBy: BusinessSearchMatch;
+  /** The concept to centre the graph on; null when there is none (an ontology rule). */
+  concept: string | null;
+}
+
+export interface BusinessSearchResponse {
+  results: BusinessSearchResult[];
+  tookMs: number;
+  /** `lexical` when search by meaning is unavailable: name matches only. */
+  mode: 'hybrid' | 'lexical';
+}
+
+export interface BusinessSearchQuery {
+  q: string;
+  types?: BusinessSearchType[];
+  /** 1 to 50; default 20. */
+  limit?: number;
+}
+
 // --- helpers --------------------------------------------------------------------
 
 function base(ontologyId: string): string {
   return `/ontologies/${enc(ontologyId)}/business`;
 }
 
-function queryString(params: Record<string, string | number | boolean | undefined | null>): string {
+function queryString(params: Record<string, string | number | boolean | string[] | undefined | null>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value)) {
+      if (value.length > 0) search.set(key, value.join(','));
+      continue;
+    }
     search.set(key, String(value));
   }
   const text = search.toString();
@@ -333,8 +413,27 @@ export function getNeighbourhood(
   return api.get<Neighbourhood>(`${base(ontologyId)}/concepts/${enc(name)}/neighbourhood${queryString({ ...query })}`);
 }
 
-export function getHierarchy(ontologyId: string, parent?: string): Promise<HierarchyNode[]> {
-  return api.get<HierarchyNode[]>(`${base(ontologyId)}/hierarchy${queryString({ parent })}`);
+/** One level of the "kind of" hierarchy: the roots without `parent`. */
+export async function getHierarchy(ontologyId: string, parent?: string, limit?: number): Promise<HierarchyLevel> {
+  let header: string | null = null;
+  const rows = await api.get<HierarchyNode[]>(`${base(ontologyId)}/hierarchy${queryString({ parent, limit })}`, {
+    onResponse: (res) => {
+      header = res.headers.get('X-Total-Count');
+    },
+  });
+  const total = header === null ? NaN : Number(header);
+  return { rows, total: Number.isFinite(total) ? total : rows.length };
+}
+
+/**
+ * Search by meaning (BO.8): grouped by the caller. 429 carries
+ * `details.retryAfterSeconds`. Pass `signal` to drop a stale request.
+ */
+export function searchBusiness(ontologyId: string, query: BusinessSearchQuery, signal?: AbortSignal): Promise<BusinessSearchResponse> {
+  return api.get<BusinessSearchResponse>(
+    `${base(ontologyId)}/search${queryString({ q: query.q, types: query.types, limit: query.limit })}`,
+    { signal },
+  );
 }
 
 /** Create the draft business model from the semantic model (BO.5, `ontologies:write`). */
@@ -346,11 +445,11 @@ export function seedBusinessModel(
 }
 
 /**
- * The concept to open first in Explore: the most connected entity concept
- * (until BO.12 adds Domains), or null when the model has none.
+ * The concept to open first in Explore: the most connected entity concept,
+ * of one domain when given (`Unassigned` for none), or null when there is none.
  */
-export async function getMostConnectedConcept(ontologyId: string): Promise<string | null> {
-  const page = await listConcepts(ontologyId, { sort: 'degree', pageSize: 1, type: 'entity' });
+export async function getMostConnectedConcept(ontologyId: string, domain?: string): Promise<string | null> {
+  const page = await listConcepts(ontologyId, { sort: 'degree', pageSize: 1, type: 'entity', domain });
   return page.items[0]?.name ?? null;
 }
 
