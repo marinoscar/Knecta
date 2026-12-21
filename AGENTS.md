@@ -585,6 +585,10 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
+- `ontology_business_models` - Business layer root per ontology (Ossie 0.3.0.dev0: name, description, ai_context, prefixes, rules, annotations, layer version; cascade with the ontology)
+- `ontology_concepts` - Business concepts (entity or value type, extends, identifiers, rules, iri, annotations; read copies of `knecta:domain`/`display_name`/`synonyms`; origin, review status; unique name per ontology)
+- `ontology_concept_relationships` - Relationships grouped under the concept that plays the first role (roles, multiplicity, verbalizations; cascade with the concept)
+- `ontology_concept_mappings` - One Ossie concept mapping per concept (object and link mappings over `dataset.field` of the semantic model)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider)
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)

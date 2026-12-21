@@ -1,6 +1,6 @@
 # Ontology Feature Specification
 
-> Planned: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Nothing in it is built yet; this spec describes the current graph.
+> In progress: a business layer (concepts, relationships, mappings, Business/Mapping/Physical views) is designed in [ONTOLOGY-EXPERIENCE.md](../ONTOLOGY-EXPERIENCE.md), epic [#202](https://github.com/marinoscar/knecta/issues/202). Its storage, types and validator exist ([Business layer](#business-layer)); its API, graph projection and screens are not built yet. The rest of this spec describes the current graph.
 
 ## Table of Contents
 
@@ -18,6 +18,7 @@
 11. [File Inventory](#file-inventory)
 12. [Testing](#testing)
 13. [Configuration](#configuration)
+14. [Business layer](#business-layer)
 
 ---
 
@@ -888,6 +889,67 @@ The Planner and SQL Builder prompts get a **Column Values** section (`apps/api/s
 ### Privacy
 
 Values are warehouse data copied into Knecta: read only through the ontology (`ontologies:read` for the status, which never includes values); never logged or audited; LLM traces store the prompts and therefore contain the values listed there; deleted with the ontology and when the switch is turned off. See `docs/SECURITY-ARCHITECTURE.md`, "Stored warehouse values".
+
+---
+
+## Business layer
+
+Epic [#202](https://github.com/marinoscar/knecta/issues/202), issue BO.3. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+
+Invariants (epic 4.1):
+
+1. **The physical graph is untouched.** `Dataset`, `Field`, `Metric`, `HAS_FIELD`, `RELATES_TO`, `USES`, the join path resolver and `checkAllQueryJoins` do not change. A join in generated SQL is still a declared relationship of the semantic model.
+2. **Postgres is the source of truth of the business layer; Neo4j holds a projection of it.** The projection is rebuilt from Postgres, never edited in place.
+3. **A rebuild of the physical graph never deletes or changes a concept.** It re-validates mappings and re-projects.
+4. **Mapping status is derived in code** from the mapping and the current semantic model. Nobody types a status.
+5. **Only a signed-in user with `ontologies:write` creates or changes a concept, a relationship or a mapping**, through the business API. No agent node, MCP tool, model output or job does, except the deterministic seed at ontology creation, which writes drafts only.
+6. **No LLM call navigates the business layer.** Concepts reach a prompt only through the grounding service.
+7. **Audit entries hold ids and names**, never descriptions, expressions or search text.
+
+### Storage
+
+Four tables (`apps/api/prisma/schema.prisma`, migration `add_business_ontology_layer`). Each also has `id`, `created_at`, `updated_at`, `created_by_user_id` and `updated_by_user_id` (set null when the user is deleted). Every row is deleted with its ontology.
+
+| Table | Columns | Keys and indexes |
+|---|---|---|
+| `ontology_business_models` | `ontology_id` (cascade), `name`, `description`, `ai_context` JSON, `prefixes` JSON, `requires` text[], `annotations` JSON, `spec_version` (`0.3.0.dev0`), `version` int (incremented on every change to the layer) | unique `ontology_id` |
+| `ontology_concepts` | `ontology_id` (cascade), `name`, `type` (`entity` \| `value`), `description`, `extends`, `identify_by`, `derived_by`, `requires` (text[]), `iri`, `annotations` JSON, read-optimised copies `domain`, `display_name`, `synonyms` text[] taken from the annotations, `origin` (`seeded` \| `user` \| `import`), `review_status` (`draft` \| `reviewed`), `position`, `version` int (for `If-Match` on edits) | unique (`ontology_id`, `name`); index (`ontology_id`, `domain`), (`ontology_id`, `type`) |
+| `ontology_concept_relationships` | `concept_id` (cascade), `ontology_id` (cascade), `name`, `description`, `roles` JSON (`[{ concept, name?, annotations? }]`), `multiplicity` (`many_to_one` \| `one_to_one` \| null for many to many), `verbalizes` text[] (check: at least one), `derived_by`, `requires`, `iri`, `annotations` JSON, `position` | unique (`concept_id`, `name`); index `ontology_id` |
+| `ontology_concept_mappings` | `ontology_id` (cascade), `concept_id` (cascade), `object_mappings` JSON, `link_mappings` JSON (both in the Ossie mapping shape) | unique `concept_id`; index `ontology_id` |
+
+Knecta-only data goes in `annotations` with a `knecta:` prefix: `knecta:domain`, `knecta:display_name`, `knecta:synonyms`, `knecta:preferred_source` (`knectaAnnotations(doc)` reads them). Annotations are stored whole, so keys Knecta does not know survive import and export. Mapping expressions reference the stored semantic model as `dataset.field`.
+
+### Code
+
+All in `apps/api/src/ontologies/business/`, pure (no I/O):
+
+| File | Exports |
+|---|---|
+| `business.types.ts` | `OntologyDocument`, `ConceptDocument`, `RelationshipDocument`, `RoleDocument`, `MappingDocument`, `ConceptMapping`, `ObjectMapping`, `LinkMapping`, `ReferentMapping`, `DocumentReference`, `Problem`, the row shapes, `OSSIE_SPEC_VERSION`, `BUILT_IN_CONCEPTS`, `KNECTA_ANNOTATION` |
+| `business-validator.ts` | `validateBusinessModel({ ontology, mapping?, semanticModel? })`, `isValid`, `classifyRelationship(rel, concepts)`, `knectaAnnotations(doc)`, `closestName` |
+| `business-expressions.ts` | `expressionFieldRefs(expression)` (`dataset.field` references; string literals skipped), `indexSemanticModel(model)` |
+| `business-rows.ts` | `conceptToRow` / `rowToConcept`, `relationshipToRow` / `rowToRelationship`, `ontologyToBusinessModelRow` / `businessModelRowToOntology`, `conceptMappingToRow` / `rowToConceptMapping`, `buildMappingDocument` |
+
+`classifyRelationship` returns `flag` (no additional role), `link` (an additional role played by an entity type, or `Any`) or `attribute` (every additional role played by a value type, a built-in value type or an undeclared name).
+
+### Validation
+
+`validateBusinessModel` takes the whole ontology document after the change, an optional mapping document and the optional stored semantic model (`{ semantic_model: [{ datasets }] }` or `{ datasets }`). It returns `{ problems }`, each `{ severity, code, message, path, document, suggestion? }`: `path` is a JSON pointer into `document` (`ontology` or `mapping`) so the editor can find the line, and `suggestion` is the closest declared name for an unknown reference. An error blocks a save; a warning does not.
+
+| Check | Code | Severity |
+|---|---|---|
+| Shape: required keys (`name`, `type`, `verbalizes`; mapping `version`, `name`, `ontology_ref`, `semantic_model_ref`, `concept_mappings`), types and enums, non-empty strings, no repeated list entry, no unknown key, `version` is `0.3.0.dev0`, `knecta:` annotations of the right type. Deprecated `ontology_mappings` and an empty concept list are warnings. | `shape` | error |
+| Concept names unique and not a built-in; relationship names unique within a concept; one concept mapping per concept | `duplicate_name` | error |
+| `extends`, `roles[].concept`, `identify_by` name a declared concept, an inherited or own relationship, or a built-in; the closest name is suggested | `unknown_reference` | error |
+| An entity type extends only entity types; a value type extends no entity type and reaches a built-in value type; no cycle in `extends` | `bad_extends` | error |
+| `{Concept}` and `{Concept:role}` placeholders in `verbalizes` name a role of the relationship (error); every role appears in at least one pattern (warning) | `bad_verbalization` | error / warning |
+| A concept playing two roles has a role `name` on the second, and two roles never share concept and name | `ambiguous_role` | error |
+| `OneToOne` only with exactly one additional role (error); `ManyToOne` with no additional role (warning) | `bad_multiplicity` | error / warning |
+| `iri` is a full IRI or a `prefix:local` whose prefix is declared; prefix values are full IRIs | `bad_iri` | error |
+| `identify_by` entries are binary relationships of the concept or a supertype | `bad_identifier` | error |
+| Mapping: `concept` exists (error); relationship names exist, a bare name resolved on the concept in context (the mapped concept, an object mapping's `concept`, or the last role of the enclosing relationship) and `Concept.name` on that concept (error); every `dataset.field` in an expression exists in the semantic model, compared case-insensitively (warning, it feeds the mapping status) | `unknown_mapping_target` | error / warning |
+
+Expressions in `requires` and `derived_by` are stored and checked for shape only; they are not evaluated. Tests: `business-validator.spec.ts` (the Ossie examples `flights`, `people`, `sap_business_partner` in `apps/api/test/fixtures/ossie/` pass with no problem; one failing fixture per check), `business-rows.spec.ts` (round trip, unknown annotations kept) and the opt-in `test/business-layer-cascade.pg.integration.spec.ts` (cascades, unique keys and the verbalization check against a real PostgreSQL; set `BUSINESS_IT_DATABASE`).
 
 ---
 
