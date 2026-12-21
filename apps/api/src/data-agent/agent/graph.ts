@@ -170,7 +170,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.information.enabled))
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate, guards.information.enabled))
       .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {
