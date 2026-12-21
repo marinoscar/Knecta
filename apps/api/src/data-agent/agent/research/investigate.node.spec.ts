@@ -91,6 +91,27 @@ const SQ: Record<string, { text: string; sql: string; datasets: string[]; column
     datasets: ['orders'],
     columns: ['orders'],
   },
+  // #345: push-down, one statement with the dependency as a CTE
+  total_2023: {
+    text: 'How many orders were placed in 2023 across all segments?',
+    sql: `WITH finding_sq1 AS (${"SELECT c.segment, COUNT(*) AS orders_2023 FROM knecta_bench.orders o JOIN knecta_bench.customers c ON o.customer_id = c.customer_id WHERE o.order_date >= DATE '2023-01-01' AND o.order_date < DATE '2024-01-01' GROUP BY c.segment"}) SELECT SUM(orders_2023) AS total_2023 FROM finding_sq1`,
+    datasets: ['orders', 'customers'],
+    columns: ['total_2023'],
+  },
+  // #345: a push-down the warehouse rejects (no CTEs), so the change is combined in DuckDB
+  change_combined: {
+    text: 'By how many orders did each customer segment change from 2023 to 2024?',
+    sql: 'SELECT segment, orders_2024 - orders_2023 AS change FROM finding_sq1 JOIN finding_sq2 USING (segment)',
+    datasets: ['orders', 'customers'],
+    columns: ['segment', 'change'],
+  },
+  // #345: depends on a DuckDB result; the Router must never see it
+  top_growth: {
+    text: 'Which customer segment grew the most from 2023 to 2024?',
+    sql: 'unused',
+    datasets: ['orders'],
+    columns: ['segment'],
+  },
   broken: {
     text: 'How many orders per store?',
     sql: 'SELECT store_id, COUNT(*) AS orders FROM knecta_bench.orders GROUP BY store_id',
@@ -131,12 +152,22 @@ function brief(subQuestions: ResearchSubQuestion[]): ResearchBrief {
 type Reflection = { decision: 'continue' | 'add' | 'drop' | 'stop'; reason?: string; add?: any[]; drop?: string[] };
 const raw = { usage_metadata: { input_tokens: 1000, output_tokens: 200, total_tokens: 1200 } };
 
+/** Combine statements the stub model writes, by sub-question text (#345). */
+const COMBINE_SQL: Record<string, string> = {
+  [SQ.change_combined.text]:
+    'SELECT a.segment, b.orders_2024 - a.orders_2023 AS change FROM finding_sq1 a JOIN finding_sq2 b USING (segment) ORDER BY a.segment',
+  [SQ.top_growth.text]: 'SELECT segment FROM finding_sq3 ORDER BY change DESC, segment LIMIT 1',
+};
+
 function buildLlm(reflections: Reflection[] = []) {
   const queue = [...reflections];
   const reflectCalls: any[] = [];
+  const routerCalls: any[] = [];
+  const combineCalls: any[] = [];
   const structured = (name: string) => ({
     invoke: jest.fn(async (messages: any[]) => {
       if (name === 'route_question') {
+        routerCalls.push(messages);
         const text = String(messages[1].content);
         const entry = Object.values(SQ).find((s) => s.text === text);
         if (!entry) throw new Error('unknown sub-question');
@@ -178,10 +209,19 @@ function buildLlm(reflections: Reflection[] = []) {
   return {
     llm: {
       withStructuredOutput: jest.fn((_s: unknown, opts: { name: string }) => structured(opts.name)),
-      invoke: jest.fn(async () => ({ content: 'SELECT 1', ...raw })),
+      invoke: jest.fn(async (messages: any[]) => {
+        const step = /^Step: (.*)$/m.exec(String(messages?.[1]?.content ?? ''))?.[1];
+        if (step && COMBINE_SQL[step]) {
+          combineCalls.push(messages);
+          return { content: '```sql\n' + COMBINE_SQL[step] + '\n```', ...raw };
+        }
+        return { content: 'SELECT 1', ...raw };
+      }),
       bindTools: jest.fn(),
     },
     reflectCalls,
+    routerCalls,
+    combineCalls,
   };
 }
 
@@ -247,7 +287,7 @@ function setup(opts: {
   const emit = (e: any) => events.push(e);
   const model = opts.model ?? { provider: 'openai', name: 'test-model' };
   const tracer = new DataAgentTracer('msg-1', model.provider, model.name, undefined, tagSubQuestionEvents(emit));
-  const { llm, reflectCalls } = buildLlm(opts.reflections);
+  const { llm, reflectCalls, routerCalls, combineCalls } = buildLlm(opts.reflections);
   const discovery = opts.discovery ?? buildDiscovery();
   const budget = new ResearchBudget({ ...LIMITS, ...opts.limits }, { signal: opts.signal, now: opts.now });
   const locateCalls: LocateSubQuestionInput[] = [];
@@ -293,7 +333,7 @@ function setup(opts: {
   });
   const run = (b: ResearchBrief) =>
     node({ brief: b, chatId: 'chat-1', messageId: 'msg-1', userId: 'user-1', userPreferences: [], ontologyDatasetNames: ['orders', 'customers'] });
-  return { run, events, tracer, budget, discovery, reflectCalls, locateCalls };
+  return { run, events, tracer, budget, discovery, reflectCalls, locateCalls, routerCalls, combineCalls };
 }
 
 const ofType = (events: any[], type: string) => events.filter((e) => e.type === type);
@@ -519,11 +559,96 @@ describe('research investigate loop (DA4.11)', () => {
     expect(out.research.findingsRaw[0]).toMatchObject({ outcome: 'not_run', reason: 'user' });
   });
 
-  it('marks a dependent not_answerable (input_truncated) when its dependency was cut at the row cap', async () => {
-    const { run } = setup({ limits: { intermediateRowCap: 1, maxParallel: 1 } });
-    const out = await run(brief([sub('sq1', 'orders_2023'), sub('sq2', 'change', ['sq1'])]));
+  it('marks a dependent not_answerable (input_truncated) when its dependency was cut at the row cap; nothing is combined', async () => {
+    const { run, discovery, combineCalls, events } = setup({ limits: { intermediateRowCap: 1, maxParallel: 1 } });
+    const out = await run(brief([sub('sq1', 'orders_2023'), sub('sq2', 'change_combined', ['sq1'])]));
     expect(out.research.findingsRaw[0]).toMatchObject({ rowCap: 1, truncated: true });
-    expect(out.research.findingsRaw[1]).toMatchObject({ outcome: 'not_answerable', reason: 'input_truncated' });
+    expect(out.research.findingsRaw[1]).toMatchObject({ outcome: 'not_answerable', reason: 'input_truncated', queries: 0 });
+    expect(out.research.findingsRaw[1].combine).toBeUndefined();
+    expect(out.research.findingsRaw[1].caveats.join(' ')).toContain('sq1');
+    // Only sq1's statement ran: no push-down, no combine query
+    expect(discovery.executeQuery).toHaveBeenCalledTimes(1);
+    expect(combineCalls).toHaveLength(0);
+    expect(events.some((e) => e.phase === 'research_combine')).toBe(false);
+  });
+
+  describe('combining findings (DA4.12, #345)', () => {
+    it('pushes a dependent sub-question down as one statement with its dependency as a CTE', async () => {
+      const { run, routerCalls, discovery, combineCalls } = setup({ limits: { maxParallel: 1 } });
+      const out = await run(brief([sub('sq1', 'orders_2023'), sub('sq2', 'total_2023', ['sq1'])]));
+      const [f1, f2] = out.research.findingsRaw;
+      expect(f2).toMatchObject({ outcome: 'answered', engine: 'warehouse' });
+      expect(f2.combine).toEqual({
+        mode: 'push_down',
+        inputs: [{ subQuestionId: 'sq1', findingId: 'f1', tableName: 'finding_sq1', sql: SQ.orders_2023.sql, engine: 'warehouse', rowCount: f1.resultData[1].rowCount }],
+      });
+      // The Router's prompt carried sq1's statement under its CTE name
+      const sq2Prompt = String(routerCalls.find((m) => m[1].content === SQ.total_2023.text)![0].content);
+      expect(sq2Prompt).toContain('### finding_sq1: ' + SQ.orders_2023.text);
+      expect(sq2Prompt).toContain(SQ.orders_2023.sql);
+      expect(sq2Prompt).toContain('WITH finding_sq1 AS');
+      // sq1's own prompt had no such section
+      expect(String(routerCalls.find((m) => m[1].content === SQ.orders_2023.text)![0].content)).not.toContain('finding_sq1');
+      // One statement on the warehouse, with the CTE; no DuckDB
+      const statements = discovery.executeQuery.mock.calls.map((c) => c[1] as string);
+      expect(statements).toHaveLength(2);
+      expect(statements[1]).toContain('WITH finding_sq1 AS');
+      expect(combineCalls).toHaveLength(0);
+      // The pushed-down total equals the sum of sq1's rows
+      const sum = f1.resultData[1].rows.reduce((acc, r) => acc + Number(r[1]), 0);
+      expect(Number(f2.resultData[1].rows[0][0])).toBe(sum);
+    });
+
+    it('combines in DuckDB when the push-down fails validation twice; the result equals the single statement on the fixture', async () => {
+      const { run, events, discovery, combineCalls, routerCalls } = setup({ reflections: [{ decision: 'continue' }, { decision: 'continue' }, { decision: 'stop' }] });
+      const out = await run(
+        brief([sub('sq1', 'orders_2023'), sub('sq2', 'orders_2024'), sub('sq3', 'change_combined', ['sq1', 'sq2']), sub('sq4', 'top_growth', ['sq3'])]),
+      );
+      const f3 = out.research.findingsRaw.find((f) => f.subQuestionId === 'sq3')!;
+      expect(f3).toMatchObject({ outcome: 'answered', engine: 'duckdb' });
+      expect(f3.combine).toMatchObject({
+        mode: 'duckdb',
+        reason: 'push_down_failed_validation',
+        inputs: [
+          { subQuestionId: 'sq1', tableName: 'finding_sq1', engine: 'warehouse' },
+          { subQuestionId: 'sq2', tableName: 'finding_sq2', engine: 'warehouse' },
+        ],
+        query: { kind: 'combine', engine: 'duckdb', origin: 'model', sql: COMBINE_SQL[SQ.change_combined.text], runnableOnSource: false },
+      });
+      expect(f3.caveats.join(' ')).toMatch(/failed validation twice/);
+      expect(f3.caveats.join(' ')).toMatch(/combine step \(DuckDB\)/);
+
+      // The equivalent single statement on the warehouse fixture
+      const single = await db.query(
+        `WITH a AS (${SQ.orders_2023.sql}), b AS (${SQ.orders_2024.sql}) ` +
+          'SELECT a.segment, b.orders_2024 - a.orders_2023 AS change FROM a JOIN b USING (segment) ORDER BY a.segment',
+      );
+      expect(f3.resultData[1].columns).toEqual(single.columns);
+      expect(f3.resultData[1].rows).toEqual(single.rows.map((r) => r.map(plain)));
+      expect(f3.resultData[1].rows.length).toBeGreaterThan(0);
+      // Its standalone form is the same computation as one warehouse statement (dry-run there)
+      const standalone = f3.combine!.query!.standaloneSql!;
+      expect(standalone).toMatch(/^WITH finding_sq1 AS \(/);
+      const rerun = await db.query(standalone);
+      expect(rerun.rows.map((r) => r.map(plain))).toEqual(f3.resultData[1].rows);
+
+      // sq4 depends on a DuckDB result: combined directly, the Router never saw it
+      const f4 = out.research.findingsRaw.find((f) => f.subQuestionId === 'sq4')!;
+      expect(f4).toMatchObject({ outcome: 'answered', engine: 'duckdb', combine: { mode: 'duckdb', reason: 'dependency_from_duckdb' } });
+      expect(f4.combine!.inputs[0]).toMatchObject({ subQuestionId: 'sq3', engine: 'duckdb', sql: COMBINE_SQL[SQ.change_combined.text] });
+      expect(f4.combine!.query!.standaloneSql).toBeUndefined();
+      expect(f4.combine!.query!.note).toMatch(/cannot run on the database/);
+      const top = [...single.rows].sort((x, y) => Number(y[1]) - Number(x[1]) || String(x[0]).localeCompare(String(y[0])))[0][0];
+      expect(f4.resultData[1].rows).toEqual([[top]]);
+      expect(routerCalls.some((m) => m[1].content === SQ.top_growth.text)).toBe(false);
+
+      // Combine statements never reach the warehouse; each counts as one query
+      expect(discovery.executeQuery.mock.calls.every((c) => !String(c[1]).includes('a.segment, b.orders_2024'))).toBe(true);
+      expect(combineCalls).toHaveLength(2);
+      expect(f4.queries).toBe(1);
+      expect(events.filter((e) => e.type === 'tool_end' && e.name === 'combine_findings').map((e) => e.subQuestionId)).toEqual(['sq3', 'sq4']);
+      expect(events.filter((e) => e.phase === 'research_combine').every((e) => /^sq[34]$/.test(e.subQuestionId))).toBe(true);
+    });
   });
 });
 
