@@ -605,10 +605,10 @@ A benchmark uses the LLM providers configured in Administration. It runs only wh
 | Run | Trials | Use |
 |---|---|---|
 | Component checks | 0 chat calls | After every ontology or grounding change |
-| Generated semantics (§4.3) | One agent run: one call per table, one for relationships, one quality review (about 15 for the built-in suite) | Once per suite version, data and generation settings; cached afterwards |
-| One category, one arm, one trial | 3 to 8 | A quick look at a fix |
-| Full suite, one arm, one trial | 83 | A regression check |
-| Full suite, three arms, three trials | 747 | A release or model decision |
+| Generated semantics (§4.3) | One agent run: one call per table, one for relationships, one for metrics, one quality review, plus one repair and a second review when there is something to repair (16 to 18 for the built-in suite) | Once per suite version, data and generation settings; cached afterwards |
+| One category, one arm, one trial | 3 to 18 | A quick look at a fix |
+| Full suite, one arm, one trial | 101 | A regression check |
+| Full suite, three arms, three trials | 909 | A release or model decision |
 
 The implementation is proven with unit and integration tests against a fake provider. Issues in the epic do not require a paid run to be accepted; where a live run would add evidence, the issue says so and reports it as not run.
 

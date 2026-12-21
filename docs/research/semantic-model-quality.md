@@ -1,6 +1,8 @@
 # Semantic model quality: review of the generation agent, target design and review experience
 
-**Date:** 2026-12-21. **Status:** research and plan (epic [#308](https://github.com/marinoscar/knecta/issues/308)). Nothing here is built yet.
+**Date:** 2026-12-21. **Status:** research and plan (epic [#308](https://github.com/marinoscar/knecta/issues/308)). Nothing here was built when it was written.
+
+**Status note (2026-12-21).** Epic #308 has since been merged ([#329](https://github.com/marinoscar/knecta/pull/329)): run reports and a fail path, per-phase models and traces, Ossie schema validation and 0.3 export, table profiling, relationship proof, fewer and checked metrics, a verifier with one repair, element review, the new model page, import, partial regeneration, and offline measurement against gold. Current behaviour is specified in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md). The text below is kept as the record of the review and plan, so its findings and "today" describe the code before the epic.
 
 This is the reference for epic #308. It records what a review of the semantic model generation agent found, what other systems do, the design the epic will build, the four UI mocks, the order of work, and the decisions the owner still has to confirm. It is a record and a plan, not a specification: how the agent behaves today is in [SEMANTIC-MODELS.md](../specs/SEMANTIC-MODELS.md). It follows the shape of [data-agent-v2.md](data-agent-v2.md). It extends [ontology-landscape-2026-12.md](ontology-landscape-2026-12.md), which sketched a smaller "SMQ" epic (its section 12, row 4) and read NVIDIA auto-ontology at an earlier commit; where the two differ, this document wins.
 
