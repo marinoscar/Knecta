@@ -108,6 +108,7 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
       undefined,
       undefined,
       undefined,
+      undefined,
       projection,
     );
     await service.delete(ontologyId, 'user-1');

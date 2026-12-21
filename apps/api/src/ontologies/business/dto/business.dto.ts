@@ -39,6 +39,16 @@ export const exportConceptQuerySchema = z.object({
   format: z.enum(['yaml', 'json']).default('yaml'),
 });
 
+export const seedBusinessSchema = z.preprocess((v) => v ?? {}, z.object({
+  /**
+   * `initial` (default): seed an ontology that has no business model (409 when
+   * one exists). `add_missing`: add concepts only for datasets that no
+   * concept maps to.
+   */
+  mode: z.enum(['initial', 'add_missing']).default('initial'),
+}));
+
+export class SeedBusinessDto extends createZodDto(seedBusinessSchema) {}
 export class ImportBusinessDto extends createZodDto(importBusinessSchema) {}
 export class ValidateBusinessDto extends createZodDto(validateBusinessSchema) {}
 export class ExportBusinessQueryDto extends createZodDto(exportBusinessQuerySchema) {}

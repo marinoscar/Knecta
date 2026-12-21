@@ -20,10 +20,12 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, fileStem, serializeDocument } from './business-ontology-read.service';
+import { BusinessSeedService } from './business-seed.service';
 import {
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
   ImportBusinessDto,
+  SeedBusinessDto,
   ValidateBusinessDto,
 } from './dto/business.dto';
 
@@ -59,6 +61,7 @@ export class BusinessOntologyController {
   constructor(
     private readonly service: BusinessOntologyService,
     private readonly reader: BusinessOntologyReadService,
+    private readonly seeder: BusinessSeedService,
   ) {}
 
   @Get()
@@ -297,5 +300,26 @@ export class BusinessOntologyController {
     @Headers('if-match') ifMatch?: string,
   ) {
     return this.service.importLayer(id, dto, parseIfMatch(ifMatch), userId);
+  }
+
+  @Post('seed')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @ApiOperation({
+    summary: 'Seed a draft business model from the semantic model (ontologies:write)',
+    description:
+      'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, identify_by from the primary key, a link per relationship, one concept mapping per keyed dataset. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept. Audited as ontology.business_seeded (counts only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 201, description: '{ mode, added, datasets: [{ dataset, concept?, mapped, skipped? }], warnings, layerVersion }' })
+  @ApiResponse({ status: 400, description: 'The linked semantic model has no data' })
+  @ApiResponse({ status: 409, description: 'A business model exists (mode initial)' })
+  @ApiResponse(PROBLEMS_422)
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async seedModel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SeedBusinessDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.seeder.seedOntology(id, dto.mode ?? 'initial', userId);
   }
 }

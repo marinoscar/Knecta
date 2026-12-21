@@ -13,6 +13,11 @@ import { GroundingService } from './grounding/grounding.service';
 import { ValueIndexService } from './value-index/value-index.service';
 import { VerifiedQueriesService } from './verified-queries/verified-queries.service';
 import type { VerifiedQueryRevalidation } from './verified-queries/verified-query.types';
+import {
+  BusinessSeedService,
+  type CreationSeedResult,
+  type RebuildBusinessReport,
+} from './business/business-seed.service';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
@@ -29,6 +34,7 @@ export class OntologiesService {
     @Optional() private readonly groundingService?: GroundingService,
     @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
+    @Optional() private readonly businessSeedService?: BusinessSeedService,
     @Optional() private readonly businessProjection?: BusinessProjectionService,
   ) {}
 
@@ -204,6 +210,14 @@ export class OntologiesService {
       );
     }
 
+    // Business layer (BO.5): a draft seeded from the semantic model once the
+    // physical graph exists. A failed seed is logged and recorded, never
+    // fails the ontology.
+    let businessSeed: CreationSeedResult | undefined;
+    if (ontology.status === 'ready' && this.businessSeedService) {
+      businessSeed = await this.businessSeedService.seedAtCreation(ontology.id, userId);
+    }
+
     // Create audit event
     await this.createAuditEvent(
       userId,
@@ -214,13 +228,18 @@ export class OntologiesService {
         name: ontology.name,
         semanticModelId: dto.semanticModelId,
         status: ontology.status,
+        ...(businessSeed
+          ? { businessSeed: businessSeed.status, businessSeedConcepts: businessSeed.conceptCount }
+          : {}),
       },
     );
 
     // Value index (DA2.14): built in the background, never fails the ontology
     if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(ontology.id);
 
-    return this.mapOntology(ontology);
+    return businessSeed
+      ? { ...this.mapOntology(ontology), businessSeed }
+      : this.mapOntology(ontology);
   }
 
   /**
@@ -278,6 +297,11 @@ export class OntologiesService {
    * sets `ready` with fresh counts or `failed` with the error. The ontology id
    * is kept, so its chats and preferences are kept. Audited as
    * `ontology.rebuilt`.
+   *
+   * The business layer (BO.5) is never deleted or changed: its mappings are
+   * re-validated against the new semantic model, concepts whose mapped
+   * dataset or field disappeared are reported in `business.gaps`, and the
+   * projection is refreshed.
    */
   async rebuild(id: string, userId: string) {
     const existing = await this.prisma.ontology.findUnique({
@@ -367,6 +391,11 @@ export class OntologiesService {
       verifiedQueries = await this.verifiedQueriesService.revalidateForOntology(id, userId);
     }
 
+    let business: RebuildBusinessReport | undefined;
+    if (ontology.status === 'ready' && this.businessSeedService) {
+      business = await this.businessSeedService.afterRebuild(id);
+    }
+
     await this.createAuditEvent(userId, 'ontology.rebuilt', 'ontology', id, {
       name: existing.name,
       semanticModelId: existing.semanticModelId,
@@ -379,14 +408,22 @@ export class OntologiesService {
             verifiedQueriesDisabled: verifiedQueries.disabled.map((d) => d.id),
           }
         : {}),
+      ...(business?.checked
+        ? {
+            businessConcepts: business.concepts,
+            businessConceptsWithGaps: business.gaps.map((g) => g.concept),
+          }
+        : {}),
     });
 
     // Value index (DA2.14): rebuilt in the background, never fails the ontology
     if (ontology.status === 'ready') void this.valueIndexService?.scheduleRefresh(id);
 
-    return verifiedQueries
-      ? { ...this.mapOntology(ontology), verifiedQueries }
-      : this.mapOntology(ontology);
+    return {
+      ...this.mapOntology(ontology),
+      ...(verifiedQueries ? { verifiedQueries } : {}),
+      ...(business ? { business } : {}),
+    };
   }
 
   /**
