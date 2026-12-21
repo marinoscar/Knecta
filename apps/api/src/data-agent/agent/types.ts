@@ -475,7 +475,9 @@ export type DataAgentEventType =
   /** Deep research (DA4.11): a sub-question ended, with the budget so far */
   | 'sub_question_complete'
   /** Deep research (DA4.11): a cap or "Answer now" stopped the loop, `{ cap, limit, used, message }` */
-  | 'research_stopped';
+  | 'research_stopped'
+  /** Deep research (DA4.13): a finding with its status decided by corroboration, `{ subQuestionId, finding }` */
+  | 'finding';
 
 // ─── Routing (fast path, DA2.13) ───
 

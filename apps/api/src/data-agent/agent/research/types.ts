@@ -8,9 +8,16 @@
  * types here (`Finding`, `ResearchReport`, ...).
  */
 
+import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
+import type { Evidence, EvidenceCheckOutcome } from '../evidence/types';
 import type {
+  AnswerCheckMetadata,
   CannotAnswerArtifact,
+  ChartSpec,
+  JoinPlanArtifact,
+  PlanArtifact,
   QuerySpec,
+  RequirementsReport,
   RoutingInfo,
   StepResult,
   StepResultData,
@@ -231,6 +238,82 @@ export interface ResearchFindingRaw {
   llmCalls: number;
   tokensUsed: { prompt: number; completion: number; total: number };
   durationMs: number;
+  /** The sub-run's context pack (graph state only): corroboration reads its datasets and metrics (#346). */
+  pack?: ContextPack | null;
+  /** The sub-run's plan and join plan (graph state only), for the finding's evidence (#346). */
+  plan?: PlanArtifact | null;
+  joinPlan?: JoinPlanArtifact | null;
+  /** The requirements check of the sub-run; it runs in a research run whatever its Standard switch (#346). */
+  requirementsReport?: RequirementsReport | null;
+  /** The answer numbers check of the finding's text, when one was written (the report, #347). */
+  answerCheck?: AnswerCheckMetadata | null;
+}
+
+// ─── Corroborate (DA4.13, #346) ───
+
+/** A finding (DATA_AGENT_RESEARCH.md section 3). Built in code by corroboration; the report (#347) writes `statement`. */
+export interface Finding {
+  /** 'f1', 'f2', ... one per sub-question. */
+  id: string;
+  subQuestionId: string;
+  /** Text whose figures are value slots resolved by code. Until the report writes it, the sub-question's text. */
+  statement: string;
+  /** Decided in code (`decideFindingStatus`). */
+  status: FindingStatus;
+  /** Names the check, the cap or the cannotAnswer reason; absent for `confirmed`. */
+  reason?: string;
+  /** True for the finding the benchmark grades (`pickPrimaryFinding`). */
+  primary: boolean;
+  columns: string[];
+  rowCount: number | null;
+  truncated: boolean;
+  chart?: ChartSpec;
+  evidence: Evidence;
+}
+
+export type CorroborationCheckName = 'total_check' | 'second_route';
+
+/** One corroboration check of a finding, as appended to `Finding.evidence.checks`. */
+export interface CorroborationCheck {
+  name: CorroborationCheckName;
+  outcome: EvidenceCheckOutcome;
+  detail: string;
+  /** Sum of the finding's groups (or column) divided by the corroborating total; null when not computed. */
+  ratio: number | null;
+}
+
+/**
+ * A corroboration statement that ran, in the shape of `metadata.executedQueries`
+ * (#353) without its id: the research graph (#348) appends it with
+ * `kind: 'corroboration'`. Holds SQL: message metadata only, never logged.
+ */
+export interface CorroborationQuery {
+  stepId: null;
+  subQuestionId: string;
+  findingId: string;
+  kind: 'corroboration';
+  origin: 'code';
+  engine: 'warehouse';
+  dialect: string;
+  sql: string;
+  runnableOnSource: true;
+  rowCount: number | null;
+  truncated: boolean;
+  durationMs: number;
+  executedAt: string;
+  error?: string;
+  /** Which check ran it. */
+  check: CorroborationCheckName;
+}
+
+/** Per finding: the outcome of both corroboration checks (store with the report; ids and outcomes only). */
+export interface FindingCorroboration {
+  findingId: string;
+  subQuestionId: string;
+  status: FindingStatus;
+  reason?: string;
+  totalCheck: CorroborationCheck;
+  secondRoute: CorroborationCheck;
 }
 
 export type ResearchReflectDecision = 'continue' | 'add' | 'drop' | 'stop';
