@@ -13,10 +13,10 @@
  * the concept mapping, and the value types its attributes use.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Box, Button, Chip, Drawer, IconButton, Tab, Tabs, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Drawer, IconButton, Snackbar, Tab, Tabs, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon, FileDownloadOutlined as DownloadIcon } from '@mui/icons-material';
 import { getConcept, getConceptMapping } from '../../../services/businessOntology';
-import type { ConceptDetail, ConceptMappingResponse } from '../../../services/businessOntology';
+import type { ConceptDetail, ConceptMappingResponse, ConceptWriteResult } from '../../../services/businessOntology';
 import { APP_BAR_HEIGHT, CardSkeleton, ErrorBanner, aboveBottomBar } from '../../../ui';
 import { BUILTIN_VALUE_TYPES } from './businessGraphModel';
 import {
@@ -34,6 +34,9 @@ import { ConceptRelationshipsTab } from './ConceptRelationshipsTab';
 import { ConceptRulesTab } from './ConceptRulesTab';
 import { ConceptDataTab } from './ConceptDataTab';
 import { ConceptYamlTab } from './ConceptYamlTab';
+import { ConceptMappingEditor } from './ConceptMappingEditor';
+import { DownloadMenu } from './DownloadMenu';
+import type { DownloadChoice } from './downloads';
 
 /** Width of the drawer from `sm` up. */
 export const CONCEPT_DRAWER_WIDTH = 640;
@@ -58,10 +61,16 @@ export interface ConceptDrawerProps {
   semanticModelName?: string | null;
   /** "Open in Physical view" of the Data tab. */
   onOpenPhysical?: () => void;
-  /** Header "Download" (BO.11). Disabled until given. */
-  onDownload?: () => void;
-  /** "Edit mapping" of the Data tab (BO.11). Disabled until given. */
-  onEditMapping?: () => void;
+  /** A choice of the header's Download menu (BO.11). Download is disabled until given. */
+  onDownload?: (choice: DownloadChoice) => void;
+  /** Name of the business model, for the file names of the Download menu. */
+  modelName?: string | null;
+  /** False when the ontology has no semantic model to download. */
+  hasSemanticModel?: boolean;
+  /** After a save in the YAML or mapping editor: reload the graph (and follow a rename). */
+  onConceptSaved?: (result?: ConceptWriteResult) => void;
+  /** Unsaved edits in an editor; the owner asks before leaving them (`useConfirm`). */
+  onDirtyChange?: (dirty: boolean) => void;
   /** "See concepts with a similar attribute" (Browse, BO.12). Disabled until given. */
   onFindSimilar?: (concept: ConceptDetail) => void;
   /** Bump to load the concept again (after an edit). */
@@ -112,7 +121,10 @@ export function ConceptDrawer({
   semanticModelName,
   onOpenPhysical,
   onDownload,
-  onEditMapping,
+  modelName,
+  hasSemanticModel,
+  onConceptSaved,
+  onDirtyChange,
   onFindSimilar,
   reloadKey = 0,
 }: ConceptDrawerProps) {
@@ -123,6 +135,9 @@ export function ConceptDrawer({
   const [mappingError, setMappingError] = useState<string | null>(null);
   const [valueTypes, setValueTypes] = useState<Record<string, ValueTypeInfo>>({});
   const [editRequested, setEditRequested] = useState(false);
+  const [mappingEditing, setMappingEditing] = useState(false);
+  const [downloadAnchor, setDownloadAnchor] = useState<HTMLElement | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -152,7 +167,10 @@ export function ConceptDrawer({
     };
   }, [ontologyId, conceptName, reloadKey, retry]);
 
-  useEffect(() => setEditRequested(false), [conceptName]);
+  useEffect(() => {
+    setEditRequested(false);
+    setMappingEditing(false);
+  }, [conceptName]);
 
   // Focus: into the drawer when it opens, back where it was when it closes.
   useEffect(() => {
@@ -187,7 +205,28 @@ export function ConceptDrawer({
     onTabChange('yaml');
   }, [onTabChange]);
 
+  const handleConceptSaved = useCallback(
+    (message: string, result: ConceptWriteResult) => {
+      setNotice(message);
+      // A rename changes the selected concept, which loads it; otherwise load it again here.
+      if (!result.renamedFrom) setRetry((r) => r + 1);
+      onConceptSaved?.(result);
+    },
+    [onConceptSaved],
+  );
+  const handleMappingSaved = useCallback(
+    (message: string) => {
+      setMappingEditing(false);
+      setNotice(message);
+      setRetry((r) => r + 1);
+      onConceptSaved?.();
+    },
+    [onConceptSaved],
+  );
+  const openDownloads = (e: React.MouseEvent<HTMLElement>) => setDownloadAnchor(e.currentTarget);
+
   const shown = detail && detail.name === conceptName ? detail : null;
+  const editingYaml = editRequested && canWrite && tab === 'yaml';
   const attributeCount = shown ? shown.attributes.length + shown.flags.length : 0;
   const relationshipCount = shown ? shown.links.length : 0;
 
@@ -229,12 +268,20 @@ export function ConceptDrawer({
                 {shown ? conceptLabel(shown) : conceptName}
               </Typography>
               <Box sx={{ display: { xs: 'none', sm: 'flex' }, gap: 1, flex: 'none' }}>
-                {canWrite && (
+                {canWrite && !editingYaml && (
                   <Button variant="outlined" size="small" onClick={openYaml} disabled={!shown}>
                     Edit YAML
                   </Button>
                 )}
-                <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={onDownload} disabled={!onDownload || !shown}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  startIcon={<DownloadIcon />}
+                  onClick={openDownloads}
+                  disabled={!onDownload || !shown}
+                  aria-haspopup="menu"
+                  aria-expanded={downloadAnchor ? 'true' : undefined}
+                >
                   Download
                 </Button>
               </Box>
@@ -246,12 +293,20 @@ export function ConceptDrawer({
             </Box>
             {/* On a phone the actions take their own line. */}
             <Box sx={{ display: { xs: 'flex', sm: 'none' }, gap: 1, mt: 1 }}>
-              {canWrite && (
+              {canWrite && !editingYaml && (
                 <Button variant="outlined" size="small" onClick={openYaml} disabled={!shown} sx={{ minHeight: 44 }}>
                   Edit YAML
                 </Button>
               )}
-              <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={onDownload} disabled={!onDownload || !shown} sx={{ minHeight: 44 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<DownloadIcon />}
+                onClick={openDownloads}
+                disabled={!onDownload || !shown}
+                aria-haspopup="menu"
+                sx={{ minHeight: 44 }}
+              >
                 Download
               </Button>
             </Box>
@@ -330,16 +385,58 @@ export function ConceptDrawer({
                 mappingName={mappingName}
                 semanticModelName={semanticModelName}
                 canWrite={canWrite}
-                onEditMapping={onEditMapping}
+                onEditMapping={canWrite ? () => setMappingEditing(true) : undefined}
                 onOpenPhysical={onOpenPhysical}
+                mappingEditor={
+                  canWrite && mappingEditing ? (
+                    <ConceptMappingEditor
+                      ontologyId={ontologyId}
+                      detail={shown}
+                      mapping={mapping}
+                      onCancel={() => setMappingEditing(false)}
+                      onSaved={handleMappingSaved}
+                      onDirtyChange={onDirtyChange}
+                    />
+                  ) : null
+                }
               />
             )}
             {shown && tab === 'yaml' && (
-              <ConceptYamlTab ontologyId={ontologyId} detail={shown} canWrite={canWrite} editRequested={editRequested} onSaved={() => setRetry((r) => r + 1)} />
+              <ConceptYamlTab
+                ontologyId={ontologyId}
+                detail={shown}
+                canWrite={canWrite}
+                editRequested={editRequested}
+                onEditRequestChange={setEditRequested}
+                mapping={mapping}
+                onSaved={handleConceptSaved}
+                onDirtyChange={onDirtyChange}
+              />
             )}
           </Box>
         </>
       )}
+      {shown && onDownload && (
+        <DownloadMenu
+          anchorEl={downloadAnchor}
+          onClose={() => setDownloadAnchor(null)}
+          onChoose={onDownload}
+          conceptName={shown.name}
+          modelName={modelName}
+          semanticModelName={semanticModelName}
+          hasSemanticModel={hasSemanticModel}
+        />
+      )}
+      <Snackbar
+        open={notice !== null}
+        autoHideDuration={5000}
+        onClose={() => setNotice(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert severity="success" variant="filled" onClose={() => setNotice(null)} sx={{ width: '100%' }}>
+          {notice}
+        </Alert>
+      </Snackbar>
     </Drawer>
   );
 }
