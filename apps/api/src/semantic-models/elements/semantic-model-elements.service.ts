@@ -20,6 +20,7 @@ import {
   childKeys,
   extractElements,
   insertElement,
+  metricContext,
   referencesTo,
   removeElement,
   summarizeFragment,
@@ -492,7 +493,20 @@ export class SemanticModelElementsService {
     if (kind) and.push({ kind });
     if (filter.status) and.push({ reviewStatus: filter.status });
     if (filter.check) and.push({ checkStatus: filter.check as any });
-    if (filter.q) and.push({ key: { contains: filter.q, mode: 'insensitive' } });
+    if (filter.q) {
+      // The key, or (SMQ.11) the question a metric in the document answers
+      const q = filter.q.toLowerCase();
+      const byQuestion = extractElements(doc)
+        .filter((e) => e.kind === 'metric' && (!kind || kind === 'metric'))
+        .filter((e) => metricContext(e.fragment).question?.toLowerCase().includes(q))
+        .map((e) => e.key);
+      and.push({
+        OR: [
+          { key: { contains: filter.q, mode: 'insensitive' } },
+          ...(byQuestion.length > 0 ? [{ kind: 'metric' as const, key: { in: byQuestion } }] : []),
+        ],
+      });
+    }
     if (filter.dataset) {
       const d = filter.dataset;
       const relationshipNames = extractElements(doc)
