@@ -10,9 +10,10 @@ This document describes the testing strategy, frameworks, and conventions used i
 4. [Test Patterns & Conventions](#test-patterns--conventions)
 5. [Mocking Strategies](#mocking-strategies)
 6. [Writing New Tests](#writing-new-tests)
-7. [Data Agent Benchmark](#data-agent-benchmark)
-8. [Test Configuration](#test-configuration)
-9. [Best Practices](#best-practices)
+7. [Continuous Integration](#continuous-integration)
+8. [Data Agent Benchmark](#data-agent-benchmark)
+9. [Test Configuration](#test-configuration)
+10. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -584,6 +585,38 @@ render(
 3. **Create wrapper** with necessary providers
 4. **Test state changes** with `act` and `waitFor`
 5. **Test error handling** by mocking failing API calls
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` is the only check workflow. It runs on every pull request (any base branch) and on pushes to `main`. A job "Detect Changes" decides which jobs run. All jobs then start in parallel.
+
+| Job | Runs when these change | What it runs |
+|-----|------------------------|--------------|
+| Agent Instructions Sync and Script Tests | `AGENTS.md`, `CLAUDE.md`, `scripts/**` | `node scripts/check-agent-sync.mjs`, `npm run test:scripts` |
+| API Typecheck and Tests | `apps/api/**`, `package.json`, `package-lock.json`, `tsconfig.base.json` | Prisma generate, API typecheck, API Jest tests |
+| Web Tests (1/3 to 3/3) | `apps/web/**` and the same root files | Vitest in 3 shards; the web typecheck runs on shard 1 |
+| Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
+| Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
+| CI Result | Always | Fails if any job failed or was cancelled |
+
+- A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
+- There is no separate lint or build job. The Docker image builds are the build check.
+- `node_modules` is cached on the hash of `package-lock.json`. `npm ci` runs only on a cache miss.
+- The Docker layer cache has one scope per image (`api`, `web`). Only pushes to `main` write it; pull requests read it. `deploy.yml` uses the same scopes.
+- A pull-request run is cancelled by a newer push. A run on `main` is never cancelled.
+- "CI Result" is the single check to require in branch protection. A job skipped by the path filter counts as passed.
+
+Run one web shard locally:
+
+```bash
+npm run test:run --workspace=web -- --shard=1/3
+```
+
+To add a job:
+
+1. Add a filter for its paths in "Detect Changes" and an output for it.
+2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`.
+3. Add the job to the `needs` list of "CI Result".
 
 ## Data Agent Benchmark
 
