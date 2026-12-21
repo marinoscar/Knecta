@@ -264,11 +264,17 @@ import type {
   DataImportRunsResponse,
   SheetPreviewResult,
   AboutInfo,
+  HomeSummary,
 } from '../types';
 
 // About API (which commit is deployed; `system_settings:read`)
 export async function getAbout(): Promise<AboutInfo> {
   return api.get<AboutInfo>('/admin/about');
+}
+
+// Home summary (HOME.2): one request for everything home shows
+export async function getHomeSummary(): Promise<HomeSummary> {
+  return api.get<HomeSummary>('/home/summary');
 }
 
 // Allowlist API
