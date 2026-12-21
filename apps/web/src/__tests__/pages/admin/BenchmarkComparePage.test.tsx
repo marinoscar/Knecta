@@ -21,10 +21,19 @@ vi.mock('../../../services/benchmarks', () => ({
   getBenchmark: vi.fn(),
   getBenchmarkComparison: vi.fn(),
   getBenchmarkSuiteQuestions: vi.fn(),
+  getBenchmarkSuites: vi.fn(),
+  getOntologyBenchmarkSuites: vi.fn(),
   setBenchmarkBaseline: vi.fn(),
 }));
 
-import { getBenchmark, getBenchmarkComparison, getBenchmarkSuiteQuestions, setBenchmarkBaseline } from '../../../services/benchmarks';
+import {
+  getBenchmark,
+  getBenchmarkComparison,
+  getBenchmarkSuiteQuestions,
+  getBenchmarkSuites,
+  getOntologyBenchmarkSuites,
+  setBenchmarkBaseline,
+} from '../../../services/benchmarks';
 import { ApiError } from '../../../services/api';
 import BenchmarkComparePage from '../../../pages/admin/BenchmarkComparePage';
 
@@ -145,6 +154,9 @@ describe('BenchmarkComparePage', () => {
     vi.clearAllMocks();
     vi.mocked(getBenchmarkComparison).mockResolvedValue(comparison());
     vi.mocked(getBenchmark).mockResolvedValue(benchmarkOf(THREE_ARMS, { baselineId: null }));
+    // Only the key and title are read (each side names its suite).
+    vi.mocked(getBenchmarkSuites).mockResolvedValue([{ key: 'knecta-fixture', title: 'Knecta fixture' } as never]);
+    vi.mocked(getOntologyBenchmarkSuites).mockResolvedValue([]);
     vi.mocked(getBenchmarkSuiteQuestions).mockResolvedValue({
       key: 'knecta-fixture',
       version: 3,
@@ -166,6 +178,7 @@ describe('BenchmarkComparePage', () => {
     expect(within(baselineCard).getByRole('link', { name: 'Baseline before DA2' })).toHaveAttribute('href', '/admin/settings/benchmarks/b0');
     expect(within(baselineCard).getByText(/commit 0cb2488/)).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'This benchmark' })).getByText(/commit 1473ff3/)).toBeInTheDocument();
+    await waitFor(() => expect(within(baselineCard).getByText(/^Suite Knecta fixture v3 · /)).toBeInTheDocument());
 
     const accuracy = row('Accuracy');
     expect(within(accuracy).getByText('71.1%')).toBeInTheDocument();
@@ -200,11 +213,12 @@ describe('BenchmarkComparePage', () => {
     visit();
     await screen.findByText('Total revenue by region for 2024', undefined, WAIT);
     const fixed = screen.getByRole('region', { name: /Fixed/ });
-    expect(within(fixed).getByRole('link', { name: "Open this benchmark's trial: Total revenue by region for 2024" })).toHaveAttribute(
+    // The accessible name starts with the visible words (axe label-content-name-mismatch, #303).
+    expect(within(fixed).getByRole('link', { name: /^This trial\s?: Total revenue by region for 2024$/ })).toHaveAttribute(
       'href',
       '/admin/settings/benchmarks/b1/trials/ct7',
     );
-    expect(within(fixed).getByRole('link', { name: "Open the baseline's trial: Total revenue by region for 2024" })).toHaveAttribute(
+    expect(within(fixed).getByRole('link', { name: /^Baseline trial\s?: Total revenue by region for 2024$/ })).toHaveAttribute(
       'href',
       '/admin/settings/benchmarks/b0/trials/bt7',
     );
@@ -220,6 +234,18 @@ describe('BenchmarkComparePage', () => {
     expect(within(section).getByText('Different semantics')).toBeInTheDocument();
     expect(within(section).getByText('dataAgent.guards.ambiguousDate.enabled')).toBeInTheDocument();
     expect(within(section).getByText(/2 settings differ/)).toBeInTheDocument();
+  });
+
+  it('a long settings key wraps inside its chip instead of widening the page (#303)', async () => {
+    const long = 'agentConfigs.dataAgent.anthropic.phases.sql.reasoningLevel';
+    vi.mocked(getBenchmarkComparison).mockResolvedValue(comparison({ settingsDifferences: [long] }));
+    visit();
+    const section = await screen.findByRole('region', { name: 'What else differs' }, WAIT);
+    const label = within(section).getByText(long);
+    expect(label).toHaveClass('MuiChip-label');
+    expect(getComputedStyle(label).whiteSpace).toBe('normal');
+    expect(getComputedStyle(label).overflowWrap).toBe('anywhere');
+    expect(getComputedStyle(label.closest('.MuiChip-root')!).maxWidth).toBe('100%');
   });
 
   it('lists unmatched arms on each side', async () => {

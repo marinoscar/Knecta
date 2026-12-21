@@ -6,7 +6,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
-import { PublicPacksSection, formatDownloadSize } from '../../../components/benchmarks/PublicPacksSection';
+import { DownloadDialog, PublicPacksSection, formatDownloadSize } from '../../../components/benchmarks/PublicPacksSection';
 import type { PublicPack } from '../../../types/benchmark-public-packs';
 
 function packOf(overrides: Partial<PublicPack> = {}): PublicPack {
@@ -121,10 +121,32 @@ describe.each([1440, 390])('PublicPacksSection at %i px', (width) => {
     restore = mockViewportWidth(width);
     const user = userEvent.setup();
     const blocker = 'livesqlbench-gt.jsonl is missing: request it from the publisher';
-    render(<PublicPacksSection packs={[packOf({ blockers: [blocker] })]} canInstall installing={null} onInstall={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: 'Download and install BIRD Mini-Dev (PostgreSQL)' }));
+    const onInstall = vi.fn();
+    render(<PublicPacksSection packs={[packOf({ blockers: [blocker] })]} canInstall installing={null} onInstall={onInstall} />);
+    // The card states the blocker, and its button is disabled and described by it (spec §4.6, #303).
+    const card = screen.getByRole('listitem', { name: 'BIRD Mini-Dev (PostgreSQL)' });
+    expect(within(card).getByText('Cannot be installed yet:')).toBeInTheDocument();
+    expect(within(card).getByText(blocker)).toBeInTheDocument();
+    const button = within(card).getByRole('button', { name: 'Download and install BIRD Mini-Dev (PostgreSQL)' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(new RegExp(blocker));
+    await user.click(button).catch(() => undefined);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(onInstall).not.toHaveBeenCalled();
+  });
+
+  it('the dialog of a blocked pack shows the blocker and disables Download and install', () => {
+    restore = mockViewportWidth(width);
+    const blocker = 'livesqlbench-gt.jsonl is missing: request it from the publisher';
+    render(<DownloadDialog pack={packOf({ blockers: [blocker] })} onCancel={vi.fn()} onConfirm={vi.fn()} />);
     expect(screen.getByRole('alert')).toHaveTextContent(blocker);
     expect(screen.getByRole('button', { name: 'Download and install' })).toBeDisabled();
+  });
+
+  it('a failed install offers Retry, named by its visible words and the pack', () => {
+    restore = mockViewportWidth(width);
+    render(<PublicPacksSection packs={[packOf({ state: 'failed' })]} canInstall installing={null} onInstall={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Retry download and install BIRD Mini-Dev (PostgreSQL)' })).toBeEnabled();
   });
 
   it('offers no download without the permission', () => {
