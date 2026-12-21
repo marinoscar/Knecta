@@ -445,6 +445,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
+- `GET /api/semantic-models/runs/:runId/traces` - LLM traces of a generation run, one per call in call order (`semantic_models:read`; prompts can hold warehouse samples: sensitive, never logged)
 
 ### Ontologies
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
@@ -651,7 +652,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation)
-- `llm_traces` - One row per LLM call of an answer: phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
+- `llm_traces` - One row per LLM call of an answer or of a semantic model generation run (`message_id` or `semantic_model_run_id`, exactly one): phase, purpose, provider, model, reasoning effort, prompts, response, tokens, timing (prompts can hold value-index values)
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress, phases)
@@ -860,6 +861,7 @@ Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
+- `agentConfigs.semanticModel.<provider>.phases.<phase>` - same fields for semantic model generation (`describe`, `relationships`, `metrics`, `verifier`, `repair`); see `docs/specs/SETTINGS.md`
 
 **Benchmarks system settings** (block `benchmarks`; defaults in `settings.schema.ts`):
 - `benchmarks.enabled` (true) - Off: starting a benchmark answers 403 `BENCHMARKS_DISABLED`

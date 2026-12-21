@@ -1,6 +1,9 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { agentPhasesSchema } from '../../common/schemas/settings.schema';
+import {
+  agentPhasesSchema,
+  semanticModelAgentConfigSchema,
+} from '../../common/schemas/settings.schema';
 
 const agentProviderConfigResponseSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
@@ -26,7 +29,7 @@ export const systemSettingsResponseSchema = z.object({
   agentConfigs: z
     .object({
       dataAgent: agentConfigResponseSchema.optional(),
-      semanticModel: agentConfigResponseSchema.optional(),
+      semanticModel: semanticModelAgentConfigSchema.optional(),
     })
     .optional(),
   updatedAt: z.date(),

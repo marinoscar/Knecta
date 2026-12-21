@@ -1,5 +1,5 @@
 import type { BenchmarksSettings, DataAgentSettings, McpSettings } from '../schemas/settings.schema';
-import { AgentPhasesConfig } from './agent-phases';
+import { AgentPhasesConfig, SemanticModelPhasesConfig } from './agent-phases';
 
 // =============================================================================
 // Settings Type Definitions
@@ -34,13 +34,18 @@ export interface AgentProviderConfig {
   phases?: AgentPhasesConfig;
 }
 
+/** Provider-level values plus the semantic model phases (SMQ.3, #311). */
+export interface SemanticModelProviderConfig extends Omit<AgentProviderConfig, 'phases'> {
+  phases?: SemanticModelPhasesConfig;
+}
+
 /**
  * Agent-level configs: maps provider key → tuning config
  * Supports any agent type (dataAgent, semanticModel, etc.)
  */
 export interface AgentConfigs {
   dataAgent?: Record<string, AgentProviderConfig | undefined>;
-  semanticModel?: Record<string, AgentProviderConfig | undefined>;
+  semanticModel?: Record<string, SemanticModelProviderConfig | undefined>;
 }
 
 /**
