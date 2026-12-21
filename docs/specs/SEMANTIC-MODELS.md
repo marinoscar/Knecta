@@ -2040,50 +2040,37 @@ const reader = response.body.getReader();
 
 ---
 
-### 4. SemanticModelDetailPage
+### 4. SemanticModelDetailPage (SMQ.11, #319)
 
-File: `apps/web/src/pages/SemanticModelDetailPage.tsx`
+File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `apps/web/src/components/semantic-models/review/`.
 
-**Purpose:** View and explore generated semantic model
+**Purpose:** Open a generated model, see how far its review is, and review its metrics.
 
-**5-Tab Layout:**
+**Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
-#### Tab 1: Overview
-- Model name and description (editable)
-- Connection info
-- Database name
-- Generation statistics (tables, fields, relationships, metrics)
-- Status badge
-- Created/updated timestamps
-- Action buttons: Edit Name/Description, Export YAML, Delete
+**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import** (disabled until SMQ.15), **Export YAML**, **Delete** (the write actions need `semantic_models:write`).
 
-#### Tab 2: Datasets
-- Expandable cards for each dataset
-- Shows: table name, field count, description
-- Click to expand: field list with types, nullability, primary key indicators
+**Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
-#### Tab 3: Relationships
-- Visual relationship diagram (optional)
-- Table view of relationships:
-  - Name
-  - Type (one-to-one, one-to-many, many-to-many)
-  - From (dataset.field)
-  - To (dataset.field)
-  - Implicit flag (badge for inferred relationships)
+**Tabs.**
+- **Overview**: connection, database, counts, timestamps.
+- **Datasets** and **Relationships**: tables until SMQ.12 and SMQ.13.
+- **Metrics**: the review screen below.
+- **Run report** (`RunReportSummary`): outcome and counts of the last run, from the run `report` (see "Run report").
+- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
 
-#### Tab 4: Metrics
-- Table view of metrics:
-  - Name
-  - Description
-  - Aggregation type
-  - Source dataset
-  - Field
+#### Metrics review screen (`MetricsReviewTab`)
 
-#### Tab 5: YAML
-- Syntax-highlighted YAML preview
-- Copy button
-- Download button
-- Full OSI-compliant YAML structure
+- **Filters with counts**: All, Needs review, Rejected by checks, Accepted (counts from `elements/summary`), plus a search over name and question (`q`). The list is paged (50) and sorted by the API; on a phone it is a list of cards, on desktop a table with a status chip (`ReviewStatusChip`: review status and check status).
+- **Accept all that passed**: `POST .../elements/bulk` with `action: accept`, `kind: metric` and a filter and no ids, so only metrics whose checks `passed` are accepted. **Delete rejected**: `action: delete_rejected`. Each asks for confirmation with the count (`useConfirm`).
+- **Metric panel** (`MetricPanel`; a side panel on desktop, full screen on a phone): name and status, **expression**, **question it answers**, **dry run on the warehouse**, the **checks list** (each check `Passed`, `Failed` or `Not checked`; `metricEvidence.ts` reads the evidence), the **reason sentence**, **synonyms** (`ai_context.synonyms`), and the buttons **Accept**, **Reject**, **Edit** (`MetricEditDialog`: saves through `PATCH /semantic-models/:id`) and **View YAML** (the metric's fragment, read-only).
+- **Reason sentences** come from one map, `reasonSentences.ts`, shared by every review screen. An unknown code reads "Reason: <code in words>", never hidden. Evidence holds names and counts only; the screen never shows a warehouse value.
+
+**Permissions.** Reading needs `semantic_models:read`. Accept, Reject, Edit, the bulk buttons, Delete and the YAML save need `semantic_models:write`; without it those controls are not shown (YAML is read-only) and the API answers 403.
+
+**Endpoints used:** `GET /semantic-models/:id`, `GET /semantic-models/:id/elements`, `GET /semantic-models/:id/elements/summary`, `PATCH /semantic-models/:id/elements/:elementId` (`{ reviewStatus }`), `POST /semantic-models/:id/elements/bulk`, `PATCH /semantic-models/:id`, `GET /semantic-models/:id/yaml`. Every change sends `If-Match` (see "Element review state"). Spec of the endpoints: `docs/API.md`, "Element review".
+
+**Screenshots** (dark and light, from `scripts/ux-screens/web.mjs`): `docs/ux/screenshots/web-semantic-model-metrics-desktop-dark.png`, `web-semantic-model-metrics-desktop-light.png`, `web-semantic-model-metrics-list-phone-*.png` (list on a phone) and `web-semantic-model-metrics-phone-*.png` (the panel full screen).
 
 ---
 

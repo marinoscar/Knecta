@@ -232,6 +232,7 @@ import type {
   ConnectionTestResult,
   SemanticModelsResponse,
   SemanticModel,
+  SemanticModelValidation,
   SemanticModelRun,
   CreateRunPayload,
   DatabaseInfo,
@@ -430,21 +431,28 @@ export async function getSemanticModel(id: string): Promise<SemanticModel> {
   return api.get<SemanticModel>(`/semantic-models/${id}`);
 }
 
+/**
+ * Update a semantic model. With `modelVersion` the API checks it (`If-Match`)
+ * and answers 409 `MODEL_VERSION_STALE` when the model changed since.
+ */
 export async function updateSemanticModel(
   id: string,
   data: { name?: string; description?: string; model?: Record<string, unknown> },
+  modelVersion?: number,
 ): Promise<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }> {
-  return api.patch<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }>(`/semantic-models/${id}`, data);
+  return api.patch<SemanticModel & { validation?: { fixedIssues: string[]; warnings: string[] } }>(
+    `/semantic-models/${id}`,
+    data,
+    modelVersion !== undefined ? { headers: { 'If-Match': `"${modelVersion}"` } } : undefined,
+  );
 }
 
 export async function deleteSemanticModel(id: string): Promise<void> {
   await api.delete<void>(`/semantic-models/${id}`);
 }
 
-export async function validateSemanticModel(
-  model: Record<string, unknown>,
-): Promise<{ isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] }> {
-  return api.post<{ isValid: boolean; fatalIssues: string[]; fixedIssues: string[]; warnings: string[] }>('/semantic-models/validate', { model });
+export async function validateSemanticModel(model: Record<string, unknown>): Promise<SemanticModelValidation> {
+  return api.post<SemanticModelValidation>('/semantic-models/validate', { model });
 }
 
 export async function exportSemanticModelYaml(id: string): Promise<{ yaml: string; name: string }> {

@@ -282,6 +282,38 @@ export interface SemanticModel {
     name: string;
     dbType: DatabaseType;
   };
+  /** Ossie spec version of the stored document (SMQ.4); null before the first validation. */
+  specVersion?: string | null;
+  /** Result of the Ossie schema check; null before the first validation. */
+  specValid?: boolean | null;
+  specProblems?: OssieSchemaProblem[] | null;
+  specValidatedAt?: string | null;
+  /** Outcome and failed tables of the newest generation run (SMQ.2); null without a run. */
+  lastRun?: SemanticModelLastRun | null;
+}
+
+/** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
+export interface OssieSchemaProblem {
+  pointer: string;
+  message: string;
+}
+
+export interface SemanticModelLastRun {
+  id: string;
+  outcome: 'completed' | 'completed_with_warnings' | 'failed' | null;
+  failedTables: { table: string; reasonCode: string; message: string }[];
+}
+
+/** `POST /semantic-models/validate`: structural checks and the Ossie schema; nothing is saved. */
+export interface SemanticModelValidation {
+  isValid: boolean;
+  fatalIssues: string[];
+  fixedIssues: string[];
+  warnings: string[];
+  specVersion?: string;
+  specValid?: boolean;
+  problems?: OssieSchemaProblem[];
+  truncated?: boolean;
 }
 
 export interface SemanticModelsResponse {
