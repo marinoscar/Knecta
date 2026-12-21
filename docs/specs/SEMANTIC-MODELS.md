@@ -467,6 +467,38 @@ GET /api/semantic-models/:id/runs
 
 ---
 
+### Ossie 0.3 export (SMQ.17)
+
+Issue [#325](https://github.com/marinoscar/knecta/issues/325), epic #308. Knecta stores Ossie **0.1.1**. Ossie `main` is **0.3.0.dev0**: unreleased, declared mutable upstream, and it rejects the 0.1.1 shape. Storage does not move; Knecta can only **export** the 0.3 shape, so the day a 0.3 release is tagged the migration is a known quantity.
+
+```
+GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3     (semantic_models:read, attachment)
+```
+
+Headers: `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status` (`development` for 0.3, `released` for 0.1.1), `X-Ossie-Schema-Valid` (against the pinned schema), `X-Ossie-Lossy-Mappings` (0.3 only: count of findings that lose information). An invalid document is still sent, so the owner can inspect it; the header says it fails the schema.
+
+**Code.** `apps/api/src/semantic-models/agent/osi/ossie-03/`: `exportToOssie03(model)` is pure (no I/O, input never mutated) and returns `{ document, findings, summary }`. Every mapping that cannot carry information portably is a **finding** with a reason code (element key and code only, never an expression, description or value). `portable-sql.ts` is a conservative check of the portable Ossie SQL subset; `datatype.ts` maps types; `schema-validator.ts` pins and runs the schema.
+
+| 0.1.1 (stored) | 0.3.0.dev0 (export) | Findings |
+|---|---|---|
+| `semantic_model[0]` wrapper | flat root with `version: "0.3.0.dev0"` | `extra_semantic_model_dropped` |
+| `custom_extensions` (data as a JSON string) | `nonportable_extensions` (data as an object); Knecta's entry under `vendor_name: "KNECTA"` | `extension_data_not_json`, `extension_data_not_object` |
+| expression `dialects[ANSI_SQL]` | `expression.sql` only when it passes the portable SQL check; otherwise `nonportable_dialects`, never silently in `sql`. Other dialects go to `nonportable_dialects` unchanged | `expression_not_portable`, `expression_no_ansi_sql`, `expression_missing` |
+| Knecta `data_type` | `datatype` enum | `datatype_opaque`, `datatype_unrecognised`, `is_time_made_explicit` |
+| relationship `cardinality` (Knecta extension, SMQ.7) | `cardinality` (`ManyToOne`, `OneToOne`, `OneToMany`) when present | `cardinality_not_representable` (many-to-many), `cardinality_unrecognised` |
+| field `label` | `display_name` | none |
+| field `default_aggregation` (Knecta extension, SMQ.8) | `extended_metadata.default_aggregation` when present | `default_aggregation_unrecognised` |
+| dataset `label` | no 0.3 home; stays in the Knecta extension | `dataset_label_nonportable` |
+| other keys | dropped | `unknown_property_dropped`, `empty_key_dropped` |
+
+**Conformance.** The 0.3 JSON Schema and the 8 official semantic model examples are vendored byte for byte at a pinned commit (`apache/ossie` `ac32edbe3ba1a3c888a22d1eb8a8268a85307860`, schema SHA-256 `b19c09a4f917130f0027e97904497cf72fd643e6c88d4d7631c7f36f0862e244`; details in `apps/api/src/semantic-models/agent/osi/schema/README.md`). `ossie-03-conformance.spec.ts` validates the examples, the exported fixture gold model and the replayed generated model against it, and fails on a deliberately broken document. CI runs it as the "Ossie 0.3 conformance" step of the `api` job. Updating the pin is a deliberate PR.
+
+**Tracking upstream.** What to watch in `apache/ossie`: the dated list of spec changes (changelog) and the roadmap in the repository, tags (the next release is `0.3.0-incubating`; no tag carries `0.3.0.dev0`), and any change to `core-spec/ossie-schema.json` on `main`. Because 0.3.0.dev0 is mutable, a schema change can make the export invalid without any Knecta change; the pin keeps CI stable and a re-pin shows the difference. The business layer (`docs/specs/ONTOLOGY.md`) follows the same development version at an earlier commit; the two pins are independent and are moved on purpose.
+
+**Rule.** Storage moves to 0.3 only after a **tagged release**, in its own epic (migration of stored models, validator and generation agent). Importing 0.3 is out of scope here.
+
+---
+
 ### Agent Runs
 
 #### 7. Create Agent Run

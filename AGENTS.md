@@ -441,6 +441,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/semantic-models/:id` - Update semantic model
 - `DELETE /api/semantic-models/:id` - Delete semantic model
 - `GET /api/semantic-models/:id/yaml` - Export as YAML
+- `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status

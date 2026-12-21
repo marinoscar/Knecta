@@ -2042,6 +2042,21 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ---
 
+### Semantic Models
+
+Only the Ossie 0.3 export is documented here; the other semantic model routes are listed in `AGENTS.md` and `docs/specs/SEMANTIC-MODELS.md`.
+
+#### GET /semantic-models/:id/export
+
+Export a semantic model as an Ossie document, sent as an attachment. **Permission:** `semantic_models:read`.
+
+| Query | Values | Default |
+|---|---|---|
+| `format` | `yaml`, `json` | `yaml` |
+| `spec` | `0.1.1` (the stored shape), `0.3` (Ossie `0.3.0.dev0`, produced by the export adapter) | `0.1.1` |
+
+Response headers: `X-Ossie-Spec-Version`; `X-Ossie-Spec-Status` (`released` or `development`: 0.3 is an unreleased, mutable upstream version); `X-Ossie-Schema-Valid` (`true` or `false` against the pinned JSON Schema of that version; an invalid document is still sent); for `spec=0.3` also `X-Ossie-Lossy-Mappings` (how many mappings could not carry information portably). Storage stays 0.1.1. Errors: 400 no model data or invalid `format`/`spec`, 404 unknown model. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#ossie-03-export-smq17).
+
 ### Ontologies
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
