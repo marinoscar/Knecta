@@ -6,6 +6,8 @@ import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockAdminUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
 import { ComponentChecksService, INTERRUPTED_MESSAGE } from '../src/benchmarks/checks/component-checks.service';
 import { KNECTA_FIXTURE_PACK } from '../src/benchmarks/packs/knecta-fixture/pack';
+import { computeSemanticsFingerprint } from '../src/benchmarks/suites/semantics-fingerprint';
+import { hashSemanticModel, hashVerifiedExamples } from '../src/semantic-models/utils/semantic-model-hash';
 
 /**
  * BM.7 (#244): component-check routes with a mocked database (runs in CI).
@@ -142,6 +144,16 @@ describe('Benchmark component checks API (Integration)', () => {
       .send({ suite: KEY })
       .expect(202);
     expect(res.body.data.semanticsFingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+    // The same fingerprint the runner records on a benchmark (BM.11)
+    expect(res.body.data.semanticsFingerprint).toBe(
+      computeSemanticsFingerprint({
+        suiteKey: KEY,
+        suiteVersion: VERSION,
+        modelHash: hashSemanticModel({ semantic_model: [] } as any),
+        examplesHash: hashVerifiedExamples([]),
+        dataFingerprint: install.dataFingerprint,
+      }),
+    );
     await context.app.get(ComponentChecksService).waitForIdle(KEY);
 
     const data = storedResults();
