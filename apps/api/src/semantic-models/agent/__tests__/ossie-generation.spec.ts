@@ -1,8 +1,8 @@
 /**
  * SMQ.4 (#312): every model the generator writes matches the official Ossie
  * 0.1.1 schema. The whole graph runs with a stubbed chat model and a stubbed
- * discovery service (no warehouse, no paid call); the document handed to
- * Prisma is validated.
+ * discovery service (no warehouse, no paid call): tables are profiled and
+ * described (SMQ.6), and the document handed to Prisma is validated.
  */
 import { buildAgentGraph, routeAfterValidation } from '../graph';
 import { createValidateModelNode } from '../nodes/validate-model';
@@ -23,77 +23,87 @@ const COLUMNS: Record<string, ColumnInfo[]> = {
   customers: [col('id', 'integer', true), col('name', 'character varying')],
 };
 
-const field = (name: string, label: string) => ({
-  name,
-  expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] },
-  label,
-  description: `${label} column`,
-  ai_context: { synonyms: [label.toLowerCase()] },
-});
+/** Sampled rows per table: what the profile step reads (no warehouse). */
+const ROWS: Record<string, Record<string, unknown>[]> = {
+  orders: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, customer_id: (i % 3) + 1, status: 'open', amount: 10 * (i + 1) })),
+  customers: Array.from({ length: 3 }, (_, i) => ({ id: i + 1, name: `Customer ${i + 1}` })),
+};
 
-/** What a well-behaved model answers per table (the generation prompt's shape). */
-function datasetAnswer(table: string) {
-  const fields = COLUMNS[table].map((c) => field(c.name, c.name.replace(/_/g, ' ')));
+/** What a well-behaved model answers for one table (the describe_datasets output shape). */
+function describeAnswer(table: string) {
   return {
     dataset: {
       name: table,
-      source: `shop.public.${table}`,
       label: table === 'orders' ? 'Customer Orders' : 'Customers',
-      primary_key: ['id'],
       description: `The ${table} table`,
-      ai_context: { synonyms: [table] },
-      fields,
+      synonyms: [table],
+      instructions: null,
     },
-    metrics:
-      table === 'orders'
-        ? [
-            {
-              name: 'total_amount',
-              expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'SUM(public.orders.amount)' }] },
-              description: 'Total order amount',
-              ai_context: { synonyms: ['revenue'] },
-            },
-          ]
-        : [],
+    fields: COLUMNS[table].map((c) => ({
+      name: c.name,
+      label: c.name.replace(/_/g, ' '),
+      description: `${c.name} column`,
+      is_time: false,
+      synonyms: [c.name.replace(/_/g, ' ')],
+    })),
   };
 }
 
 function stubLlm(relationshipAiContext: Record<string, unknown>) {
   const usage = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
+  const relationships = {
+    relationships: [
+      {
+        name: 'orders_to_customers',
+        from: 'orders',
+        to: 'customers',
+        from_columns: ['customer_id'],
+        to_columns: ['id'],
+        ai_context: relationshipAiContext,
+      },
+    ],
+    model_metrics: [],
+    model_ai_context: { instructions: 'Shop model', synonyms: ['shop'] },
+  };
   return {
-    invoke: jest.fn(async (messages: Array<{ content: unknown }>) => {
-      const prompt = String(messages[0]?.content ?? '');
-      const table = /## Table: (?:public\.)?(\w+)/.exec(prompt)?.[1];
-      if (prompt.includes('Generate a JSON object for this table') && table && COLUMNS[table]) {
-        return { content: JSON.stringify(datasetAnswer(table)), ...usage };
-      }
-      return { content: 'OK', ...usage };
-    }),
-    withStructuredOutput: jest.fn(() => ({
-      invoke: jest.fn(async () => ({
-        parsed: {
-          relationships: [
-            {
-              name: 'orders_to_customers',
-              from: 'orders',
-              to: 'customers',
-              from_columns: ['customer_id'],
-              to_columns: ['id'],
-              ai_context: relationshipAiContext,
-            },
-          ],
-          model_metrics: [],
-          model_ai_context: { instructions: 'Shop model', synonyms: ['shop'] },
-        },
-        raw: { content: '', ...usage },
-      })),
+    invoke: jest.fn(async () => ({ content: 'OK', ...usage })),
+    withStructuredOutput: jest.fn((_schema: unknown, opts?: { name?: string }) => ({
+      invoke: jest.fn(async (messages: Array<{ content: unknown }>) => {
+        if (opts?.name === 'describe_dataset') {
+          const prompt = String(messages[0]?.content ?? '');
+          const table = /Table: (?:public\.)?(\w+)/.exec(prompt)?.[1];
+          if (!table || !COLUMNS[table]) throw new Error('unexpected describe prompt');
+          return { parsed: describeAnswer(table), raw: { content: '', ...usage } };
+        }
+        return { parsed: relationships, raw: { content: '', ...usage } };
+      }),
     })),
   };
 }
 
 function stubDiscovery() {
   return {
+    listTables: jest.fn(async () => ({
+      data: Object.keys(COLUMNS).map((name) => ({ name, schema: 'public', database: 'shop', type: 'TABLE', rowCountEstimate: ROWS[name].length })),
+    })),
     listColumns: jest.fn(async (_c: string, _d: string, _s: string, table: string) => ({ data: COLUMNS[table] })),
+    getTableComment: jest.fn(async () => ({ data: null })),
+    listUniqueConstraints: jest.fn(async () => ({ data: [] })),
+    profileColumnStats: jest.fn(async (_c: string, _d: string, _s: string, table: string, specs: Array<{ name: string }>) => {
+      const rows = ROWS[table] ?? [];
+      return {
+        data: {
+          sampledRows: rows.length,
+          columns: specs.map((s) => {
+            const vals = rows.map((r) => r[s.name]).filter((v) => v !== null && v !== undefined);
+            return { distinctCount: new Set(vals.map(String)).size, emptyCount: rows.length - vals.length, min: null, max: null };
+          }),
+        },
+      };
+    }),
+    getTopColumnValues: jest.fn(async (_c: string, _d: string, _s: string, table: string, column: string) => ({
+      data: [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))],
+    })),
     getForeignKeys: jest.fn(async () => ({
       data: [
         {
@@ -107,11 +117,6 @@ function stubDiscovery() {
         },
       ],
     })),
-    getSampleData: jest.fn(async (_c: string, _d: string, _s: string, table: string) => ({
-      data: { columns: COLUMNS[table].map((c) => c.name), rows: [] },
-    })),
-    getColumnStats: jest.fn(async () => ({ data: { sampleValues: ['open'], distinctCount: 2, nullCount: 0 } })),
-    getDistinctColumnValues: jest.fn(async () => ['open', 'closed']),
     getColumnValueOverlap: jest.fn(async () => ({
       data: {
         childDistinctCount: 10,

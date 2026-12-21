@@ -16,6 +16,8 @@ import { AIMessage, BaseMessage } from '@langchain/core/messages';
 import { ChatResult } from '@langchain/core/outputs';
 import { buildAgentGraph, routeAfterValidation } from '../graph';
 import { SemanticModelRunReport } from '../report/run-report';
+import { knectaValue } from '../osi/knecta-extensions';
+import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import type { ProfileColumnSpec } from '../../../discovery/table-profile-sql';
 
 type Responder = (prompt: string) => string;
@@ -281,9 +283,13 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(ds.unique_keys).toEqual([['email']]);
     const legacy = ds.fields.find((f: any) => f.name === 'legacy_flag');
     expect(legacy.description).toBe('No description: the column is empty in every row');
-    // Low-cardinality text keeps sample data; a deny-pattern column has none
-    expect(ds.fields.find((f: any) => f.name === 'segment').ai_context.sample_data).toEqual(expect.arrayContaining(['Retail']));
-    expect(ds.fields.find((f: any) => f.name === 'email').ai_context.sample_data ?? []).toEqual([]);
+    // Low-cardinality text keeps sample data (in the Knecta extension since SMQ.4); a deny-pattern column has none
+    const segment = ds.fields.find((f: any) => f.name === 'segment');
+    expect(segment.ai_context).not.toHaveProperty('sample_data');
+    expect(knectaValue(segment, 'sample_data')).toEqual(expect.arrayContaining(['Retail']));
+    expect(knectaValue(ds.fields.find((f: any) => f.name === 'email'), 'sample_data') ?? []).toEqual([]);
+    // The stored document matches the Ossie 0.1.1 schema (SMQ.4)
+    expect(validateOssieDocument(model).problems).toEqual([]);
     // No per-table metrics from the describe step (SMQ.8 owns metrics)
     expect(model.semantic_model[0].metrics).toEqual([]);
   });
