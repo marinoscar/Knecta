@@ -443,6 +443,10 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/semantic-models/:id/yaml` - Export as YAML
 - `GET /api/semantic-models/:id/export?format=yaml|json&spec=0.1.1|0.3` - Export as an Ossie document (`semantic_models:read`; attachment; `spec=0.3` is Ossie `0.3.0.dev0`, development, export only: storage stays 0.1.1; headers `X-Ossie-Spec-Version`, `X-Ossie-Spec-Status`, `X-Ossie-Schema-Valid`, `X-Ossie-Lossy-Mappings`)
 - `GET /api/semantic-models/:id/runs` - List runs for model
+- `GET /api/semantic-models/:id/elements?kind=&status=&check=&q=&dataset=&page=&pageSize=` - Review state of datasets, fields, relationships and metrics (`semantic_models:read`; 50 per page, at most 100; rows created lazily for older models)
+- `GET /api/semantic-models/:id/elements/summary` - Counts per kind, review status and check status (`semantic_models:read`)
+- `PATCH /api/semantic-models/:id/elements/:elementId` - Accept, reject or reopen one element (`semantic_models:write`; `If-Match` model version: 428 absent, 409 `MODEL_VERSION_STALE`; reject removes it from the document into `proposal`, accept restores it; 409 `ELEMENT_REFERENCED` with `details.conflicts`; audited `semantic_model.element_reviewed`)
+- `POST /api/semantic-models/:id/elements/bulk` - `{ action: accept|reject|delete_rejected, kind?, ids?, filter? }`, all or nothing (`semantic_models:write`; `If-Match`; `accept` with a filter takes only passed checks; `delete_rejected` never touches the document)
 - `POST /api/semantic-models/runs` - Create agent run
 - `GET /api/semantic-models/runs/:runId` - Get run status
 - `POST /api/semantic-models/runs/:runId/cancel` - Cancel run
@@ -642,6 +646,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases)
+- `semantic_model_elements` - Review state per dataset, field, relationship and metric of a semantic model (kind, key, origin, review and check status, reason code, evidence counts only, `in_model`, `proposal` of a rejected element, edited flag, decision; unique per model, kind and key; cascade with the model)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
