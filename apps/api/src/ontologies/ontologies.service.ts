@@ -15,6 +15,7 @@ import { VerifiedQueriesService } from './verified-queries/verified-queries.serv
 import type { VerifiedQueryRevalidation } from './verified-queries/verified-query.types';
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
+import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 
 @Injectable()
@@ -34,7 +35,8 @@ export class OntologiesService {
    * List ontologies with pagination and filtering
    */
   async list(query: OntologyQueryDto) {
-    const { page, pageSize, search, status, sortBy, sortOrder } = query;
+    const { page, pageSize, search, status, dataAgentEnabled, sortBy, sortOrder } =
+      query;
     const skip = (page - 1) * pageSize;
 
     // Build where clause
@@ -49,6 +51,10 @@ export class OntologiesService {
 
     if (status) {
       where.status = status;
+    }
+
+    if (dataAgentEnabled !== undefined) {
+      where.dataAgentEnabled = dataAgentEnabled;
     }
 
     // Execute query
@@ -222,6 +228,51 @@ export class OntologiesService {
   }
 
   /**
+   * Switch the ontology on or off for the Data Agent ("Available in the Data
+   * Agent", BM.2). Off keeps it out of new chats, new messages and MCP; the
+   * ontology pages, graph, rebuild, value index and verified queries are not
+   * affected. Audited as `ontology.data_agent_availability_changed` with the
+   * new value.
+   */
+  async update(id: string, dto: UpdateOntologyDto, userId: string) {
+    const existing = await this.prisma.ontology.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Ontology with ID ${id} not found`);
+    }
+
+    const ontology = await this.prisma.ontology.update({
+      where: { id },
+      data: { dataAgentEnabled: dto.dataAgentEnabled },
+      include: {
+        semanticModel: {
+          select: {
+            name: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    await this.createAuditEvent(
+      userId,
+      'ontology.data_agent_availability_changed',
+      'ontology',
+      id,
+      { dataAgentEnabled: dto.dataAgentEnabled },
+    );
+
+    this.logger.log(
+      `Ontology ${id} dataAgentEnabled=${dto.dataAgentEnabled} set by user ${userId}`,
+    );
+
+    return this.mapOntology(ontology);
+  }
+
+  /**
    * Delete ontology (from both PostgreSQL and Neo4j)
    */
   async delete(id: string, userId: string) {
@@ -362,6 +413,7 @@ export class OntologiesService {
       name: existing.name,
       semanticModelId: existing.semanticModelId,
       status: ontology.status,
+      dataAgentEnabled: ontology.dataAgentEnabled,
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       ...(verifiedQueries
@@ -434,6 +486,7 @@ export class OntologiesService {
           }
         : null,
       status: ontology.status,
+      dataAgentEnabled: ontology.dataAgentEnabled,
       nodeCount: ontology.nodeCount,
       relationshipCount: ontology.relationshipCount,
       errorMessage: ontology.errorMessage,
