@@ -117,6 +117,18 @@ Source: `apps/web/src/theme/brand.ts`. Values are exact.
 | Status: failed | `error` | `#c62828` | `#f87171` | `error.main` |
 | Text on any status colour | (derived) | `#ffffff` | `#0b1220` | `*.contrastText` |
 
+**Chart series** (`BRAND_SERIES` in `theme/brand.ts`, read with `theme.palette.mode`): for charts that compare a handful of things, such as benchmark arms. Assigned in this fixed order, each 3:1 or better on its mode's surface; `neutral` is a control series. A series colour never carries a status meaning, and a chart always has a legend or direct labels.
+
+| Series | Light | Dark |
+|---|---|---|
+| 1 (petrol) | `#155e95` | `#6cb4e8` |
+| 2 (copper) | `#c2410c` | `#fb923c` |
+| 3 (teal) | `#0f766e` | `#2dd4bf` |
+| 4 (violet) | `#7c3aed` | `#a78bfa` |
+| 5 (rose) | `#be185d` | `#f472b6` |
+| 6 (lime) | `#4d7c0f` | `#a3e635` |
+| `neutral` (control) | `#6b7280` | `#94a3b8` |
+
 "Derived" text colour = `#ffffff` in light mode and the mode's `background` (`#0b1220`) in dark mode.
 
 ### 2.2 Semantic roles
@@ -293,7 +305,7 @@ import type { Components, Theme, ThemeOptions } from '@mui/material/styles';
 
 import { BRAND, DISPLAY_FONT } from './brand';
 
-export { BRAND, DISPLAY_FONT } from './brand';
+export { BRAND, BRAND_SERIES, DISPLAY_FONT } from './brand';
 
 type Mode = 'light' | 'dark';
 
@@ -932,7 +944,7 @@ Public routes: `/login`, `/auth/callback`, `/share/:shareToken`, `/oauth/error`,
 
 ```ts
 export { PageContainer, type PageWidth } from './PageContainer';
-export { PageHeader, PRIMARY_ICON_MAX_LABEL, type PageAction, type PageHeaderProps } from './PageHeader';
+export { PageHeader, PRIMARY_ICON_MAX_LABEL, type PageAction, type PageActionChoice, type PageHeaderProps } from './PageHeader';
 export { StatusChip, STATUS_COLOR, STATUS_ICON, isLive, isTerminal, statusLabel, type KnownStatus } from './StatusChip';
 export { ConfirmDialog, ConfirmProvider, useConfirm, type Confirm, type ConfirmOptions } from './ConfirmDialog';
 export { EmptyState } from './EmptyState';
@@ -970,7 +982,9 @@ interface PageAction {
   color?: 'primary'|'secondary'|'inherit'|'error'|'warning'|'success'|'info';
   disabled?: boolean;
   hidden?: boolean;                   // not rendered (viewer lacks permission)
+  menu?: PageActionChoice[];          // the action opens a menu of choices (Export → JSON, CSV)
 }
+interface PageActionChoice { key: string; label: string; onClick?: () => void; to?: string; disabled?: boolean }
 interface PageHeaderProps {
   title: ReactNode;                   // the page's <h1>; wraps, never truncates
   subtitle?: ReactNode;               // secondary text under the title
@@ -988,6 +1002,7 @@ Behaviour:
 - `primary` on a phone: an icon button (44×44) beside the title if it has an `Icon` and its label is at most `PRIMARY_ICON_MAX_LABEL` (12) characters; otherwise a full-width contained button (min height 44) under the header.
 - `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
 - Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
+- An action with `menu` is an outlined button with a drop-down arrow (`aria-haspopup="menu"`) opening its choices; an empty `menu` disables it. On a phone each choice is its own "More" item, "Export · JSON".
 
 ```tsx
 <PageHeader
@@ -1268,7 +1283,7 @@ Contract:
 `/admin/settings/benchmarks` (`pages/admin/BenchmarksPage.tsx`, spec `docs/specs/BENCHMARKS.md` §11.1) is a wide admin card page with three outlined sections. The header's primary action **New benchmark** links to `/admin/settings/benchmarks/new` and is hidden without `benchmarks:run`.
 
 - **Component checks** (`components/benchmarks/ComponentChecksSection.tsx`): the last run line ("No chat model calls · last run 21 Dec 2026 on commit 1473ff3 · 48 s"), a **Run checks** button (hidden without `benchmarks:run`, disabled while a run is live), and four tiles in a grid (one column below `sm`, two to `lg`, four from `lg`): Context-pack recall, Join paths, Value index matches, Semantic model against gold. Each tile shows its figure and its outcome as a chip (Passed, Failed, Inconclusive, Skipped); a check that could not run shows `Inconclusive` and its reason, never a figure. A check missing from the run reads "Not run"; Semantic model against gold reads "Not part of these checks" until the API runs it. The checks are for the first installed suite (`GET /api/benchmarks/checks/latest` answers 404 when it never ran).
-- **Answer benchmarks** (`components/benchmarks/BenchmarksTable.tsx`): a `ResponsiveList` with name, status (a `StatusChip`; running reads "Running · 212 of 498" with a determinate progress bar; a completed but unhealthy run reads "Headline withheld" in the warning tone), suite and version, arms (count, labels in a tooltip), top accuracy with its interval ("86.7% (81.7 to 90.5)"; "84.9% so far" while running; "Headline withheld" with the reason instead of a figure), ontology lift ("+31.3 pts" or "Not measured"), spend against budget ("at least" when a price was unknown) and start time. Ontology lift and Started are hidden between `md` and `lg`; below `md` each benchmark is a card with the same facts.
+- **Answer benchmarks** (`components/benchmarks/BenchmarksTable.tsx`): a `ResponsiveList` with name (a link to the benchmark, §9.7g; the row opens it too), status (a `StatusChip`; running reads "Running · 212 of 498" with a determinate progress bar; a completed but unhealthy run reads "Headline withheld" in the warning tone), suite and version, arms (count, labels in a tooltip), top accuracy with its interval ("86.7% (81.7 to 90.5)"; "84.9% so far" while running; "Headline withheld" with the reason instead of a figure), ontology lift ("+31.3 pts" or "Not measured"), spend against budget ("at least" when a price was unknown) and start time. Ontology lift and Started are hidden between `md` and `lg`; below `md` each benchmark is a card with the same facts.
 - **Suites** (`components/benchmarks/SuitesSection.tsx`): one outlined card per suite, its title linking to `/admin/settings/benchmarks/suites/:key` (§9.7f), "Built in · v3", a state chip (Not installed, Installing, Install failed, Installed · factory settings, Installed · modified) and **Install** or **Retry** (needs `benchmarks:run` and `ontologies:write`).
 - **Empty states:** no suite installed (Component checks: "No suite installed" with **Install Knecta fixture**); no benchmark yet ("No benchmark yet" with **New benchmark** once a suite is installed).
 - **Live:** while a benchmark is queued or running, a check run is under way or a suite is installing, reloading or restoring, the page reloads every 5 seconds and says so under the title (`hooks/useBenchmarksOverview.ts`). Each section loads and fails on its own (`ErrorBanner` with Retry).
@@ -1281,11 +1296,26 @@ Contract:
 - **Header:** the suite title and description; chips "Built in · v3" and a state chip (`Factory` in the success tone, `Modified from factory` in the warning tone, or the operation under way: Installing, Reloading data, Restoring, Install failed). Primary **Run benchmark** links to `/admin/settings/benchmarks/new?suite=<key>` (hidden without `benchmarks:run`; disabled while the suite is not installed, busy, or its ontology is out of date). Secondary **Restore factory settings** (hidden without `benchmarks:run` and `ontologies:write`). A line under the chips says why Restore and Reload data are unavailable when they are.
 - **Layers** (`components/benchmarks/suite/SuiteLayerCards.tsx`): four outlined cards in a grid (one column below `sm`, two to `lg`, four from `lg`). **Data**: tables and rows, database name, read-only role, **Reload data** (confirmed with `useConfirm`). **Semantic model**: `Factory` or `Modified · 3 changes`, counts, **Edit semantic model** linking to the existing editor `/semantic-models/:id` (needs `semantic_models:read`). **Ontology**: status chip, nodes, relationships, value index fields, built date, the **Available in the Data Agent** switch (`ontologies:write`), a warning `Alert` "Ontology out of date …" with **Rebuild** when the model changed after the last build, and **Open ontology**. **Questions**: count in categories, verified examples, **View questions** (a read-only dialog, full screen on a phone, filterable by category; each question expands to its reference SQL in a copyable code block, or its expected outcome).
 - **Changes from factory** (`SuiteChangesTable.tsx`): a `ResponsiveList` with Element, Kind, Change (Added, Removed, Changed chips), Factory and Now; a changed element shows only the properties that differ; an added one reads "Not present" on the factory side. Empty: an `As shipped` chip.
-- **Benchmarks on this suite** (`SuiteBenchmarksList.tsx`): name, a semantics chip per run (`Factory`, `Modified`, `Not recorded`), status, accuracy with its interval, start time. Empty state "No benchmark on this suite yet".
+- **Benchmarks on this suite** (`SuiteBenchmarksList.tsx`): name (a link to the benchmark, §9.7g), a semantics chip per run (`Factory`, `Modified`, `Not recorded`), status, accuracy with its interval, start time. Empty state "No benchmark on this suite yet".
 - **Restore factory settings:** `useConfirm` (destructive), naming the number of changes discarded and saying past results are kept and other ontologies are not touched. Disabled while a benchmark on the suite is queued or running, or an operation is under way. A refused request (409) shows in an `ErrorBanner`.
 - **States** (`SuiteStatusPanels.tsx`): not installed shows an install panel listing what Install creates; installing, reloading and restoring show an info `Alert` with an indeterminate progress bar; a failure shows the message in an `ErrorBanner` and, when a PostgreSQL privilege is missing, the admin SQL in a copyable code block (`CodeBlock.tsx`, 44 px copy button) above **Retry**. The page polls every 5 seconds while the suite is busy or a benchmark on it is live, and says so.
 
-### 9.8 Do / Don't (all patterns)
+### 9.7g Benchmark detail (admin drill-down page)
+
+`/admin/settings/benchmarks/:id` (`pages/admin/BenchmarkDetailPage.tsx`, spec `docs/specs/BENCHMARKS.md` §9, §11.3; mock `docs/benchmarks/mocks/03-benchmark-detail.html`) is a wide page under the Benchmarks card (same route guard; React Router ranks `/new` and `/suites/:key` before `:id`). It shows the API's figures only and computes no metric. Data: `hooks/useBenchmarkDetail.ts` (the benchmark and its scorecard, each failing on its own with an `ErrorBanner`; the suite's question texts and the comparable benchmarks as extras). Components: `components/benchmarks/detail/`.
+
+- **Header:** the benchmark's name, back link to **Benchmarks** (omitted below `sm`), its status chip ("Running · 212 of 747", Completed, Cancelled, Failed, "Headline withheld"), its semantics chip (Factory, Modified, Not recorded), "Provisional" while an arm has fewer than 30 judged trials, and a facts line "Suite knecta-fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min". Primary **Run again** links to `/admin/settings/benchmarks/new?from=<id>` (hidden without `benchmarks:run`). Secondary: **Compare with…** (a menu of the ended benchmarks on the same suite and version, linking to `/…/:id/compare/:baseline`; disabled while live or when there is none), **Export** (menu JSON, CSV: the file the API sends; 429 reads "Too many exports; try again in a minute"), **Cancel** while queued or running and **Delete** once ended (both `benchmarks:run`, `color: 'error'`, `useConfirm` destructive; Delete has the checkbox "Also delete the chats its trials ran in" and returns to the list).
+- **States:** queued shows an info `Alert`; failed an error `Alert` with the API's message; cancelled an info `Alert` with the time. While queued or running the page reloads every 5 seconds and says so under the title; the trials list reloads with it.
+- **Summary strip** (`BenchmarkSummaryStrip.tsx`): four tiles (one column below `sm`, two to `lg`, four from `lg`). Trials "747 of 747" with "548 passed · 193 failed · 6 error" (and a progress bar while live); Run health "Healthy" (success tone) with the error rate against the limit, or "Headline withheld" (warning tone) with the API's reason; Spend against budget with a bar ("at least" when a price was unknown); Ontology lift "+31.3 points" with the questions fixed and broken, "Not measured" without a schema-only pair, "Not measured yet" before both arms have judged trials.
+- **Headline withheld** replaces every accuracy figure on the page: the cards' accuracy, all-trials-pass and reliability, the lift and both charts.
+- **Leaderboard** (`BenchmarkLeaderboard.tsx`): one outlined card per arm in the API's ranking order (one column below `md`, two to `lg`, up to three from `lg`): colour swatch, letter and label, chips Most accurate, Tied, Cheapest per correct, Provisional, Control; accuracy with its 95% interval ("86.7% accuracy · 81.7 to 90.5"); All k trials pass, Reliability score (+0.71), Cost per correct answer, Latency p50 · p90, Model calls (median), Context-pack recall ("Not applicable" for a schema-only arm).
+- **Arm colours** (`detail/arms.ts`): `BRAND_SERIES` in the arms' configured order, never their rank, so an arm keeps its colour while a live ranking changes; a control arm is `neutral`. Each arm also has a letter (A, B, …) used in the grid, the tables and the chart labels.
+- **Charts** (`BenchmarkChartsSection.tsx`): `@mui/x-charts`, lazy-loaded, `skipAnimation`, each inside `role="img"` with an `aria-label` and `aria-describedby` pointing at a table of the same numbers; a legend on each. Accuracy by category: grouped horizontal bars (`CategoryAccuracyChart.tsx`), its table in an accordion under it. Accuracy against cost per correct answer: one point per arm with its interval as a whisker and a direct label (`AccuracyCostChart.tsx`), its table always shown. Side by side from `lg`, stacked below.
+- **Every question, every arm** (`QuestionGrid.tsx`): per category one row per arm and one cell per question. All pass is a filled square (success), mixed a half-filled square (warning), none an empty outline (error), not judged a dashed outline: fill and shape differ, not only hue. Each cell is a button with a tooltip and an `aria-label` ("q02 · Ontology · sonnet-5.5: None pass, 0 of 3 judged trials passed") and narrows the Trials list to that question and arm.
+- **Questions that did not always pass** (`NotAlwaysPassedList.tsx`): a `ResponsiveList`, windowed past 300 rows, with the question text, category, passes out of trials per arm letter, the most common reason and **Open trial**; filters Arm, Category and Outcome (None passed, Some passed, Not judged).
+- **Trials** (`BenchmarkTrialsList.tsx`): `GET /api/benchmarks/:id/trials` in run order, 50 at a time with **Load more**; filters Arm, Category, Verdict and a removable Question chip; columns question (with category and attempt), arm, verdict (`StatusChip`: Pass, Fail, Error, Skipped, Pending, Running), reason and cost (from `lg`), duration. A row opens `/…/:id/trials/:trialId` (the trial page).
+
+
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
 - Do give icon-only buttons an `aria-label` that names the item.
