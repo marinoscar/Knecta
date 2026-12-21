@@ -2516,6 +2516,11 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 ---
 
+### Semantic Model Run Traces
+
+#### GET /semantic-models/runs/:runId/traces
+The stored LLM calls of one semantic model generation run (SMQ.3, #311), `semantic_models:read`. Returns `{ "data": [...] }` in call order. Each trace has `phase` (`describe`, `relationships`, `metrics`, `verifier`, `repair` or `default`), `callIndex`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, `promptMessages`, `responseContent`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs` and `error`. Prompts can hold warehouse sample values: treat the response as sensitive; it is never logged. **Error Cases:** 400 not a UUID; 403 missing permission; 404 unknown run. Models per phase are set in `agentConfigs.semanticModel.<provider>.phases` (`docs/specs/SETTINGS.md`).
+
 ### Benchmarks
 
 Specification: [`docs/specs/BENCHMARKS.md`](specs/BENCHMARKS.md). Reads need `benchmarks:read`; operations need `benchmarks:run` (Admin by default). Install, reload-data and restore also need `ontologies:write`, because they write the suite's verified examples and rebuild its value index as the signed-in user (403 otherwise).

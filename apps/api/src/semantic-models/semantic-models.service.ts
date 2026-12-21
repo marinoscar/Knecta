@@ -365,6 +365,24 @@ export class SemanticModelsService {
   }
 
   /**
+   * The LLM traces of one generation run in call order (SMQ.3, #311).
+   * Traces hold prompts with warehouse samples: never log them.
+   */
+  async getRunTraces(runId: string) {
+    const run = await this.prisma.semanticModelRun.findUnique({
+      where: { id: runId },
+      select: { id: true },
+    });
+    if (!run) {
+      throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+    }
+    return this.prisma.llmTrace.findMany({
+      where: { semanticModelRunId: runId },
+      orderBy: { callIndex: 'asc' },
+    });
+  }
+
+  /**
    * Update a semantic model run status
    */
   async updateRunStatus(
