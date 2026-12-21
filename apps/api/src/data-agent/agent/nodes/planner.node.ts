@@ -10,6 +10,9 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import { buildPlannerEscalationSection } from '../prompts/router.prompt';
+import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
+import { RequiredConceptsSchema } from './router.node';
+import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -67,6 +70,9 @@ const PlanArtifactSchema = z.object({
   ),
 });
 
+/** The Planner's output with `requiredConcepts`, used when the concept coverage guard is on (DA3.1). */
+const PlanArtifactWithConceptsSchema = PlanArtifactSchema.extend({ requiredConcepts: RequiredConceptsSchema });
+
 /** Ontology dataset names that are not in the context pack (listed by name only). */
 function otherDatasetNames(state: DataAgentStateType): string[] {
   const inPack = new Set(
@@ -86,6 +92,8 @@ export function createPlannerNode(
   emit: EmitFn,
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
+  /** `dataAgent.guards.conceptCoverage.enabled` (DA3.1); off keeps the Planner as before. */
+  conceptCoverage = false,
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -118,13 +126,14 @@ export function createPlannerNode(
         state.contextPack?.relationships ?? [],
         otherDatasetNames(state),
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
-        + buildPlannerEscalationSection(state.routing);
+        + buildPlannerEscalationSection(state.routing)
+        + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '');
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
       // returning no plan. Web search is available in other phases (Python
       // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
-      const structuredLlm = llm.withStructuredOutput(PlanArtifactSchema, {
+      const structuredLlm = llm.withStructuredOutput(conceptCoverage ? PlanArtifactWithConceptsSchema : PlanArtifactSchema, {
         name: 'create_plan',
         includeRaw: true,
       });
@@ -183,6 +192,42 @@ export function createPlannerNode(
           ];
           result.clarificationQuestions = [];
         }
+      }
+
+      // Concept coverage (DA3.1): a measure or an entity the pack does not hold
+      // makes the question unanswerable; decided in code, before grounding and
+      // SQL, and instead of a clarifying question.
+      if (conceptCoverage && result.complexity !== 'conversational') {
+        const reported = Array.isArray(result.requiredConcepts);
+        const coverage = checkConceptCoverage(result.requiredConcepts, state.contextPack, state.userQuestion);
+        const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
+        const routing = state.routing ? { ...state.routing, conceptCoverage: info } : null;
+        if (coverage.missing.length > 0) {
+          const cannotAnswer = noMatchingDataArtifact(coverage, state.contextPack);
+          result.shouldClarify = false;
+          result.clarificationQuestions = [];
+          emit({ type: 'phase_artifact', phase: 'planner', artifact: { ...result, conceptCoverage: info, cannotAnswer } });
+          emit({ type: 'token_update', phase: 'planner', tokensUsed: nodeTokens });
+          emit({ type: 'phase_complete', phase: 'planner' });
+          return {
+            plan: result,
+            cannotAnswer,
+            conceptCoverage: info,
+            ...(routing ? { routing } : {}),
+            currentPhase: 'planner',
+            tokensUsed: nodeTokens,
+          };
+        }
+        emit({ type: 'phase_artifact', phase: 'planner', artifact: { ...result, conceptCoverage: info } });
+        emit({ type: 'token_update', phase: 'planner', tokensUsed: nodeTokens });
+        emit({ type: 'phase_complete', phase: 'planner' });
+        return {
+          plan: result,
+          conceptCoverage: info,
+          ...(routing ? { routing } : {}),
+          currentPhase: 'planner',
+          tokensUsed: nodeTokens,
+        };
       }
 
       emit({ type: 'phase_artifact', phase: 'planner', artifact: result });

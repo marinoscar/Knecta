@@ -12,6 +12,7 @@ import {
   DataAgentPhase,
   RouterQuery,
   RoutingInfo,
+  ConceptCoverageInfo,
 } from './types';
 import type { SemanticContext } from './prompts/metrics.prompt';
 import type { ContextPack } from '../../ontologies/grounding/grounding.types';
@@ -156,6 +157,12 @@ export const DataAgentState = Annotation.Root({
     default: () => ({ prompt: 0, completion: 0, total: 0 }),
   }),
   error: Annotation<string | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+
+  // ─── Concept coverage (DA3.1): the last check's outcome; null when the guard is off ───
+  conceptCoverage: Annotation<ConceptCoverageInfo | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),

@@ -62,6 +62,8 @@ export interface PlanArtifact {
    * older stored plans still parse.
    */
   followUpOf?: 'previous' | null;
+  /** Concepts the question needs, labelled against the context pack (DA3.1); only when the concept coverage guard is on. */
+  requiredConcepts?: RequiredConcept[];
 }
 
 // ─── Grounding Artifacts (formerly Navigator) ───
@@ -346,6 +348,8 @@ export interface CannotAnswerArtifact {
   missingDatasets?: string[];
   missingJoins?: string[];
   availableDatasets?: string[];
+  /** Concepts of the question the ontology does not hold, in the user's words (reason `no_matching_data`, DA3.1). */
+  missingConcepts?: string[];
 }
 
 // ─── Tool Call Tracking ───
@@ -441,6 +445,8 @@ export interface RouterOutput {
   clarificationQuestions: Array<{ question: string; assumption: string }>;
   followUpOf?: 'previous' | null;
   query?: RouterQuery | null;
+  /** Concepts the question needs, labelled against the context pack (DA3.1); only when the concept coverage guard is on. */
+  requiredConcepts?: RequiredConcept[];
 }
 
 /**
@@ -464,6 +470,8 @@ export interface RoutingInfo {
   violations?: string[];
   /** Fan-out classification of the simple query's join tree (DA2.8), when computed. */
   fanOut?: string;
+  /** Concept coverage check (DA3.1); absent when the guard is off. */
+  conceptCoverage?: ConceptCoverageInfo;
   /**
    * Closest ontology names given to the simple tier's repair call (DA3.5)
    * when the dry run failed on an unknown table or column. Names only.
@@ -562,4 +570,24 @@ export interface CollectedTrace {
   /** Streaming calls only: ms from the request to the first text delta. */
   timeToFirstTokenMs?: number;
   error?: string;
+}
+
+// ─── Concept coverage (DA3.1, epic #166) ───
+
+/** What a concept of the question is: a measure or an entity that is missing makes the question unanswerable. */
+export type RequiredConceptKind = 'measure' | 'entity' | 'attribute' | 'filter_value';
+
+/** A business concept the question needs, as the Router or Planner labelled it. */
+export interface RequiredConcept {
+  /** Words taken from the question. */
+  phrase: string;
+  kind: RequiredConceptKind;
+  /** Dataset, `dataset.field` or metric of the context pack that covers it; null when the pack has nothing. */
+  mappedTo: string | null;
+}
+
+/** `metadata.routing.conceptCoverage`: whether the check ran and the missing concepts (user's words). */
+export interface ConceptCoverageInfo {
+  checked: boolean;
+  missing: string[];
 }

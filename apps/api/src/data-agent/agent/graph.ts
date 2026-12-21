@@ -58,6 +58,8 @@ export function resolveGraphGuards(deps: Pick<DataAgentGraphDeps, 'guards'>): Gu
 // ─── Conditional routing after the router (fast path) ───
 function routeAfterRouter(state: DataAgentStateType): 'validate' | 'planner' | 'explainer' | '__end__' {
   const tier = state.routing?.tier;
+  // Concept coverage (DA3.1): the ontology does not hold the question's data
+  if (state.cannotAnswer) return 'explainer';
   if (tier === 'clarify' && state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
     return '__end__';
   }
@@ -79,6 +81,10 @@ function routeAfterPlanner(state: DataAgentStateType): 'grounding' | 'explainer'
   // Planner failed (after its retry) — end the run; the service reports the error
   if (!state.plan && state.error) {
     return '__end__';
+  }
+  // Concept coverage (DA3.1): the ontology does not hold the question's data
+  if (state.cannotAnswer) {
+    return 'explainer';
   }
   // Clarification needed — terminate graph early
   if (state.plan?.shouldClarify && state.plan.clarificationQuestions?.length > 0) {
@@ -145,7 +151,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   void guards;
 
   const base = new StateGraph(DataAgentState)
-    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool))
+    .addNode('planner', createPlannerNode(m.planner, emit, tracer, webSearchTool, guards.conceptCoverage.enabled))
     .addNode('grounding', createGroundingNode(joinPathResolver, neoOntologyService, ontologyId, emit))
     .addNode('sql_builder', createSqlBuilderNode(m.sql, neoOntologyService, ontologyId, databaseType, emit, tracer, webSearchTool))
     .addNode('executor', createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair))
@@ -158,7 +164,7 @@ export function buildDataAgentGraph(deps: DataAgentGraphDeps) {
   if (fastPath) {
     const fast = base as unknown as StateGraph<any, any, any, string>;
     fast
-      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.ambiguousDate))
+      .addNode('router', createRouterNode(m.router, emit, tracer, webSearchTool, guards.conceptCoverage.enabled, guards.ambiguousDate))
       .addNode('validate', createValidateNode(m.repair, joinPathResolver, neoOntologyService, discoveryService, ontologyId, connectionId, databaseName, emit, tracer))
       .addEdge(START, 'router')
       .addConditionalEdges('router', routeAfterRouter, {
