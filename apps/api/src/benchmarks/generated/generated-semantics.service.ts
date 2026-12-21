@@ -47,6 +47,7 @@ import { SuiteRegistry } from '../suites/suite-registry';
 import { SuiteInstallService, type GeneratedStatus } from '../suites/suite-install.service';
 import type { LoadedSuite } from '../suites/suite.types';
 import { scoreSemanticModel, type MetricQueryRunner, type SemanticModelScore } from './semantic-model-score';
+import { suiteSchemaTypes } from './suite-column-types';
 
 export const GENERATED_INTERRUPTED = 'Interrupted by an API restart. Generate again.';
 
@@ -434,7 +435,14 @@ export class GeneratedSemanticsService implements OnApplicationBootstrap {
       // 3. Score against gold on the suite data. A public pack (BM.21) has no gold model: no score.
       const score = manifest.publicPack
         ? null
-        : await scoreSemanticModel(manifest.buildSemanticModel(), model?.model ?? null, this.metricRunner(connectionId, databaseName));
+        : await scoreSemanticModel(manifest.buildSemanticModel(), model?.model ?? null, this.metricRunner(connectionId, databaseName), {
+            // SMQ.10: datatype reference and rejected-proposal counts
+            schemaTypes: suiteSchemaTypes(manifest),
+            elements: await this.prisma.semanticModelElement.findMany({
+              where: { semanticModelId },
+              select: { kind: true, inModel: true, reasonCode: true },
+            }),
+          });
 
       // 4. Cost of the run, call by call
       const prices = await this.prices();

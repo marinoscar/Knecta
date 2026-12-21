@@ -43,7 +43,7 @@ import { extractReferenceTables, tableKey } from '../grading/retrieval';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { LoadedSuite } from '../suites/suite.types';
-import { CHECK_NAMES, type CheckQuestionResult, type CheckResult, checkOutcome, inconclusiveCheck } from './check-types';
+import { CHECK_NAMES, type CheckQuestionResult, type CheckResult, checkOutcome, counts, inconclusiveCheck } from './check-types';
 import { gradeContextPackQuestion, summarizeContextPackRecall } from './context-pack-recall';
 import {
   deriveExpectedJoins,
@@ -56,6 +56,7 @@ import {
 import { gradeValuePhrase, summarizeValueMatches } from './value-matches';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { scoreSemanticModel, type ElementScore, type MetricScore } from '../generated/semantic-model-score';
+import { suiteSchemaTypes } from '../generated/suite-column-types';
 
 export type CheckRunStatus = 'running' | 'completed' | 'failed';
 export const INTERRUPTED_MESSAGE = 'Interrupted by an API restart. Start the checks again.';
@@ -395,6 +396,14 @@ export class ComponentChecksService implements OnApplicationBootstrap {
    * entry per element kind (`relationships`, `metrics`, `primary_keys`):
    * passed when its F1 is 1, failed below, inconclusive when the metrics
    * could not be evaluated. Metric values are never stored.
+   *
+   * SMQ.10 (#318) appends, after those three: `unique_keys` and
+   * `time_dimensions` (same rule, F1 of 1 passes), `datatypes` (accuracy of 1
+   * passes; inconclusive without a reference or recorded types), and
+   * `rejected_proposals` (`skipped`: counts by kind and reason code, not
+   * graded). The metrics entry also gives `basis` and the gold plain
+   * aggregates matched by a default aggregation. Grading stays
+   * deterministic: no model judges anything.
    */
   async semanticModelCheck(ctx: RunContext): Promise<CheckResult> {
     const started = Date.now();
@@ -419,10 +428,20 @@ export class ComponentChecksService implements OnApplicationBootstrap {
     const databaseName = install.databaseName ?? undefined;
     let score: Awaited<ReturnType<typeof scoreSemanticModel>>;
     try {
-      score = await scoreSemanticModel(ctx.suite.manifest.buildSemanticModel(), generated.model, async (sql) => {
-        const { data } = await discovery.executeQuery(connectionId, sql, 1, databaseName);
-        return data.rows[0]?.[0] ?? null;
+      // SMQ.10: element rows (SMQ.5) give the rejected proposals by reason code
+      const elements = await this.prisma.semanticModelElement.findMany({
+        where: { semanticModelId: install.generatedSemanticModelId },
+        select: { kind: true, inModel: true, reasonCode: true },
       });
+      score = await scoreSemanticModel(
+        ctx.suite.manifest.buildSemanticModel(),
+        generated.model,
+        async (sql) => {
+          const { data } = await discovery.executeQuery(connectionId, sql, 1, databaseName);
+          return data.rows[0]?.[0] ?? null;
+        },
+        { schemaTypes: suiteSchemaTypes(ctx.suite.manifest), elements },
+      );
     } catch (error) {
       return inconclusiveCheck(name, `score_failed: ${errorText(error)}`.slice(0, 500));
     }
@@ -445,7 +464,14 @@ export class ComponentChecksService implements OnApplicationBootstrap {
           f1: s.f1,
           missed: s.missed,
           extra: s.extra,
-          ...(metric ? { unevaluated: metric.unevaluated, pairs: metric.pairs } : {}),
+          ...(metric
+            ? {
+                unevaluated: metric.unevaluated,
+                pairs: metric.pairs,
+                basis: metric.basis ?? 'value',
+                matchedViaDefaultAggregation: metric.matchedViaDefaultAggregation ?? [],
+              }
+            : {}),
         },
       };
     };
@@ -453,12 +479,46 @@ export class ComponentChecksService implements OnApplicationBootstrap {
       entry('relationships', score.relationships),
       entry('metrics', score.metrics),
       entry('primary_keys', score.primaryKeys),
+      ...(score.uniqueKeys ? [entry('unique_keys', score.uniqueKeys)] : []),
+      ...(score.timeDimensions ? [entry('time_dimensions', score.timeDimensions)] : []),
     ];
+    const types = score.datatypes;
+    if (types) {
+      perQuestion.push({
+        questionId: 'datatypes',
+        outcome: types.status === 'inconclusive' ? 'inconclusive' : types.accuracy === 1 ? 'passed' : 'failed',
+        detail:
+          types.status === 'inconclusive'
+            ? types.reason
+            : `${types.correct} of ${types.compared} field types match the ${types.reference} reference (accuracy ${types.accuracy ?? 'n/a'})`,
+        data: {
+          reference: types.reference,
+          compared: types.compared,
+          correct: types.correct,
+          accuracy: types.accuracy,
+          mismatches: types.mismatches,
+          missingType: types.missingType,
+          unreferenced: types.unreferenced,
+        },
+      });
+    }
+    const rejected = score.rejected;
+    if (rejected) {
+      // Not graded: what the generation rejected, and why
+      perQuestion.push({
+        questionId: 'rejected_proposals',
+        outcome: 'skipped',
+        detail: rejected.total === null ? 'no element rows for the generated model' : `${rejected.total} proposals rejected`,
+        data: { total: rejected.total, byKind: rejected.byKind },
+      });
+    }
+    const rejectedOf = (kind: string) =>
+      rejected?.total === null || !rejected ? null : Object.values(rejected.byKind[kind] ?? {}).reduce((a, b) => a + b, 0);
     return {
       name,
       outcome: checkOutcome(perQuestion),
-      total: perQuestion.length,
-      passed: perQuestion.filter((q) => q.outcome === 'passed').length,
+      // Graded questions only: `rejected_proposals` is skipped (SMQ.10)
+      ...counts(perQuestion),
       metrics: {
         relationshipsPrecision: score.relationships.precision,
         relationshipsRecall: score.relationships.recall,
@@ -469,6 +529,18 @@ export class ComponentChecksService implements OnApplicationBootstrap {
         primaryKeysPrecision: score.primaryKeys.precision,
         primaryKeysRecall: score.primaryKeys.recall,
         primaryKeysF1: score.primaryKeys.f1,
+        // SMQ.10
+        metricsMatchedViaDefaultAggregation: score.metrics.status === 'scored' ? (score.metrics.matchedViaDefaultAggregation ?? []).length : null,
+        uniqueKeysPrecision: score.uniqueKeys?.precision ?? null,
+        uniqueKeysRecall: score.uniqueKeys?.recall ?? null,
+        uniqueKeysF1: score.uniqueKeys?.f1 ?? null,
+        timeDimensionsPrecision: score.timeDimensions?.precision ?? null,
+        timeDimensionsRecall: score.timeDimensions?.recall ?? null,
+        timeDimensionsF1: score.timeDimensions?.f1 ?? null,
+        datatypeAccuracy: score.datatypes?.accuracy ?? null,
+        rejectedProposals: rejected?.total ?? null,
+        rejectedRelationships: rejectedOf('relationship'),
+        rejectedMetrics: rejectedOf('metric'),
       },
       durationMs: Date.now() - started,
       perQuestion,

@@ -130,8 +130,11 @@ The agent dynamically fetches the latest OSI specification from GitHub before ea
 #### Agent Graph Flow
 
 ```
-START → profile_tables → describe_datasets → discoverRelationships → generateRelationships → prove_relationships → propose_metrics → check_metrics → assembleModel → validateModel ─┬→ persistModel → END
-                                                                                                          └→ failRun (fatal issue or no model) → END
+START → profile_tables → describe_datasets → discover_relationships → generate_relationships → prove_relationships
+      → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
+                                                                         ├→ persist_model → END (nothing repairable, or verifier off)
+                                                                         └→ repair_model ─┬→ verify_model (second pass; no second repair) → persist_model | fail_run
+                                                                                          └→ persist_model (nothing applied)
 ```
 
 1. **profile_tables** (SMQ.6, #314): deterministic evidence per table, no LLM call (see "profile_tables and describe_datasets" below)
@@ -140,10 +143,11 @@ START → profile_tables → describe_datasets → discoverRelationships → gen
 4. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8)
 5. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
 6. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
-7. **assembleModel**: Pure programmatic JSON assembly
-8. **validateModel**: Programmatic structural checks, then the Ossie schema check (SMQ.4: normalize, validate; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then the LLM quality review (skipped when anything is fatal)
-9. **persistModel**: Save model to database with statistics
-10. **failRun** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+7. **assemble_model**: Pure programmatic JSON assembly
+8. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
+9. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
+10. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
+11. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
 
 #### Fatal structural checks (SMQ.2)
 
@@ -877,7 +881,8 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "relationships": { "kept": 14, "rejected": 1, "proofEnabled": true, "candidates": 31, "declared": 9, "picked": 8, "modelProposed": 1, "unknownIds": 0, "droppedNames": 0, "notPicked": 22, "retried": false, "selectionFailed": false, "checks": { "passed": 12, "inconclusive": 2, "failed": 1, "notChecked": 0 }, "reasons": { "no_better_than_chance": 1, "timeout": 2 }, "junctionDatasets": 1 },
   "metrics": { "kept": 5, "rejected": 2, "proposed": 7, "answer": "proposed", "dropped": 0, "truncated": 0, "inconclusive": 0, "dryRunEnabled": true, "rejectedByReason": { "plain_aggregate": 1, "no_join_path": 1 }, "defaultAggregations": ["order_items.quantity"], "items": [{ "name": "net_revenue", "status": "kept", "checkStatus": "passed" }] },
   "validation": { "fatal": [], "warnings": [], "autoFixes": [] },
-  "review": { "ran": true, "skippedReason": null, "findings": [] },
+  "review": { "ran": true, "skippedReason": null, "findings": [{ "elementKey": "orders.status", "elementKind": "field", "source": "reviewer", "kind": "wrong_description", "message": "...", "status": "open", "hasSuggestedFix": true }], "passes": [{ "pass": 1, "reviewer": "ran", "calls": 1, "groups": 1, "groupsSkipped": 0, "failedCalls": 0, "consistencyFindings": 2, "reviewerFindings": 1, "droppedFindings": 0, "invalidFindings": 0, "inconclusiveChecks": 0 }] },
+  "repairs": { "attempted": true, "ran": true, "applied": 2, "notApplied": 1, "dropped": 0, "items": [{ "elementKey": "orders.status", "elementKind": "field", "status": "applied", "fields": ["description"] }] },
   "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }] }] },
   "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }] },
   "phases": [{ "name": "profile_tables", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
@@ -890,7 +895,10 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed) and `needsReview` (`all_empty` or `not_described`), capped like the validation lists.
 - **relationships** (SMQ.7): `kept` and `rejected` as before, plus the selection and proof counts: `candidates` built in code, `declared` keys, `picked` and `modelProposed` relationships, `unknownIds` and `droppedNames` (invented ids or names removed), `duplicateProposals`, `notPicked`, `retried`, `selectionFailed`, `proofEnabled`, `checks` (`passed`, `inconclusive`, `failed`, `notChecked`), `reasons` (count per reason code) and `junctionDatasets`. Counts only, never a value. The phase `prove_relationships` is `skipped` when the setting is off or there is nothing to prove, `partial` when a statement could not run.
 - **metrics** (SMQ.8): `kept` and `rejected` as before, plus `proposed` (entries after dropping unusable ones and truncating), `answer` (`proposed`, `empty`, `failed`, `skipped`), `answerReason` (`llm_error`, `invalid_response`, `no_datasets`), `dropped` (no usable name, expression or question), `truncated` (over `maxPerModel`), `inconclusive` (kept metrics whose dry run could not run), `dryRunEnabled`, `rejectedByReason` (counts per reason code), `defaultAggregations` (`dataset.field` names) and `items` (name, kept or rejected, check status, reason code; capped). Names and codes only, never an expression, SQL, warehouse value or error text. A failed answer leaves a valid model with no metrics and outcome `completed_with_warnings`.
-- **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`.
+- **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`, `verifier_disabled` (SMQ.9: `semanticModel.verifier.enabled` is off).
+- **review** (SMQ.9): `findings[]` holds `elementKey`, `elementKind`, `source` (`consistency` or `reviewer`), `kind`, a short `message`, `status` (`open` or `repaired`), `pass` and `hasSuggestedFix`. The suggested fix text is never stored. `passes[]` has one entry per verify pass (at most two): `reviewer` (`ran`, `partial`, `skipped`), `skippedReason`, `calls`, `groups`, `groupsSkipped`, `failedCalls`, finding counts, `droppedFindings` (a key not in the document), `invalidFindings` (did not match the finding schema) and `inconclusiveChecks` (a consistency check that could not run for want of a profile). Older reports have `{ message }` only.
+- **repairs** (SMQ.9): top-level block, present when a repair was attempted: `attempted`, `ran` (the call answered), `skippedReason`, `applied`, `notApplied`, `dropped` and `items[]` (`elementKey`, `elementKind`, `status`, the property names changed, a refusal `reason` code). Property names, keys and reason codes only, never a description or fix text. Phases `verify_model` and `repair_model` appear in `phases` (`skipped` when the verifier is off or nothing was repairable).
+- **outcome and the verifier**: a reviewer error or an over-budget skip lowers the outcome to `completed_with_warnings`. Open findings do not change the outcome; they mark elements `needs_review`. With the verifier off the outcome is not lowered.
 - Validation lists are capped at 200 entries with a closing count line; messages at 500 characters.
 - Later issues add fields; a rewrite keeps the fields it does not know.
 
@@ -905,7 +913,7 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
-- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `validate_model` to `verifier`. A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
+- **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`.
 - **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners.
 - **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
@@ -1319,8 +1327,10 @@ const graph = new StateGraph<AgentState>()
   .addNode('propose_metrics', proposeMetricsNode)
   .addNode('check_metrics', checkMetricsNode)
   .addNode('assembleModel', assembleModelNode)
-  .addNode('validateModel', validateModelNode)
+  .addNode('verify_model', verifyModelNode)       // SMQ.9 (was validateModel)
+  .addNode('repair_model', repairModelNode)       // SMQ.9
   .addNode('persistModel', persistModelNode)
+  .addNode('fail_run', failRunNode)
   .addEdge(START, 'profile_tables')
   .addEdge('profile_tables', 'describe_datasets')
   .addEdge('describe_datasets', 'discoverRelationships')
@@ -1329,9 +1339,12 @@ const graph = new StateGraph<AgentState>()
   .addEdge('prove_relationships', 'propose_metrics')
   .addEdge('propose_metrics', 'check_metrics')
   .addEdge('check_metrics', 'assembleModel')
-  .addEdge('assembleModel', 'validateModel')
-  .addEdge('validateModel', 'persistModel')
-  .addEdge('persistModel', END);
+  .addEdge('assembleModel', 'verify_model')
+  .addConditionalEdges('verify_model', routeAfterVerify, ['repair_model', 'persistModel', 'fail_run'])
+  .addConditionalEdges('repair_model', routeAfterRepair, ['verify_model', 'persistModel'])
+  .addEdge('persistModel', END)
+  .addEdge('fail_run', END);
+// Node names in graph.ts are snake_case (assemble_model, persist_model); shown loosely here.
 ```
 
 #### profile_tables and describe_datasets (SMQ.6, #314)
@@ -1516,24 +1529,37 @@ Evidence on the fixture: all 18 gold relationships passed and the planted wrong 
 
 ---
 
-#### 5. validateModel Node
+#### 5. verify_model Node (SMQ.9, #317)
 
-**Purpose:** Programmatic structural checks + optional LLM quality review
+**Purpose:** Fatal checks, deterministic consistency checks and one reviewer call
 
-**Actions:**
-- Validate JSON structure against OSI schema (programmatic)
-- Check for required fields, valid types, referential integrity
-- **Relationship validation** (catches LLM hallucinations):
-  - Each relationship must have: name, from, to, from_columns, to_columns
-  - Warns if `from` or `to` reference non-existent datasets (e.g., LLM invented a dataset name)
-  - Fails if `from_columns` and `to_columns` have different lengths (malformed relationship)
-  - This prevents relationships to datasets not included in the model
-- **Warning for missing data_type**: Emits non-fatal warning if field's `ai_context` lacks `data_type` (catches calculated/expression fields not mapped to columns)
-- Optional: LLM quality review for business logic errors
+**Order:** structural checks and the Ossie schema check first (any fatal issue goes to `fail_run`, no review), then the deterministic checks, then one structured reviewer call (phase `verifier`). Findings are tied to element keys (`orders`, `orders.order_date`, a relationship or metric name).
 
-**LLM Calls:** 0-1 (optional quality review)
+**Deterministic checks** (`agent/verify/verify-findings.ts`, no model call): a dataset or field with no description (`missing_description`); a field description that only repeats its name (`description_repeats_name`); two datasets with the same description (`duplicate_description`); a time field whose profile shows no date (`time_without_date`); a dataset with no key and no unique column (`no_key`); a dataset connected to no relationship (`isolated_dataset`, reported only, never repaired). Without a profile the check is `inconclusive` (counted in `inconclusiveChecks`), never passed.
 
-**Output:** Validated model or error list (with warnings)
+**Reviewer call:** one structured-output call over the model; findings the model returns for an element key that is not in the document are dropped and counted (`droppedFindings`); entries that do not fit the schema are counted (`invalidFindings`). Above `semanticModel.verifier.tokenBudget` the call is made once per connected group of datasets; if a group is still over budget the review is skipped (`model_too_large`). A provider error is `review_error`; a malformed answer is `invalid_response`. With `semanticModel.verifier.enabled` off only the structural and Ossie checks run and the review is recorded as `verifier_disabled`.
+
+**Routing** (`routeAfterVerify`): fatal or no model, `fail_run`; first pass with at least one open finding that is repairable (element kind dataset, field or metric, a suggested fix, not informational), `repair_model`; otherwise `persist_model`.
+
+**LLM Calls:** 0-1 per connected group per pass
+
+**Output:** The model unchanged plus `review.findings`, `review.passes` and the validation lists
+
+---
+
+#### 5a. repair_model Node (SMQ.9, #317)
+
+**Purpose:** One bounded repair pass; the model proposes edits, code applies them
+
+**Whitelist** (`agent/verify/repair-edits.ts`): `description`, `label` (datasets and fields), `synonyms`, `instructions`, and `is_time` (fields). Relationships are never repaired (`not_repairable`); keys, names, expressions, sources, columns and metric expressions cannot be edited. Edits are applied in code to a copy of the document, then the structural and Ossie checks run on the copy; a refused edit leaves its finding open.
+
+**Refusal codes:** `forbidden_property`, `not_applicable`, `invalid_value`, `no_finding`, `no_change`, `no_edit`, `repair_limit` (more than 40 elements in one pass), `repair_error` (provider error), `schema_invalid`, `structure_changed`.
+
+**Routing** (`routeAfterRepair`): when at least one edit was applied, a second `verify_model` pass runs; when nothing was applied, straight to `persist_model`. The second pass never triggers a second repair. Findings repaired in pass one are `repaired` in the report; the rest stay `open`.
+
+**LLM Calls:** 1 (phase `repair`)
+
+**Output:** The edited model and the `repairs` report block
 
 ---
 
@@ -1635,10 +1661,11 @@ This diagram shows the full pipeline from agent run start to downstream consumpt
    │
    └─ Calculate stats (table count, field count, etc.)
 
-5. validate_model Node
-   ├─ Structural validation (programmatic)
+5. verify_model Node (then repair_model once, then verify_model again)
+   ├─ Structural and Ossie validation (fatal -> fail_run)
    ├─ Warn if field.ai_context.data_type missing
-   └─ Optional: LLM quality review
+   ├─ Deterministic consistency checks
+   └─ One reviewer call (verifier phase), findings tied to element keys
 
 6. persist_model Node
    ├─ Save SemanticModel to PostgreSQL
@@ -1926,6 +1953,8 @@ Generation persists the model, the spec columns, the element rows and the run re
 - `PATCH /semantic-models/:id` accepts an optional `If-Match` too and reconciles the rows.
 - **Bulk** is all or nothing. `accept` with a filter and no ids accepts only elements whose checks `passed`; with ids it accepts exactly those. `reject` removes from the document. `delete_rejected` deletes rejected rows (`in_model = false`) and never touches the document.
 - Audit `semantic_model.element_reviewed`: ids, keys (at most 50), action and counts only; never a description, expression or value.
+
+**Review and repair evidence (SMQ.9).** At generation, an element with a verifier finding gets `evidence.review` (`{ source, kind, message, status, pass }`, the short message only, never the suggested fix) and a repaired or refused repair gets `evidence.repair` (`{ applied, fields, reason }`: property names and reason codes, never the new text). An element with an open finding (not an informational one) is `needs_review`, and takes the reason code `review_<kind>` when it has none (a check reason such as `no_better_than_chance` is kept). Code: `elements/review-elements.ts`.
 
 Endpoints: see `docs/API.md`, "Element review". Tests: `elements/__tests__/` and `apps/api/test/semantic-model-elements*.integration.spec.ts`.
 

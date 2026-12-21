@@ -52,7 +52,29 @@ function describeAnswer(table: string) {
 /** SMQ.8: what `propose_metrics` answers; an Error makes the call fail. */
 export type MetricsAnswer = unknown | Error;
 
-export function stubLlm(relationshipAiContext: Record<string, unknown>, metricsAnswer: MetricsAnswer = { metrics: [] }) {
+/**
+ * SMQ.9: what `verify_model` (reviewer) and `repair_model` answer, one entry
+ * per call in order (the last entry repeats); an Error makes that call fail.
+ * Default: no findings, no edits.
+ */
+export interface VerifyAnswers {
+  verifier?: unknown[];
+  repair?: unknown[];
+}
+
+function nextAnswer(list: unknown[] | undefined, calls: number, fallback: unknown): unknown {
+  if (!list || list.length === 0) return fallback;
+  return list[Math.min(calls, list.length - 1)];
+}
+
+export function stubLlm(
+  relationshipAiContext: Record<string, unknown>,
+  metricsAnswer: MetricsAnswer = { metrics: [] },
+  verifyAnswers: VerifyAnswers = {},
+) {
+  const counts = { verify_model: 0, repair_model: 0 };
+  /** SMQ.9: the prompts the reviewer and the repair call received */
+  const prompts: Record<'verify_model' | 'repair_model', string[]> = { verify_model: [], repair_model: [] };
   const usage = { usage_metadata: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } };
   const relationships = {
     relationships: [
@@ -78,6 +100,16 @@ export function stubLlm(relationshipAiContext: Record<string, unknown>, metricsA
           if (!table || !COLUMNS[table]) throw new Error('unexpected describe prompt');
           return { parsed: describeAnswer(table), raw: { content: '', ...usage } };
         }
+        // SMQ.9: reviewer and repair answers, in call order
+        if (opts?.name === 'verify_model' || opts?.name === 'repair_model') {
+          const name = opts.name;
+          prompts[name].push(String(messages[0]?.content ?? ''));
+          const list = name === 'verify_model' ? verifyAnswers.verifier : verifyAnswers.repair;
+          const answer = nextAnswer(list, counts[name], name === 'verify_model' ? { findings: [] } : { edits: [] });
+          counts[name] += 1;
+          if (answer instanceof Error) throw answer;
+          return { parsed: answer, raw: { content: '', ...usage } };
+        }
         // SMQ.8: no metrics proposed by default (a valid answer)
         if (opts?.name === 'propose_metrics') {
           if (metricsAnswer instanceof Error) throw metricsAnswer;
@@ -86,6 +118,8 @@ export function stubLlm(relationshipAiContext: Record<string, unknown>, metricsA
         return { parsed: relationships, raw: { content: '', ...usage } };
       }),
     })),
+    counts,
+    prompts,
   };
 }
 
@@ -168,12 +202,13 @@ export const service = { updateRunProgress: jest.fn().mockResolvedValue(undefine
 
 export async function runGeneration(
   relationshipAiContext: Record<string, unknown>,
-  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown> } = {},
+  opts: { metrics?: MetricsAnswer; generationSettings?: Record<string, unknown>; verify?: VerifyAnswers } = {},
 ) {
   const prisma = stubPrisma();
   const discovery = stubDiscovery();
+  const llm = stubLlm(relationshipAiContext, opts.metrics, opts.verify);
   const graph = buildAgentGraph(
-    stubLlm(relationshipAiContext, opts.metrics) as any,
+    llm as any,
     discovery as any,
     prisma as any,
     service as any,
@@ -195,5 +230,5 @@ export async function runGeneration(
     runId: 'run-1',
     modelName: 'Shop',
   });
-  return { prisma, final, discovery };
+  return { prisma, final, discovery, llm };
 }

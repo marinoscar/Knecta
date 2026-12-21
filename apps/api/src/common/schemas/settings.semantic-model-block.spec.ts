@@ -13,6 +13,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       describe: { columnsPerCall: 40 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
+      verifier: { enabled: true, tokenBudget: 30000 },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
   });
@@ -36,6 +37,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       describe: { columnsPerCall: 40 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
+      verifier: { enabled: true, tokenBudget: 30000 },
     });
   });
 
@@ -48,6 +50,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       describe: { columnsPerCall: 20 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
+      verifier: { enabled: true, tokenBudget: 30000 },
     });
   });
 
@@ -71,5 +74,16 @@ describe('semanticModel settings block (SMQ.6)', () => {
     expect(mergeSemanticModelSettings(current, patch).metrics).toEqual({ maxPerModel: 15, dryRun: { enabled: false } });
     const limit = semanticModelSettingsPatchSchema.parse({ metrics: { maxPerModel: 5 } });
     expect(mergeSemanticModelSettings(current, limit).metrics).toEqual({ maxPerModel: 5, dryRun: { enabled: true } });
+  });
+
+  it('switches the verifier (SMQ.9): default on with a 30000-token budget, patchable', () => {
+    const current = resolveSemanticModelSettings(undefined);
+    expect(current.verifier).toEqual({ enabled: true, tokenBudget: 30000 });
+    const off = semanticModelSettingsPatchSchema.parse({ verifier: { enabled: false } });
+    expect(mergeSemanticModelSettings(current, off).verifier).toEqual({ enabled: false, tokenBudget: 30000 });
+    const budget = semanticModelSettingsPatchSchema.parse({ verifier: { tokenBudget: 8000 } });
+    expect(mergeSemanticModelSettings(current, budget).verifier).toEqual({ enabled: true, tokenBudget: 8000 });
+    expect(semanticModelSettingsSchema.safeParse({ verifier: { tokenBudget: 999 } }).success).toBe(false);
+    expect(semanticModelSettingsSchema.safeParse({ verifier: { enabled: 'yes' } }).success).toBe(false);
   });
 });
