@@ -677,6 +677,33 @@ BENCHMARK_E2E_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_DB=appdb_e2e BENCHMARK_DB_NA
 
 CI runs it as the job "Benchmarks End to End (fake model)" (PostgreSQL 16 and Neo4j 5 service containers). Live run: not run, no provider key was provided by the owner.
 
+### Generation replay (semantic model quality)
+
+The generation replay (SMQ.10, [#318](https://github.com/marinoscar/Knecta/issues/318)) runs the whole semantic model generation graph on the built-in `knecta-fixture` suite with recorded model answers, then scores the result with the `semantic_model_vs_gold` code ([specs/BENCHMARKS.md](specs/BENCHMARKS.md), section 7). It makes no model call and needs no key. It measures the deterministic pipeline (profiling, relationship proof, metric checks, validators, merge rules), not model quality. Files: `apps/api/test/benchmark/generation-replay/`, spec `apps/api/test/benchmark/__tests__/generation-replay.spec.ts`.
+
+```bash
+cd apps/api
+
+# DuckDB (default): in memory, no server needed
+npx jest --config ./test/jest.config.js test/benchmark/__tests__/generation-replay.spec.ts
+
+# PostgreSQL: loads the fixture into its own database (GENERATION_REPLAY_PG_DB, default knecta_generation_replay)
+GENERATION_REPLAY_PG=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js test/benchmark/__tests__/generation-replay.spec.ts
+```
+
+Set `POSTGRES_PORT=5432` explicitly for the PostgreSQL run: a `.env` written for the Docker stack may point at another port.
+
+The checked-in answers (`generation-replay/answers/knecta-fixture.json`) are labelled `hand_recorded_stub`: written by hand to exercise the pipeline, not recorded from a model. To re-record them from a real model (spends tokens, needs `OPENAI_API_KEY` and `OPENAI_MODEL`, or `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL`):
+
+```bash
+cd apps/api
+OPENAI_API_KEY=... OPENAI_MODEL=<model> \
+  npx ts-node --transpile-only --project tsconfig.json test/benchmark/generation-replay/record.ts
+```
+
+This writes the file with `source: "model"`; review the diff and the spec's figures before committing it. Re-recording has not been run: no LLM key was provided by the owner. The measured figures are in [research/semantic-model-quality.md](research/semantic-model-quality.md), section 8.
+
 ### The developer runner
 
 `npm run benchmark:data-agent` (`apps/api/test/benchmark/run.ts`) runs the same pack through `DataAgentAgentService.executeAgent` without a running API, for a developer measuring an agent change locally. It needs PostgreSQL, Neo4j and a real LLM key, and spends tokens. It shares the pack (`src/benchmarks/packs/`), the grading code (`src/benchmarks/grading/`) and the scorecard code (`src/benchmarks/scorecard/`) with the product. It runs one configuration (one arm, ontology mode) and stops with a list of what is missing if the environment is incomplete.
