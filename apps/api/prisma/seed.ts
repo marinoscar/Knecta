@@ -81,6 +81,10 @@ const PERMISSIONS = [
   // OAuth clients (MCP hosted clients)
   { name: 'oauth_clients:read', description: 'View OAuth clients for AI apps (MCP)' },
   { name: 'oauth_clients:write', description: 'Create and manage OAuth clients for AI apps (MCP)' },
+
+  // Benchmarks (Admin only; running one spends LLM budget)
+  { name: 'benchmarks:read', description: 'View benchmarks, suites and scorecards' },
+  { name: 'benchmarks:run', description: 'Start and manage benchmarks and suites (spends LLM budget)' },
 ] as const;
 
 // Role to permissions mapping
@@ -120,6 +124,8 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'llm_providers:delete',
     'oauth_clients:read',
     'oauth_clients:write',
+    'benchmarks:read',
+    'benchmarks:run',
   ],
   contributor: [
     'user_settings:read',
