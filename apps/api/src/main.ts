@@ -12,6 +12,7 @@ import fastifyCookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
 import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
+import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -23,7 +24,8 @@ async function bootstrap() {
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: true }),
+    // Request URLs are redacted: search text in a query string is never logged (BO.8).
+    new FastifyAdapter({ logger: FASTIFY_LOGGER_OPTIONS }),
   );
 
   // Register cookie plugin
