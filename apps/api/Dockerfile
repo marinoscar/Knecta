@@ -18,13 +18,15 @@ RUN corepack enable
 # -----------------------------------------------------------------------------
 FROM base AS deps
 COPY package*.json ./
+# Using npm install since this is a workspace package without its own lock file.
+# Installed before prisma/ and scripts/ are copied, so a schema or script change
+# keeps this layer cached (the install is the slow part of the build).
+RUN npm install --ignore-scripts && \
+    npm rebuild duckdb
 COPY prisma ./prisma/
 COPY scripts ./scripts/
-# Using npm install since this is a workspace package without its own lock file
 # Set dummy DATABASE_URL for Prisma generate (actual connection not needed at build time)
-RUN npm install --ignore-scripts && \
-    npm rebuild duckdb && \
-    DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy" npx prisma generate
+RUN DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy" npx prisma generate
 
 # -----------------------------------------------------------------------------
 # Development stage

@@ -7,7 +7,6 @@
 
 <p align="center">
   <a href="https://github.com/marinoscar/knecta/actions/workflows/ci.yml"><img src="https://github.com/marinoscar/knecta/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/marinoscar/knecta/actions/workflows/pr-check.yml"><img src="https://github.com/marinoscar/knecta/actions/workflows/pr-check.yml/badge.svg" alt="PR Check"></a>
 </p>
 
 **Knecta** (pronounced *"connect-a"*) is an open platform that connects your databases and turns them into an askable knowledge layer. Ask questions in plain English, get trusted answers backed by traceable SQL and full data lineage.

@@ -41,6 +41,7 @@ const files: SourceFile[] = sourceFiles(SRC).map((path) => ({ path: relative(SRC
 const DIR = 'ontologies/business/';
 const SERVICE = `${DIR}business-ontology.service.ts`;
 const CONTROLLER = `${DIR}business-ontology.controller.ts`;
+const PROJECTION = `${DIR}business-projection.service.ts`;
 const MODULE = 'ontologies/ontologies.module.ts';
 /** BO.5 adds this file; it may call `seed` only. */
 const SEED = `${DIR}business-seed.service.ts`;
@@ -88,7 +89,11 @@ describe('business layer: only a user action writes it (architecture)', () => {
     const writes = new RegExp(`\\.(${TABLES.join('|')})\\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\\(`);
     const writers = files.filter((f) => writes.test(f.text)).map((f) => f.path);
     expect(writers).toEqual([SERVICE]);
+    // The one exception: the projection (BO.6) flips the bookkeeping flag
+    // projection_stale, and nothing else, with this exact statement.
+    const PROJECTION_FLAG = /UPDATE ontology_business_models SET projection_stale = \$\{stale\} WHERE ontology_id = \$\{ontologyId\}::uuid/g;
     const raw = files
+      .map((f) => ({ path: f.path, text: f.path === PROJECTION ? f.text.replace(PROJECTION_FLAG, '') : f.text }))
       .filter((f) => f.path !== SERVICE && SQL_TABLES.some((t) => new RegExp(`\\b(INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+"?${t}`, 'i').test(f.text)))
       .map((f) => f.path);
     expect(raw).toEqual([]);

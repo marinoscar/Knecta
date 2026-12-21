@@ -450,7 +450,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
 - `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
-- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures)
+- `POST /api/ontologies/:id/rebuild` - Rebuild the graph from its semantic model (`ontologies:write`; keeps chats and preferences; re-validates verified queries and disables failures; never deletes or changes a business concept, reports concepts whose mapped dataset disappeared)
 - `GET /api/ontologies/:id/values` - Value index status: progress, last refresh, per-field outcome, never values (`ontologies:read`)
 - `POST /api/ontologies/:id/values/refresh` - Rebuild the value index in the background (`ontologies:write`; 202)
 - `GET /api/ontologies/:id/verified-queries` - List verified queries (`ontologies:read`)
@@ -469,8 +469,9 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `GET /api/ontologies/:id/business/export?part=ontology|mapping&format=yaml|json` - Export the Ossie document as an attachment (`ontologies:read`)
 - `GET /api/ontologies/:id/business/concepts/:name/export?format=yaml|json` - Export one concept (`ontologies:read`)
 - `POST /api/ontologies/:id/business/import` - Import an Ossie ontology (and mapping) document, `replace` or `merge`, with `dryRun` (`ontologies:write`)
+- `POST /api/ontologies/:id/business/seed` - Seed a draft business model from the semantic model (`ontologies:write`; deterministic, drafts only; 409 when a model exists unless `mode: "add_missing"`, which adds concepts only for unmapped datasets). Also runs at ontology creation; `node scripts/backfill-business-seed.mjs` seeds older ontologies once
 
-A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and the seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
+A verified query is created or changed only by a signed-in user with `ontologies:write` through the verified-query endpoints. No agent node or tool, MCP tool, model output or job creates or changes one (`apps/api/test/architecture/verified-queries.spec.ts`). Likewise a concept, a relationship or a mapping is written only through the business endpoints (and `BusinessSeedService`, the deterministic seed of BO.5); `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
 
 ### Schema Discovery
 - `GET /api/connections/:id/databases` - List databases
