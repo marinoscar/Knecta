@@ -55,7 +55,8 @@ async function main() {
     describe: sink.describe,
     relationships: sink.relationships ?? null,
     metrics: sink.metrics ?? null,
-    review: sink.review ?? 'QUALITY_OK',
+    review: sink.review ?? { findings: [] },
+    ...(sink.repair !== undefined ? { repair: sink.repair } : {}),
   };
   const file = process.env.RECORD_OUT || ANSWERS_PATH;
   fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');

@@ -3,8 +3,10 @@
  * chat model stand-ins that replay or record them. The generation graph
  * calls the model four ways: `describe_dataset` (structured, one call per
  * table), `generate_relationships` (structured, one call), `propose_metrics`
- * (structured, one call) and the quality review (plain text). The replay
- * answers each from the file; a call the file has no answer for throws, so a
+ * (structured, one call), the quality review `verify_model` (structured,
+ * ReviewerOutputSchema) and, only when a finding carries a suggested fix,
+ * `repair_model` (structured, RepairOutputSchema). The replay answers each
+ * from the file; a call the file has no answer for throws, so a
  * change to the graph that adds or renames a call fails the spec loudly.
  */
 import * as fs from 'fs';
@@ -25,8 +27,10 @@ export interface RecordedAnswers {
   describe: Record<string, unknown>;
   relationships: unknown;
   metrics: unknown;
-  /** The plain-text quality review answer. */
-  review: string;
+  /** The `verify_model` answer, in the ReviewerOutputSchema shape (`{ findings: [...] }`). */
+  review: unknown;
+  /** The `repair_model` answer (RepairOutputSchema), only recorded when a repair call happened. */
+  repair?: unknown;
 }
 
 export const ANSWERS_PATH = path.join(__dirname, 'answers', 'knecta-fixture.json');
@@ -54,8 +58,8 @@ export function replayModel(answers: RecordedAnswers) {
     calls,
     bind: () => model,
     invoke: async () => {
-      count('review');
-      return { content: answers.review, ...usage };
+      count('(plain invoke)');
+      throw new Error('No recorded answer for a plain-text model call');
     },
     withStructuredOutput: (_schema: unknown, opts?: { name?: string }) => ({
       invoke: async (messages: Array<{ content: unknown }>) => {
@@ -70,6 +74,12 @@ export function replayModel(answers: RecordedAnswers) {
           parsed = answers.relationships;
         } else if (name === 'propose_metrics') {
           parsed = answers.metrics;
+        } else if (name === 'verify_model') {
+          parsed = answers.review;
+          if (parsed === undefined) throw new Error('No recorded verify_model answer');
+        } else if (name === 'repair_model') {
+          parsed = answers.repair;
+          if (parsed === undefined) throw new Error('No recorded repair_model answer, but the graph called repair_model');
         } else {
           throw new Error(`No recorded answer for the structured call ${name}`);
         }
@@ -87,11 +97,7 @@ export function replayModel(answers: RecordedAnswers) {
 export function recordingModel(real: any, sink: Partial<RecordedAnswers> & { describe: Record<string, unknown> }) {
   const wrap = (inner: any): any => ({
     bind: (args: unknown) => wrap(inner.bind(args)),
-    invoke: async (messages: unknown) => {
-      const res = await inner.invoke(messages);
-      sink.review = typeof res.content === 'string' ? res.content : JSON.stringify(res.content);
-      return res;
-    },
+    invoke: (messages: unknown) => inner.invoke(messages),
     withStructuredOutput: (schema: unknown, opts?: { name?: string }) => {
       const structured = inner.withStructuredOutput(schema, opts);
       return {
@@ -102,6 +108,8 @@ export function recordingModel(real: any, sink: Partial<RecordedAnswers> & { des
             if (table) sink.describe[table] = res.parsed;
           } else if (opts?.name === 'generate_relationships') sink.relationships = res.parsed;
           else if (opts?.name === 'propose_metrics') sink.metrics = res.parsed;
+          else if (opts?.name === 'verify_model') sink.review = res.parsed;
+          else if (opts?.name === 'repair_model') sink.repair = res.parsed;
           return res;
         },
       };

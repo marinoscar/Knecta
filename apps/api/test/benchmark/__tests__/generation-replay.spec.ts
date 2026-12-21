@@ -112,9 +112,20 @@ describe(`generation replay on the fixture suite (${usePg ? 'PostgreSQL' : 'Duck
     expect(answers.suite).toEqual({ key: FIXTURE_PACK.key, version: FIXTURE_PACK.version });
   });
 
-  it('runs the whole graph: one describe call per table, one relationships, one metrics and one review call', () => {
+  it('runs the whole graph: one describe call per table, one relationships, one metrics and one verify_model call', () => {
     expect(result.status).toBe('completed');
-    expect(llm.calls).toMatchObject({ describe_dataset: 13, propose_metrics: 1, review: 1 });
+    expect(llm.calls).toMatchObject({ describe_dataset: 13, propose_metrics: 1, verify_model: 1 });
+    // No finding carries a suggested fix, so no repair call
+    expect(llm.calls.repair_model).toBeUndefined();
+    // A silent reviewer failure must fail the spec
+    expect(result.report.review.ran).toBe(true);
+    expect(result.report.review.skippedReason).toBeUndefined();
+    expect(result.report.review.passes?.length).toBeGreaterThanOrEqual(1);
+    for (const pass of result.report.review.passes ?? []) {
+      expect(pass.reviewer).toBe('ran');
+      expect(pass.failedCalls).toBe(0);
+      expect(pass.skippedReason).toBeUndefined();
+    }
     expect(llm.calls.generate_relationships).toBeGreaterThanOrEqual(1);
     expect(result.report.datasets).toMatchObject({ selected: 13, generated: 13 });
   });
