@@ -627,6 +627,10 @@ model Ontology {
   // Available in the Data Agent (BM.2): off keeps the ontology out of new chats,
   // messages and MCP. Only the benchmark runner may answer on a switched-off one.
   dataAgentEnabled  Boolean        @default(true) @map("data_agent_enabled")
+  // BM.6: canonical SHA-256 of the semantic model the graph was last built
+  // from (create or rebuild). Differs from the model's hash when the model
+  // was edited after the build ("ontology out of date"); null = not recorded.
+  sourceModelHash   String?        @map("source_model_hash") @db.VarChar(100)
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -959,7 +963,7 @@ model BenchmarkSuiteInstall {
   id                   String    @id @default(uuid()) @db.Uuid
   suiteKey             String    @unique @map("suite_key") @db.VarChar(100)
   suiteVersion         String    @map("suite_version") @db.VarChar(50)
-  /// installing | ready | failed | restoring
+  /// installing | ready | failed | restoring | reloading
   status               String    @default("installing") @db.VarChar(20)
   connectionId         String?   @map("connection_id") @db.Uuid
   semanticModelId      String?   @map("semantic_model_id") @db.Uuid
