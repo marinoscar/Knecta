@@ -12,9 +12,10 @@ This document describes the testing strategy, frameworks, and conventions used i
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
 8. [Benchmarks](#benchmarks)
-9. [Business Ontology Tests](#business-ontology-tests-epic-202)
-10. [Test Configuration](#test-configuration)
-11. [Best Practices](#best-practices)
+9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+10. [Business Ontology Tests](#business-ontology-tests-epic-202)
+11. [Test Configuration](#test-configuration)
+12. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -839,6 +840,47 @@ All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside 
 | Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
 
 The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
+
+## Password Sign-In Tests (epic #381)
+
+Email and password sign-in has three layers of tests. Design and rules: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md), "Password sign-in". Deployment: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
+
+### Unit and architecture specs
+
+They run with the rest of `npm test` in `apps/api` and need no database. They sit next to the code in `apps/api/src/auth/password/` (`password-hasher.spec.ts`, `password-policy.spec.ts`, `lockout.spec.ts`, `credential.service.spec.ts`, `initial-admin-bootstrap.service.spec.ts`, `password-generator.spec.ts`), plus `apps/api/src/auth/sign-in-methods.spec.ts` and `apps/api/src/auth/guards/jwt-auth.guard.spec.ts`.
+
+`apps/api/test/architecture/password-credentials.spec.ts` reads the source tree and fails when a file outside `src/auth/password/` mentions `user_credentials` or the Prisma delegate, when a file other than `credential.service.ts` calls the delegate, or when a DTO or controller mentions `passwordHash`.
+
+### Mocked-Prisma integration specs
+
+These start the Nest app with the Prisma client mocked (no PostgreSQL, no Google) and call the routes over HTTP with Supertest:
+
+| Spec | Covers |
+|---|---|
+| `apps/api/test/auth/password-login.integration.spec.ts` | Sign-in success and cookie, `pcr`, rehash, one answer for every failure, lockout (also for unknown emails), the per-address rate limit, 404 while the switch is off |
+| `apps/api/test/auth/password-change.integration.spec.ts` | Change and first password, current-password check and its lockout, session freshness (`REAUTH_REQUIRED`), other sessions revoked, forced change, PAT refusal, `logout-others` |
+| `apps/api/test/users-admin.integration.spec.ts` | Add user, set password, generate, unlock, require change, sign out everywhere, invitations, the users list, who may call, and that no response, audit row or log line holds a password or hash |
+| `apps/api/test/auth-status/auth-status.integration.spec.ts` | `GET /api/admin/auth-status` |
+
+```bash
+cd apps/api
+
+# All password specs
+npm test -- password-login.integration password-change.integration users-admin.integration auth-status.integration password-credentials
+
+# One spec
+npm test -- password-login.integration.spec.ts
+```
+
+### Password sign-in end to end
+
+The end-to-end run drives the real web app in a headful browser against a real stack: a password-only deployment (`AUTH_PASSWORD_ENABLED=true`, no provider), then a mixed one with the mocked provider. It needs a PostgreSQL server and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser"):
+
+```bash
+xvfb-run -a node scripts/e2e-password.mjs
+```
+
+It covers: the first administrator both ways (`INITIAL_ADMIN_AUTH=password` from an empty database, and `sso` with the mocked provider), the forced change, an administrator adding a user with a generated "must change" password, the user choosing their own, wrong passwords to lockout, an administrator setting a new password (unlock and sign-out), change password signing out the other session, the mixed-mode invite and add from one dialog, a password user signing in with the mocked provider into the same account, and the upgrade case (a database and `.env` from before the epic, started with no new variable: same sign-in page, users, sessions and allowlist kept, every password route 404). It also checks that two users with one password have different Argon2id hashes, that responses for known and unknown emails match byte for byte, and that no password or hash appears in a response, a log or `audit_events`.
 
 ## Business Ontology Tests (epic #202)
 
