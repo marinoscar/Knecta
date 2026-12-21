@@ -35,7 +35,8 @@ import type { BenchmarkTrialDetail, BenchmarkTrialTrace } from '../../../types/b
 import { StatusChip, useBreakpoint } from '../../../ui';
 import { LlmTracesSection } from '../../data-agent/LlmTracesSection';
 import { trialChip } from '../detail/BenchmarkTrialsList';
-import { formatLatency, formatShare, formatUsdSmall } from '../format';
+import { formatLatency, formatShare, formatUsdSmall, reasonText } from '../format';
+import { visuallyHidden } from '../visuallyHidden';
 import { benchmarkTrialPath } from '../paths';
 import { SqlBlock } from './SqlBlock';
 import { checkView, expectText, guardViews, mismatchText, modelViews, rowsText, words, type TrialCheckView } from './trialFormat';
@@ -497,7 +498,6 @@ export function SiblingsSection({ trial }: { trial: BenchmarkTrialDetail }) {
                       key={t.id}
                       component={RouterLink}
                       to={benchmarkTrialPath(trial.benchmarkId, t.id)}
-                      aria-label={`${a.label}, ${name}: ${chip.label}${t.failureReason ? `, ${words(t.failureReason)}` : ''}`}
                       underline="none"
                       sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, minHeight: 44 }}
                     >
@@ -505,6 +505,10 @@ export function SiblingsSection({ trial }: { trial: BenchmarkTrialDetail }) {
                         {name}
                       </Typography>
                       <StatusChip status={chip.status} label={chip.label} />
+                      {/* After the visible words, so the link's name starts with them (WCAG 2.5.3). */}
+                      <Box component="span" sx={visuallyHidden}>
+                        {`, ${a.label}${t.failureReason ? `, ${reasonText(t.failureReason)}` : ''}`}
+                      </Box>
                     </Link>
                   );
                 })}
