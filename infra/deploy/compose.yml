@@ -36,6 +36,14 @@ services:
       - PORT=3000
       - NEO4J_HOST=neo4j
       - SANDBOX_URL=http://sandbox:8000
+      # Memory budget: the Node heap and every DuckDB session (data lake
+      # queries, Deep research combine) must fit under the container limit
+      # below, or the kernel kills the API (OOM, exit code 137).
+      # Node heap 1024 MB + DuckDB 512 MB per session + native overhead
+      # fits in 1536M. Override in .env only together with the limit.
+      - DUCKDB_MEMORY_LIMIT=${DUCKDB_MEMORY_LIMIT:-512MB}
+      - DUCKDB_THREADS=${DUCKDB_THREADS:-2}
+      - NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=1024}
     depends_on:
       neo4j:
         condition: service_healthy
@@ -47,7 +55,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          # Was 512M; raised for Deep research (see the memory note above)
+          memory: 1536M
     networks:
       - app-network
 
