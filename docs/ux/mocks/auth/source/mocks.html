@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knecta sign-in mocks: email and password next to single sign-on</title>
+<link rel="stylesheet" href="mocks.css">
+</head>
+<body>
+<script>
+// Design mocks with invented people and addresses. Each .frame is captured as one image by capture.mjs.
+const P = {
+  back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
+  eye: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
+  copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
+  ok: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z',
+  more: 'M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z',
+  lock: 'M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z',
+  warn: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
+  mail: 'M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z',
+  info: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z',
+  dot: 'M12 4a8 8 0 100 16 8 8 0 000-16zm0 14a6 6 0 110-12 6 6 0 010 12z',
+};
+const ic = (n) => `<svg viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+const mark = (s = 28) => `<svg viewBox="0 0 120 120" width="${s}" height="${s}"><path d="M34 24V96M34 60L86 28M34 60L86 92" fill="none" stroke="#6cb4e8" stroke-width="10" stroke-linecap="round"/><circle cx="34" cy="24" r="11" fill="#6cb4e8"/><circle cx="34" cy="96" r="11" fill="#6cb4e8"/><circle cx="86" cy="28" r="11" fill="#6cb4e8"/><circle cx="86" cy="92" r="11" fill="#6cb4e8"/><circle cx="34" cy="60" r="14" fill="#fb923c"/></svg>`;
+const brand = `<div class="brand">${mark()}<b>knecta</b></div>`;
+const G = `<svg viewBox="0 0 48 48" width="22" height="22"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+const MS = `<svg viewBox="0 0 21 21" width="20" height="20"><rect width="10" height="10" fill="#f25022"/><rect x="11" width="10" height="10" fill="#7fba00"/><rect y="11" width="10" height="10" fill="#00a4ef"/><rect x="11" y="11" width="10" height="10" fill="#ffb900"/></svg>`;
+const field = (label, value, o = {}) => `<div class="field ${o.cls || ''}"><label>${label}</label><div class="v ${o.ph ? 'ph' : ''}">${value}</div>${o.eye ? ic('eye') : ''}${o.icon ? ic(o.icon) : ''}</div>`;
+const dots = (n) => '•'.repeat(n);
+const banner = (k, icon, html) => `<div class="banner ${k}">${ic(icon)}<div>${html}</div></div>`;
+const sso = (g = true, m = true) => `${g ? `<div class="btn g full">${G} Continue with Google</div>` : ''}${m ? `<div class="btn m full">${MS} Continue with Microsoft</div>` : ''}`;
+const terms = `<div class="foot">By signing in, you agree to our Terms of Service and Privacy Policy</div>`;
+const pwForm = (o = {}) => `
+  ${field('Email', o.email ?? 'maria.lopez@example.com', { cls: o.err ? 'err' : '', ph: o.ph })}
+  ${field('Password', o.pw ?? dots(14), { eye: true, cls: o.err ? 'err' : (o.focus ? 'focus' : ''), ph: o.ph || o.pwPh })}
+  <div class="row sp" style="margin:-4px 0 18px"><span class="small muted">&nbsp;</span><a class="small">Forgot password?</a></div>
+  <div class="btn ${o.dis ? 'dis' : 'p'} full">Sign in</div>`;
+const signIn = (o = {}) => `<div class="card">${brand}<h1>Welcome</h1><div class="sub">Sign in to continue</div>
+  ${o.banner || ''}
+  ${o.password !== false ? pwForm(o) : ''}
+  ${o.password !== false && (o.g !== false || o.m !== false) ? '<div class="or">or continue with</div>' : ''}
+  ${o.password === false ? '<div class="or" style="margin-top:0">Sign in with</div>' : ''}
+  ${sso(o.g !== false, o.m !== false)}${terms}</div>`;
+const col = (cap, sub, card) => `<div class="col"><div class="cap">${cap}<span>${sub}</span></div>${card}</div>`;
+const rules = (a, b, c) => `<ul class="rules"><li class="${a ? 'ok' : ''}">${ic(a ? 'ok' : 'dot')}At least 12 characters</li><li class="${b ? 'ok' : ''}">${ic(b ? 'ok' : 'dot')}Not a commonly used password</li><li class="${c ? 'ok' : ''}">${ic(c ? 'ok' : 'dot')}Both entries match</li></ul>`;
+const meter = (n) => `<div class="meter">${[0, 1, 2, 3].map((i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>`;
+
+const bar = `<div class="bar">${brand}<div class="avatar">ML</div></div>`;
+const rail = (groups, on) => `<div class="rail"><div class="back row">${ic('back').replace('<svg', '<svg width="20" height="20" fill="#e8edf5"')} Back to Knecta</div>${groups.map(([g, items]) => `<div class="grp">${g}</div>${items.map((i) => `<div class="it ${i.replace('*', '') === on ? 'on' : ''} ${i.endsWith('*') ? 'new' : ''}">${i.replace('*', '')}</div>`).join('')}`).join('')}</div>`;
+const adminRail = (on) => rail([['People & access', ['Users', 'Allowlist', 'Authentication*']], ['AI', ['LLM providers', 'Agent configuration', 'AI clients (MCP)']], ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']]], on);
+const userRail = (on) => rail([['Your account', ['Profile', 'Appearance', 'Sign-in and security*', 'Access tokens', 'Connected apps']]], on);
+const shell = (railHtml, crumb, title, lead, body, overlay = '') => `${bar}<div class="shell">${railHtml}<div class="main"><div class="crumb">← ${crumb}</div><h1>${title}</h1><div class="lead">${lead}</div>${body}</div></div>${overlay}`;
+
+// ---- Settings: Sign-in and security
+const security = `
+<div class="panel"><h2>Password</h2><div class="desc">Sign in with your email and a password. Your email is your user name.</div>
+  <div class="line"><div class="grow"><div class="t">Password is set</div><div class="d">Last changed 3 months ago · maria.lopez@example.com</div></div><div class="btn o sm">Change password</div></div></div>
+<div class="panel"><h2>Single sign-on</h2><div class="desc">Accounts you can also sign in with. All of them open the same Knecta account, matched by your email.</div>
+  <div class="line">${G}<div class="grow"><div class="t">Google</div><div class="d">maria.lopez@example.com · linked Mar 4</div></div><span class="chip ok">Linked</span></div>
+  <div class="line">${MS}<div class="grow"><div class="t">Microsoft</div><div class="d">Not linked. It links the first time you sign in with a Microsoft account that has this email.</div></div><span class="chip off">Not linked</span></div></div>
+<div class="panel"><h2>Sessions</h2><div class="desc">Changing your password signs out every other device. You can also do it now.</div>
+  <div class="line"><div class="grow"><div class="t">Signed in on 3 devices</div><div class="d">This browser, and 2 others</div></div><div class="btn d sm">Sign out everywhere else</div></div></div>`;
+const changeDlg = `<div class="scrim"><div class="dlg"><h2>Change password</h2><div class="muted small" style="margin-bottom:22px">You stay signed in here. Every other device is signed out.</div>
+  ${field('Current password', dots(12), { eye: true })}
+  ${field('New password', dots(16), { eye: true, cls: 'focus' })}${meter(3)}
+  ${field('Confirm new password', dots(16), { eye: true })}
+  ${rules(true, true, true)}
+  <div class="acts"><div class="btn t">Cancel</div><div class="btn p">Change password</div></div></div></div>`;
+
+// ---- Admin: Users
+const users = [
+  ['Maria Lopez', 'maria.lopez@example.com', 'Admin', ['Password', 'Google'], 'Active', '5m ago'],
+  ['Daniel Okafor', 'daniel.okafor@example.com', 'Contributor', ['Password'], 'Active', '2h ago'],
+  ['Ana Ferreira', 'ana.ferreira@example.com', 'Contributor', [], 'Invited', 'Never'],
+  ['Kenji Watanabe', 'kenji.watanabe@example.com', 'Viewer', ['Google'], 'Active', 'Yesterday'],
+  ['Priya Nair', 'priya.nair@example.com', 'Contributor', ['Password'], 'Locked', '12m ago'],
+  ['Tom Becker', 'tom.becker@example.com', 'Viewer', ['Microsoft', 'Password'], 'Disabled', 'Oct 14'],
+];
+const st = { Active: 'ok', Invited: 'info', Locked: 'warn', Disabled: 'off' };
+const usersTable = `<div class="panel"><div class="row sp" style="margin-bottom:16px"><h2>Users</h2><div class="btn p">+ Invite user</div></div>
+<table><tr><th>User</th><th>Role</th><th>Sign-in methods</th><th>Status</th><th>Last sign-in</th><th></th></tr>
+${users.map((u) => `<tr><td><b>${u[0]}</b><div class="d">${u[1]}</div></td><td>${u[2]}</td><td>${u[3].length ? u[3].map((m) => `<span class="chip">${m}</span>`).join(' ') : '<span class="muted small">None yet: setup link sent</span>'}</td><td><span class="chip ${st[u[4]]}">${u[4]}</span>${u[4] === 'Locked' ? '<div class="d">5 failed attempts · unlocks in 3 min</div>' : ''}${u[4] === 'Invited' ? '<div class="d">Link expires in 71 h</div>' : ''}</td><td>${u[5]}</td><td style="text-align:right">${ic('more').replace('<svg', '<svg width="22" height="22" fill="#a0aabb"')}</td></tr>`).join('')}
+</table></div>`;
+const userMenu = `<div class="menu" style="right:60px;top:452px"><div>Edit roles</div><hr><div class="hl">Send password reset link</div><div>Copy reset link</div><div>Unlock account</div><div>Require a new password at next sign-in</div><hr><div>Sign out of all devices</div><div class="dng">Disable user</div></div>
+<div class="note" style="right:330px;top:800px">Email delivery off? "Send" is hidden and the administrator copies the link.</div>`;
+const linkDlg = `<div class="scrim"><div class="dlg" style="width:580px"><h2>Setup link for Ana Ferreira</h2><div class="muted small" style="margin-bottom:18px">ana.ferreira@example.com · Contributor</div>
+  ${banner('w', 'warn', '<b>Email delivery is not configured on this deployment.</b> Give this link to the user yourself, over a channel you trust.')}
+  <div class="code mono"><div class="grow" style="overflow:hidden;white-space:nowrap">https://knecta.example.com/set-password?token=kn_setup_7Hc2pQx9LmVt4R…</div>${ic('copy')}</div>
+  <ul class="small muted" style="padding-left:18px;margin:16px 0 20px"><li>Works once, and expires in 72 hours.</li><li>Shown only now. Close this and you create a new one.</li><li>The user chooses the password. You never see it.</li></ul>
+  <div class="acts"><div class="btn t">Done</div><div class="btn p">${ic('copy').replace('<svg', '<svg width="18" height="18" fill="#0b1220"')} Copy link</div></div></div></div>`;
+
+// ---- Admin: Authentication
+const authAdmin = `
+<div class="panel"><h2>Sign-in methods</h2><div class="desc">Which methods this deployment offers. They are switched on by the deployment's environment, so that a wrong setting here can never lock everyone out. Any combination works; at least one must be on.</div>
+  <div class="line">${ic('lock').replace('<svg', '<svg width="22" height="22" fill="#6cb4e8"')}<div class="grow"><div class="t">Email and password</div><div class="d mono">AUTH_PASSWORD_ENABLED=true</div></div><span class="chip ok">On</span><span class="small muted">6 users</span></div>
+  <div class="line">${G}<div class="grow"><div class="t">Google</div><div class="d mono">GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET</div></div><span class="chip ok">On</span><span class="small muted">2 users</span></div>
+  <div class="line">${MS}<div class="grow"><div class="t">Microsoft</div><div class="d mono">MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET</div></div><span class="chip off">Not configured</span><span class="small muted">1 user</span></div></div>
+<div class="panel"><h2>Password rules</h2><div class="desc">Apply to every new password. Existing passwords keep working.</div>
+  <div class="grid2">${field('Minimum length (characters)', '12')}${field('Lock after failed attempts', '5')}${field('Lock duration (minutes)', '15')}${field('Setup link lifetime (hours)', '72')}${field('Reset link lifetime (minutes)', '30')}<div></div></div>
+  <div class="row" style="margin:4px 0 14px"><div class="sw on"></div><div><div class="t" style="font-weight:600">Refuse commonly used passwords</div><div class="small muted">Checked against a built-in list. No password leaves the server.</div></div></div>
+  <div class="btn dis" style="width:80px">Save</div></div>
+<div class="panel"><h2>Email delivery</h2><div class="desc">Used for invitations, reset links and "your password changed" notices. Without it, administrators copy links by hand and the sign-in page tells users to ask an administrator.</div>
+  <div class="line"><div class="grow"><div class="t">SMTP server</div><div class="d mono">smtp.example.com:587 · from knecta@example.com</div></div><span class="chip ok">Connected</span><div class="btn o sm">Send test email</div></div></div>`;
+
+const frames = [
+  ['01-sign-in-both-dark', '', `<div class="auth">${signIn({ focus: true })}</div>`],
+  ['02-sign-in-by-deployment-dark', '', `<div class="auth three">
+     ${col('Password only', 'No single sign-on configured (air-gapped or on-premises)', signIn({ g: false, m: false, email: 'you@company.com', pw: 'Password', ph: true }))}
+     ${col('Both', 'Password and one or more providers', signIn({ m: false }))}
+     ${col('Single sign-on only', 'Today\'s behaviour, unchanged', signIn({ password: false }))}</div>`],
+  ['03-sign-in-errors-dark', '', `<div class="auth three">
+     ${col('Wrong email or password', 'One message for both, so nobody learns which emails exist', signIn({ g: true, m: false, err: true, banner: banner('e', 'warn', 'The email or password is not correct.') }))}
+     ${col('Too many attempts', 'Locked for a time; single sign-on still works', signIn({ m: false, dis: true, banner: banner('w', 'lock', '<b>Too many attempts.</b> Try again in 15 minutes, or reset your password.') }))}
+     ${col('After a reset', 'Back on sign-in with a confirmation', signIn({ m: false, pw: 'Password', pwPh: true, banner: banner('s', 'ok', 'Your password was changed. Sign in with the new one.') }))}</div>`],
+  ['04-forgot-password-dark', '', `<div class="auth three">
+     ${col('1 · Ask for a link', 'From "Forgot password?"', `<div class="card">${brand}<h1>Reset your password</h1><div class="sub">Enter your email and we will send you a link.</div>${field('Email', 'maria.lopez@example.com', { cls: 'focus' })}<div class="btn p full">Send reset link</div><div class="foot"><a>← Back to sign in</a></div></div>`)}
+     ${col('2 · Always the same answer', 'Whether or not the account exists', `<div class="card">${brand}<div class="icon-hero">${ic('mail')}</div><h1>Check your email</h1><div class="sub">If an account exists for <b style="color:#e8edf5">maria.lopez@example.com</b>, a reset link is on its way. It works once and expires in 30 minutes.</div><div class="btn o full">Send again in 0:52</div><div class="foot"><a>← Back to sign in</a></div></div>`)}
+     ${col('Deployment without email', 'No SMTP: the administrator issues the link', `<div class="card">${brand}<div class="icon-hero">${ic('lock')}</div><h1>Reset your password</h1><div class="sub">This deployment does not send email.</div>${banner('i', 'info', 'Ask a Knecta administrator for a <b>password reset link</b>. They create it in Administration → Users.')}<div class="foot"><a>← Back to sign in</a></div></div>`)}</div>`],
+  ['05-set-password-dark', '', `<div class="auth three">
+     ${col('Invitation or reset link', 'The user chooses the password; the email is fixed by the link', `<div class="card">${brand}<h1>Set your password</h1><div class="sub">Welcome to Knecta, Ana.</div>${field('Email', 'ana.ferreira@example.com', { cls: 'ro', icon: 'lock' })}${field('New password', dots(15), { eye: true, cls: 'focus' })}${meter(3)}${field('Confirm password', dots(9), { eye: true })}${rules(true, true, false)}<div class="btn dis full">Set password and sign in</div></div>`)}
+     ${col('First administrator', 'Signed in with the temporary password from the deployment', `<div class="card">${brand}<h1>Choose a new password</h1><div class="sub">You signed in with a temporary password.</div>${banner('w', 'warn', 'Choose your own password before you continue.')}${field('New password', dots(18), { eye: true })}${meter(4)}${field('Confirm password', dots(18), { eye: true })}${rules(true, true, true)}<div class="btn p full">Save and continue</div></div>`)}
+     ${col('Link no longer valid', 'Used, expired or replaced by a newer one', `<div class="card">${brand}<div class="icon-hero" style="background:#3a2d12">${ic('warn').replace('<svg', '<svg style="fill:#fbbf24"')}</div><h1>This link has expired</h1><div class="sub">A link works once and for a limited time.</div><div class="btn p full">Request a new link</div><div class="foot"><a>← Back to sign in</a></div></div>`)}</div>`],
+  ['06-settings-sign-in-and-security-dark', '', shell(userRail('Sign-in and security'), 'Settings', 'Sign-in and security', 'How you sign in to Knecta, and where you are signed in.', security)],
+  ['07-change-password-dark', '', shell(userRail('Sign-in and security'), 'Settings', 'Sign-in and security', 'How you sign in to Knecta, and where you are signed in.', security, changeDlg)],
+  ['08-admin-users-dark', '', shell(adminRail('Users'), 'Administration', 'Users', 'Invite people, see how each one signs in, and help someone who is locked out.', usersTable, userMenu)],
+  ['09-admin-setup-link-dark', '', shell(adminRail('Users'), 'Administration', 'Users', 'Invite people, see how each one signs in, and help someone who is locked out.', usersTable, linkDlg)],
+  ['10-admin-authentication-dark', '', shell(adminRail('Authentication'), 'Administration', 'Authentication', 'Sign-in methods, password rules and email delivery.', authAdmin)],
+  ['11-sign-in-phone-dark', 'phone', `<div class="auth">${signIn({ m: false })}</div>`],
+];
+document.body.innerHTML = frames.map(([id, cls, html]) => `<div class="frame ${cls}" id="${id}">${html}</div>`).join('');
+</script>
+</body>
+</html>
