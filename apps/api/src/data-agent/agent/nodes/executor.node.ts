@@ -11,6 +11,8 @@ import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
+import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
+import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
 import { z } from 'zod';
 import { buildChartSpec, chooseFallbackIntent, validateChartIntent, ChartIntent } from '../charts/build-chart-spec';
 
@@ -76,6 +78,16 @@ export function stripAddedLimit(originalSql: string, repairedSql: string): strin
   return repairedSql.replace(TRAILING_LIMIT, '').trim();
 }
 
+/**
+ * Empty-result probe settings (DA3.2): `dataAgent.guards.emptyResultProbe`
+ * plus the value index deny patterns. Absent or disabled: no probe.
+ */
+export interface ExecutorEmptyResultProbeConfig {
+  enabled: boolean;
+  maxFilters: number;
+  denyPatterns: string[];
+}
+
 export function createExecutorNode(
   llm: any,
   structuredLlm: any,
@@ -87,6 +99,7 @@ export function createExecutorNode(
   tracer: DataAgentTracer,
   webSearchTool: Record<string, unknown> | null = null,
   repairLlm: any = llm, // DA2.9: the `repair` phase's model
+  emptyResultProbe: ExecutorEmptyResultProbeConfig | null = null, // DA3.2
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -204,7 +217,74 @@ export function createExecutorNode(
             }
 
             if (outcome.ok) {
-              const data = outcome.result;
+              let data = outcome.result;
+              let ranSql = outcome.sql;
+              let ranMetrics: typeof outcome.metrics & { probeMs?: number } = outcome.metrics;
+              let reconcileSql = querySpec.reconcileSql;
+
+              // ── Empty-result probe (DA3.2): is a filter literal wrong, or is the slice really empty? ──
+              if (
+                emptyResultProbe?.enabled &&
+                !data.truncated &&
+                /\b(WHERE|HAVING)\b/i.test(outcome.sql) &&
+                isEmptyResult(outcome.sql, data.rows, querySpec.groupByColumns ?? [])
+              ) {
+                emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'empty_result_probe', args: {} });
+                const probe = await runEmptyResultProbe({
+                  discoveryService,
+                  connectionId,
+                  databaseName,
+                  databaseType: state.databaseType,
+                  sql: outcome.sql,
+                  maxFilters: emptyResultProbe.maxFilters,
+                  denyPatterns: emptyResultProbe.denyPatterns,
+                  datasets: probeDatasetsFor(state, querySpec.datasetsUsed, groundedById.get(step.id)),
+                  fieldValues: state.contextPack?.fieldValues,
+                  valueMatches: state.contextPack?.valueMatches,
+                  groupByColumns: querySpec.groupByColumns ?? [],
+                  maxRows: FULL_QUERY_ROW_CAP,
+                  repair: async (prompt) => {
+                    const messages = [
+                      new SystemMessage('You are a SQL repair expert. Change only the literal values you are told to change and return ONLY the SQL.'),
+                      new HumanMessage(prompt),
+                    ];
+                    const { response } = await tracer.trace<any>(
+                      { phase: 'executor', stepId: step.id, purpose: 'empty_result_repair', structuredOutput: false },
+                      messages,
+                      () => repairInvoker.invoke(messages),
+                    );
+                    nodeTokens = mergeTokenUsage(nodeTokens, extractTokenUsage(response));
+                    return stripSqlFences(extractTextContent(response.content)) || null;
+                  },
+                });
+                if (probe) {
+                  stepResult.emptyResultProbe = probe.info;
+                  if (probe.repaired) {
+                    // The original query's warehouse time becomes probe time; the repaired query is the step's
+                    probe.info.probeMs += warehouseMs(outcome.metrics);
+                    data = probe.repaired.result;
+                    ranSql = probe.repaired.sql;
+                    ranMetrics = probe.repaired.metrics;
+                    if (reconcileSql) reconcileSql = applyLiteralChanges(reconcileSql, probe.info.changes ?? []);
+                  }
+                  ranMetrics = { ...ranMetrics, probeMs: probe.info.probeMs };
+                  // Counts and column names only: no literal or stored value in the event
+                  const summary = `${probe.info.outcome}: ${probe.info.filters} filter(s) probed, ${probe.info.unmatched.length} matched no rows`;
+                  emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'empty_result_probe', result: summary });
+                  trackedToolCalls.push({
+                    phase: 'executor',
+                    stepId: step.id,
+                    name: 'empty_result_probe',
+                    args: { filters: probe.info.filters, unmatched: probe.info.unmatched },
+                    result: summary,
+                  });
+                  if (probe.repaired) {
+                    emit({ type: 'tool_start', phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: ranSql } });
+                  }
+                } else {
+                  emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'empty_result_probe', result: 'not applicable' });
+                }
+              }
 
               // Format as pipe-separated table (truncate to 100 rows for state)
               const header = data.columns.join(' | ');
@@ -229,20 +309,20 @@ export function createExecutorNode(
                 truncated: Boolean(data.truncated),
               });
 
-              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: outcome.metrics });
+              emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${data.rowCount} rows returned`, warehouse: ranMetrics });
               // Early result: the client can render the table before the narrative starts
               emit(buildStepResultEvent(step.id, data));
-              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: outcome.sql }, result: `${data.rowCount} rows` });
+              trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: ranSql }, result: `${data.rowCount} rows` });
 
               // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──
               const fanOut = groundedById.get(step.id)?.fanOut;
-              if (fanOut && fanOut.classification !== 'safe' && querySpec.reconcileSql) {
-                stepResult.reconcile = await runReconcileQuery(querySpec.reconcileSql);
+              if (fanOut && fanOut.classification !== 'safe' && reconcileSql) {
+                stepResult.reconcile = await runReconcileQuery(reconcileSql);
                 trackedToolCalls.push({
                   phase: 'executor',
                   stepId: step.id,
                   name: 'reconcile_query',
-                  args: { sql: querySpec.reconcileSql },
+                  args: { sql: reconcileSql },
                   result: stepResult.reconcile.error ? `error: ${stepResult.reconcile.error}` : '1 row',
                 });
               }
@@ -387,4 +467,35 @@ export function createExecutorNode(
       };
     }
   };
+}
+
+/**
+ * The datasets an empty-result probe may resolve a filter column to (DA3.2):
+ * the context pack's datasets the step reads (`datasetsUsed`, else the
+ * grounded step's datasets), else every pack dataset.
+ */
+function probeDatasetsFor(
+  state: DataAgentStateType,
+  datasetsUsed: string[] | undefined,
+  grounded: { datasets: string[]; bridgeDatasets: string[] } | undefined,
+): ProbeDataset[] {
+  const all: ProbeDataset[] = state.joinPlan?.relevantDatasets?.length
+    ? state.joinPlan.relevantDatasets
+    : (state.contextPack?.datasets ?? []).map((d) => ({ name: d.name, source: d.source, yaml: d.yaml }));
+  const wanted = new Set(
+    (datasetsUsed && datasetsUsed.length > 0 ? datasetsUsed : [...(grounded?.datasets ?? []), ...(grounded?.bridgeDatasets ?? [])]).map((n) =>
+      n.toLowerCase(),
+    ),
+  );
+  const used = all.filter((d) => wanted.has(d.name.toLowerCase()));
+  return used.length > 0 ? used : all;
+}
+
+/** The same string-literal changes in the reconcile query (DA3.2), so it keeps the main query's filters. */
+function applyLiteralChanges(sql: string, changes: Array<{ from: string; to: string }>): string {
+  let out = sql;
+  for (const c of changes) {
+    if (c.from.startsWith("'")) out = out.split(c.from).join(c.to);
+  }
+  return out;
 }

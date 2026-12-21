@@ -9,8 +9,10 @@ describe('questions.yaml', () => {
     expect(questions.length).toBeGreaterThanOrEqual(60);
   });
 
-  it.each(CATEGORIES)('has at least 6 questions in category %s', (category) => {
-    expect(questions.filter((q) => q.category === category).length).toBeGreaterThanOrEqual(6);
+  // empty_result (DA3.2) starts with three questions: two wrong literals and one genuinely empty slice
+  const MIN_PER_CATEGORY: Partial<Record<string, number>> = { empty_result: 3 };
+  it.each(CATEGORIES)('has enough questions in category %s', (category) => {
+    expect(questions.filter((q) => q.category === category).length).toBeGreaterThanOrEqual(MIN_PER_CATEGORY[category] ?? 6);
   });
 
   it('has unique ids', () => {

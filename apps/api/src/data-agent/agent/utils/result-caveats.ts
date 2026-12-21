@@ -1,4 +1,5 @@
 import { RoutingInfo, StepResult, VerificationReport, VerificationStatus } from '../types';
+import { emptyResultProbeCaveat } from './empty-result-caveat';
 
 /** Maximum rows fetched by a step's full query */
 export const FULL_QUERY_ROW_CAP = 500;
@@ -62,6 +63,12 @@ export function buildResultCaveats(
         `Step ${r.stepId}: only the first ${STATE_ROW_LIMIT} of ${r.sqlResult.rowCount} rows were used to write this answer.`,
       );
     }
+  }
+
+  // Empty-result probe (DA3.2): a repair, a genuine empty intersection, a filter that matched nothing,
+  // or filters that could not be checked. The matching check finding has the same text (deduplicated below).
+  for (const r of stepResults || []) {
+    if (r.emptyResultProbe) caveats.push(emptyResultProbeCaveat(r.stepId, r.emptyResultProbe));
   }
 
   // Code check findings (DA2.8): zero rows, many null keys, an undeclared grain.

@@ -6,7 +6,7 @@ import {
   routeAfterVerification,
   resolveGraphGuards,
 } from './graph';
-import { DEFAULT_GUARD_SETTINGS } from '../../common/schemas/settings.schema';
+import { DEFAULT_GUARD_SETTINGS, DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../common/schemas/settings.schema';
 import {
   createPlannerNode,
   createGroundingNode,
@@ -166,6 +166,8 @@ describe('buildDataAgentGraph', () => {
         mockTracer,
         null,
         mockRegularLlm, // repair model (DA2.9): the regular llm without a phase map
+        // Empty-result probe (DA3.2): the guard's defaults and the value index deny patterns
+        { ...DEFAULT_GUARD_SETTINGS.emptyResultProbe, denyPatterns: DEFAULT_VALUE_INDEX_DENY_PATTERNS },
       );
     });
 

@@ -28,6 +28,15 @@ describe('gradeRun', () => {
     expect(gradeRun(answerQ, metrics(), { reference: rs([[5]]), actual: rs([['5']]) })).toEqual({ correct: true, failureReason: null });
   });
 
+  it('grades an empty_result question: a count of 0 for a genuinely empty slice, the repaired count otherwise (DA3.2)', () => {
+    const q: BenchmarkQuestion = { id: 'er', question: 'How many?', category: 'empty_result', referenceSql: 'SELECT COUNT(*) FROM t' };
+    expect(gradeRun(q, metrics(), { reference: rs([[0]]), actual: rs([['0']]) }).correct).toBe(true);
+    // An unrepaired wrong literal (0) against a reference with rows is wrong
+    expect(gradeRun(q, metrics(), { reference: rs([[3]]), actual: rs([[0]]) }).correct).toBe(false);
+    // Listing no rows is not the same answer as a count of 0
+    expect(gradeRun(q, metrics(), { reference: rs([[0]]), actual: { columns: ['c0'], rows: [] } }).correct).toBe(false);
+  });
+
   it('fails a different result with the comparator reason', () => {
     const g = gradeRun(answerQ, metrics(), { reference: rs([[5]]), actual: rs([[6]]) });
     expect(g.correct).toBe(false);
