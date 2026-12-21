@@ -633,3 +633,93 @@ export interface BenchmarkGenerationEstimate {
   /** Refs of the arms that use the generated semantics. */
   arms: string[];
 }
+
+// ─── Compare with a baseline (BM.12, #249; docs/specs/BENCHMARKS.md §10) ────
+// Hand-written copy of `apps/api/src/benchmarks/compare/compare-benchmarks.ts`
+// (`BenchmarkComparison`); change both together.
+
+/** `not_comparable` when a side has no value. A delta within noise is shown neutral. */
+export type BenchmarkDeltaDirection = 'better' | 'worse' | 'same' | 'not_comparable';
+
+export type BenchmarkCompareMetric =
+  | 'accuracy'
+  | 'allTrialsPass'
+  | 'reliabilityScore'
+  | 'costPerCorrectUsd'
+  | 'latencyMedianMs'
+  | 'medianLlmCalls'
+  | 'contextPackRecall';
+
+export interface BenchmarkMetricDelta {
+  /** `rate`: noise from the Wilson 95% intervals (overlap); `value`: relative change under 5%. */
+  kind: 'rate' | 'value';
+  higherIsBetter: boolean;
+  baseline: number | null;
+  current: number | null;
+  /** current − baseline. */
+  delta: number | null;
+  /** delta / |baseline|; null when the baseline is 0 or a side is missing. */
+  relativeChange: number | null;
+  direction: BenchmarkDeltaDirection;
+  withinNoise: boolean;
+  baselineInterval?: { low: number; high: number } | null;
+  currentInterval?: { low: number; high: number } | null;
+  /** Cost only: a figure is a lower bound (a price was unknown). */
+  atLeast?: { baseline: boolean; current: boolean };
+}
+
+export type BenchmarkGroupDeltas = Record<BenchmarkCompareMetric, BenchmarkMetricDelta>;
+
+export interface BenchmarkCompareArm {
+  ref: string;
+  label: string;
+  mode: BenchmarkArmMode;
+}
+
+export interface BenchmarkFlippedQuestion {
+  questionId: string;
+  category: string;
+  /** A trial of this benchmark (passing for `fixed`, not passing for `broken`). */
+  currentTrialId: string | null;
+  /** A trial of the baseline (not passing for `fixed`, passing for `broken`). */
+  baselineTrialId: string | null;
+}
+
+export interface BenchmarkArmComparison {
+  current: BenchmarkCompareArm;
+  baseline: BenchmarkCompareArm;
+  matchedBy: 'ref' | 'label';
+  deltas: BenchmarkGroupDeltas;
+  categories: Array<{ category: string; inCurrent: boolean; inBaseline: boolean; deltas: BenchmarkGroupDeltas }>;
+  comparedQuestions: number;
+  flipped: { fixed: BenchmarkFlippedQuestion[]; broken: BenchmarkFlippedQuestion[] };
+}
+
+export interface BenchmarkCompareSide {
+  id: string;
+  name: string;
+  status: string;
+  suiteKey: string;
+  suiteVersion: string;
+  commit: string | null;
+  semanticsState: string | null;
+  semanticsFingerprint: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  headlineWithheld: boolean;
+  headlineWithheldReason: string | null;
+}
+
+/** `GET /api/benchmarks/:id/compare?baseline=` (409 `BENCHMARK_SUITE_MISMATCH` across suites or versions). */
+export interface BenchmarkComparison {
+  format: 'benchmark-compare';
+  version: 1;
+  current: BenchmarkCompareSide;
+  baseline: BenchmarkCompareSide;
+  sameCommit: boolean | null;
+  sameSemantics: boolean | null;
+  /** Dotted settings-snapshot keys whose values differ (keys only). */
+  settingsDifferences: string[];
+  arms: BenchmarkArmComparison[];
+  unmatchedArms: { current: BenchmarkCompareArm[]; baseline: BenchmarkCompareArm[] };
+}

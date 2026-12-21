@@ -3,6 +3,7 @@
 // Response shapes: `types/benchmarks.ts` and `types/benchmark-scorecard.ts`.
 import { api, ApiError } from './api';
 import type { BenchmarkScorecard } from '../types/benchmark-scorecard';
+import type { BenchmarkComparison } from '../types/benchmarks';
 import type {
   BenchmarkCheckRun,
   BenchmarkDetail,
@@ -171,4 +172,17 @@ export async function exportBenchmark(id: string, format: BenchmarkExportFormat)
     throw new ApiError(message, response.status, error.code, error.details);
   }
   return { blob: await response.blob(), filename: filenameOf(response.headers.get('Content-Disposition'), `benchmark-${id}.${format}`) };
+}
+
+// ─── Compare with a baseline (BM.12, #249) ──────────────────────────────────
+
+/** Compare with a baseline; without `baselineId`, the benchmark's stored baseline (`benchmarks:read`). */
+export function getBenchmarkComparison(id: string, baselineId?: string): Promise<BenchmarkComparison> {
+  const query = baselineId ? `?baseline=${enc(baselineId)}` : '';
+  return api.get<BenchmarkComparison>(`/benchmarks/${enc(id)}/compare${query}`);
+}
+
+/** Remember (or, with null, forget) a benchmark's baseline (`benchmarks:run`; same suite and version). */
+export function setBenchmarkBaseline(id: string, baselineId: string | null): Promise<BenchmarkDetail> {
+  return api.patch<BenchmarkDetail>(`/benchmarks/${enc(id)}`, { baselineId });
 }
