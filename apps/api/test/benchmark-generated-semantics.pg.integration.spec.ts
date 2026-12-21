@@ -125,7 +125,8 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
       if (name === 'inventory') m('average_stock', `AVG(${schema}.inventory.units_on_hand)`); // wrong: extra
       return JSON.stringify({ dataset, metrics });
     }
-    if (prompt.includes('QUALITY_OK')) return 'QUALITY_OK';
+    // SMQ.9: the verify_model reviewer finds nothing (no repair pass)
+    if (prompt.startsWith('You review a semantic model')) return JSON.stringify({ findings: [] });
     // Relationships (SMQ.7): declared foreign keys are always kept and proven;
     // the fake picks no other candidate (so the undeclared manager join is
     // missed) and proposes one wrong join, which the proof rejects.
