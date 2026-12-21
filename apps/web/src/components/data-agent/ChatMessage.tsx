@@ -10,6 +10,7 @@ import { ClarificationCard } from './ClarificationCard';
 import { ChartRenderer } from './ChartRenderer';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 import { StatusChip } from '../../ui';
+import { AnswerFeedback } from './AnswerFeedback';
 
 interface ChatMessageProps {
   message: DataChatMessage;
@@ -18,6 +19,8 @@ interface ChatMessageProps {
   isStreaming?: boolean;
   /** "Mark as verified" (DA2.15); given only to users with ontologies:write, for answers that ran SQL. */
   onMarkVerified?: () => void;
+  /** The chat id, given only where the owner may rate answers (DA4.18): not in shared views or benchmark chats. */
+  feedbackChatId?: string;
 }
 
 function TypingIndicator() {
@@ -110,6 +113,7 @@ export function ChatMessage({
   onProceedWithAssumptions,
   isStreaming,
   onMarkVerified,
+  feedbackChatId,
 }: ChatMessageProps) {
   const theme = useTheme();
   const isUser = message.role === 'user';
@@ -340,6 +344,11 @@ export function ChatMessage({
               </Button>
             )}
           </Box>
+        )}
+
+        {/* Answer feedback (DA4.18) */}
+        {feedbackChatId && message.status === 'complete' && (
+          <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} />
         )}
       </Paper>
     </Box>
