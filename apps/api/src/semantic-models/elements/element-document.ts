@@ -363,6 +363,25 @@ export function childKeys(doc: unknown, dataset: string): { kind: ElementKind; k
     .map((e) => ({ kind: e.kind, key: e.key }));
 }
 
+/** At most this many synonyms go into a list row. */
+const MAX_SUMMARY_SYNONYMS = 20;
+
+/**
+ * The business question a metric answers (SMQ.8 stores it as the first entry
+ * of `ai_context.examples`) and its synonyms (`ai_context.synonyms`). Both
+ * absent when `ai_context` is a plain string or has neither.
+ */
+export function metricContext(fragment: Obj | null | undefined): { question?: string; synonyms: string[] } {
+  const ctx = isObj(fragment) && isObj(fragment.ai_context) ? fragment.ai_context : null;
+  if (!ctx) return { synonyms: [] };
+  const examples = Array.isArray(ctx.examples) ? ctx.examples : [];
+  const question = examples.find((e: unknown) => typeof e === 'string' && e.trim() !== '') as string | undefined;
+  const synonyms = Array.isArray(ctx.synonyms)
+    ? ctx.synonyms.filter((s: unknown): s is string => typeof s === 'string' && s.trim() !== '').slice(0, MAX_SUMMARY_SYNONYMS)
+    : [];
+  return { ...(question ? { question: question.trim() } : {}), synonyms };
+}
+
 /** Short summary of an element for a list row: never the whole fragment. */
 export function summarizeFragment(kind: ElementKind, fragment: Obj | null | undefined): Record<string, unknown> {
   if (!fragment) return {};
@@ -387,10 +406,14 @@ export function summarizeFragment(kind: ElementKind, fragment: Obj | null | unde
       primaryKey: Array.isArray(fragment.primary_key) ? fragment.primary_key : [],
     };
   }
+  const context = kind === 'metric' ? metricContext(fragment) : null;
   return {
     expression: firstExpression(fragment.expression),
     ...(label ? { label } : {}),
     ...(description ? { description } : {}),
+    // SMQ.11: the metrics review lists the question a metric answers and shows its synonyms
+    ...(context?.question ? { question: context.question } : {}),
+    ...(context ? { synonyms: context.synonyms } : {}),
     ...(kind === 'field' && typeof knectaValue(fragment, 'data_type') === 'string'
       ? { dataType: knectaValue(fragment, 'data_type') }
       : {}),

@@ -107,6 +107,7 @@ function AppRoutes() {
                 <Route path="/semantic-models" element={<SemanticModelsPage />} />
                 <Route path="/semantic-models/new" element={<NewSemanticModelPage />} />
                 <Route path="/semantic-models/:id" element={<SemanticModelDetailPage />} />
+                <Route path="/semantic-models/:id/:tab" element={<SemanticModelDetailPage />} />
                 <Route path="/ontologies" element={<OntologiesPage />} />
                 <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
                 <Route path="/agent" element={<DataAgentPage />} />

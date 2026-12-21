@@ -1,6 +1,6 @@
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
-import { Box, Button, IconButton, Link, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Typography } from '@mui/material';
+import { Box, Button, IconButton, Link, ListItemIcon, ListItemText, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
 import { useId, useState, type ElementType, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
@@ -20,6 +20,8 @@ export interface PageAction {
   disabled?: boolean;
   /** A hidden action is not rendered (a permission the viewer lacks). */
   hidden?: boolean;
+  /** Why the action is disabled, or what it does: a tooltip on the button (also on a disabled one). */
+  tooltip?: string;
   /**
    * The action opens a menu of these choices instead (Export → JSON, CSV).
    * On a phone they join the "More" menu as "<label> · <choice>". An empty
@@ -93,10 +95,18 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
             {secondary.map((a) => {
               const Icon = a.Icon;
               if (a.menu) return <MenuButton key={a.key} action={a} />;
-              return (
+              const button = (
                 <Button key={a.key} variant="outlined" color={a.color ?? 'primary'} disabled={a.disabled} startIcon={Icon ? <Icon /> : undefined} {...target(a)}>
                   {a.label}
                 </Button>
+              );
+              // A disabled button fires no events: the span carries the tooltip.
+              return a.tooltip ? (
+                <Tooltip key={a.key} title={a.tooltip}>
+                  <span>{button}</span>
+                </Tooltip>
+              ) : (
+                button
               );
             })}
             {main && (
@@ -158,7 +168,7 @@ export function PageHeader({ title, subtitle, back, actions, primary, variant = 
                   <Icon fontSize="small" />
                 </ListItemIcon>
               )}
-              <ListItemText>{a.label}</ListItemText>
+              <ListItemText primary={a.label} secondary={a.disabled ? a.tooltip : undefined} />
             </MenuItem>
           );
         })}

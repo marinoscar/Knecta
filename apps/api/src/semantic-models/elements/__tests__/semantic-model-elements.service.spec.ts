@@ -203,7 +203,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
     const page = await service.list(id, { kind: 'metric', page: 1, pageSize: 50 } as any);
     expect(page.total).toBe(3);
     const revenue = page.items.find((i: any) => i.key === 'total_revenue')!;
-    expect(revenue.summary).toEqual({ expression: 'SUM(orders.amount)', description: 'Revenue' });
+    expect(revenue.summary).toEqual({ expression: 'SUM(orders.amount)', description: 'Revenue', synonyms: [] });
     const rejected = page.items.find((i: any) => i.key === 'order_count')!;
     expect(rejected).toMatchObject({ inModel: false, reviewStatus: 'rejected', summary: { expression: 'COUNT(DISTINCT orders.order_id)' } });
 
@@ -215,6 +215,24 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
     const summary = await service.summary(id);
     expect(summary).toMatchObject({ total: 16, rejected: 1, needs_review: 15, modelVersion: 2 });
     expect(summary.byKind.metric).toMatchObject({ total: 3, rejected: 1, checks: { not_checked: 3 } });
+  });
+
+  it('lists the question and synonyms of a metric and finds it by its question (SMQ.11)', async () => {
+    const raw = shopModel();
+    raw.semantic_model[0].metrics[0].ai_context = {
+      synonyms: ['sales', 'turnover'],
+      examples: ['What was revenue last quarter?', 'Revenue by region'],
+    };
+    const { service, id } = await setup(raw);
+    const all = await service.list(id, { kind: 'metric', page: 1, pageSize: 50 } as any);
+    const revenue = all.items.find((i: any) => i.key === 'total_revenue')!;
+    expect(revenue.summary).toMatchObject({ question: 'What was revenue last quarter?', synonyms: ['sales', 'turnover'] });
+    expect(all.items.find((i: any) => i.key === 'order_count')!.summary).not.toHaveProperty('question');
+
+    const byQuestion = await service.list(id, { kind: 'metric', q: 'last QUARTER', page: 1, pageSize: 50 } as any);
+    expect(byQuestion.items.map((i: any) => i.key)).toEqual(['total_revenue']);
+    const byKey = await service.list(id, { kind: 'metric', q: 'order_c', page: 1, pageSize: 50 } as any);
+    expect(byKey.items.map((i: any) => i.key)).toEqual(['order_count']);
   });
 
   it('audits ids, keys and counts only', async () => {

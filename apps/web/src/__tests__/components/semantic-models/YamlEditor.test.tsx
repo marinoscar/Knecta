@@ -216,18 +216,13 @@ describe('YamlEditor', () => {
   });
 
   describe('Read-Only Mode', () => {
-    it('should disable Save button in read-only mode', () => {
+    it('should hide Save, Validate and Cancel in read-only mode (no semantic_models:write)', () => {
       render(<YamlEditor {...defaultProps} readOnly />);
 
-      const saveButton = screen.getByRole('button', { name: /save/i });
-      expect(saveButton).toBeDisabled();
-    });
-
-    it('should disable Validate button in read-only mode', () => {
-      render(<YamlEditor {...defaultProps} readOnly />);
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      expect(validateButton).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /save/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /validate/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /cancel/i })).not.toBeInTheDocument();
+      expect(screen.getByText('Read only')).toBeInTheDocument();
     });
 
     it('should allow Copy button in read-only mode', () => {
@@ -338,8 +333,41 @@ describe('YamlEditor', () => {
       await waitFor(() => {
         expect(mockUpdate).toHaveBeenCalledWith('model-123', {
           model: expect.any(Object),
-        });
+        }, undefined);
       });
+    });
+
+    it('should send the model version it was loaded at (If-Match)', async () => {
+      const user = userEvent.setup();
+      const mockUpdate = vi.spyOn(apiModule, 'updateSemanticModel').mockResolvedValue({
+        id: 'model-123',
+        name: 'Test Model',
+        model: { semantic_model: [{ name: 'Test Model' }] },
+      } as any);
+
+      render(<YamlEditor {...defaultProps} modelVersion={7} />);
+      await user.type(screen.getByTestId('yaml-editor'), ' ');
+      await user.click(screen.getByRole('button', { name: /save/i }));
+
+      await waitFor(() => {
+        expect(mockUpdate).toHaveBeenCalledWith('model-123', { model: expect.any(Object) }, 7);
+      });
+    });
+
+    it('should say the model changed when the version is stale (409) and offer Reload', async () => {
+      const user = userEvent.setup();
+      const onReload = vi.fn();
+      vi.spyOn(apiModule, 'updateSemanticModel').mockRejectedValue(
+        new apiModule.ApiError('The semantic model changed since you loaded it', 409, 'MODEL_VERSION_STALE'),
+      );
+
+      render(<YamlEditor {...defaultProps} modelVersion={7} onReload={onReload} />);
+      await user.type(screen.getByTestId('yaml-editor'), ' ');
+      await user.click(screen.getByRole('button', { name: /save/i }));
+
+      expect(await screen.findByText(/Someone changed this model since you opened it/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Reload' }));
+      expect(onReload).toHaveBeenCalled();
     });
 
     it('should call onSaveSuccess after successful save', async () => {
@@ -465,16 +493,11 @@ describe('YamlEditor', () => {
 
     it('should show validation errors on 422 response', async () => {
       const user = userEvent.setup();
-      const error = {
-        status: 422,
-        response: {
-          status: 422,
-          data: {
-            fatalIssues: ['Missing required field: name'],
-            warnings: ['Consider adding relationships'],
-          },
-        },
-      };
+      // The API client's error: the 422 body's details
+      const error = new apiModule.ApiError('Semantic model validation failed', 422, undefined, {
+        fatalIssues: ['Missing required field: name'],
+        warnings: ['Consider adding relationships'],
+      });
       vi.spyOn(apiModule, 'updateSemanticModel').mockRejectedValue(error);
 
       render(<YamlEditor {...defaultProps} />);
@@ -489,6 +512,23 @@ describe('YamlEditor', () => {
         expect(screen.getByText('Missing required field: name')).toBeInTheDocument();
         expect(screen.getByText('Consider adding relationships')).toBeInTheDocument();
       });
+    });
+
+    it('should list Ossie schema problems of a 422', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(apiModule, 'updateSemanticModel').mockRejectedValue(
+        new apiModule.ApiError('The model does not match the Ossie 0.1.1 schema', 422, 'OSSIE_SCHEMA_INVALID', {
+          problems: [{ pointer: '/semantic_model/0/name', message: 'must be string' }],
+          fatalIssues: [],
+          warnings: [],
+        }),
+      );
+
+      render(<YamlEditor {...defaultProps} />);
+      await user.type(screen.getByTestId('yaml-editor'), ' ');
+      await user.click(screen.getByRole('button', { name: /save/i }));
+
+      expect(await screen.findByText('/semantic_model/0/name: must be string')).toBeInTheDocument();
     });
 
     it('should show generic error message on non-422 failure', async () => {

@@ -398,6 +398,18 @@ export const handlers = [
     });
   }),
 
+  // SMQ.5 element review: an empty model by default
+  http.get(`${API_BASE}/semantic-models/:id/elements/summary`, () => {
+    const empty = () => ({ total: 0, needs_review: 0, accepted: 0, rejected: 0, checks: { passed: 0, failed: 0, inconclusive: 0, not_checked: 0 } });
+    return HttpResponse.json({
+      data: { modelVersion: 1, ...empty(), byKind: { dataset: empty(), field: empty(), relationship: empty(), metric: empty() } },
+    });
+  }),
+
+  http.get(`${API_BASE}/semantic-models/:id/elements`, () => {
+    return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, modelVersion: 1 } });
+  }),
+
   http.delete(`${API_BASE}/semantic-models/:id`, () => {
     return new HttpResponse(null, { status: 204 });
   }),
