@@ -95,6 +95,11 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   no_better_than_chance: 'It matches no better than an unrelated column of the same type.',
   no_containment: 'Few values of the source are found in the target.',
   join_probe_failed: 'Joining the two tables returned no rows.',
+  // The codes prove_relationships records (SMQ.7, prove-relationship.ts; SMQ.13)
+  join_empty: 'Joining the two tables returned no rows.',
+  low_containment: 'Fewer than half of the source values are found in the target.',
+  no_decoy_columns: 'The target has no other column of the same type to compare against, and neither a declared key nor the column names support the join.',
+  unsupported_engine: 'The proof cannot run on this type of database.',
   // Profiling and failed tables (SMQ.2, SMQ.6)
   no_rows: 'The table has no rows, so nothing could be checked.',
   query_failed: 'A query on the warehouse failed, so the check could not run.',
