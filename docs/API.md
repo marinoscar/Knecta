@@ -83,7 +83,7 @@ Endpoints returning lists support pagination with the following query parameters
 ### Authentication
 
 #### GET /auth/providers
-**Public endpoint** - List enabled OAuth providers.
+**Public endpoint** - List the sign-in methods that are switched on. Also reachable during a forced password change.
 
 **Response:**
 ```json
@@ -94,10 +94,15 @@ Endpoints returning lists support pagination with the following query parameters
         "name": "google",
         "enabled": true
       }
-    ]
+    ],
+    "password": { "enabled": true }
   }
 }
 ```
+
+- `providers` lists Google and Microsoft only when both their client id and secret are set. The array keeps its shape so an older web client still works.
+- `password.enabled` follows `AUTH_PASSWORD_ENABLED`.
+- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks. With no method on, the API does not start.
 
 ---
 
@@ -177,7 +182,7 @@ When `passwordChangeRequired` is `true` (a temporary password set by an administ
 - 429 `TOO_MANY_REQUESTS` with a `Retry-After` header - more than 10 attempts per minute from one client address
 - 404 - Password sign-in is off
 
-Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reason`), `auth.password_locked` (ids and codes only). Security details: `docs/SECURITY-ARCHITECTURE.md`, "Email and password sign-in".
+Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reason`), `auth.password_locked` (ids and codes only). Security details: `docs/SECURITY-ARCHITECTURE.md`, "Password sign-in".
 
 ---
 
@@ -3248,7 +3253,19 @@ Never returns a password, a hash or any credential row; counts come from the cre
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in); see `Retry-After` |
+| `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
+| `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
+| `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
+| `NO_REFRESH_TOKEN` | 401 | `POST /auth/logout-others` without the refresh cookie |
+| `ACCOUNT_LOCKED` | 423 | Password sign-in is locked; `details.retryAfterSeconds` |
+| `PASSWORD_POLICY` | 400 | The password fails the policy; `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength` |
+| `USE_CHANGE_PASSWORD` | 400 | An administrator used the set-password route on their own account |
+| `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
+| `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
+| `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |
+| `PASSWORD_CHANGE_REQUIRED` | 403 | The session must choose a new password first (`pcr`); only the routes in "Forced password change" answer |
+| `WEB_SESSION_REQUIRED` | 403 | The route needs the signed-in user's web session; a personal access token is refused |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
 
@@ -3258,7 +3275,7 @@ Never returns a password, a hash or any credential row; counts come from the cre
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Two routes are limited in the API process today: `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); both answer 429 with `Retry-After`.
+Three routes are limited in the API process today: `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); all answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
