@@ -11,10 +11,19 @@ import {
   benchmarksSettingsSchema,
   benchmarksSettingsPatchSchema,
   resolveBenchmarksSettings,
+  passwordSettingsSchema,
+  authSettingsSchema,
+  authSettingsPatchSchema,
+  resolveAuthSettings,
+  resolvePasswordSettings,
   resolveDataAgentSettings,
   resolveMcpSettings,
   systemSettingsSchema,
 } from './settings.schema';
+import {
+  updateSystemSettingsSchema,
+  patchSystemSettingsSchema,
+} from '../../settings/dto/update-system-settings.dto';
 
 describe('mcp settings schema', () => {
   const defaults = {
@@ -337,5 +346,68 @@ describe('benchmarks settings schema (epic #237)', () => {
       benchmarks: { defaultTrials: 2 },
     });
     expect(parsed.benchmarks).toEqual({ ...defaults, defaultTrials: 2 });
+  });
+});
+
+describe('auth.password settings schema (AUTH.8, epic #381)', () => {
+  const defaults = { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 };
+
+  it('fills defaults', () => {
+    expect(passwordSettingsSchema.parse({})).toEqual(defaults);
+    expect(authSettingsSchema.parse({})).toEqual({ password: defaults });
+    expect(resolveAuthSettings(undefined)).toEqual({ password: defaults });
+    expect(resolvePasswordSettings(undefined)).toEqual(defaults);
+  });
+
+  it('old rows without the block still parse and resolve to defaults', () => {
+    const legacy = { ui: { allowUserThemeOverride: true }, features: {} };
+    expect(systemSettingsSchema.parse(legacy).auth).toBeUndefined();
+    expect(resolvePasswordSettings(legacy)).toEqual(defaults);
+    expect(resolvePasswordSettings({ ...legacy, auth: {} })).toEqual(defaults);
+    expect(resolvePasswordSettings({ ...legacy, auth: null })).toEqual(defaults);
+    expect(resolvePasswordSettings(null)).toEqual(defaults);
+    expect(resolvePasswordSettings('garbage')).toEqual(defaults);
+  });
+
+  it('a partial stored block keeps its keys and fills the rest', () => {
+    expect(resolvePasswordSettings({ auth: { password: { minLength: 20 } } })).toEqual({ ...defaults, minLength: 20 });
+    expect(resolveAuthSettings({ password: { blockCommon: false } })).toEqual({ password: { ...defaults, blockCommon: false } });
+  });
+
+  it('an invalid stored block falls back to defaults', () => {
+    expect(resolvePasswordSettings({ auth: { password: { minLength: 4 } } })).toEqual(defaults);
+    expect(resolvePasswordSettings({ auth: { password: { lockoutMinutes: 'x' } } })).toEqual(defaults);
+  });
+
+  it.each([
+    ['minLength', 8, 128],
+    ['lockoutThreshold', 3, 20],
+    ['lockoutMinutes', 1, 1440],
+  ] as const)('enforces the bounds of %s (%i-%i, integer)', (key, min, max) => {
+    expect(passwordSettingsSchema.safeParse({ [key]: min }).success).toBe(true);
+    expect(passwordSettingsSchema.safeParse({ [key]: max }).success).toBe(true);
+    expect(passwordSettingsSchema.safeParse({ [key]: min - 1 }).success).toBe(false);
+    expect(passwordSettingsSchema.safeParse({ [key]: max + 1 }).success).toBe(false);
+    expect(passwordSettingsSchema.safeParse({ [key]: min + 0.5 }).success).toBe(false);
+  });
+
+  it('blockCommon is a boolean', () => {
+    expect(passwordSettingsSchema.safeParse({ blockCommon: false }).success).toBe(true);
+    expect(passwordSettingsSchema.safeParse({ blockCommon: 'yes' }).success).toBe(false);
+  });
+
+  it('the patch form is partial and adds no defaults', () => {
+    expect(authSettingsPatchSchema.parse({ password: { lockoutThreshold: 10 } })).toEqual({ password: { lockoutThreshold: 10 } });
+    expect(authSettingsPatchSchema.parse({})).toEqual({});
+    expect(authSettingsPatchSchema.safeParse({ password: { minLength: 129 } }).success).toBe(false);
+  });
+
+  it('the system settings DTOs accept the block and enforce the bounds', () => {
+    const base = { ui: { allowUserThemeOverride: true }, features: {} };
+    expect(updateSystemSettingsSchema.parse({ ...base, auth: { password: {} } }).auth).toEqual({ password: defaults });
+    expect(updateSystemSettingsSchema.safeParse({ ...base, auth: { password: { lockoutMinutes: 0 } } }).success).toBe(false);
+    expect(patchSystemSettingsSchema.parse({ auth: { password: { minLength: 14 } } })).toEqual({ auth: { password: { minLength: 14 } } });
+    expect(patchSystemSettingsSchema.safeParse({ auth: { password: { lockoutThreshold: 21 } } }).success).toBe(false);
+    expect(systemSettingsSchema.parse({ ...base, auth: { password: { minLength: 9 } } }).auth).toEqual({ password: { ...defaults, minLength: 9 } });
   });
 });

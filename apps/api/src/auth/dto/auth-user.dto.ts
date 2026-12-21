@@ -12,6 +12,35 @@ export class RoleDto {
 }
 
 /**
+ * One way the user signs in: a linked identity (`google`, `microsoft`, or
+ * `local` for email and password).
+ */
+export class SignInMethodDto {
+  @ApiProperty({ example: 'google', description: 'Provider: google, microsoft or local (email and password)' })
+  provider!: string;
+
+  @ApiProperty({ example: 'user@example.com', nullable: true, description: 'Email the provider reported' })
+  email!: string | null;
+
+  @ApiProperty({ example: '2026-12-21T10:00:00.000Z', description: 'When the method was linked' })
+  linkedAt!: Date;
+}
+
+/**
+ * The user's password status. Never the password or its hash.
+ */
+export class PasswordStatusDto {
+  @ApiProperty({ example: true, description: 'Whether the user has a password' })
+  set!: boolean;
+
+  @ApiProperty({ example: '2026-12-21T10:00:00.000Z', nullable: true, description: 'When it was last set' })
+  changedAt!: Date | null;
+
+  @ApiProperty({ example: false, description: 'It must be changed before anything else' })
+  mustChange!: boolean;
+}
+
+/**
  * Current authenticated user information
  */
 export class CurrentUserDto {
@@ -59,6 +88,23 @@ export class CurrentUserDto {
     description: 'User permissions (aggregated from roles)',
   })
   permissions!: string[];
+
+  @ApiProperty({ type: [SignInMethodDto], description: 'Linked sign-in methods (AUTH.6)' })
+  signInMethods!: SignInMethodDto[];
+
+  @ApiProperty({ type: PasswordStatusDto, description: 'Password status (never the password or a hash)' })
+  password!: PasswordStatusDto;
+
+  @ApiProperty({ example: 2, description: 'Live sessions: refresh tokens neither revoked nor expired' })
+  activeSessions!: number;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'The user must choose a new password: until then only /auth/me, /auth/logout, /auth/refresh, ' +
+      '/auth/password/change and /auth/providers answer; everything else is 403 PASSWORD_CHANGE_REQUIRED',
+  })
+  passwordChangeRequired!: boolean;
 }
 
 /**

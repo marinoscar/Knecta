@@ -83,7 +83,7 @@ Endpoints returning lists support pagination with the following query parameters
 ### Authentication
 
 #### GET /auth/providers
-**Public endpoint** - List enabled OAuth providers.
+**Public endpoint** - List the sign-in methods that are switched on. Also reachable during a forced password change.
 
 **Response:**
 ```json
@@ -94,10 +94,15 @@ Endpoints returning lists support pagination with the following query parameters
         "name": "google",
         "enabled": true
       }
-    ]
+    ],
+    "password": { "enabled": true }
   }
 }
 ```
+
+- `providers` lists Google and Microsoft only when both their client id and secret are set. The array keeps its shape so an older web client still works.
+- `password.enabled` follows `AUTH_PASSWORD_ENABLED`.
+- A provider that is off also answers 404 on `GET /auth/google`, `GET /auth/microsoft` and their callbacks. With no method on, the API does not start.
 
 ---
 
@@ -149,8 +154,40 @@ Endpoints returning lists support pagination with the following query parameters
 
 ---
 
+#### POST /auth/login
+**Public endpoint** - Sign in with email and password (epic #381). Answers **404** while `AUTH_PASSWORD_ENABLED` is off.
+
+**Request:**
+```json
+{ "email": "maria.gonzalez@example.com", "password": "velvet-orbit-lantern-4471" }
+```
+The email is trimmed and compared case-insensitively. `password` is 1-1024 characters (a stored password is at most 128).
+
+**Response (200):** the same session as single sign-on. Sets the `refresh_token` HttpOnly cookie (path `/api/auth`, `SameSite=Lax`, `Secure` in production, 14 days) and returns:
+```json
+{
+  "data": {
+    "accessToken": "jwt",
+    "expiresIn": 900,
+    "passwordChangeRequired": false
+  }
+}
+```
+When `passwordChangeRequired` is `true` (a temporary password set by an administrator or by `INITIAL_ADMIN_AUTH=password`), the access token carries the claim `pcr: true` and the user must choose a new password before anything else.
+
+**Error Cases:**
+- 400 - Body is not valid
+- 401 `INVALID_CREDENTIALS` "The email or password is not correct." - the same status and body for an unknown email, a wrong password, a disabled user, an email not on the allowlist and a user without a password
+- 423 `ACCOUNT_LOCKED` "Too many attempts. Try again later, or ask an administrator." with `details.retryAfterSeconds` - after `auth.password.lockoutThreshold` failures in a row (default 5), for `lockoutMinutes` (default 15). Unknown emails lock the same way
+- 429 `TOO_MANY_REQUESTS` with a `Retry-After` header - more than 10 attempts per minute from one client address
+- 404 - Password sign-in is off
+
+Audit: `auth.password_login_succeeded`, `auth.password_login_failed` (`meta.reason`), `auth.password_locked` (ids and codes only). Security details: `docs/SECURITY-ARCHITECTURE.md`, "Password sign-in".
+
+---
+
 #### GET /auth/me
-**Requires Authentication** - Get current user profile.
+**Requires Authentication** - Get current user profile. Answers during a forced password change.
 
 **Response:**
 ```json
@@ -167,9 +204,55 @@ Endpoints returning lists support pagination with the following query parameters
       "description": "Administrator with full access"
     }
   ],
-  "permissions": ["users:read", "users:write", "system_settings:read", ...]
+  "permissions": ["users:read", "users:write", "system_settings:read", ...],
+  "signInMethods": [
+    { "provider": "google", "email": "user@example.com", "linkedAt": "2026-11-01T00:00:00.000Z" },
+    { "provider": "local", "email": "user@example.com", "linkedAt": "2026-12-21T10:00:00.000Z" }
+  ],
+  "password": { "set": true, "changedAt": "2026-12-21T10:00:00.000Z", "mustChange": false },
+  "activeSessions": 2,
+  "passwordChangeRequired": false
 }
 ```
+
+- `signInMethods`: the linked identities; `local` is email and password.
+- `password`: status only, never the password or a hash. `set: false`, `changedAt: null` for a user without one.
+- `activeSessions`: refresh tokens neither revoked nor expired.
+- `passwordChangeRequired`: the session's token carries `pcr: true` or the password is marked "must change".
+
+---
+
+#### POST /auth/password/change
+**Requires Authentication (web session)** - Change or set your own password. 404 while password sign-in is off.
+
+**Request:**
+```json
+{ "currentPassword": "the-current-one", "newPassword": "a-new-long-password" }
+```
+
+`currentPassword` may be left out only when the user has no password yet (a single sign-on user setting a first one) or the password is marked "must change" (the forced-change page sends `{ newPassword }` only), and in both cases only when the session signed in less than 10 minutes ago (the token's `auth_time`).
+
+**Response:** HTTP 204 No Content
+- Stores the new password, clears "must change" and any lock
+- Revokes every other session (refresh token) of the user and keeps the one in this request's `refresh_token` cookie
+- After a forced change, call `POST /auth/refresh` to get a token without `pcr`
+
+**Error Cases:**
+- 400 `PASSWORD_POLICY` with `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength`
+- 401 `INVALID_CURRENT_PASSWORD` - wrong or missing current password; a wrong one counts toward the sign-in lockout
+- 401 `REAUTH_REQUIRED` - no current password and the session signed in more than 10 minutes ago: sign in again
+- 403 `WEB_SESSION_REQUIRED` - called with a personal access token
+- 404 - Password sign-in is off
+- 423 `ACCOUNT_LOCKED` with `details.retryAfterSeconds`
+
+Audit: `auth.password_changed` (had a password) or `auth.password_set` (first password), `meta.forced` and `meta.revokedSessions`; `auth.password_change_failed` and `auth.password_locked` on wrong current passwords. Never the password or a hash.
+
+#### Forced password change
+While the access token carries `pcr: true` (the password is marked "must change"; set at password and single sign-on sign-in and kept by refresh), the session reaches only `GET /auth/me`, `POST /auth/logout`, `POST /auth/refresh`, `POST /auth/password/change` and `GET /auth/providers`. Every other route answers 403:
+```json
+{ "code": "PASSWORD_CHANGE_REQUIRED", "message": "Choose a new password before doing anything else." }
+```
+A personal access token of such a user is refused with the same 403 on every route.
 
 ---
 
@@ -215,6 +298,22 @@ Sets new refresh token in HttpOnly cookie (token rotation).
 - Revokes ALL refresh tokens for the current user across all devices
 
 **Use Case:** Security feature to force re-authentication on all sessions (e.g., after password change or suspected compromise).
+
+---
+
+#### POST /auth/logout-others
+**Requires Authentication (web session)** - "Sign out everywhere else".
+
+**Request:** No body required (uses the `refresh_token` cookie to know this session)
+
+**Response:** HTTP 204 No Content
+- Revokes every refresh token of the current user except this request's
+- Audit `auth.sessions_revoked` with `meta.count`
+
+**Error Cases:**
+- 401 `NO_REFRESH_TOKEN` - no refresh cookie (nothing is revoked)
+- 403 `WEB_SESSION_REQUIRED` - called with a personal access token
+- 403 `PASSWORD_CHANGE_REQUIRED` - during a forced password change
 
 ---
 
@@ -597,10 +696,22 @@ List all users with pagination and filtering.
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 | `search` | string | - | Search by email or display name |
-| `isActive` | boolean | - | Filter by active status |
-| `role` | string | - | Filter by role name |
+| `isActive` | boolean | - | Filter by active status (leaves invitations out) |
+| `status` | enum | - | `active`, `disabled` (users only) or `invited` (pending invitations only) |
+| `role` | string | - | Filter by role name (an invitation counts with its invited role; one without counts as the default role) |
 | `sortBy` | enum | `createdAt` | Sort field: `email`, `createdAt`, `updatedAt` |
 | `sortOrder` | enum | `desc` | Sort order: `asc`, `desc` |
+
+**Rows (AUTH.5).** Each user row also has:
+
+| Field | Values |
+|---|---|
+| `signInMethods` | Array of `google`, `microsoft`, `local` (from the user's identities; `local` = email and password) |
+| `passwordStatus` | `none`, `set`, `must_change` or `locked` (locked wins over must_change) |
+| `status` | `active` or `disabled` |
+| `lockedUntil` | ISO time while the password sign-in is locked, else `null` |
+
+**Pending invitations** (allowlist entries not claimed yet, whether added by `POST /users/invitations` or the allowlist routes) are rows too: `id` = `invite:<allowlistId>`, `status: "invited"`, `roles` = `[invitedRole]` or `[<default role>]`, `signInMethods: []`, `passwordStatus: "none"`, `isActive: false`, `createdAt` = when the entry was added. The list is the users (sorted as asked) followed by the invitations (sorted the same way; `createdAt`/`updatedAt` sort by the date added); `total` counts both, so the pages run through the users first and then the invitations. `search` and `role` apply to invitations; `isActive` or `status=active|disabled` leave them out. To remove an invitation, delete its allowlist entry (`DELETE /allowlist/:allowlistId`). No row ever holds a password or a hash.
 
 **Response:**
 ```json
@@ -772,6 +883,24 @@ Update user roles (replaces all current roles).
 - 401 Unauthorized - Not authenticated
 - 403 Forbidden - Missing `rbac:manage` permission
 - 404 Not Found - User not found
+
+---
+
+#### Administrator account and password actions (AUTH.5, epic #381)
+
+Every route below needs the signed-in user's **web session**: a personal access token gets 403 `WEB_SESSION_REQUIRED`. All need `users:write`. The password routes (`POST /users`, `PUT /users/:id/password`, `POST /users/password/generate`, `/unlock`, `/require-password-change`) answer 404 while `AUTH_PASSWORD_ENABLED` is off; `POST /users/invitations` answers 404 while neither Google nor Microsoft is configured. A password set here must meet the policy (400 `PASSWORD_POLICY` with `details.failures`, see `SECURITY-ARCHITECTURE.md`). No response other than `generate` holds a password; none holds a hash. No email is sent: the administrator hands the password over.
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /users` | `{ email, role, password, mustChange = true }` | 201 `{ data: <users-list row> }`. Adds the email to the allowlist when missing and marks it claimed, creates the user (role, default settings, `local` identity) and the password. 409 `USER_EXISTS` (case-insensitive), 400 `INVALID_ROLE` |
+| `POST /users/invitations` | `{ email, role }` | 201 `{ data: { id: "invite:<allowlistId>", email, role, status: "invited" } }`. Adds (or updates, when not claimed) the allowlist entry with `invited_role`; no user, no password. At the first single sign-on the user gets that role instead of the default; `INITIAL_ADMIN_EMAIL` still becomes Admin. Entries added through `POST /allowlist` keep meaning "default role". 409 `USER_EXISTS`, 400 `INVALID_ROLE` |
+| `POST /users/password/generate` | none | 200 `{ data: { password } }`: one generated password that passes the policy. Nothing is stored or logged |
+| `PUT /users/:id/password` | `{ password, mustChange = true }` | 204. Sets or replaces the password (also for a single sign-on user who has none, adding the `local` identity), clears the lock and the failure count, revokes all of the user's refresh tokens. Your own account: 400 `USE_CHANGE_PASSWORD` |
+| `POST /users/:id/unlock` | none | 204. Clears the lock and the failure count. 409 `NO_PASSWORD` |
+| `POST /users/:id/require-password-change` | none | 204. Marks "must change at next sign-in" and revokes all refresh tokens. 409 `NO_PASSWORD` |
+| `POST /users/:id/sessions/revoke` | none | 204. Signs the user out of every device (all refresh tokens revoked); any sign-in method, also with the password switch off |
+
+Unknown user: 404. Contributor and Viewer: 403. Audit (`actorUserId` = the administrator, `targetId` = the user, or the allowlist entry for an invitation; never a password or a hash): `user.created_by_admin` (`role`, `signInMethod`, `mustChange`), `user.invited` (`role`), `auth.password_set_by_admin` (`mustChange`), `auth.account_unlocked`, `auth.password_change_required`, `auth.sessions_revoked`.
 
 ---
 
@@ -3288,6 +3417,37 @@ Deployed version information. The git commit is the version; there is no product
 - 401 Unauthorized - No valid token
 - 403 Forbidden - Missing `system_settings:read`
 
+#### GET /admin/auth-status
+The deployment's sign-in configuration, read-only (epic #381, AUTH.10). Shown on the Authentication admin page (`/admin/settings/authentication`).
+
+**Requires:** `system_settings:read` permission (Admin)
+
+**Response:**
+```json
+{
+  "data": {
+    "methods": {
+      "password": { "enabled": true, "variable": "AUTH_PASSWORD_ENABLED" },
+      "google": { "enabled": true, "variable": "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET" },
+      "microsoft": { "enabled": false, "variable": "MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET" }
+    },
+    "users": { "total": 12, "withPassword": 5, "withSso": 8, "locked": 1, "mustChange": 2 },
+    "initialAdmin": { "email": "admin@example.com", "method": "password", "state": "set_up" }
+  },
+  "meta": { "timestamp": "2026-12-21T12:00:00.000Z" }
+}
+```
+
+- `methods.*.enabled`: the password method follows `AUTH_PASSWORD_ENABLED`; Google and Microsoft are on when both their client id and secret are set. `variable` names what switches each one; the methods are environment variables, not settings.
+- `users`: `total` users; `withPassword` users with a password; `withSso` users with a Google or Microsoft identity (a user can count in both); `locked` passwords locked now (`locked_until` in the future); `mustChange` passwords that must be changed at next sign-in.
+- `initialAdmin`: `email` is `INITIAL_ADMIN_EMAIL` (lower case) or `null`; `method` is `INITIAL_ADMIN_AUTH` (`sso` or `password`); `state` is `not_created` (no user with that email yet), `temporary_password` (the user's password must still be changed) or `set_up`.
+
+Never returns a password, a hash or any credential row; counts come from the credential service.
+
+**Error Cases:**
+- 401 Unauthorized - No valid token
+- 403 Forbidden - Missing `system_settings:read`
+
 ---
 
 ## HTTP Status Codes
@@ -3335,7 +3495,19 @@ Deployed version information. The git commit is the version; there is no product
 | `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
 | `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
 | `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
-| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export, password sign-in); see `Retry-After` |
+| `INVALID_CREDENTIALS` | 401 | Password sign-in failed (unknown email, wrong password, disabled user, not on the allowlist, no password set; one answer for all) |
+| `INVALID_CURRENT_PASSWORD` | 401 | The current password in `POST /auth/password/change` is wrong |
+| `REAUTH_REQUIRED` | 401 | A password change without the current password, from a session that signed in more than 10 minutes ago |
+| `NO_REFRESH_TOKEN` | 401 | `POST /auth/logout-others` without the refresh cookie |
+| `ACCOUNT_LOCKED` | 423 | Password sign-in is locked; `details.retryAfterSeconds` |
+| `PASSWORD_POLICY` | 400 | The password fails the policy; `details.failures` (`too_short`, `too_long`, `common`, `same_as_email`, `same_as_current`) and `details.minLength` |
+| `USE_CHANGE_PASSWORD` | 400 | An administrator used the set-password route on their own account |
+| `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
+| `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
+| `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |
+| `PASSWORD_CHANGE_REQUIRED` | 403 | The session must choose a new password first (`pcr`); only the routes in "Forced password change" answer |
+| `WEB_SESSION_REQUIRED` | 403 | The route needs the signed-in user's web session; a personal access token is refused |
 | `OSSIE_SCHEMA_INVALID` | 422 | A semantic model does not conform to the Ossie 0.1.1 JSON Schema; `details.problems` lists `{ pointer, message }` |
 | `UNPROCESSABLE_ENTITY` | 422 | The resulting document is invalid; see `details.problems` |
 | `PRECONDITION_REQUIRED` | 428 | `If-Match` header required |
@@ -3346,7 +3518,7 @@ Deployed version information. The git commit is the version; there is no product
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Two routes are limited in the API process today: `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); both answer 429 with `Retry-After`.
+Three routes are limited in the API process today: `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); all answer 429 with `Retry-After`. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

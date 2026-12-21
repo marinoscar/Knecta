@@ -112,7 +112,7 @@ describe('settingsCardForPath and settingsPageTitle', () => {
 describe('the app registries', () => {
   it('declare the per-user groups and cards', () => {
     expect(titles(USER_SETTINGS_SECTIONS)).toEqual([
-      ['Account', ['Profile', 'Appearance', 'Access tokens']],
+      ['Account', ['Profile', 'Appearance', 'Sign-in and security', 'Access tokens']],
       ['AI', ['Default AI provider', 'Connected apps']],
     ]);
     expect(USER_SETTINGS_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/settings/'))).toBe(true);
@@ -120,7 +120,7 @@ describe('the app registries', () => {
 
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
-      ['People & access', ['Users', 'Allowlist']],
+      ['People & access', ['Users', 'Allowlist', 'Authentication']],
       ['AI', ['LLM providers', 'Agent configuration', 'Value index', 'AI clients (MCP)', 'Benchmarks']],
       ['Platform', ['Interface', 'Feature flags', 'Advanced (JSON)', 'About']],
     ]);
@@ -129,7 +129,7 @@ describe('the app registries', () => {
 
   it('show a plain viewer every user card and no admin card', () => {
     const plain = viewer(['user_settings:read', 'user_settings:write', 'llm_providers:read']);
-    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(5);
+    expect(visibleSettingsSections(USER_SETTINGS_SECTIONS, plain).flatMap((s) => s.cards)).toHaveLength(6);
     expect(visibleSettingsSections(ADMIN_SECTIONS, plain)).toEqual([]);
   });
 
@@ -142,6 +142,8 @@ describe('the app registries', () => {
     expect(byTitle('Benchmarks')).toMatchObject({ permission: 'benchmarks:read', path: '/admin/settings/benchmarks' });
     // GET /api/oauth/clients enforces oauth_clients:read (MCP hosted clients, #101).
     expect(byTitle('AI clients (MCP)')).toMatchObject({ permission: 'oauth_clients:read', path: '/admin/settings/ai-clients' });
+    // GET /api/admin/auth-status and the password rules read system settings (issue #391).
+    expect(byTitle('Authentication')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/authentication' });
     for (const title of ['Agent configuration', 'Interface', 'Feature flags', 'Advanced (JSON)']) {
       expect(byTitle(title).permission).toBe('system_settings:read');
     }

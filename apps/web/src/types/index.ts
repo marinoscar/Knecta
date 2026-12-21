@@ -1,4 +1,5 @@
 import type { McpSystemSettings } from './oauth';
+import type { UserSignInMethod } from './account-security';
 
 export interface Role {
   name: string;
@@ -78,6 +79,8 @@ export interface SystemSettings {
   dataAgent?: DataAgentSystemSettings;
   /** Benchmarks (epic #237); the API fills defaults. */
   benchmarks?: BenchmarksSystemSettings;
+  /** Password sign-in settings (AUTH.8, epic #381); the API fills defaults. */
+  auth?: AuthSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -102,6 +105,22 @@ export interface BenchmarkPriceOverride {
   effectiveDate?: string;
 }
 
+/** Password policy and lockout (`auth.password`, AUTH.8). */
+export interface PasswordSystemSettings {
+  /** Integer 8-128, default 12. */
+  minLength: number;
+  /** Default true. */
+  blockCommon: boolean;
+  /** Integer 3-20, default 5. */
+  lockoutThreshold: number;
+  /** Integer 1-1440, default 15. */
+  lockoutMinutes: number;
+}
+
+export interface AuthSystemSettings {
+  password: PasswordSystemSettings;
+}
+
 export interface BenchmarksSystemSettings {
   enabled: boolean;
   defaultTrials: number;
@@ -120,7 +139,15 @@ export interface DataAgentSystemSettings {
 
 export interface AuthProvider {
   name: string;
-  authUrl: string;
+  authUrl?: string;
+  enabled?: boolean;
+}
+
+/** GET /api/auth/providers: enabled OAuth providers and the password switch. */
+export interface AuthProvidersResponse {
+  providers: AuthProvider[];
+  /** Absent on an API older than epic #381: treat as switched off. */
+  password?: { enabled: boolean };
 }
 
 export interface AllowedEmailEntry {
@@ -152,6 +179,14 @@ export interface UserListItem {
   roles: string[];
   createdAt: string;
   updatedAt: string;
+  /** Epic #381: the ways into the account; empty for an invited person. Absent on an older API. */
+  signInMethods?: UserSignInMethod[];
+  /** Epic #381: the password credential's state. */
+  passwordStatus?: 'none' | 'set' | 'must_change' | 'locked';
+  /** Epic #381: `invited` rows (id `invite:<allowlistId>`) are allowlist entries not yet claimed. */
+  status?: 'active' | 'disabled' | 'invited';
+  /** Epic #381: when a locked password sign-in unlocks. */
+  lockedUntil?: string | null;
 }
 
 export interface UsersResponse {

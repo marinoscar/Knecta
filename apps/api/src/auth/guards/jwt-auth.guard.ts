@@ -1,14 +1,18 @@
 import {
   ExecutionContext,
+  ForbiddenException,
   Injectable,
+  Logger,
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
+import { ModuleRef, Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { ALLOW_DURING_PASSWORD_CHANGE_KEY } from '../decorators/password-change.decorator';
 import { PatService } from '../../pat/pat.service';
 import { AuthCredential, PAT_TOKEN_PREFIX } from '../../pat/pat.types';
+import { CredentialService } from '../password/credential.service';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -19,6 +23,17 @@ declare module 'fastify' {
 
 const PAT_BEARER_PREFIX = `bearer ${PAT_TOKEN_PREFIX}`;
 
+export const PASSWORD_CHANGE_REQUIRED_MESSAGE =
+  'Choose a new password before doing anything else.';
+
+/** The 403 every other route answers while the password must change (AUTH.6). */
+export function passwordChangeRequired(): ForbiddenException {
+  return new ForbiddenException({
+    code: 'PASSWORD_CHANGE_REQUIRED',
+    message: PASSWORD_CHANGE_REQUIRED_MESSAGE,
+  });
+}
+
 /**
  * JWT authentication guard
  *
@@ -28,14 +43,28 @@ const PAT_BEARER_PREFIX = `bearer ${PAT_TOKEN_PREFIX}`;
  * `Authorization: Bearer pat_…` is resolved as a personal access token: the
  * request user is the token owner (same shape the JWT strategy returns) and
  * `request.authCredential` is `{ kind: 'pat', tokenId }`.
+ *
+ * Forced password change (AUTH.6): a web session whose access token carries
+ * `pcr: true` reaches only the routes marked `@AllowDuringPasswordChange()`
+ * (`GET /auth/me`, `POST /auth/logout`, `POST /auth/password/change`; the
+ * public `/auth/refresh` and `/auth/providers` are not guarded). Every other
+ * route is 403 PASSWORD_CHANGE_REQUIRED. A personal access token is refused
+ * with the same 403 on every route while its owner's password must change
+ * (one credential lookup per PAT request).
  */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
+  private readonly logger = new Logger(JwtAuthGuard.name);
+  private credentialService: CredentialService | null | undefined;
+
   constructor(
     private reflector: Reflector,
     // Optional so a testing module without PatModule still compiles; without
     // it a PAT falls through to the JWT strategy and is rejected (fail closed).
     @Optional() private readonly patService?: PatService,
+    // The guard is instantiated in every module's scope; the credential
+    // service lives in AuthModule, so it is looked up lazily, non-strict.
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {
     super();
   }
@@ -64,7 +93,26 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       return this.authenticatePat(request, authorization.slice('bearer '.length).trim());
     }
 
-    return super.canActivate(context);
+    const result = super.canActivate(context);
+    if (result instanceof Promise) {
+      return result.then((ok) => {
+        if (ok) this.enforcePasswordChange(context, request);
+        return ok;
+      });
+    }
+    // Synchronous (tests stub Passport): check what the request carries.
+    if (result === true) this.enforcePasswordChange(context, request);
+    return result;
+  }
+
+  /** 403 PASSWORD_CHANGE_REQUIRED on any route not marked as allowed. */
+  private enforcePasswordChange(context: ExecutionContext, request: any): void {
+    if (request?.user?.passwordChangeRequired !== true) return;
+    const allowed = this.reflector.getAllAndOverride<boolean>(ALLOW_DURING_PASSWORD_CHANGE_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (!allowed) throw passwordChangeRequired();
   }
 
   private async authenticatePat(request: any, rawToken: string): Promise<boolean> {
@@ -72,8 +120,27 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     if (!resolved) {
       throw new UnauthorizedException('Invalid or expired personal access token');
     }
+    // A personal access token never carries `pcr`; while the owner must
+    // choose a new password, it is refused outright.
+    const credentials = this.getCredentialService();
+    if (credentials && (await credentials.mustChange(resolved.user.id))) {
+      throw passwordChangeRequired();
+    }
     request.user = resolved.user;
     request.authCredential = { kind: 'pat', tokenId: resolved.tokenId };
     return true;
+  }
+
+  private getCredentialService(): CredentialService | null {
+    if (this.credentialService === undefined) {
+      try {
+        this.credentialService = this.moduleRef?.get(CredentialService, { strict: false }) ?? null;
+      } catch {
+        // Only in testing modules without AuthModule.
+        this.logger.debug('CredentialService not available; PAT forced-change check skipped');
+        this.credentialService = null;
+      }
+    }
+    return this.credentialService;
   }
 }

@@ -12,9 +12,10 @@ This document describes the testing strategy, frameworks, and conventions used i
 6. [Writing New Tests](#writing-new-tests)
 7. [Continuous Integration](#continuous-integration)
 8. [Benchmarks](#benchmarks)
-9. [Business Ontology Tests](#business-ontology-tests-epic-202)
-10. [Test Configuration](#test-configuration)
-11. [Best Practices](#best-practices)
+9. [Password Sign-In Tests](#password-sign-in-tests-epic-381)
+10. [Business Ontology Tests](#business-ontology-tests-epic-202)
+11. [Test Configuration](#test-configuration)
+12. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -888,6 +889,80 @@ All run offline with `npm test` in `apps/api`; the `*.spec.ts` files sit beside 
 | Ambiguous date (#147) | candidate dates, join alternatives, resolution order, round limit |
 
 The benchmark itself (accuracy, calls, latency) has not been run for these guards yet; see [DATA_AGENT.md](specs/DATA_AGENT.md#14-benchmark).
+
+## Password Sign-In Tests (epic #381)
+
+Email and password sign-in has three layers of tests. Design and rules: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md), "Password sign-in". Deployment: [guides/PASSWORD-SIGN-IN.md](guides/PASSWORD-SIGN-IN.md).
+
+### Unit and architecture specs
+
+They run with the rest of `npm test` in `apps/api` and need no database. They sit next to the code in `apps/api/src/auth/password/` (`password-hasher.spec.ts`, `password-policy.spec.ts`, `lockout.spec.ts`, `credential.service.spec.ts`, `initial-admin-bootstrap.service.spec.ts`, `password-generator.spec.ts`), plus `apps/api/src/auth/sign-in-methods.spec.ts` and `apps/api/src/auth/guards/jwt-auth.guard.spec.ts`.
+
+`apps/api/test/architecture/password-credentials.spec.ts` reads the source tree and fails when a file outside `src/auth/password/` mentions `user_credentials` or the Prisma delegate, when a file other than `credential.service.ts` calls the delegate, or when a DTO or controller mentions `passwordHash`.
+
+### Mocked-Prisma integration specs
+
+These start the Nest app with the Prisma client mocked (no PostgreSQL, no Google) and call the routes over HTTP with Supertest:
+
+| Spec | Covers |
+|---|---|
+| `apps/api/test/auth/password-login.integration.spec.ts` | Sign-in success and cookie, `pcr`, rehash, one answer for every failure, lockout (also for unknown emails), the per-address rate limit, 404 while the switch is off |
+| `apps/api/test/auth/password-change.integration.spec.ts` | Change and first password, current-password check and its lockout, session freshness (`REAUTH_REQUIRED`), other sessions revoked, forced change, PAT refusal, `logout-others` |
+| `apps/api/test/users-admin.integration.spec.ts` | Add user, set password, generate, unlock, require change, sign out everywhere, invitations, the users list, who may call, and that no response, audit row or log line holds a password or hash |
+| `apps/api/test/auth-status/auth-status.integration.spec.ts` | `GET /api/admin/auth-status` |
+
+```bash
+cd apps/api
+
+# All password specs
+npm test -- password-login.integration password-change.integration users-admin.integration auth-status.integration password-credentials
+
+# One spec
+npm test -- password-login.integration.spec.ts
+```
+
+### Password sign-in end to end
+
+Two layers run the whole password feature (AUTH.11, #392, epic #381) against a real PostgreSQL server: four opt-in API specs, and a browser test that drives the real web app. CI runs both in the `password-e2e` job of `.github/workflows/ci.yml`, on pull requests that touch the API or the web app.
+
+#### API specs on PostgreSQL (opt-in)
+
+Four specs in `apps/api/test/` run the real Nest app on a real PostgreSQL database. They are skipped unless `AUTH_E2E_IT=1`. Each creates its own database, migrates it and drops it afterwards (shared helper: `apps/api/test/helpers/auth-pg.helper.ts`).
+
+| Spec | Covers |
+|---|---|
+| `auth-password-lifecycle.pg.integration.spec.ts` | The lifecycle and the security properties: byte-identical failures for known and unknown emails, Argon2id with a unique salt per user, and no password or hash in a response, a log line or `audit_events` |
+| `auth-first-admin-sso.pg.integration.spec.ts` | The first administrator through single sign-on (`INITIAL_ADMIN_AUTH=sso`) with the mocked provider |
+| `auth-mixed-mode.pg.integration.spec.ts` | Password and the mocked provider together: a password user signing in with the provider reaches the same account |
+| `auth-upgrade.pg.integration.spec.ts` | A database from before the epic, started with no new variable: sign-in page, users, sessions and allowlist kept, every password route answers 404 |
+
+The connection comes from `AUTH_E2E_PG_HOST`, `AUTH_E2E_PG_PORT`, `AUTH_E2E_PG_USER` and `AUTH_E2E_PG_PASSWORD` (default `127.0.0.1:5432`, `postgres`/`postgres`), not from `POSTGRES_*`: `.env.test` points those at port 5433. The user must be able to create databases.
+
+```bash
+cd apps/api
+AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js -w 2 \
+  auth-password-lifecycle.pg auth-first-admin-sso.pg auth-mixed-mode.pg auth-upgrade.pg
+```
+
+When you filter specs with `--testPathIgnorePatterns`, do not use `e2e` in a worktree whose path contains "e2e" (for example `worktrees/392-password-sign-in-e2e`): it matches every file. Use `benchmarks-e2e` instead.
+
+#### Browser test (headful)
+
+The browser test drives the real web app in a headful Chromium window against a throwaway stack: a password-only deployment (`AUTH_PASSWORD_ENABLED=true`, no provider, `INITIAL_ADMIN_AUTH=password`), built API (`apps/api/dist`) and built web app (`apps/web/dist`) served with `/api` proxied, as nginx does. It needs a PostgreSQL server (same `AUTH_E2E_PG_*` variables) and runs under a virtual display, never headless (`AGENTS.md`, "Never a headless browser").
+
+```bash
+# One time: the Playwright runner and its Chromium
+cd tests/e2e && npm install && npx playwright install chromium && cd ../..
+
+xvfb-run -a node scripts/e2e-password.mjs            # builds what is missing, then runs
+xvfb-run -a node scripts/e2e-password.mjs --build    # rebuild the API and the web app first
+```
+
+- **Files:** `scripts/e2e-password.mjs` (stack and run), `tests/e2e/playwright.password.config.ts`, `tests/e2e/specs/password-sign-in.spec.ts`. `scripts/e2e/stub-neo4j.cjs` is preloaded into the API and answers its start-up check, because Neo4j is not needed to sign in.
+- **Settings:** `E2E_DB_NAME` (default `knecta_e2e_password`), `E2E_API_PORT` (3100), `E2E_WEB_PORT` (4330), `E2E_PLAYWRIGHT_BIN` (path of the Playwright runner; default: `tests/e2e/node_modules/.bin`, then the repository root, then the `PATH`), `E2E_NO_SANDBOX=1` (Chromium without its sandbox; set automatically when running as root).
+- **Log scan:** when the run ends, the script searches the API's output for every password the test used and for any Argon2 hash; a hit fails the run.
+
+It covers one password-only deployment: the sign-in page with no single sign-on, the first administrator signing in with the environment password and being forced to choose their own, an administrator adding a user with a generated "must change" password, the user choosing their own, wrong passwords to lockout, and an administrator setting a new password (unlock) so the user signs in and chooses again. Mixed mode and the upgrade case are covered by the API specs above.
 
 ## Business Ontology Tests (epic #202)
 

@@ -50,6 +50,7 @@ describe('AuthService', () => {
     mockAllowlistService = {
       isEmailAllowed: jest.fn().mockResolvedValue(true),
       markEmailClaimed: jest.fn().mockResolvedValue(undefined),
+      getInvitedRole: jest.fn().mockResolvedValue(null),
     } as any;
 
     const module: TestingModule = await Test.createTestingModule({
@@ -326,6 +327,48 @@ describe('AuthService', () => {
       );
     });
 
+    describe('invited role (AUTH.5)', () => {
+      const roles: Record<string, any> = {
+        contributor: { id: 'role-contributor', name: 'contributor', rolePermissions: [] },
+        viewer: { id: 'role-viewer', name: 'viewer', rolePermissions: [] },
+      };
+
+      beforeEach(() => {
+        mockPrisma.userIdentity.findUnique.mockResolvedValue(null);
+        mockPrisma.user.findUnique.mockResolvedValue(null);
+        mockPrisma.role.findUnique.mockImplementation((async ({ where }: any) => roles[where.name] ?? null) as any);
+        mockPrisma.$transaction.mockImplementation(async (callback: any) => callback(mockPrisma));
+        mockPrisma.user.create.mockImplementation((async ({ data }: any) => ({
+          id: 'new-user-invited',
+          email: data.email,
+          isActive: true,
+          userRoles: [{ role: Object.values(roles).find((r) => r.id === data.userRoles.create.roleId) }],
+        })) as any);
+        mockPrisma.user.update.mockResolvedValue({} as any);
+        mockPrisma.refreshToken.create.mockResolvedValue({} as any);
+      });
+
+      const createdRoleId = () => (mockPrisma.user.create.mock.calls[0][0] as any).data.userRoles.create.roleId;
+
+      it('gives the invited role instead of the default', async () => {
+        mockAllowlistService.getInvitedRole.mockResolvedValue('viewer');
+        await service.handleGoogleLogin(mockGoogleProfile);
+        expect(createdRoleId()).toBe('role-viewer');
+      });
+
+      it('gives the default role to an entry without an invited role', async () => {
+        mockAllowlistService.getInvitedRole.mockResolvedValue(null);
+        await service.handleGoogleLogin(mockGoogleProfile);
+        expect(createdRoleId()).toBe('role-contributor');
+      });
+
+      it('falls back to the default role when the invited role no longer exists', async () => {
+        mockAllowlistService.getInvitedRole.mockResolvedValue('auditor');
+        await service.handleGoogleLogin(mockGoogleProfile);
+        expect(createdRoleId()).toBe('role-contributor');
+      });
+    });
+
     it('should create user settings for new users', async () => {
       const mockRole = { id: 'role-1', name: 'viewer', rolePermissions: [] };
       const mockUser = {
@@ -467,6 +510,43 @@ describe('AuthService', () => {
       const providers = await service.getEnabledProviders();
 
       expect(providers).toEqual([]);
+    });
+
+    it('should list google then microsoft when both are configured', async () => {
+      const values: Record<string, string> = {
+        'google.clientId': 'g-id',
+        'google.clientSecret': 'g-secret',
+        'microsoft.clientId': 'm-id',
+        'microsoft.clientSecret': 'm-secret',
+      };
+      mockConfigService.get.mockImplementation((key: string) => values[key]);
+
+      const providers = await service.getEnabledProviders();
+
+      expect(providers).toEqual([
+        { name: 'google', enabled: true },
+        { name: 'microsoft', enabled: true },
+      ]);
+    });
+
+    it('should leave google out when only its client id is set', async () => {
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'google.clientId' ? 'g-id' : undefined,
+      );
+
+      expect(await service.getEnabledProviders()).toEqual([]);
+    });
+  });
+
+  describe('isPasswordEnabled', () => {
+    it('should be true only when auth.password.enabled is true', () => {
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'auth.password.enabled' ? true : undefined,
+      );
+      expect(service.isPasswordEnabled()).toBe(true);
+
+      mockConfigService.get.mockReturnValue(undefined);
+      expect(service.isPasswordEnabled()).toBe(false);
     });
   });
 
@@ -649,12 +729,13 @@ describe('AuthService', () => {
         data: { revokedAt: expect.any(Date) },
       });
 
-      // New token should be created
+      // New token should be created, keeping the session's sign-in time
       expect(mockPrisma.refreshToken.create).toHaveBeenCalledWith({
         data: {
           userId: mockUser.id,
           tokenHash: expect.any(String),
           expiresAt: expect.any(Date),
+          createdAt: mockRefreshToken.createdAt,
         },
       });
     });

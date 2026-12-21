@@ -161,6 +161,59 @@ export function resolveBenchmarksSettings(raw: unknown): BenchmarksSettings {
 }
 
 /**
+ * Password sign-in settings (epic #381 section 3.5, AUTH.8). Optional block
+ * with defaults so settings rows written before it existed still parse. The
+ * sign-in methods themselves are switched by environment variables, not here.
+ */
+export const passwordSettingsSchema = z.object({
+  /** Shortest password accepted (the hard maximum is 128). */
+  minLength: z.number().int().min(8).max(128).default(12),
+  /** Refuse passwords on the bundled common-password list. */
+  blockCommon: z.boolean().default(true),
+  /** Failed sign-ins in a row that lock the account. */
+  lockoutThreshold: z.number().int().min(3).max(20).default(5),
+  /** How long a locked account stays locked. */
+  lockoutMinutes: z.number().int().min(1).max(1440).default(15),
+});
+
+export type PasswordSettings = z.infer<typeof passwordSettingsSchema>;
+
+export const authSettingsSchema = z.object({
+  password: passwordSettingsSchema.default({}),
+});
+
+export type AuthSettings = z.infer<typeof authSettingsSchema>;
+
+/** Partial form used by PATCH /api/system-settings. */
+export const authSettingsPatchSchema = z.object({
+  password: passwordSettingsSchema.partial().optional(),
+});
+
+export type AuthSettingsPatch = z.infer<typeof authSettingsPatchSchema>;
+
+/**
+ * Resolve a stored (possibly missing or partial) `auth` block to full
+ * settings. An invalid stored `password` block falls back to the defaults.
+ */
+export function resolveAuthSettings(raw: unknown): AuthSettings {
+  const block = raw && typeof raw === 'object' ? (raw as { password?: unknown }) : {};
+  const parsed = passwordSettingsSchema.safeParse(block.password ?? {});
+  return { password: parsed.success ? parsed.data : passwordSettingsSchema.parse({}) };
+}
+
+/**
+ * Password settings from a whole stored system settings value (or `undefined`
+ * when no row exists yet), fully defaulted.
+ */
+export function resolvePasswordSettings(systemSettings: unknown): PasswordSettings {
+  const auth =
+    systemSettings && typeof systemSettings === 'object'
+      ? (systemSettings as { auth?: unknown }).auth
+      : undefined;
+  return resolveAuthSettings(auth).password;
+}
+
+/**
  * Semantic model generation (epic #308, docs/research/semantic-model-quality.md
  * section 5.4). Optional block with defaults so settings rows written before
  * it existed still parse. Later SMQ issues add their own sub-blocks.
@@ -508,6 +561,7 @@ export const systemSettingsSchema = z.object({
   mcp: mcpSettingsSchema.optional(),
   dataAgent: dataAgentSettingsSchema.optional(),
   benchmarks: benchmarksSettingsSchema.optional(),
+  auth: authSettingsSchema.optional(),
   semanticModel: semanticModelSettingsSchema.optional(),
 });
 

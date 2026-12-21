@@ -16,6 +16,7 @@ import {
   resolveMcpSettings,
   resolveDataAgentSettings,
   resolveBenchmarksSettings,
+  resolveAuthSettings,
   resolveSemanticModelSettings,
   mergeGuardSettings,
   mergeSemanticModelSettings,
@@ -69,6 +70,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
@@ -121,6 +123,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
@@ -233,6 +236,16 @@ export class SystemSettingsService {
       merged.benchmarks = current.benchmarks;
     }
 
+    // Auth block (AUTH.8): merge the password keys over the current (resolved) values
+    if (dto.auth) {
+      merged.auth = {
+        ...current.auth,
+        password: { ...current.auth.password, ...(dto.auth.password ?? {}) },
+      };
+    } else if (current.auth) {
+      merged.auth = current.auth;
+    }
+
     // Semantic model generation block (SMQ.6): merged per sub-block
     if (dto.semanticModel) {
       merged.semanticModel = mergeSemanticModelSettings(current.semanticModel, dto.semanticModel);
@@ -276,6 +289,7 @@ export class SystemSettingsService {
       mcp: resolveMcpSettings(value.mcp),
       dataAgent: resolveDataAgentSettings(value.dataAgent),
       benchmarks: resolveBenchmarksSettings(value.benchmarks),
+      auth: resolveAuthSettings(value.auth),
       semanticModel: resolveSemanticModelSettings(value.semanticModel),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,

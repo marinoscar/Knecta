@@ -1,728 +1,263 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+// Administration → Users (mock 07, issue #391): sign-in methods, status chips,
+// Add user, and the row menu, with password sign-in on and off.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render, mockAdminUser } from '../../utils/test-utils';
-import { UserList } from '../../../components/admin/UserList';
-import type { UserListItem } from '../../../types';
 
-// Mock the hooks
-vi.mock('../../../hooks/useUsers', () => ({
-  useUsers: vi.fn(),
+import { render, mockAdminUser } from '../../utils/test-utils';
+import type { UserListItem } from '../../../types';
+import type { SignInMethods } from '../../../types/account-security';
+
+vi.mock('../../../hooks/useUsers', () => ({ useUsers: vi.fn() }));
+vi.mock('../../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../services/api')>()),
+  removeFromAllowlist: vi.fn(),
+}));
+vi.mock('../../../services/accountSecurity', () => ({ getSignInMethods: vi.fn() }));
+vi.mock('../../../services/adminAuth', () => ({
+  generatePassword: vi.fn(),
+  createPasswordUser: vi.fn(),
+  inviteUser: vi.fn(),
+  setUserPassword: vi.fn(),
+  unlockUser: vi.fn(),
+  requirePasswordChange: vi.fn(),
+  revokeUserSessions: vi.fn(),
 }));
 
 import { useUsers } from '../../../hooks/useUsers';
+import { getSignInMethods } from '../../../services/accountSecurity';
+import { requirePasswordChange, revokeUserSessions, unlockUser } from '../../../services/adminAuth';
+import { api, removeFromAllowlist } from '../../../services/api';
+import { UserList, userState } from '../../../components/admin/UserList';
 
-const mockUseUsers = vi.mocked(useUsers);
+const BOTH: SignInMethods = { password: true, sso: ['google', 'microsoft'] };
+const SSO_ONLY: SignInMethods = { password: false, sso: ['google'] };
+
+const base = {
+  providerDisplayName: null,
+  profileImageUrl: null,
+  providerProfileImageUrl: null,
+  isActive: true,
+  createdAt: '2026-01-10T10:00:00Z',
+  updatedAt: '2026-01-10T10:00:00Z',
+  status: 'active' as const,
+  lockedUntil: null,
+};
+const maria: UserListItem = { ...base, id: 'u-1', email: 'maria.lopez@example.com', displayName: 'María López', roles: ['admin'], signInMethods: ['local', 'google'], passwordStatus: 'set' };
+const daniel: UserListItem = { ...base, id: 'u-2', email: 'daniel.rojas@example.com', displayName: 'Daniel Rojas', roles: ['contributor'], signInMethods: ['local'], passwordStatus: 'set' };
+const ana: UserListItem = { ...base, id: 'u-3', email: 'ana.jimenez@example.com', displayName: 'Ana Jiménez', roles: ['contributor'], signInMethods: ['local'], passwordStatus: 'must_change' };
+const lucas: UserListItem = { ...base, id: 'invite:a-9', email: 'lucas.herrera@example.com', displayName: null, roles: ['viewer'], signInMethods: [], passwordStatus: 'none', status: 'invited' };
+const javier: UserListItem = { ...base, id: 'u-5', email: 'javier.castillo@example.com', displayName: 'Javier Castillo', roles: ['viewer'], signInMethods: ['google'], passwordStatus: 'none' };
+const paola: UserListItem = { ...base, id: 'u-6', email: 'paola.vargas@example.com', displayName: 'Paola Vargas', roles: ['contributor'], signInMethods: ['local'], passwordStatus: 'locked', lockedUntil: new Date(Date.now() + 3 * 60_000).toISOString() };
+const tomas: UserListItem = { ...base, id: 'u-7', email: 'tomas.guerrero@example.com', displayName: 'Tomás Guerrero', roles: ['viewer'], signInMethods: ['microsoft', 'local'], passwordStatus: 'set', isActive: false, status: 'disabled' };
+const ALL = [maria, daniel, ana, lucas, javier, paola, tomas];
+
+const fetchUsers = vi.fn();
+const updateUser = vi.fn();
+const updateUserRoles = vi.fn();
+
+function mockUsers(users: UserListItem[], over: Partial<ReturnType<typeof useUsers>> = {}) {
+  vi.mocked(useUsers).mockReturnValue({
+    users,
+    total: users.length,
+    page: 1,
+    pageSize: 10,
+    totalPages: 1,
+    isLoading: false,
+    error: null,
+    fetchUsers,
+    updateUser,
+    updateUserRoles,
+    ...over,
+  });
+}
+
+const renderList = () => render(<UserList />, { wrapperOptions: { user: { ...mockAdminUser, id: 'u-1' } } });
+const row = (email: string) => screen.getByText(email).closest('tr')!;
+
+async function openMenu(email: string) {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: `Actions for ${email}` }));
+  return { user, menu: await screen.findByRole('menu') };
+}
 
 describe('UserList', () => {
-  const mockFetchUsers = vi.fn();
-  const mockUpdateUser = vi.fn();
-  const mockUpdateUserRoles = vi.fn();
-
-  const mockActiveUser: UserListItem = {
-    id: 'user-1',
-    email: 'active@example.com',
-    displayName: 'Active User',
-    providerDisplayName: 'Active Provider Name',
-    profileImageUrl: 'https://example.com/active.jpg',
-    providerProfileImageUrl: null,
-    roles: ['viewer'],
-    isActive: true,
-    createdAt: '2024-01-15T10:00:00Z',
-  };
-
-  const mockInactiveUser: UserListItem = {
-    id: 'user-2',
-    email: 'inactive@example.com',
-    displayName: null,
-    providerDisplayName: 'Inactive User',
-    profileImageUrl: null,
-    providerProfileImageUrl: 'https://example.com/inactive.jpg',
-    roles: ['contributor'],
-    isActive: false,
-    createdAt: '2024-01-16T10:00:00Z',
-  };
-
-  const mockAdminUserItem: UserListItem = {
-    id: 'admin-1',
-    email: 'admin@example.com',
-    displayName: 'Admin',
-    providerDisplayName: 'Admin Provider',
-    profileImageUrl: null,
-    providerProfileImageUrl: null,
-    roles: ['admin', 'contributor'],
-    isActive: true,
-    createdAt: '2024-01-10T10:00:00Z',
-  };
-
   beforeEach(() => {
     vi.clearAllMocks();
+    fetchUsers.mockResolvedValue(undefined);
+    updateUser.mockResolvedValue(undefined);
+    updateUserRoles.mockResolvedValue(undefined);
+    vi.mocked(getSignInMethods).mockResolvedValue(BOTH);
+    vi.mocked(unlockUser).mockResolvedValue(undefined);
+    vi.mocked(requirePasswordChange).mockResolvedValue(undefined);
+    vi.mocked(revokeUserSessions).mockResolvedValue(undefined);
+    vi.spyOn(api, 'get').mockResolvedValue({ auth: { password: { minLength: 12 } } });
+    mockUsers(ALL);
+  });
 
-    // Default mock implementation
-    mockUseUsers.mockReturnValue({
-      users: [],
-      total: 0,
-      isLoading: false,
-      error: null,
-      fetchUsers: mockFetchUsers,
-      updateUser: mockUpdateUser.mockResolvedValue(undefined),
-      updateUserRoles: mockUpdateUserRoles.mockResolvedValue(undefined),
+  describe('the table', () => {
+    it('shows each user with role, sign-in methods and status', async () => {
+      renderList();
+      await screen.findByRole('table', { name: 'Users' });
+      expect(within(row('maria.lopez@example.com')).getByText('María López')).toBeInTheDocument();
+      expect(within(row('maria.lopez@example.com')).getByText('Admin')).toBeInTheDocument();
+      expect(within(row('maria.lopez@example.com')).getByText('Password')).toBeInTheDocument();
+      expect(within(row('maria.lopez@example.com')).getByText('Google')).toBeInTheDocument();
+      expect(within(row('tomas.guerrero@example.com')).getByText('Microsoft')).toBeInTheDocument();
+    });
+
+    it('labels each status with a chip and its note', async () => {
+      renderList();
+      await screen.findByRole('table', { name: 'Users' });
+      const chip = (email: string) => within(row(email)).getByText(/^(Active|New|Locked|Disabled|Invited)$/);
+      expect(chip('maria.lopez@example.com')).toHaveTextContent('Active');
+      expect(chip('ana.jimenez@example.com')).toHaveTextContent('New');
+      expect(within(row('ana.jimenez@example.com')).getByText('Must change password at next sign-in')).toBeInTheDocument();
+      expect(chip('paola.vargas@example.com')).toHaveTextContent('Locked');
+      expect(within(row('paola.vargas@example.com')).getByText(/unlocks in 3 min/)).toBeInTheDocument();
+      expect(chip('tomas.guerrero@example.com')).toHaveTextContent('Disabled');
+      expect(chip('lucas.herrera@example.com')).toHaveTextContent('Invited');
+      expect(within(row('lucas.herrera@example.com')).getByText('Has not signed in yet')).toBeInTheDocument();
+      expect(within(row('lucas.herrera@example.com')).getByText('Google or Microsoft, at first sign-in')).toBeInTheDocument();
+    });
+
+    it('derives the state in a fixed order', () => {
+      expect(userState(lucas)).toBe('invited');
+      expect(userState({ ...paola, isActive: false })).toBe('disabled');
+      expect(userState(paola)).toBe('locked');
+      expect(userState(ana)).toBe('new');
+      expect(userState(javier)).toBe('active');
+    });
+
+    it('shows the empty state, the error and the search', async () => {
+      mockUsers([], { error: 'Failed to load users' });
+      renderList();
+      expect(await screen.findByText('Failed to load users')).toBeInTheDocument();
+      expect(screen.getByText('No users found')).toBeInTheDocument();
+      await userEvent.setup().type(screen.getByLabelText('Search by email or name'), 'ana');
+      await waitFor(() => expect(fetchUsers).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, search: 'ana' }));
     });
   });
 
-  describe('Rendering', () => {
-    it('should render table with users', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser, mockInactiveUser],
-        total: 2,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-        expect(screen.getByText('inactive@example.com')).toBeInTheDocument();
-      });
+  describe('the row menu with password on', () => {
+    it('offers the password help for a locked user', async () => {
+      renderList();
+      const { menu } = await openMenu('paola.vargas@example.com');
+      expect(within(menu).getByRole('menuitem', { name: 'Edit roles' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Set a new password' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Unlock account' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Require a new password at next sign-in' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Sign out of all devices' })).toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Disable user' })).toBeInTheDocument();
     });
 
-    it('should show loading spinner while loading', () => {
-      mockUseUsers.mockReturnValue({
-        users: [],
-        total: 0,
-        isLoading: true,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    it('unlocks an account', async () => {
+      renderList();
+      const { user, menu } = await openMenu('paola.vargas@example.com');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Unlock account' }));
+      await waitFor(() => expect(unlockUser).toHaveBeenCalledWith('u-6'));
+      expect(await screen.findByText('Account unlocked')).toBeInTheDocument();
     });
 
-    it('should show error alert when error exists', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [],
-        total: 0,
-        isLoading: false,
-        error: 'Failed to load users',
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Failed to load users')).toBeInTheDocument();
-      });
+    it('requires a new password only after confirmation', async () => {
+      renderList();
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      expect(within(menu).queryByRole('menuitem', { name: 'Unlock account' })).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: 'Require a new password at next sign-in' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Require a new password from Daniel Rojas?' });
+      await user.click(within(dialog).getByRole('button', { name: 'Require a new password' }));
+      await waitFor(() => expect(requirePasswordChange).toHaveBeenCalledWith('u-2'));
     });
 
-    it('should show empty state when no users', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [],
-        total: 0,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('No users found')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('User Display', () => {
-    it('should show user avatar and email', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-        expect(screen.getByRole('img', { name: 'active@example.com' })).toBeInTheDocument();
-      });
+    it('signs a user out of all devices only after confirmation', async () => {
+      renderList();
+      const { user, menu } = await openMenu('javier.castillo@example.com');
+      // A single sign-on user has no password to require.
+      expect(within(menu).queryByRole('menuitem', { name: 'Require a new password at next sign-in' })).not.toBeInTheDocument();
+      await user.click(within(menu).getByRole('menuitem', { name: 'Sign out of all devices' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Sign Javier Castillo out of all devices?' });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(revokeUserSessions).not.toHaveBeenCalled();
+      const again = await openMenu('javier.castillo@example.com');
+      await again.user.click(within(again.menu).getByRole('menuitem', { name: 'Sign out of all devices' }));
+      await again.user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sign out of all devices' }));
+      await waitFor(() => expect(revokeUserSessions).toHaveBeenCalledWith('u-5'));
     });
 
-    it('should display custom display name when set', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Active User')).toBeInTheDocument();
-      });
+    it('opens Set a new password for the user', async () => {
+      renderList();
+      const { user, menu } = await openMenu('paola.vargas@example.com');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Set a new password' }));
+      expect(await screen.findByRole('dialog', { name: 'Set a new password for Paola Vargas' })).toBeInTheDocument();
     });
 
-    it('should fall back to provider display name', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockInactiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Inactive User')).toBeInTheDocument();
-      });
+    it('disables a user after confirmation and enables one without', async () => {
+      renderList();
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Disable user' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disable user' }));
+      await waitFor(() => expect(updateUser).toHaveBeenCalledWith('u-2', { isActive: false }));
+      const again = await openMenu('tomas.guerrero@example.com');
+      await again.user.click(within(again.menu).getByRole('menuitem', { name: 'Enable user' }));
+      await waitFor(() => expect(updateUser).toHaveBeenCalledWith('u-7', { isActive: true }));
     });
 
-    it('should show role chips', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockAdminUserItem],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
+    it('never offers to set, require or disable for the signed-in administrator', async () => {
+      renderList();
+      const { menu } = await openMenu('maria.lopez@example.com');
+      expect(within(menu).queryByRole('menuitem', { name: 'Set a new password' })).not.toBeInTheDocument();
+      expect(within(menu).queryByRole('menuitem', { name: 'Disable user' })).not.toBeInTheDocument();
+    });
 
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
+    it('changes roles from the roles menu', async () => {
+      renderList();
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Edit roles' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Viewer' }));
+      await waitFor(() => expect(updateUserRoles).toHaveBeenCalledWith('u-2', ['contributor', 'viewer']));
+    });
 
-      await waitFor(() => {
-        expect(screen.getByText('admin')).toBeInTheDocument();
-        expect(screen.getByText('contributor')).toBeInTheDocument();
-      });
+    it('offers only Remove invitation for an invited person', async () => {
+      const remove = vi.mocked(removeFromAllowlist).mockResolvedValue(undefined);
+      renderList();
+      const { user, menu } = await openMenu('lucas.herrera@example.com');
+      expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Remove invitation']);
+      await user.click(within(menu).getByRole('menuitem', { name: 'Remove invitation' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove invitation' }));
+      await waitFor(() => expect(remove).toHaveBeenCalledWith('a-9'));
     });
   });
 
-  describe('Status Display', () => {
-    it('should show Active status chip for active users', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
+  describe('with password off', () => {
+    beforeEach(() => vi.mocked(getSignInMethods).mockResolvedValue(SSO_ONLY));
 
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Active')).toBeInTheDocument();
-      });
+    it('hides every password action', async () => {
+      renderList();
+      await screen.findByRole('table', { name: 'Users' });
+      // Let the sign-in methods settle.
+      await waitFor(() => expect(getSignInMethods).toHaveBeenCalled());
+      const { menu } = await openMenu('paola.vargas@example.com');
+      expect(within(menu).queryByRole('menuitem', { name: 'Set a new password' })).not.toBeInTheDocument();
+      expect(within(menu).queryByRole('menuitem', { name: 'Unlock account' })).not.toBeInTheDocument();
+      expect(within(menu).queryByRole('menuitem', { name: 'Require a new password at next sign-in' })).not.toBeInTheDocument();
+      expect(within(menu).getByRole('menuitem', { name: 'Sign out of all devices' })).toBeInTheDocument();
     });
 
-    it('should show Inactive status chip for inactive users', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockInactiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('Inactive')).toBeInTheDocument();
-      });
+    it('opens Add user straight on the invitation', async () => {
+      const user = userEvent.setup();
+      renderList();
+      await user.click(await screen.findByRole('button', { name: 'Add user' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add user' });
+      expect(within(dialog).queryByText('How will this person sign in?')).not.toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Invite' })).toBeInTheDocument();
     });
   });
 
-  describe('Actions Menu', () => {
-    it('should open menu on action button click', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      await waitFor(() => {
-        expect(screen.getByRole('menu')).toBeInTheDocument();
-      });
-    });
-
-    it('should show "Deactivate User" option for active users', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      await waitFor(() => {
-        expect(
-          screen.getByRole('menuitem', { name: /deactivate user/i }),
-        ).toBeInTheDocument();
-      });
-    });
-
-    it('should show "Activate User" option for inactive users', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockInactiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('inactive@example.com')).toBeInTheDocument();
-      });
-
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      await waitFor(() => {
-        expect(
-          screen.getByRole('menuitem', { name: /activate user/i }),
-        ).toBeInTheDocument();
-      });
-    });
-
-    it('should show "Change Roles" option', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      await waitFor(() => {
-        expect(
-          screen.getByRole('menuitem', { name: /change roles/i }),
-        ).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Toggle Active/Inactive', () => {
-    it('should call updateUser to deactivate active user', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      // Open actions menu
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      // Click deactivate
-      const deactivateOption = await screen.findByRole('menuitem', {
-        name: /deactivate user/i,
-      });
-      await user.click(deactivateOption);
-
-      await waitFor(() => {
-        expect(mockUpdateUser).toHaveBeenCalledWith(mockActiveUser.id, {
-          isActive: false,
-        });
-      });
-    });
-
-    it('should call updateUser to activate inactive user', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockInactiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('inactive@example.com')).toBeInTheDocument();
-      });
-
-      // Open actions menu
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      // Click activate
-      const activateOption = await screen.findByRole('menuitem', {
-        name: /activate user/i,
-      });
-      await user.click(activateOption);
-
-      await waitFor(() => {
-        expect(mockUpdateUser).toHaveBeenCalledWith(mockInactiveUser.id, {
-          isActive: true,
-        });
-      });
-    });
-  });
-
-  describe('Role Management', () => {
-    it('should open role submenu when "Change Roles" clicked', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      // Open actions menu
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      // Click "Change Roles"
-      const changeRolesOption = await screen.findByRole('menuitem', {
-        name: /change roles/i,
-      });
-
-      // Just verify the menu item exists
-      expect(changeRolesOption).toBeInTheDocument();
-    });
-
-    it('should show change roles menu option', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      // Open actions menu
-      const actionButtons = screen.getAllByRole('button', { name: '' });
-      const actionButton = actionButtons.find((btn) =>
-        btn.querySelector('svg'),
-      );
-      await user.click(actionButton!);
-
-      // Verify "Change Roles" menu item exists
-      const changeRolesOption = await screen.findByRole('menuitem', {
-        name: /change roles/i,
-      });
-      expect(changeRolesOption).toBeInTheDocument();
-    });
-
-    it('should have role management capability', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('active@example.com')).toBeInTheDocument();
-      });
-
-      // Verify updateUserRoles function is available
-      expect(mockUpdateUserRoles).toBeDefined();
-    });
-
-    it('should display multiple roles for admin user', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockAdminUserItem],
-        total: 1,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText('admin@example.com')).toBeInTheDocument();
-        expect(screen.getByText('admin')).toBeInTheDocument();
-        expect(screen.getByText('contributor')).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('Search Functionality', () => {
-    it('should have search input field', () => {
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      expect(
-        screen.getByLabelText(/search by email or name/i),
-      ).toBeInTheDocument();
-    });
-
-    it('should call fetchUsers with search parameter', async () => {
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      const searchInput = screen.getByLabelText(/search by email or name/i);
-      await user.type(searchInput, 'alice');
-
-      await waitFor(() => {
-        expect(mockFetchUsers).toHaveBeenCalledWith(
-          expect.objectContaining({
-            search: 'alice',
-            page: 1,
-          }),
-        );
-      });
-    });
-
-    it('should reset to first page when searching', async () => {
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      const searchInput = screen.getByLabelText(/search by email or name/i);
-      await user.type(searchInput, 'test');
-
-      await waitFor(() => {
-        expect(mockFetchUsers).toHaveBeenCalledWith(
-          expect.objectContaining({
-            page: 1,
-          }),
-        );
-      });
-    });
-  });
-
-  describe('Pagination', () => {
-    it('should display pagination controls', async () => {
-      mockUseUsers.mockReturnValue({
-        users: [mockActiveUser, mockInactiveUser],
-        total: 25,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText(/1–10 of 25/i)).toBeInTheDocument();
-      });
-    });
-
-    it('should call fetchUsers when page changes', async () => {
-      mockUseUsers.mockReturnValue({
-        users: Array.from({ length: 10 }, (_, i) => ({
-          ...mockActiveUser,
-          id: `user-${i}`,
-          email: `user${i}@example.com`,
-        })),
-        total: 25,
-        isLoading: false,
-        error: null,
-        fetchUsers: mockFetchUsers,
-        updateUser: mockUpdateUser,
-        updateUserRoles: mockUpdateUserRoles,
-      });
-
-      const user = userEvent.setup();
-
-      render(<UserList />, {
-        wrapperOptions: { user: mockAdminUser },
-      });
-
-      await waitFor(() => {
-        expect(screen.getByLabelText(/next page/i)).toBeInTheDocument();
-      });
-
-      const nextButton = screen.getByLabelText(/next page/i);
-      await user.click(nextButton);
-
-      await waitFor(() => {
-        expect(mockFetchUsers).toHaveBeenCalledWith(
-          expect.objectContaining({
-            page: 2,
-          }),
-        );
-      });
-    });
+  it('hides Add user and the row menus without users:write', async () => {
+    render(<UserList />, { wrapperOptions: { user: { ...mockAdminUser, permissions: ['users:read'] } } });
+    await screen.findByRole('table', { name: 'Users' });
+    await waitFor(() => expect(getSignInMethods).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Add user' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Actions for/ })).not.toBeInTheDocument();
   });
 });
