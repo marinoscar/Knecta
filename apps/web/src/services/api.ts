@@ -252,6 +252,12 @@ import type {
   VerifiedQueryPayload,
   VerifiedQueryStatus,
   VerifiedQueryValidation,
+  AnswerFeedback,
+  AnswerFeedbackPayload,
+  AnswerFeedbackQueueItem,
+  AnswerFeedbackQueueResponse,
+  AnswerFeedbackRating,
+  AnswerFeedbackReviewStatus,
   OntologyValueIndexStatus,
   DataChatsResponse,
   DataChat,
@@ -613,6 +619,42 @@ export async function validateVerifiedQuery(
   return api.post<{ validation: VerifiedQueryValidation; item: VerifiedQuery }>(
     `/ontologies/${ontologyId}/verified-queries/${queryId}/validate`,
   );
+}
+
+// Answer feedback (DA4.18): the chat owner rates an answer (data_agent:write);
+// reviewers with ontologies:write see the ontology's queue and set a review status.
+
+export async function putAnswerFeedback(
+  chatId: string,
+  messageId: string,
+  data: AnswerFeedbackPayload,
+): Promise<AnswerFeedback> {
+  return api.put<AnswerFeedback>(`/data-agent/chats/${chatId}/messages/${messageId}/feedback`, data);
+}
+
+export async function deleteAnswerFeedback(chatId: string, messageId: string): Promise<void> {
+  await api.delete<void>(`/data-agent/chats/${chatId}/messages/${messageId}/feedback`);
+}
+
+export async function getAnswerFeedbackQueue(
+  ontologyId: string,
+  params: { page?: number; pageSize?: number; reviewStatus?: AnswerFeedbackReviewStatus; rating?: AnswerFeedbackRating } = {},
+): Promise<AnswerFeedbackQueueResponse> {
+  const query = new URLSearchParams();
+  if (params.page) query.set('page', String(params.page));
+  if (params.pageSize) query.set('pageSize', String(params.pageSize));
+  if (params.reviewStatus) query.set('reviewStatus', params.reviewStatus);
+  if (params.rating) query.set('rating', params.rating);
+  const qs = query.toString();
+  return api.get<AnswerFeedbackQueueResponse>(`/ontologies/${ontologyId}/answer-feedback${qs ? `?${qs}` : ''}`);
+}
+
+export async function updateAnswerFeedbackReview(
+  ontologyId: string,
+  feedbackId: string,
+  reviewStatus: AnswerFeedbackReviewStatus,
+): Promise<AnswerFeedbackQueueItem> {
+  return api.patch<AnswerFeedbackQueueItem>(`/ontologies/${ontologyId}/answer-feedback/${feedbackId}`, { reviewStatus });
 }
 
 export async function getOntologyValueIndex(id: string): Promise<OntologyValueIndexStatus> {

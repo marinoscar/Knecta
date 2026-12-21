@@ -1,0 +1,115 @@
+import { describe, it, expect } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../../__tests__/mocks/server';
+import { render } from '../../../__tests__/utils/test-utils';
+import { AnswerFeedbackReviewPanel } from '../AnswerFeedbackReviewPanel';
+import type { AnswerFeedbackQueueItem } from '../../../types';
+
+const item = {
+  id: 'fb-1',
+  messageId: 'm-1',
+  chatId: 'c-1',
+  question: 'Overdue work orders by region',
+  sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region',
+  evidenceSummary: { datasets: ['Work orders', 'Assets'], concepts: [], metrics: [], queryCount: 1, rowCount: 6, timeWindow: null, grain: null, verification: 'passed', findings: [] },
+  user: { id: 'u-2', displayName: 'María López' },
+  rating: 'down',
+  reason: 'wrong_number',
+  comment: 'Permian should be 121',
+  reviewRequested: true,
+  reviewStatus: 'open',
+  createdAt: '2026-12-21T10:00:00Z',
+} as unknown as AnswerFeedbackQueueItem;
+
+function useQueue(items: AnswerFeedbackQueueItem[], seen: URL[] = []) {
+  server.use(
+    http.get('*/api/ontologies/:id/answer-feedback', ({ request }) => {
+      seen.push(new URL(request.url));
+      return HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 20, totalPages: 1 } });
+    }),
+  );
+  return seen;
+}
+
+describe('AnswerFeedbackReviewPanel', () => {
+  it('lists open feedback with its question, reason, comment and SQL', async () => {
+    const seen = useQueue([item]);
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    expect((await screen.findAllByText('Overdue work orders by region')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/A number is wrong/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Permian should be 121/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Not right/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Data: Work orders, Assets · 1 query · 6 rows · Checks: passed/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/by María López/).length).toBeGreaterThan(0);
+    expect(seen[0].searchParams.get('reviewStatus')).toBe('open');
+    expect(seen[0].searchParams.get('rating')).toBeNull();
+  });
+
+  it('offers no "Save as verified query" for an answer without SQL', async () => {
+    useQueue([{ ...item, sql: null }]);
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    expect(screen.queryByRole('button', { name: /save as verified query/i })).not.toBeInTheDocument();
+  });
+
+  it('shows an empty state', async () => {
+    useQueue([]);
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    expect(await screen.findByText('Nothing matches these filters')).toBeInTheDocument();
+  });
+
+  it('filters by rating', async () => {
+    const seen = useQueue([item]);
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    await user.click(screen.getByRole('combobox', { name: 'Rating' }));
+    await user.click(screen.getByRole('option', { name: 'Helpful' }));
+    await waitFor(() => expect(seen.at(-1)!.searchParams.get('rating')).toBe('up'));
+  });
+
+  it('resolves an item, which leaves the open list', async () => {
+    useQueue([item]);
+    let patched: unknown = null;
+    server.use(
+      http.patch('*/api/ontologies/:id/answer-feedback/:feedbackId', async ({ request }) => {
+        patched = await request.json();
+        return HttpResponse.json({ data: { ...item, reviewStatus: 'resolved' } });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    await user.click(screen.getAllByRole('button', { name: 'Resolve' })[0]);
+    await waitFor(() => expect(patched).toEqual({ reviewStatus: 'resolved' }));
+    expect(await screen.findByText('Nothing matches these filters')).toBeInTheDocument();
+  });
+
+  it('"Save as verified query" opens the verified-query dialog prefilled and saves through its endpoint', async () => {
+    useQueue([item]);
+    let created: unknown = null;
+    server.use(
+      http.post('*/api/ontologies/:id/verified-queries', async ({ request }) => {
+        created = await request.json();
+        return HttpResponse.json({ data: { id: 'vq-1', ...(created as object) } }, { status: 201 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<AnswerFeedbackReviewPanel ontologyId="ont-1" />);
+    await screen.findAllByText('Overdue work orders by region');
+    await user.click(screen.getAllByRole('button', { name: /save as verified query/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText(/question/i)).toHaveValue('Overdue work orders by region');
+    expect(within(dialog).getByLabelText(/^sql/i)).toHaveValue('SELECT region, COUNT(*) FROM work_orders GROUP BY region');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(created).toEqual({
+        question: 'Overdue work orders by region',
+        sql: 'SELECT region, COUNT(*) FROM work_orders GROUP BY region',
+        notes: null,
+      }),
+    );
+  });
+});
