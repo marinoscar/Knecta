@@ -135,3 +135,35 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
     expect(parsed.semantic_model[0].datasets[0].fields[0].ai_context).toEqual({ synonyms: [] });
   });
 });
+
+describe('SemanticModelsService: export (SMQ.17)', () => {
+  it('spec 0.3 gives the development shape, its schema result and the lossy mappings', async () => {
+    const { service } = setup();
+    const out = await service.exportDocument('m-1', { spec: '0.3', format: 'json' });
+    expect(out).toMatchObject({
+      contentType: 'application/json; charset=utf-8',
+      fileName: 'Shop.ossie-0.3.json',
+      specVersion: '0.3.0.dev0',
+      developmentVersion: true,
+      schemaValid: true,
+      problems: [],
+      lossyMappings: 1,
+    });
+    expect(out.findings).toEqual([{ sourcePointer: '/semantic_model/0/datasets/0', code: 'dataset_label_nonportable', lossy: true }]);
+    const doc = JSON.parse(out.body);
+    expect(doc).toMatchObject({ version: '0.3.0.dev0', name: 'Shop' });
+    expect(doc.datasets[0].fields[0]).toMatchObject({ display_name: 'ID', datatype: 'Integer', expression: { sql: 'id' } });
+  });
+
+  it('spec 0.1.1 gives the stored (normalized) shape as YAML', async () => {
+    const { service } = setup();
+    const out = await service.exportDocument('m-1', { spec: '0.1.1', format: 'yaml' });
+    expect(out).toMatchObject({ fileName: 'Shop.yaml', specVersion: '0.1.1', developmentVersion: false, schemaValid: true, findings: [], lossyMappings: 0 });
+    expect((yaml.load(out.body) as any).semantic_model[0].name).toBe('Shop');
+  });
+
+  it('a model with no semantic model to export is a 400', async () => {
+    const { service } = setup({ model: { version: '0.1.1', semantic_model: [] } });
+    await expect(service.exportDocument('m-1', { spec: '0.3', format: 'yaml' })).rejects.toThrow('no semantic model');
+  });
+});
