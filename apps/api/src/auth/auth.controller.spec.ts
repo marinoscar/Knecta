@@ -49,7 +49,7 @@ describe('AuthController', () => {
 
     it('should report the password switch next to an unchanged providers array', async () => {
       mockAuthService.getEnabledProviders.mockResolvedValue([]);
-      mockAuthService.isPasswordEnabled.mockReturnValue(true);
+      mockAuthService.isPasswordEnabled.mockResolvedValue(true);
 
       const result = await controller.getProviders();
 

@@ -56,19 +56,18 @@ This application uses **Fastify** as the HTTP adapter, not Express. This has imp
    ```bash
    cd infra/compose
    cp .env.example .env
-   # Edit .env: switch on at least one sign-in method, plus the other settings
+   # Edit .env: sign-in providers (optional) and the other settings
    ```
 
-   Every sign-in method is optional, but the API refuses to start with none:
+   Every sign-in method is optional:
    - **Google**: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (and `GOOGLE_CALLBACK_URL`).
    - **Microsoft**: set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` (see `docs/specs/AZURE-AD-AUTH.md`).
-   - **Email and password**: set `AUTH_PASSWORD_ENABLED=true` (default `false`).
+   - **Email and password**: no variable. The super administrator
+     (`INITIAL_ADMIN_EMAIL`) switches it in Administration → Authentication, and
+     it is on whenever no provider is configured.
 
    A provider whose client id or secret is missing is off: it is left out of
-   `GET /api/auth/providers` and its routes answer 404. With none on, the API
-   logs `No sign-in method is switched on. Set AUTH_PASSWORD_ENABLED=true, or
-   GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or MICROSOFT_CLIENT_ID and
-   MICROSOFT_CLIENT_SECRET.` and exits.
+   `GET /api/auth/providers` and its routes answer 404.
 
    `INITIAL_ADMIN_AUTH` (`sso` default, or `password`) and `INITIAL_ADMIN_PASSWORD`
    choose how the initial administrator signs in. A temporary password must be

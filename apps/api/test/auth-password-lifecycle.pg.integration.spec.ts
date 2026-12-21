@@ -2,8 +2,8 @@
  * AUTH.11 (#392, epic #381): the password-only lifecycle and its security
  * properties, through the real HTTP API on a real PostgreSQL.
  *
- * Deployment: AUTH_PASSWORD_ENABLED=true, no OAuth provider, a fresh migrated
- * database, INITIAL_ADMIN_AUTH=password. The steps run in order and share
+ * Deployment: no OAuth provider (so email and password sign-in is forced on,
+ * #477), a fresh migrated database, INITIAL_ADMIN_AUTH=password. The steps run in order and share
  * state (one lifecycle). Opt-in: AUTH_E2E_IT=1 (see helpers/auth-pg.helper.ts).
  */
 import { Client } from 'pg';
@@ -69,7 +69,6 @@ describeAuthPg('Password sign-in lifecycle on PostgreSQL (AUTH.11)', () => {
     migrateDatabase(DB);
     seedDatabase(DB);
     useEnvironment(DB, {
-      AUTH_PASSWORD_ENABLED: 'true',
       INITIAL_ADMIN_AUTH: 'password',
       INITIAL_ADMIN_EMAIL: ADMIN,
       INITIAL_ADMIN_PASSWORD: ADMIN_FIRST,
@@ -120,6 +119,17 @@ describeAuthPg('Password sign-in lifecycle on PostgreSQL (AUTH.11)', () => {
       const res = await api.send('get', '/api/auth/providers');
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual({ providers: [], password: { enabled: true } });
+    });
+
+    it('the bootstrap switched the auth.password.enabled setting on, audited with the system as actor (#477)', async () => {
+      const { rows } = await db.query(`SELECT value FROM system_settings WHERE key = 'global'`);
+      expect(rows[0].value.auth.password.enabled).toBe(true);
+      const audit = await db.query(
+        `SELECT actor_user_id, target_type, meta FROM audit_events WHERE action = 'auth.password_sign_in_switched'`,
+      );
+      expect(audit.rows).toEqual([
+        { actor_user_id: null, target_type: 'system_settings', meta: { enabled: true, previous: false } },
+      ]);
     });
 
     it('signs in with the environment password and is told to change it', async () => {
@@ -173,6 +183,19 @@ describeAuthPg('Password sign-in lifecycle on PostgreSQL (AUTH.11)', () => {
       const ok = await api.login(ADMIN, ADMIN_OWN);
       expect(ok.status).toBe(200);
       expect(ok.body.data.passwordChangeRequired).toBe(false);
+    });
+
+    it('is the super administrator, and cannot turn password sign-in off without single sign-on (#477)', async () => {
+      const me = await api.as(admin).get('/api/auth/me');
+      expect(me.body.data.isSuperAdmin).toBe(true);
+      const status = await api.as(admin).get('/api/admin/auth-status');
+      expect(status.status).toBe(200);
+      expect(status.body.data.methods.password).toEqual({ enabled: true, setting: true, forced: true, canSwitch: true });
+      const off = await api.as(admin).put('/api/admin/auth/password-sign-in', { enabled: false });
+      expect(off.status).toBe(409);
+      expect(off.body.code).toBe('NO_OTHER_SIGN_IN_METHOD');
+      const { rows } = await db.query(`SELECT value FROM system_settings WHERE key = 'global'`);
+      expect(rows[0].value.auth.password.enabled).toBe(true);
     });
   });
 

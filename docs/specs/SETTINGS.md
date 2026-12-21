@@ -527,6 +527,7 @@ The optional `auth` block of system settings (`authSettingsSchema` and `password
 
 | Key | Default | Bounds | Effect |
 |-----|---------|--------|--------|
+| `password.enabled` | `false` | boolean | Email and password sign-in. Changed only by the super administrator through `PUT /api/admin/auth/password-sign-in`; forced on in effect without a single sign-on provider |
 | `password.minLength` | `12` | integer 8-128 | Shortest password accepted (the hard maximum is 128) |
 | `password.blockCommon` | `true` | boolean | Refuse passwords on the bundled common-password list |
 | `password.lockoutThreshold` | `5` | integer 3-20 | Failed sign-ins in a row that lock the account |
@@ -536,7 +537,9 @@ The optional `auth` block of system settings (`authSettingsSchema` and `password
 { "auth": { "password": { "minLength": 14 } } }
 ```
 
-The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Which sign-in methods are on (password, Google, Microsoft) is decided by environment variables, never by system settings.
+The password policy and the lockout read the block through `PasswordSettingsService.get()` (`apps/api/src/auth/password/password-settings.service.ts`), on every call, so a change applies at once. There is no composition rule and no email setting: Knecta sends no email. Google and Microsoft are switched on by environment variables because they need secrets.
+
+`password.enabled` is the exception to the generic routes: `PUT` and `PATCH /api/system-settings` refuse a value that differs from the stored one with 400 `USE_SIGN_IN_METHOD_ROUTE`, and keep the stored value when it is absent or equal. It is written by the sign-in method route and by the first-administrator bootstrap, and audited as `auth.password_sign_in_switched` (`{ enabled, previous }`). See [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md), "The password switch".
 
 ### Audit Trail
 

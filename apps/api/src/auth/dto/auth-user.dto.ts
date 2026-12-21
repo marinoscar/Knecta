@@ -105,6 +105,14 @@ export class CurrentUserDto {
       '/auth/password/change and /auth/providers answer; everything else is 403 PASSWORD_CHANGE_REQUIRED',
   })
   passwordChangeRequired!: boolean;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'The first administrator: active, email equal to INITIAL_ADMIN_EMAIL and the Admin role. ' +
+      'Only this user may switch email and password sign-in (PUT /api/admin/auth/password-sign-in)',
+  })
+  isSuperAdmin!: boolean;
 }
 
 /**
