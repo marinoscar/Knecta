@@ -1099,6 +1099,7 @@ model LlmTrace {
   structuredOutput Boolean  @default(false) @map("structured_output")
   promptMessages   Json     @map("prompt_messages")
   responseContent  String   @map("response_content") @db.Text
+  reasoningSummary String?  @map("reasoning_summary") @db.Text
   toolCalls        Json?    @map("tool_calls")
   promptTokens     Int      @default(0) @map("prompt_tokens")
   completionTokens Int      @default(0) @map("completion_tokens")
