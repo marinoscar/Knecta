@@ -144,6 +144,47 @@ const verifiedChatDetail = {
     },
   ],
 };
+// DA4.5 (#338): an answer with limitations and its evidence receipt (built in code by the API).
+const overdueSql = "SELECT a.region, COUNT(*) AS overdue_orders\nFROM maintenance.work_orders w\nJOIN maintenance.assets a ON a.id = w.asset_id\nWHERE w.status <> 'completed'\n  AND w.due_date < CURRENT_DATE\n  AND w.due_date >= DATE '2026-12-01'\nGROUP BY a.region\nORDER BY overdue_orders DESC";
+const evidenceChatDetail = {
+  id: 'ch-4', name: 'Overdue work orders by region', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(40), updatedAt: ago(39),
+  messages: [
+    { id: 'msg-5', chatId: 'ch-4', role: 'user', content: 'Which regions have the most overdue work orders this month?', status: 'complete', createdAt: ago(40) },
+    {
+      id: 'msg-6', chatId: 'ch-4', role: 'assistant', status: 'complete', createdAt: ago(39),
+      content: 'Permian has the most overdue work orders this month: **128** of 381.\n\n| Region | Overdue orders |\n|---|---:|\n| Permian | 128 |\n| Eagle Ford | 97 |\n| Bakken | 64 |\n| Marcellus | 41 |\n| Haynesville | 33 |\n| Gulf Coast | 18 |\n\nEagle Ford follows with 97.',
+      metadata: {
+        datasetsUsed: ['work_orders', 'assets'], durationMs: 6900, tokensUsed: { prompt: 3600, completion: 610, total: 4210 },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: overdueSql }, result: '6 rows' }],
+        verificationReport: { status: 'passed', passed: true, checks: [{ name: 'row_count', passed: true, message: '6 rows' }] },
+        dataLineage: { datasets: ['work_orders', 'assets'], joins: [{ from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }], grain: 'region', rowCount: 6, timeWindow: '1 to 21 December 2026' },
+        caveats: ['December is not complete. Figures cover 21 days.'],
+        evidence: {
+          concepts: [{ name: 'Work order', definition: 'A request to inspect or repair an asset.', rulesApplied: [] }],
+          path: ['A work order belongs to an asset.'],
+          mappings: [{ concept: 'Work order', dataset: 'work_orders', fields: ['status', 'due_date', 'asset_id'] }],
+          metrics: [{ name: 'overdue_work_orders', expression: "COUNT(*) FILTER (WHERE status <> 'completed' AND due_date < CURRENT_DATE)", fingerprint: 'f1', usage: 'verbatim' }],
+          datasets: ['work_orders', 'assets'],
+          columns: ['work_orders.status', 'work_orders.due_date', 'work_orders.asset_id', 'assets.id', 'assets.region'],
+          joins: [{ relationship: 'work_order_asset', from: 'work_orders', to: 'assets', on: 'work_orders.asset_id = assets.id' }],
+          filters: [
+            { column: 'work_orders.status', operator: '<>', value: "'completed'", resolvedFrom: 'value_index' },
+            { column: 'work_orders.due_date', operator: '>=', value: "DATE '2026-12-01'" },
+          ],
+          timeWindow: '1 to 21 December 2026', grain: 'region',
+          queries: [{ queryId: 'step-1', sql: overdueSql, engine: 'warehouse', rowCount: 6, truncated: false, executedAt: ago(39) }],
+          verifiedQuery: { id: 'vq-9', question: 'Overdue work orders by region for a month', verifiedBy: 'Javier Castillo', verifiedAt: ago(60 * 24 * 12) },
+          checks: [
+            { name: 'row_count', outcome: 'ok', detail: '6 rows' },
+            { name: 'join_check (step 1)', outcome: 'ok', detail: 'Every join of the statement is a declared relationship of the step.' },
+            { name: 'metric_conformance', outcome: 'ok', detail: 'overdue_work_orders applied as defined.' },
+          ],
+          caveats: ['December is not complete. Figures cover 21 days.'], source: 'parsed_sql',
+        },
+      },
+    },
+  ],
+};
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
@@ -296,6 +337,14 @@ const UNCONNECTED = [
   concept('WeatherReading', 'Weather Reading', 'A measurement of wind and temperature at a store', 'none', [], { linkCount: 0, domain: 'Stores' }),
   concept('TaxJurisdiction', 'Tax Jurisdiction', 'An authority that taxes sales in an area', 'mapped', ['tax_rates'], { linkCount: 0 }),
 ];
+
+/** Open "How this was answered" and bring the limitations note to the top of the chat (DA4.5 shot). */
+async function openEvidenceReceipt(p) {
+  await p.getByRole('button', { name: /how this was answered/i }).click();
+  await p.waitForTimeout(600);
+  await p.getByTestId('answer-limitations').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await p.waitForTimeout(400);
+}
 
 // BO.11: the problem the YAML editor shows in the edit shot.
 const YAML_PROBLEM = {
@@ -473,7 +522,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => page(chats)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : chatDetail)],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => (m[1] === 'ch-3' ? verifiedChatDetail : m[1] === 'ch-4' ? evidenceChatDetail : chatDetail)],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
@@ -523,6 +572,8 @@ const SHOTS = [
   { name: 'ontology-concept-yaml-edit', path: '/ontologies/o-1?concept=Customer&tab=yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, action: editYamlWithProblem },
   { name: 'agent', path: '/agent/ch-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'agent-verified', path: '/agent/ch-3', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // DA4.5: limitations under the answer and the "How this was answered" receipt, opened.
+  { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
   { name: 'ontology-verified-queries', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, action: async (p) => { await p.getByRole('tab', { name: 'Verified queries' }).click(); await p.waitForTimeout(600); } },
   { name: 'verified-query-dialog', path: '/agent/ch-3', viewports: ['desktop'], modes: ['light'], action: async (p) => { await p.getByRole('button', { name: /mark as verified/i }).first().click(); await p.waitForTimeout(500); } },
   { name: 'agent-streaming', path: '/agent/ch-1', viewports: ['w360', 'phone', 'tablet', 'w900', 'w1024', 'desktop'], modes: ['light'], action: askStreamingQuestion },
