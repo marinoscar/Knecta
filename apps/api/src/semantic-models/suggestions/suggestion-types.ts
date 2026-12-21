@@ -111,3 +111,48 @@ export interface BulkSynonymSuggestionsResult {
   contextUsed: ContextUsed;
   traceId: string | null;
 }
+
+/** SMS.4 (#463): most fields one `POST /suggestions/synonyms` request covers. */
+export const MAX_BULK_SYNONYM_TARGETS = 200;
+/** Batches of one bulk request run at most this many at a time. */
+export const BULK_SYNONYM_CONCURRENCY = 2;
+/** Bulk synonym requests per user per minute (429 above); separate from the 30 of one element. */
+export const BULK_SUGGESTIONS_RATE_LIMIT = 5;
+
+/** Why a field of a bulk request got no suggestions. */
+export type BulkSynonymSkipReason =
+  | 'not_found'
+  | 'not_a_field'
+  | 'not_in_model'
+  | 'dataset_not_found'
+  | 'llm_error'
+  | 'invalid_response';
+
+/** One field of `POST /api/semantic-models/:id/suggestions/synonyms`. */
+export interface BulkSynonymItem {
+  elementId: string;
+  dataset: string;
+  field: string;
+  suggestions: Suggestion[];
+}
+
+export interface BulkSynonymSkipped {
+  elementId?: string;
+  dataset: string;
+  field?: string;
+  reason: BulkSynonymSkipReason;
+}
+
+/** `POST /api/semantic-models/:id/suggestions/synonyms` (SMS.4). */
+export interface BulkSynonymsResponse {
+  items: BulkSynonymItem[];
+  skipped: BulkSynonymSkipped[];
+  contextUsed: ContextUsed;
+  /** One `llm_traces` row per batch (null when it could not be stored). */
+  traceIds: Array<string | null>;
+  /** More fields matched than `MAX_BULK_SYNONYM_TARGETS`; the rest were left out. */
+  truncated: boolean;
+  /** Batches run (one model call each) and fields in the request. */
+  batches: number;
+  fieldCount: number;
+}
