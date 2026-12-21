@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, lib/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, ontology-scale-check.mjs, lib/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -270,6 +270,9 @@ node scripts/run-migrations.mjs      # npm run db:migrate
 
 # Unit tests of the repo scripts (also run in CI)
 npm run test:scripts
+
+# Measure the business-ontology slice endpoints on the generated 3,000-concept ontology against the epic #202 targets (needs a running API, Neo4j and a PAT; exit 1 on a miss)
+KNECTA_PAT=pat_... KNECTA_ONTOLOGY_ID=<id> node scripts/ontology-scale-check.mjs --seed
 
 # Setup: copy environment template
 cp infra/compose/.env.example infra/compose/.env
@@ -640,6 +643,19 @@ Read `docs/specs/MCP.md` before changing anything under `apps/api/src/oauth/` or
 - **Every redirect back to a client carries `iss`** (RFC 9207).
 - **Step-up lists all needed scopes**, granted ones included.
 - Update `docs/specs/MCP.md` and `docs/MCP-CLIENTS.md` when you change an endpoint, scope, tool or setting.
+
+## Business ontology rules
+
+Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under `apps/api/src/ontologies/business/` or `apps/web/src/components/ontologies/business/`, and `docs/ONTOLOGY-EXPERIENCE.md` before changing how it looks. Epic #202 rests on these rules. Do not break them.
+
+- **Only a signed-in user with `ontologies:write`, through the business controller, and the deterministic seed write a concept, relationship or mapping.** The write service (`BusinessOntologyService`) is imported only by `business-ontology.controller.ts`, the module and `business-seed.service.ts`; `data-agent/`, `mcp/`, `oauth/` and jobs never import it and read through `BusinessOntologyReadService` or the projection. No MCP tool name starts with `create_`, `update_` or `delete_`. `apps/api/test/architecture/business-ontology.spec.ts` enforces it.
+- **PostgreSQL is the source of truth; Neo4j holds a projection** that is rebuilt from it, never edited. A rebuild of the physical graph never deletes or changes a concept. Mapping status is derived in code (`deriveStatus`); nobody types one.
+- **The physical graph and the joins do not change.** A business relationship is meaning only; a join in generated SQL is still a declared relationship of the semantic model.
+- **`dataAgent.businessOntology.enabled` defaults to off** and stays off until the Data Agent benchmark has run with it; off, the context pack and every prompt are byte-identical to before.
+- **Projection writes use `USING INDEX SEEK` on the composite index and no `MERGE`** (`MERGE` takes no hint; nodes are created by `MATCH` then `CREATE`). Every Cypher query filters by `ontologyId`.
+- **No screen reads the whole layer.** The web app uses the slice endpoints (`summary`, `overview`, `concepts`, `neighbourhood`, `hierarchy`, `search`), capped at 150 concepts and 300 KB. Run `node scripts/ontology-scale-check.mjs` (see `docs/TESTING.md`) after a change to the projection or a slice.
+- **Never log or audit a description, an expression or search text.** Audit meta holds ids, names and counts.
+- A web screen for the layer works on a phone (below `sm`), keeps touch targets at 44 px, and is added to `scripts/ux-screens/web.mjs`.
 
 ## Data Agent rules
 

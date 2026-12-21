@@ -906,7 +906,21 @@ Values are warehouse data copied into Knecta: read only through the ontology (`o
 
 ## Business layer
 
-Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.3 to BO.7. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+Epic [#202](https://github.com/marinoscar/knecta/issues/202), issues BO.2 to BO.18. The business layer describes the enterprise in concepts, relationships between them and business rules, and maps them onto the semantic model. It follows the [Apache Ossie](https://github.com/apache/ossie) ontology and mapping drafts, specification version `0.3.0.dev0`, read at commit `ed7f5afd32420e8f23e8bc9f7bab92fa6a9e0af8`. The two JSON Schemas are vendored unchanged in `apps/api/src/ontologies/business/spec/` (Apache-2.0, see its `README.md`). The semantic model itself stays on Ossie 0.1.1.
+
+**Map of this chapter.** [Invariants](#business-layer) · [Storage](#storage) · [Code](#code) · [Validation](#validation) · [Write API](#api-bo4) · [Graph projection and its speed](#graph-projection-bo6) · [Mapping status](#mapping-status-bo6) · [Slices](#slices-bo7) · [Search](#search-bo8) · [Seed](#seed-bo5) · [Rebuild](#rebuild-and-the-business-layer) · [Data Agent, MCP and settings](#data-agent-mcp-and-settings-bo13-bo14) · [Screens](#screens-bo9-to-bo12-bo16-bo17) · [Scale and how it is measured](#scale-and-how-it-is-measured-bo15)
+
+**Endpoints** (all under `/api/ontologies/:id/business`, web JWT or personal access token; reads `ontologies:read`, writes `ontologies:write`; shapes in [`docs/API.md`](../API.md#business-layer-bo4)):
+
+| Group | Endpoints |
+|---|---|
+| Model and concepts | `GET /`, `POST /concepts`, `GET` / `PUT` / `DELETE /concepts/:name`, `GET` / `PUT /concepts/:name/mapping` |
+| Check, import, export, seed | `POST /validate`, `POST /import`, `GET /export`, `GET /concepts/:name/export`, `POST /seed` |
+| Slices | `GET /summary`, `GET /overview`, `GET /concepts`, `GET /concepts/:name/neighbourhood`, `GET /hierarchy` |
+| Search | `GET /search` |
+
+**Status of the build.** Storage, validation, the write API, the seed, the projection, the slices and search (BO.3 to BO.8, BO.18) are in the API; the Business, Mapping, Physical, Domains, overview, Explore, Browse and Glossary screens, the concept drawer and the YAML editor (BO.9 to BO.12, BO.16, BO.17) are in the web app; the Data Agent and MCP read the layer (BO.13, BO.14) and the Data Agent does so only behind `dataAgent.businessOntology.enabled`, which ships **off** because the benchmark was not run with it.
+
 
 Invariants (epic 4.1):
 
@@ -921,9 +935,11 @@ Invariants (epic 4.1):
 How the code keeps them (BO.6):
 
 - Invariant 1: no Cypher of the projection writes a `Dataset`, `Field` or `Metric` node; `Dataset` appears only in a `MATCH`, as the target of `MAPS_TO` (static test in `business-projection.service.spec.ts`). `deleteGraph` and `getGraph` leave the business nodes alone, and `nodeCount` / `relationshipCount` of the ontology still count the physical graph only.
-- Invariant 2: every refresh rebuilds nodes from the layer loaded from Postgres (`MERGE` by key, `SET +=`, owned relationships and outgoing edges deleted and recreated). Nothing else writes `Concept` or `ConceptRelationship`.
+- Invariant 2: every refresh rebuilds nodes from the layer loaded from Postgres (a `MATCH`-then-`CREATE` pair by key, then `SET n += props`; owned relationships and outgoing edges deleted and recreated; no `MERGE`, see Speed below). Nothing else writes `Concept` or `ConceptRelationship`.
 - Invariant 3: `deleteGraph` keeps the projection; a rebuild re-projects (`refresh(ontologyId)`), which re-derives every status against the new semantic model.
 - Invariant 4: `deriveStatus` in `mapping-status.ts` is the only source of a status; the API returns it and the projection stores it, neither accepts one.
+- Invariants 5 and 6 (BO.4, BO.14): `apps/api/test/architecture/business-ontology.spec.ts` fails when anything under `data-agent/`, `mcp/`, `oauth/` or a job imports `BusinessOntologyService` (only the controller, the module and the seed do; the Data Agent and MCP read through `BusinessOntologyReadService` and the projection), when a write method is called from anywhere but the controller (`seed` only from `BusinessSeedService`), when a table of the layer is written by anything but the write service, and when an MCP tool name starts with `create_`, `update_` or `delete_`. A self-test proves the rule fails on a planted import.
+- Projection writes (BO.18): every statement of `business-projection.service.ts` that finds a `Concept` or `ConceptRelationship` carries `USING INDEX SEEK`, and none uses `MERGE`, which takes no hint (the code comments say why; `business-projection-neo4j.spec.ts` times it).
 
 ### Storage
 
@@ -1129,6 +1145,37 @@ A rebuild of the physical graph (`OntologiesService.rebuild`) **never deletes or
 A failure here is logged and reported as `business.checked: false`; it never fails the rebuild. A rebuild does not seed an ontology that has no business model (use the seed endpoint or the backfill).
 
 Tests: `src/ontologies/business/business-seed.spec.ts` (the fixture seeds with no problem, byte-identical twice, the table above, keyless datasets, self-relationships, names, `add_missing`, mapping gaps), `test/business-seed.integration.spec.ts` (seed at creation, failure recorded, determinism, the seed endpoint for Contributor and Viewer, 409, `add_missing`, create → edit → rebuild keeps the edit, a removed dataset keeps its concept and is reported) and the opt-in `test/business-seed.pg.integration.spec.ts` (the same against a real PostgreSQL, plus the backfill; set `BUSINESS_IT_DATABASE`; `SEED_EXPORT_FILE` writes the fixture's exported YAML).
+
+### Data Agent, MCP and settings (BO.13, BO.14)
+
+Both read the layer; neither writes it.
+
+- **Data Agent (BO.13, #215).** `GroundingService` reads the projection through `BusinessTermsReader` (`grounding/business-terms.reader.ts`, read-only Cypher filtered by `ontologyId`, after `retryIfStale`) and PostgreSQL for the matched concepts' rules. A matched concept brings in the datasets it `MAPS_TO` (reason `concept:<name>`); concept coverage can end in `cannotAnswer` with reason `no_data_yet` when the concept exists with status `none`. A business relationship is meaning only: it never becomes a join, and the join path resolver and `checkAllQueryJoins` are unchanged. The whole behaviour sits behind the system setting **`dataAgent.businessOntology.enabled`, default `false`**; off, the context pack and every prompt are byte-identical to before and no business query runs (`business-terms-off.spec.ts`). It stays off until the Data Agent benchmark has run with it on (not run: no LLM key). Full behaviour: [`DATA_AGENT.md`](DATA_AGENT.md#business-concepts-bo13-215), setting: [`SETTINGS.md`](SETTINGS.md).
+- **MCP (BO.14, #216).** `get_ontology` adds `conceptCount` and `domains`; two read-only tools, `list_concepts` and `get_concept`, read through `BusinessOntologyReadService` (scope `ontologies:read`, audited as `mcp.tool_called` with tool, client and outcome only). There is no concept write tool. See [`MCP.md`](MCP.md).
+- **Not changed.** The physical graph, the grounding of datasets, fields and metrics, the join resolver, the verified queries and `ask_question`'s guards.
+
+### Screens (BO.9 to BO.12, BO.16, BO.17)
+
+The Graph tab of the ontology page (`apps/web/src/pages/OntologyDetailPage.tsx`, components in `apps/web/src/components/ontologies/business/` and `.../graph/`) reads only the slices and the concept endpoints, never the whole layer. State lives in the address so a view can be shared: `?view=mapping|physical` (Business is the default and left out), `?concept=` (selected), `?entry=domains|explore|browse|overview`, and the Explore and Browse parameters. `?section=glossary` opens the Glossary tab.
+
+| Screen | Reads | Notes |
+|---|---|---|
+| Business, Mapping, Physical (BO.9, BO.16, BO.17) | `neighbourhood`, `summary`; the physical graph endpoint | One Cytoscape canvas with HTML card text; Mapping tints the same graph by status; highlight and recentring |
+| Domains, overview (BO.12) | `summary`, `overview` | Bubbles sized by concept count (a list of domains on a phone); dots clustered by domain |
+| Explore (BO.12) | `search`, `neighbourhood` | Results grouped by concepts, relationships, KPIs and rules; never more than 150 cards |
+| Browse, Glossary (BO.12) | `hierarchy`, `concepts` | A "kind of" tree beside a filterable, paged list (50); A to Z glossary with a print layout |
+| Concept drawer (BO.10, BO.11) | `GET /concepts/:name`, `/mapping`, the export endpoints | Tabs Overview, Attributes, Relationships, Rules, Data, YAML; edit with `POST /validate` as you type, `PUT` with `If-Match`; full screen on a phone |
+| Import (BO.11) | `POST /import` (dry run, then write) | Page action, `ontologies:write` |
+
+On a phone (BO.15) the Graph tab opens on Browse with a "Show graph" action, Domains is a list, the drawer is full screen with scrollable tabs, the YAML editor is read-only with download and editing says "Edit on a larger screen", touch targets are at least 44 px and the page never scrolls sideways. The patterns are in [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) section 9.2; the walkthrough, with screenshots, is [`ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md).
+
+### Scale and how it is measured (BO.15)
+
+Targets (epic 4.9), on a generated ontology of 3,000 concepts and 3,000 relationships: `summary`, `neighbourhood` and `search` answer in under 500 ms on the dev stack; no response exceeds 300 KB; the canvas never holds more than 150 cards; the list pages at 50. Three checks keep them:
+
+1. `test/business-slices.scale.spec.ts` and `business-search.service.spec.ts` (CI, in memory) on `test/fixtures/large-business-ontology.ts`.
+2. The opt-in live Neo4j specs (`BUSINESS_NEO4J_URL`): `business-projection-neo4j.spec.ts` and `business-slices-neo4j.spec.ts`.
+3. `scripts/ontology-scale-check.mjs`, which calls the real HTTP endpoints of a running API and exits 1 on a miss. How to run it and the results recorded in the BO.15 pull request: [`TESTING.md`](../TESTING.md#the-scale-script).
 
 ---
 
