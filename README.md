@@ -12,142 +12,221 @@
 **Knecta** (pronounced *"connect-a"*) is an open platform that connects your databases and turns them into an askable knowledge layer. Ask questions in plain English, get trusted answers backed by traceable SQL and full data lineage.
 
 <p align="center">
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-desktop-dark.png" alt="Knecta home, desktop" width="32%"></a>
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-desktop-dark.png" alt="The data agent answering a question, desktop" width="32%"></a>
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-ontology-detail-desktop-dark.png" alt="An ontology graph, desktop" width="32%"></a>
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-desktop-dark.png" alt="Home page asking what you want to know, with a question box, starter questions, recent chats and items that need attention" width="100%"></a>
   <br>
-  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-agent-phone-dark.png" alt="The data agent on a phone" width="160"></a>
-  <br>
-  <sub>The web app on desktop and phone. More in the <a href="docs/UX-DESIGN-SYSTEM.md">UX design system</a>.</sub>
+  <sub>Home: ask a question, pick up a chat, see what needs attention. All screenshots use sample data; the figures in them are not measurements.</sub>
 </p>
 
-- **Connect.** PostgreSQL, MySQL, SQL Server, Databricks and Snowflake, with credentials encrypted (AES-256-GCM) and validated before saving.
-- **Understand.** An AI agent introspects tables, columns, foreign keys and sample data into a semantic model that captures meaning, not just structure.
-- **Model.** Datasets become nodes and relationships become edges in a Neo4j ontology, the single source of truth for how your data connects.
-- **Ask.** Plain-English questions go through an agent that finds the datasets, joins and metrics in the ontology with code, not with the LLM, and can only use columns and joins the ontology contains. The answer streams as it is written.
-- **Trace.** Every answer shows the datasets, joins, filters and time windows behind it, and every result is checked before you see it, and anything the agent could not verify, repaired or truncated is shown as a caveat.
-- **Every surface.** A web app that works on phone and desktop, and a CLI.
-
+- **Connect** PostgreSQL, MySQL, SQL Server, Databricks, Snowflake, and Parquet files in AWS S3 or Azure Blob Storage. CSV and Excel files can be imported.
+- **Understand** the schema. An agent builds a semantic model, proves its relationships against the data and leaves the decision to you.
+- **Model** the business as an ontology: datasets and joins, plus concepts and relationships in plain sentences.
+- **Ask** in plain English. Answers stream with charts, evidence and caveats.
+- **Research** bigger questions as a report with findings and evidence (off by default).
+- **Trace** every answer to its datasets, joins, filters and time windows.
+- **Measure** accuracy, cost and speed with benchmarks inside the product.
 
 ---
 
 ## The Problem
 
-Getting answers from structured data shouldn't require writing SQL. But today, non-technical users depend on analysts and engineers to query databases, wait for reports, and hope they asked the right question. Even technical users waste time reverse-engineering unfamiliar schemas, guessing column meanings, and validating join logic by hand.
+Getting answers from structured data should not require SQL. Today, people wait for analysts to write queries, and analysts spend time working out unfamiliar schemas and checking join logic by hand.
 
-Traditional text-to-SQL tools attempt to solve this but fall short: they hallucinate column names, produce incorrect joins, and have no way to verify their own output. The result is answers that look right but can't be trusted.
+Tools that send a schema and a question to a language model can invent columns, join tables the wrong way and have no way to check their own output. The result looks right but cannot be trusted.
 
 ## How Knecta Solves It
 
-Knecta takes an **ontology-based approach** that provides proper guardrails at every step, ensuring queries are structurally correct before they ever touch your database.
-
-### The Pipeline
+Knecta puts an **ontology** between the question and the database. What code can decide, code decides; the language model does the rest inside those limits.
 
 ```
 Connect  ──>  Understand  ──>  Model  ──>  Ask
 ```
 
-1. **Connect** your databases (PostgreSQL, MySQL, SQL Server, Databricks, Snowflake). Credentials are stored with AES-256-GCM encryption and validated before saving.
+1. **Connect** your data sources. Credentials are encrypted with AES-256-GCM, and you can test a connection before you use it.
+2. **Understand** the schema. An agent reads tables, columns, types, keys and sample data into a [semantic model](https://en.wikipedia.org/wiki/Semantic_data_model) that records meaning as well as structure.
+3. **Model** it as a graph ontology in Neo4j. Datasets become nodes and relationships become edges, the source of truth for how your data connects.
+4. **Ask** in plain English. The agent grounds the question in the ontology, writes SQL, checks it, runs it read-only, verifies the result and explains it.
 
-2. **Understand** the schema automatically. An AI agent introspects tables, columns, data types, foreign keys, and sample data, building a rich [semantic model](https://en.wikipedia.org/wiki/Semantic_data_model) that captures not just structure, but meaning and relationships.
+Why an ontology:
 
-3. **Model** the data as a graph ontology (Neo4j). Datasets become nodes, relationships become edges. This graph is the single source of truth for how your data connects, eliminating guesswork and hallucinated joins.
+- **No invented columns or joins.** SQL may use only the columns it was given and relationships the model declares. If the data is not there, the agent says so.
+- **Join paths come from code.** They are resolved over the graph, across intermediate tables, without a model call exploring the schema.
+- **Shared definitions.** Metrics, column names and business terms are written once and used by every question.
 
-4. **Ask** questions in plain English. The agent grounds your question in the ontology (matching fields, metrics, joins and filter values with code), writes SQL against that context, checks it against the ontology and a warehouse dry run, executes it read-only, verifies the result, and streams an explanation with full data lineage.
+---
 
-### Why Ontology-Based?
+## Ask: answers you can trace
 
-The ontology is what makes Knecta different from naive text-to-SQL:
+<p align="center">
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-agent-answer-card-desktop-dark.png" alt="Answer card with the headline figure, how the question was read, and a bar chart" width="49%"></a>
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-agent-evidence-desktop-dark.png" alt="Evidence behind an answer: limitations, metric definition, datasets, joins, filters and the matching verified query" width="49%"></a>
+  <br>
+  <sub>An answer, and the evidence behind it.</sub>
+</p>
 
-- **No hallucinated columns or joins.** The agent can only reference columns and relationships that exist in the ontology. If the data isn't there, it tells you instead of guessing.
-- **Verified results.** A verification phase checks the result against the question's expected shape, and joins are checked for row multiplication (fan-out) before and after the query runs. Failures trigger a revision or a visible caveat, never a silent error.
-- **Scale through structure.** Join paths are resolved by graph code over the ontology, across any number of intermediate tables, in milliseconds. No LLM call explores the schema.
-- **Consistent answers.** The semantic model defines canonical column names, types, and expressions. Every query is built against this authoritative definition, so the same question always produces the same query structure.
+- **Grounding is code.** Fields, metrics, datasets, join paths and filter values are matched to your question before the model writes SQL.
+- **Declared joins only**, with a check for joins that would multiply a total.
+- **Read-only execution**, after a warehouse dry run, with at most one repair.
+- **Verification and caveats.** Results are checked. Skipped or inconclusive checks, repairs and truncated results are shown.
+- **Guards.** The agent refuses when a needed concept is missing, asks when a date field is ambiguous and probes empty results, instead of guessing.
+- **Verified queries** approved by a person guide similar questions. **Charts** are built in code from the result rows.
+- **Starter questions and follow-ups** are offered without extra model calls. Users can rate answers and ask for a review.
 
-### The Data Agent: Grounded in Code, Measured on a Benchmark
+In short: a router reads the grounded context and, for a simple question, writes the single query (2 model calls in total). Analytical questions go through a planner, SQL builder, executor and verifier. An explainer streams the answer with its caveats and lineage. The full pipeline is in [docs/specs/DATA_AGENT.md](docs/specs/DATA_AGENT.md).
 
-Unlike simple text-to-SQL that sends one prompt and hopes for the best, Knecta's data agent separates what code can decide from what only a language model can. The stages below are described in full in [docs/specs/DATA_AGENT.md](docs/specs/DATA_AGENT.md).
+## Deep research
 
-| Stage | Done by | What it does |
-|-------|---------|--------------|
-| **Route** | LLM | Reads the grounded context, asks a clarifying question when it is critically ambiguous, and for a simple question writes the single query. A simple question takes 2 LLM calls in total. Switch off with `dataAgent.fastPath.enabled`. |
-| **Check** | Code | Checks the simple query (datasets, declared joins, columns, fan-out, dry run) and repairs it once; otherwise the question goes to the Planner. |
-| **Plan** | LLM | For analytical questions (several queries, Python or statistics): decides the steps. |
-| **Ground** | Code, no LLM call | Retrieves the matching fields, metrics and datasets for this ontology, resolves the join tree (including bridge tables) between them, matches filter words to stored values, and finds similar verified queries. The result is a small context pack. |
-| **SQL Builder** | LLM | Writes SQL using only the pack's columns and declared joins. A join that is not a declared relationship is rejected and regenerated once. |
-| **Executor** | Code | Validates the SQL read-only, dry-runs it on the warehouse, repairs it once if the dry run fails, then runs it on a pooled connection with the row cap applied at the warehouse. Charts are built from the result rows. |
-| **Verifier** | Code on every question; LLM-written checks only for analytical questions | Checks row count, grain, null keys, truncation and, for joins that can multiply a measure, that totals reconcile. Reports `passed`, `failed` or `inconclusive`; a failure sends the question back to the SQL Builder. |
-| **Explainer** | LLM, streamed | Writes the answer token by token, with caveats first and full data lineage. |
+<p align="center">
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-desktop-dark.png" alt="Deep research report with a summary and findings marked confirmed or inconclusive, each with its evidence and queries" width="80%"></a>
+  <br>
+  <sub>A research report: the summary, then each finding with its status and evidence.</sub>
+</p>
 
-Benchmarks measure the agent on a built-in suite of 83 questions: in Administration > Benchmarks, with `app benchmarks`, or with the developer runner (`cd apps/api && npm run benchmark:data-agent`). See [docs/TESTING.md](docs/TESTING.md#benchmarks).
+For questions one query cannot answer, such as why a number changed.
 
-## Features
+- The question is split into sub-questions and investigated step by step.
+- The answer is a report. Each finding is marked **confirmed** or **inconclusive**, with its evidence and queries, and the report says what it could not answer.
+- **Answer now** stops a run and writes the report from what it has.
+- Budgets cap queries, model calls, time and spend.
+- **Off by default.** An administrator switches it on in Administration (setting `dataAgent.research.enabled`).
 
-- **Multi-database support** - PostgreSQL, MySQL, SQL Server, Databricks, Snowflake
-- **AI-powered semantic modeling** - Automatically discovers schema, relationships, and business context
-- **Graph ontology** - Neo4j-backed knowledge graph with interactive visualization
-- **Natural language querying** - Ask questions in English, get SQL-backed answers, with metrics, value matching and verified queries from the ontology
-- **Interactive charts** - Bar, line, pie, and scatter charts built in code from the result rows via MUI X Charts
-- **Verification and caveats** - Result checks run on every answer; skipped checks, repairs and truncated results are always shown
-- **Data lineage** - Every answer traces back to specific datasets, joins, and filters
-- **Clarifying questions** - The agent asks for clarification when the question is ambiguous, saving compute and improving accuracy
-- **User preferences** - The agent learns your terminology and conventions over time
-- **Real-time progress** - SSE streaming shows each phase as it runs and the answer as it is written
-- **Multi-provider LLM support** - OpenAI, Anthropic, and Azure OpenAI with per-chat selection
-- **Enterprise auth** - Google or Microsoft single sign-on and/or email and password (an administrator sets passwords; no email needed, works air-gapped), JWT tokens, role-based access control (Admin / Contributor / Viewer). See [the sign-in guide](docs/guides/PASSWORD-SIGN-IN.md)
-- **Encrypted credentials** - AES-256-GCM encryption for all stored database credentials
-- **Audit trail** - All actions logged for compliance
-- **About page** - Administration shows which source commit is deployed (web and API), when it started and the latest migration
-- **MCP for AI apps** - Use Knecta from ChatGPT, Claude and Microsoft Copilot with OAuth consent and scoped access
+Details: [docs/specs/DATA_AGENT_RESEARCH.md](docs/specs/DATA_AGENT_RESEARCH.md).
 
-## Use Knecta from ChatGPT, Claude and Copilot
+## Business ontology
 
-Knecta is a remote MCP server. Connect an AI app and ask your data questions from it. The app signs in with OAuth, you approve what it may do on a Knecta consent page, and you can disconnect it at any time under **Settings** → **Connected apps**.
+<p align="center">
+  <a href="docs/specs/ONTOLOGY.md"><img src="docs/ux/screenshots/web-ontology-domains-desktop-dark.png" alt="Business view of an ontology as a graph of domains sized by their number of concepts" width="49%"></a>
+  <a href="docs/ONTOLOGY-EXPERIENCE.md"><img src="docs/ux/screenshots/web-ontology-concept-desktop-dark.png" alt="Customer concept with its description, attributes read as sentences, and related concepts in the graph" width="49%"></a>
+  <br>
+  <sub>Start at the domains, then open a concept.</sub>
+</p>
 
-- **Address to give the app:** `<APP_URL>/api/data-agent/mcp` (HTTPS, and `APP_URL` must be that exact address).
-- **Tools:** `list_ontologies`, `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts) and `ask_question`.
-- **Clients:** ChatGPT, Claude (web, desktop, Claude Code), Microsoft Copilot Studio, Microsoft 365 Copilot agents and any other MCP client.
+- **Concepts and domains**, with relationships written as sentences and each concept mapped to datasets. Mapping status is derived from the data, not typed.
+- **Business, Mapping and Physical views** of the same ontology.
+- **Search by meaning**, explore a concept's neighbourhood, browse by kind, or read the glossary.
+- **Import and export** [Apache Ossie](https://github.com/apache/ossie) documents as YAML or JSON.
+- **Built for large models**: screens load slices, so an ontology can hold thousands of concepts.
+- A draft model is seeded from the semantic model. Only people with write access change it.
+- Using business concepts in the Data Agent's grounding is **off by default** (`dataAgent.businessOntology.enabled`).
 
-Optional settings in `infra/compose/.env`: `OAUTH_REFRESH_TTL_DAYS` (default 30) and `OAUTH_PRECONFIGURED_CLIENTS` (public clients created at startup). Admins manage the rest under **Administration** → **AI clients (MCP)**.
+Details: [docs/specs/ONTOLOGY.md](docs/specs/ONTOLOGY.md) and [docs/ONTOLOGY-EXPERIENCE.md](docs/ONTOLOGY-EXPERIENCE.md).
 
-Setup steps, a preflight check and troubleshooting are in [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). The technical spec is [docs/specs/MCP.md](docs/specs/MCP.md).
+## Semantic models you can review
 
-## Tech Stack
+<p align="center">
+  <a href="docs/specs/SEMANTIC-MODELS.md"><img src="docs/ux/screenshots/web-semantic-model-relationships-desktop-dark.png" alt="Relationship review listing each join with how it was found, the result of its proof and its status, with accept and reject actions" width="70%"></a>
+  <br>
+  <sub>Each relationship shows the proof behind it and waits for your decision.</sub>
+</p>
 
-| Layer | Technology |
-|-------|-----------|
-| Frontend | React, TypeScript, Material UI, MUI X Charts |
-| Backend | NestJS, Fastify, TypeScript |
-| Database | PostgreSQL (Prisma ORM) |
-| Graph DB | Neo4j |
-| AI/Agent | LangGraph, LangChain, OpenAI / Anthropic / Azure |
-| Auth | Passport (Google OAuth), JWT |
-| Infrastructure | Docker, Nginx, OpenTelemetry |
+- Each relationship is **proven in SQL** before it enters the model, and metrics are **dry-run** on the warehouse.
+- **Accept or reject** every dataset, field, relationship and metric.
+- A **run report** says what was kept, rejected or failed, and why.
+- **Schema drift** shows what changed in the database; **regenerate part** of a model without losing accepted or edited elements.
+- Documents are checked against **Apache Ossie 0.1.1**, with import and export (and an export-only preview of the 0.3 draft).
+
+Details: [docs/specs/SEMANTIC-MODELS.md](docs/specs/SEMANTIC-MODELS.md) and the [quality review](docs/research/semantic-model-quality.md).
+
+## Measured, not claimed: benchmarks
+
+<p align="center">
+  <a href="docs/specs/BENCHMARKS.md"><img src="docs/ux/screenshots/web-benchmarks-detail-desktop-dark.png" alt="Benchmark scorecard comparing an ontology arm with a schema-only control by accuracy, cost, latency and category" width="49%"></a>
+  <a href="docs/specs/BENCHMARKS.md"><img src="docs/ux/screenshots/web-benchmarks-compare-desktop-dark.png" alt="Comparison with a baseline showing changes by category, questions fixed and broken, and settings that differ" width="49%"></a>
+  <br>
+  <sub>A scorecard, and a comparison with a baseline. Sample data, not a published result.</sub>
+</p>
+
+- **Built-in suites**: a fixture suite of 101 questions and a larger scale suite over 121 tables.
+- **Deterministic grading.** Result rows and joins are compared with reference answers. No model judges a model.
+- A **schema-only control arm** shows what the ontology adds, and you can **compare with a baseline**.
+- **Component checks** run with no chat-model spend.
+- Your own ontology's **verified queries** can be a suite, and **public packs** can be downloaded by an administrator.
+- Run them in the web app, with `app benchmarks`, or with the developer runner (`cd apps/api && npm run benchmark:data-agent`).
+
+Answer benchmarks spend LLM tokens under a budget. Details: [docs/specs/BENCHMARKS.md](docs/specs/BENCHMARKS.md) and [docs/TESTING.md](docs/TESTING.md#benchmarks).
+
+## Use Knecta from AI apps (MCP)
+
+Knecta is a remote MCP server. The app signs in with OAuth, you approve what it may do, and you can disconnect it under **Settings** → **Connected apps**.
+
+- **Address:** `<APP_URL>/api/data-agent/mcp` (HTTPS, with `APP_URL` set to that exact address).
+- **Tools:** `list_ontologies`, `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept` and `ask_question`.
+- **Clients:** ChatGPT, Claude (web, desktop, Claude Code), Microsoft Copilot Studio, Microsoft 365 Copilot agents and other MCP clients.
+
+<p align="center">
+  <a href="docs/MCP-CLIENTS.md"><img src="docs/ux/screenshots/web-oauth-consent-desktop-dark.png" alt="Consent page where the user chooses what an AI app may do in Knecta" width="60%"></a>
+  <br>
+  <sub>You approve what an app may do.</sub>
+</p>
+
+Setup and troubleshooting: [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). Technical spec: [docs/specs/MCP.md](docs/specs/MCP.md).
+
+## Security and sign-in
+
+- **Sign-in** with Google or Microsoft single sign-on and/or email and password. Passwords need no email service, so they work air-gapped.
+- **Access** is limited by an email allowlist and three roles: Admin, Contributor and Viewer.
+- **Personal access tokens** for the web API.
+- **Encrypted credentials** (AES-256-GCM) for connections and LLM providers.
+- **Audit trail** of security and data actions.
+- **Read-only warehouse access** for agent queries. Use a read-only database role as well.
+
+<p align="center">
+  <a href="docs/guides/PASSWORD-SIGN-IN.md"><img src="docs/ux/screenshots/web-login-password-desktop-dark.png" alt="Sign-in page with email and password, Google and Microsoft" width="49%"></a>
+  <a href="docs/SECURITY-ARCHITECTURE.md"><img src="docs/ux/screenshots/web-admin-users-desktop-dark.png" alt="Users administration page with roles, sign-in methods and account status" width="49%"></a>
+  <br>
+  <sub>Sign-in and user administration.</sub>
+</p>
+
+Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md).
+
+## Phone and command line
+
+<p align="center">
+  <a href="docs/UX-DESIGN-SYSTEM.md"><img src="docs/ux/screenshots/web-home-phone-dark.png" alt="Home page on a phone" width="180"></a>
+  <a href="docs/specs/DATA_AGENT.md"><img src="docs/ux/screenshots/web-agent-answer-card-phone-dark.png" alt="Answer card on a phone" width="180"></a>
+  <a href="docs/specs/DATA_AGENT_RESEARCH.md"><img src="docs/ux/screenshots/web-agent-research-report-phone-dark.png" alt="Deep research report on a phone" width="180"></a>
+  <a href="tools/app/README.md"><img src="docs/ux/screenshots/cli-menu.png" alt="Interactive menu of the Knecta command line interface" width="360"></a>
+  <br>
+  <sub>The web app on a phone, and the CLI menu.</sub>
+</p>
+
+The web app works on phone and desktop. The CLI is in [tools/app](tools/app/README.md).
+
+---
 
 ## Getting Started
 
 ### Prerequisites
 
 - Docker and Docker Compose
+- An external PostgreSQL server (the compose files do not include one)
 - A sign-in method: Google or Microsoft OAuth credentials, or email and password (see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
-- At least one LLM provider API key (OpenAI, Anthropic, or Azure OpenAI)
+- An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex or Databricks ([docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md))
 
 ### Quick Start
 
 ```bash
 # 1. Clone the repository
-git clone <repo-url> && cd Knecta
+git clone https://github.com/marinoscar/knecta.git && cd knecta
 
 # 2. Copy and configure environment variables
 cp infra/compose/.env.example infra/compose/.env
-# Edit .env with your Google OAuth credentials, LLM API keys, etc.
+# Edit .env: POSTGRES_* (your server), a sign-in method, INITIAL_ADMIN_EMAIL,
+# secrets, ENCRYPTION_KEY and, optionally, LLM API keys.
 
-# 3. Start the development stack
+# 3. Create the Docker network the API uses to reach PostgreSQL
+docker network create devnet
+
+# 4. Start the development stack
 cd infra/compose
 docker compose -f base.compose.yml -f dev.compose.yml up
+
+# 5. In a second terminal, from the repository root: apply the migrations
+npm run db:migrate
 ```
 
-The application will be available at **http://localhost:8319**.
+Before the first sign-in, seed the roles and permissions as described in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+The application is then at **http://localhost:8319**. Snowflake Cortex and Databricks providers are added in Administration, not through `.env`. More in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Service URLs
 
@@ -155,21 +234,35 @@ The application will be available at **http://localhost:8319**.
 |---------|-----|
 | Application | http://localhost:8319 |
 | API Docs (Swagger) | http://localhost:8319/api/docs |
-| Neo4j Browser | http://localhost:7474 |
+| Neo4j Browser (development) | http://localhost:7474 |
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Frontend | React, TypeScript, Material UI, MUI X Charts, Vite |
+| Backend | NestJS, Fastify, TypeScript |
+| Database | PostgreSQL (Prisma ORM) |
+| Graph DB | Neo4j |
+| Query engine for files | DuckDB |
+| AI/Agent | LangGraph, LangChain; OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks |
+| Auth | Passport (Google and Microsoft), optional email and password, JWT |
+| Infrastructure | Docker, Nginx, OpenTelemetry |
 
 ## Repository Structure
 
 ```
-Knecta/
+knecta/
   apps/
     api/          # NestJS backend (Fastify adapter)
     web/          # React frontend (Vite)
-  docs/           # Specifications and documentation (UI/UX: docs/UX-DESIGN-SYSTEM.md)
+  docs/           # Specifications and documentation
     brand/        # Logo masters, PNG exports, banners (docs/brand/README.md)
-    ux/           # UI/UX screenshots
+    ux/           # Screenshots and design mocks
   infra/          # Docker Compose, Nginx, observability config
-  scripts/
+  scripts/        # Validation, migrations and other repo scripts
     brand/        # render-icons.mjs: regenerates every raster brand asset
+    ux-screens/   # Regenerates the web and CLI screenshots
   tools/app/      # The CLI
 ```
 
@@ -183,15 +276,28 @@ cd apps/api && npm test
 cd apps/web && npm test
 ```
 
-## Data Agent documentation
+## Documentation
 
-- [Data Agent specification](docs/specs/DATA_AGENT.md): pipeline, grounding, joins, verification, events and limits.
-- [Ontology specification](docs/specs/ONTOLOGY.md): the graph model, embeddings, rebuild and the value index.
-- [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md): the planned business view of an ontology (epic #202), with design mocks.
-- [Research record](docs/research/data-agent-v2.md): the audit, the comparison with other products and the benchmark numbers behind Data Agent v2.
-- [Semantic model quality](docs/research/semantic-model-quality.md): the review of the semantic model generation agent, the target design, the Ossie conformance plan and the UI mocks (epic #308).
+**Specs** (`docs/specs/`)
 
-## Design and brand
+- [Data Agent](docs/specs/DATA_AGENT.md), [Deep research](docs/specs/DATA_AGENT_RESEARCH.md), [Charts](docs/specs/DATA_AGENT_CHARTS.md)
+- [Semantic models](docs/specs/SEMANTIC-MODELS.md), [Ontology](docs/specs/ONTOLOGY.md), [Benchmarks](docs/specs/BENCHMARKS.md), [MCP](docs/specs/MCP.md)
+- [Database connections](docs/specs/DATABASE-CONNECTIONS.md), [Cloud storage connections](docs/specs/CLOUD-STORAGE-CONNECTIONS.md), [Data import](docs/specs/DATA_IMPORT.md)
+- [LLM providers](docs/specs/LLM-PROVIDERS.md), [Settings](docs/specs/SETTINGS.md), [Notifications](docs/specs/NOTIFICATIONS.md), [Microsoft Entra ID sign-in](docs/specs/AZURE-AD-AUTH.md)
+
+**Guides**
+
+- [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
+- [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md)
+- [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
+
+**Research** (records of why, not of current behaviour)
+
+- [Data Agent v2](docs/research/data-agent-v2.md), [Deep research](docs/research/data-agent-deep-research.md)
+- [Semantic model quality](docs/research/semantic-model-quality.md), [Ontology landscape](docs/research/ontology-landscape-2026-12.md)
+
+**Design and brand**
 
 <img src="docs/brand/knecta-app-icon-512.png" alt="knecta app icon" width="96" align="left">
 
