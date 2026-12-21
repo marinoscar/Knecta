@@ -179,6 +179,8 @@ Checks of the stages that feed the agent. They are cheap enough to run on demand
 
 `POST /api/benchmarks/checks` starts an in-process run (the mechanism of §4.2) for a suite; `GET /api/benchmarks/checks/latest?suite=` returns the last one. Results are stored in `benchmark_check_runs` with per-question detail, so a failing question can be opened.
 
+Implementation (BM.7, `apps/api/src/benchmarks/checks/`): three pure graders and `ComponentChecksService`. The reference SQL does not say which side of a join is the many side, so each reference join is matched, by tables and columns, to a relationship of the suite's gold model, which gives its direction; the resolver's edges must equal that oriented set (an `ambiguous` resolution passes when one alternative equals it). Questions whose reference SQL joins through a CTE or subquery, or joins one table twice in different roles, are `skipped`. A value-phrase question passes when the labelled dataset, field and value is among the matches; precision is correct matches over all matches. A check passes only when every graded question passed; a check or question that cannot run is `inconclusive` with a reason.
+
 ## 8. Answer benchmarks
 
 ### 8.1 Trials

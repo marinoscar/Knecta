@@ -711,6 +711,32 @@ The fixture data is otherwise unchanged, but the model fingerprint changes, so t
 - Timing: total duration, time to first `text` or `message_chunk` event, duration per phase (from `phase_start` and `phase_complete`). LLM calls and tokens come from `llm_traces` rows (events when no rows exist). A fallback is a phase that ends without its artifact or a failed LLM call. A verifier bypass is any verifier check named `*_bypass`.
 - Retrieval recall (DA2.6): the share of the tables a question's reference SQL reads (FROM and JOIN targets, CTEs excluded; `src/benchmarks/grading/retrieval.ts`) that the grounding step put in the context pack (`packDatasets` of the `discovery_complete` event; `matchedDatasets` for older agents). Reported per category as the mean over runs with reference SQL. The benchmark ontology's marker includes the graph scheme (`GRAPH_SCHEME` in `lib/bootstrap.ts`), so an ontology built before field embeddings is rebuilt.
 
+### Component checks (no chat model, BM.7)
+
+The component checks measure the stages before any chat-model call on the installed `knecta-fixture` suite: context-pack recall (`GroundingService.buildContextPack` against the tables of each reference SQL), join paths (`JoinPathResolverService.resolve` against the joins of each multi-table reference SQL, with the fan-out direction of the gold relationships) and value index matches (`ValueIndexService.matchQuestion` against `value-phrases.yaml`). They need only an embedding provider, cost no chat-model tokens, and take seconds. Spec: [specs/BENCHMARKS.md](specs/BENCHMARKS.md) §7; endpoints in [API.md](API.md), "Component checks".
+
+**When to run them** (`POST /api/benchmarks/checks` with `{ "suite": "knecta-fixture" }`, then `GET /api/benchmarks/checks/latest?suite=knecta-fixture`):
+
+- after any change to grounding, retrieval, the join path resolver or the value index (`apps/api/src/ontologies/grounding/`, `join-paths/`, `value-index/`), and in the PR state the three outcomes and metrics;
+- after editing the suite's semantic model or verified examples and rebuilding its ontology, to see whether the edit helped or hurt retrieval and joins before spending on a paid benchmark;
+- before a paid benchmark run: a failing check usually explains the wrong answers that will follow.
+
+A check that cannot run (suite not installed, ontology not ready, no embedding provider, value index off or empty) is `inconclusive` with a reason, never passed; report it as not run. Join questions that join through a CTE or a subquery, or join a table twice in different roles, are `skipped` and counted in `notDerivable`. On the 13-dataset fixture the default pack size (`dataAgent.grounding.maxDatasets` 12) holds nearly every dataset, so context-pack recall is close to 1 by construction; it is more telling on a larger ontology or a lower `maxDatasets`.
+
+Tests:
+
+- Graders, with hand-computed expectations: `apps/api/src/benchmarks/checks/__tests__/` (CI).
+- Routes with a mocked database (inconclusive when not installed or the ontology is not ready, 409, restart): `apps/api/test/benchmark-checks.integration.spec.ts` (CI).
+- On a real install (PostgreSQL and Neo4j, fake embeddings, no LLM provider), opt-in:
+
+```bash
+cd apps/api
+BENCHMARK_CHECKS_IT=1 POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=<throwaway migrated db> \
+  BENCHMARK_DB_NAME=<db the test may create and drop> NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
+  BENCHMARK_CHECKS_OUT=/tmp/check-run.json \
+  npx jest --config ./test/jest.config.js benchmark-checks.pg -w 1
+```
+
 ### Grounding against a live Neo4j (optional)
 
 `apps/api/test/integration/grounding-neo4j.spec.ts` checks ontology-scoped retrieval and the context pack on a real Neo4j 5.18+. It is skipped unless `GROUNDING_NEO4J_URL` is set (CI has no Neo4j). It creates two throwaway ontologies (`da26-test-<random>-a/-b`) with a deterministic fake embedding, and deletes only their nodes afterwards:
