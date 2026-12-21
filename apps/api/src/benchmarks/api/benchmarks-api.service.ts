@@ -53,6 +53,7 @@ import {
   type EstimateBasis,
 } from './estimate';
 import { scorecardToCsv } from './scorecard-csv';
+import { trialGrounding } from './trial-grounding';
 import { isOntologySuiteKey } from '../own-ontology/ontology-suite';
 import { OwnOntologySuiteService } from '../own-ontology/own-ontology-suite.service';
 import type { CreateBenchmarkBody, EstimateBenchmarkBody, ListTrialsQuery } from './dto/benchmarks.dto';
@@ -373,6 +374,12 @@ export class BenchmarksApiService {
     const checks = benchmarkChecksSchema.safeParse(trial.checks);
     const summary = trial.resultSummary ? benchmarkResultSummarySchema.safeParse(trial.resultSummary) : null;
     const canSeeTrace = caller.permissions.includes(PERMISSIONS.DATA_AGENT_READ);
+    // Grounding (BM.27): read from the stored message metadata only; a schema-only arm has none.
+    const message =
+      mode === 'ontology' && trial.messageId
+        ? await this.prisma.dataChatMessage.findUnique({ where: { id: trial.messageId }, select: { metadata: true } })
+        : null;
+    const grounding = message ? trialGrounding(message.metadata, question?.referenceSql) : null;
     return {
       ...this.trialSummary(trial, mode),
       checks: checks.success ? checks.data : [],
@@ -414,6 +421,11 @@ export class BenchmarksApiService {
         verdict: s.verdict,
         failureReason: s.failureReason,
       })),
+      /**
+       * Context-pack datasets (needed ones marked from the reference SQL) and the
+       * resolver's join path: names only, never a value. Null when not recorded.
+       */
+      grounding,
       /** A chat and message were recorded for this trial. */
       traceAvailable: !!(trial.chatId && trial.messageId),
       /** The chat and message of the full LLM trace: only for a caller who also has `data_agent:read`. */

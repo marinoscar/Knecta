@@ -188,7 +188,7 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'One trial: checks, final SQL, row counts, metrics (benchmarks:read)',
     description:
-      'Includes finalSql (it can hold warehouse literals), the named checks, resultSummary (row counts and mismatch kind: never a result row), metrics, the question and its reference SQL, and the same question across arms and attempts. trace ({ chatId, messageId }, the full LLM trace) is returned only when the caller also has data_agent:read; otherwise null.',
+      'Includes finalSql (it can hold warehouse literals), the named checks, resultSummary (row counts and mismatch kind: never a result row), metrics, the question and its reference SQL, the same question across arms and attempts, and grounding ({ datasets: [{ name, needed }], neededKnown, joinPath: [{ from, to, relationship }] | null }, read from the stored message metadata: dataset and relationship names only; null when not recorded or for a schema-only arm). trace ({ chatId, messageId }, the full LLM trace) is returned only when the caller also has data_agent:read; otherwise null.',
   })
   @ApiParam(ID_PARAM)
   @ApiParam({ name: 'trialId', type: String, format: 'uuid' })
