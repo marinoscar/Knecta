@@ -403,6 +403,22 @@ What each key does:
 
 `requirementsCheck` and `answerNumbers` are **off** and stay off until the benchmark has measured them (false alarms, rewrites and fallbacks; `answerNumbers` also needs a manual review of 20 answers). No run has been made yet (see [DATA_AGENT.md](DATA_AGENT.md#14-benchmark)), so the defaults of the other guards are proposals, not measured choices. A guard's behaviour is described in [DATA_AGENT.md](DATA_AGENT.md#answer-time-guards-epic-166). PATCH merges `guards` one guard at a time (`mergeGuardSettings`): `{ "dataAgent": { "guards": { "emptyResultProbe": { "maxFilters": 3 } } } }` changes `maxFilters` and keeps the stored `enabled` and every other guard.
 
+### Benchmarks settings (`benchmarks`, epic #237)
+
+The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) configures the Benchmarks feature ([BENCHMARKS.md](BENCHMARKS.md) section 13). Every key has a default, so rows saved before the block existed still parse; an invalid stored block falls back to the defaults (`resolveBenchmarksSettings`). PATCH merges the block shallowly: a patch of one key keeps the others (`prices` is replaced as a whole).
+
+| Key | Default | Bounds | Effect |
+|-----|---------|--------|--------|
+| `enabled` | `true` | boolean | Turns the feature off |
+| `defaultTrials` | `3` | integer 1-10 | Trials per question and arm when a benchmark does not say |
+| `defaultBudgetUsd` | `20` | 0-100000 | Spend cap proposed for a new benchmark |
+| `trialTimeoutSeconds` | `180` | integer 10-3600 | Time allowed for one trial |
+| `healthMaxErrorRate` | `0.05` | 0-1 | Share of errored trials above which a run is reported unhealthy |
+| `maxArms` | `6` | integer 1-20 | Most arms (model or mode variants) in one benchmark |
+| `prices` | none | up to 200 entries | Optional price overrides: `{ provider, model, inputPerMTok, cachedInputPerMTok?, outputPerMTok }`, USD per million tokens; the built-in price table covers the rest |
+
+Permissions `benchmarks:read` and `benchmarks:run` are Admin only; the environment variable `BENCHMARK_DB_NAME` (default `knecta_benchmark`) names the database of the built-in suite and is not a system setting.
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table:
@@ -451,6 +467,8 @@ export const PERMISSIONS = {
 | `user_settings:write` | Viewer, Contributor, Admin | Modify own user settings |
 | `system_settings:read` | Admin | View system settings |
 | `system_settings:write` | Admin | Modify system settings |
+| `benchmarks:read` | Admin | View benchmarks, suites and scorecards |
+| `benchmarks:run` | Admin | Start and manage benchmarks and suites (spends LLM budget) |
 
 **Notes**:
 - All users (including Viewer) can manage their own settings
