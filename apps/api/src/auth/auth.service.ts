@@ -39,6 +39,18 @@ export interface AccessTokenOptions {
    * `pcr: true` and is limited to the change route (AUTH.6 enforces it).
    */
   passwordChangeRequired?: boolean;
+  /**
+   * When the session signed in; becomes the token's `auth_time`. A new
+   * session uses now; a refresh keeps the session's original sign-in time.
+   */
+  authTime?: Date;
+}
+
+/** The sign-in methods, password status and sessions of `GET /api/auth/me`. */
+export interface SignInMethodDto {
+  provider: string;
+  email: string | null;
+  linkedAt: Date;
 }
 
 export interface OAuthProfile {
@@ -211,7 +223,9 @@ export class AuthService {
       throw new ForbiddenException('User account is disabled');
     }
 
-    // Generate JWT tokens
+    // Generate JWT tokens. A user whose password must change gets the
+    // limited session here too: "must change" means nothing else until then
+    // (generateFullTokens checks the "must change" mark itself.)
     const tokens = await this.generateFullTokens(user);
 
     this.logger.log(`Login successful for user: ${user.email}`);
@@ -398,8 +412,16 @@ export class AuthService {
     },
     options: AccessTokenOptions = {},
   ): Promise<FullTokenResponse> {
-    const accessToken = this.generateAccessToken(user, options);
-    const refreshToken = await this.createRefreshToken(user.id);
+    // A new session: its sign-in time is now, stored on the refresh token row
+    // (created_at) and carried in the access token (auth_time).
+    const authTime = options.authTime ?? new Date();
+    // Callers that do not say (device code) get the limited token whenever
+    // the password is marked "must change".
+    const passwordChangeRequired =
+      options.passwordChangeRequired ??
+      (this.credentialService ? await this.credentialService.mustChange(user.id) : false);
+    const accessToken = this.generateAccessToken(user, { ...options, passwordChangeRequired, authTime });
+    const refreshToken = await this.createRefreshToken(user.id, authTime);
 
     return {
       accessToken: accessToken.token,
@@ -429,6 +451,9 @@ export class AuthService {
     if (options.passwordChangeRequired) {
       payload.pcr = true;
     }
+    if (options.authTime) {
+      payload.auth_time = Math.floor(options.authTime.getTime() / 1000);
+    }
 
     const accessTtlMinutes = this.configService.get<number>(
       'jwt.accessTtlMinutes',
@@ -442,9 +467,11 @@ export class AuthService {
   }
 
   /**
-   * Create a new refresh token
+   * Create a new refresh token. `sessionStartedAt` is stored as the row's
+   * `created_at`: the session's sign-in time, which a rotation copies to the
+   * next row so that it survives refresh (AUTH.6, fresh-session rule).
    */
-  private async createRefreshToken(userId: string): Promise<string> {
+  private async createRefreshToken(userId: string, sessionStartedAt?: Date): Promise<string> {
     const refreshTtlDays = this.configService.get<number>(
       'jwt.refreshTtlDays',
       14,
@@ -462,6 +489,7 @@ export class AuthService {
         userId,
         tokenHash,
         expiresAt,
+        ...(sessionStartedAt ? { createdAt: sessionStartedAt } : {}),
       },
     });
 
@@ -521,12 +549,15 @@ export class AuthService {
     });
 
     // Generate new tokens
-    const newRefreshToken = await this.createRefreshToken(storedToken.userId);
+    // The new row keeps the session's sign-in time (created_at), and so does
+    // the access token (auth_time).
+    const authTime = storedToken.createdAt ?? new Date();
+    const newRefreshToken = await this.createRefreshToken(storedToken.userId, authTime);
     // A user who still must change the password keeps the limited token.
     const passwordChangeRequired = this.credentialService
       ? await this.credentialService.mustChange(storedToken.userId)
       : false;
-    const accessToken = this.generateAccessToken(storedToken.user, { passwordChangeRequired });
+    const accessToken = this.generateAccessToken(storedToken.user, { passwordChangeRequired, authTime });
 
     return {
       accessToken: accessToken.token,
@@ -564,6 +595,44 @@ export class AuthService {
         revokedAt: null,
       },
       data: { revokedAt: new Date() },
+    });
+  }
+
+  /**
+   * Revokes every live refresh token of the user except the one presented
+   * (the caller's session, from the refresh cookie). Without one, all are
+   * revoked. Returns how many were revoked.
+   */
+  async revokeOtherSessions(userId: string, keepRefreshToken?: string): Promise<number> {
+    const where: { userId: string; revokedAt: null; NOT?: { tokenHash: string } } = {
+      userId,
+      revokedAt: null,
+    };
+    if (keepRefreshToken) {
+      where.NOT = { tokenHash: this.hashToken(keepRefreshToken) };
+    }
+    const result = await this.prisma.refreshToken.updateMany({
+      where,
+      data: { revokedAt: new Date() },
+    });
+    return result.count;
+  }
+
+  /** Audit row with ids and counts only; a failed write never fails the request. */
+  async recordAudit(action: string, userId: string, meta: Record<string, unknown>): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({
+        data: { actorUserId: userId, action, targetType: 'user', targetId: userId, meta: meta as any },
+      });
+    } catch (error) {
+      this.logger.error(`Audit write failed for ${action}: ${(error as Error).message}`);
+    }
+  }
+
+  /** Live sessions: refresh tokens neither revoked nor expired. */
+  async countActiveSessions(userId: string): Promise<number> {
+    return this.prisma.refreshToken.count({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
     });
   }
 
@@ -640,10 +709,14 @@ export class AuthService {
   /**
    * Returns current user details with computed display name and image
    */
-  async getCurrentUser(userId: string) {
+  async getCurrentUser(userId: string, options: { passwordChangeRequired?: boolean } = {}) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
+        identities: {
+          select: { provider: true, providerEmail: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
+        },
         userRoles: {
           include: {
             role: {
@@ -685,6 +758,17 @@ export class AuthService {
     });
     const permissions = Array.from(permissionsSet);
 
+    // How the user signs in (AUTH.6). Never a hash: only the status.
+    const signInMethods: SignInMethodDto[] = (user.identities ?? []).map((identity) => ({
+      provider: identity.provider,
+      email: identity.providerEmail ?? null,
+      linkedAt: identity.createdAt,
+    }));
+    const status = this.credentialService
+      ? await this.credentialService.getStatus(user.id)
+      : null;
+    const activeSessions = await this.countActiveSessions(user.id);
+
     return {
       id: user.id,
       email: user.email,
@@ -693,6 +777,14 @@ export class AuthService {
       isActive: user.isActive,
       roles,
       permissions,
+      signInMethods,
+      password: {
+        set: !!status,
+        changedAt: status?.passwordChangedAt ?? null,
+        mustChange: status?.mustChange ?? false,
+      },
+      activeSessions,
+      passwordChangeRequired: options.passwordChangeRequired === true || status?.mustChange === true,
     };
   }
 

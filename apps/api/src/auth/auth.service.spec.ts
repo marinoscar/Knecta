@@ -686,12 +686,13 @@ describe('AuthService', () => {
         data: { revokedAt: expect.any(Date) },
       });
 
-      // New token should be created
+      // New token should be created, keeping the session's sign-in time
       expect(mockPrisma.refreshToken.create).toHaveBeenCalledWith({
         data: {
           userId: mockUser.id,
           tokenHash: expect.any(String),
           expiresAt: expect.any(Date),
+          createdAt: mockRefreshToken.createdAt,
         },
       });
     });
