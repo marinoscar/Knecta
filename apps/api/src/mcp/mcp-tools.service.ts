@@ -133,6 +133,8 @@ const askQuestionOutput = {
   answer: z.string(),
   status: z.enum(['complete', 'partial', 'clarification_needed', 'cannot_answer']),
   missingConcepts: z.array(z.string()).optional(),
+  /** Why it cannot answer, with status cannot_answer: a code such as `no_matching_data` or `no_data_yet` (BO.13). */
+  reason: z.string().optional(),
   charts: z.array(z.record(z.unknown())).optional(),
   lineage: z.record(z.unknown()).optional(),
   caveats: z.array(z.string()).optional(),
@@ -729,6 +731,10 @@ export class McpToolsService {
       answer: String(completeEvent.content || ''),
       status: cannotAnswer ? 'cannot_answer' : 'complete',
     };
+    // BO.13: the reason code, e.g. no_data_yet (the business model defines the concept, but no data is mapped yet)
+    if (cannotAnswer && typeof cannotAnswer.reason === 'string' && cannotAnswer.reason) {
+      structured.reason = cannotAnswer.reason;
+    }
     if (cannotAnswer && Array.isArray(cannotAnswer.missingConcepts) && cannotAnswer.missingConcepts.length > 0) {
       structured.missingConcepts = cannotAnswer.missingConcepts.map((c) => String(c));
     }

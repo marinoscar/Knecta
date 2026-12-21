@@ -329,7 +329,10 @@ export function createRouterNode(
     // and instead of a clarifying question. Conversational questions need no data.
     if (conceptCoverage && output.route !== 'conversational') {
       const reported = Array.isArray(output.requiredConcepts);
-      const coverage = checkConceptCoverage(output.requiredConcepts, state.contextPack, state.userQuestion);
+      // An information question asks what a term means: a business concept defines it even without data (BO.13)
+      const coverage = checkConceptCoverage(output.requiredConcepts, state.contextPack, state.userQuestion, {
+        definitionsOnly: output.route === 'information',
+      });
       const info = reported ? conceptCoverageInfo(coverage) : { checked: false, missing: [] };
       if (coverage.missing.length > 0) {
         const cannotAnswer = noMatchingDataArtifact(coverage, state.contextPack);
