@@ -27,7 +27,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { ModuleRef } from '@nestjs/core';
 import { randomBytes } from 'crypto';
-import type { BenchmarkSuiteInstall } from '@prisma/client';
+import { Prisma, type BenchmarkSuiteInstall } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ConnectionsService } from '../../connections/connections.service';
 import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
@@ -51,6 +51,8 @@ export const BENCHMARK_USER_EMAIL = 'benchmark@knecta.local';
 export const DEFAULT_BENCHMARK_DB_NAME = 'knecta_benchmark';
 
 export type SuiteInstallStatus = 'installing' | 'ready' | 'failed' | 'restoring' | 'reloading';
+/** Status of the generated variant (BM.19). */
+export type GeneratedStatus = 'none' | 'generating' | 'ready' | 'failed';
 export type SuiteState = 'not_installed' | SuiteInstallStatus | 'factory' | 'modified';
 type Operation = 'install' | 'restore' | 'reload_data';
 
@@ -102,6 +104,11 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     } catch (error) {
       this.logger.warn(`Could not check for interrupted suite operations: ${errorText(error)}`);
     }
+  }
+
+  /** True while an install, reload or restore of the suite runs in this process. */
+  isBusy(key: string): boolean {
+    return this.jobs.has(key);
   }
 
   /** Resolves when the suite's running operation (if any) ends. For tests and shutdown. */
@@ -248,6 +255,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     this.requireOntologiesWrite(user);
     const row = await this.requireInstalled(key);
     await this.assertNoLiveBenchmark(key);
+    this.assertNotGenerating(row);
     const claimed = await this.claim(row, 'reloading', ['ready', 'failed']);
     this.launch(key, 'reload_data', user.id, () => this.runReload(suite, claimed));
     return this.statusView(claimed);
@@ -257,8 +265,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
    * `POST /suites/:key/restore` (202; 409 while a benchmark on the suite is
    * queued or running): gold model, factory examples, data reloaded, ontology
    * and value index rebuilt. Keeps the ontology id and its availability switch.
+   * The generated variant (BM.19) is kept unless `removeGenerated` is true.
    */
-  async restore(key: string, user: RequestUser) {
+  async restore(key: string, user: RequestUser, options: { removeGenerated?: boolean } = {}) {
     const suite = this.registry.load(key);
     this.requireOntologiesWrite(user);
     const row = await this.requireInstalled(key);
@@ -266,15 +275,17 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       throw new ConflictException({ code: 'SUITE_INCOMPLETE', message: 'The install did not finish: press Retry on the install instead' });
     }
     await this.assertNoLiveBenchmark(key);
+    this.assertNotGenerating(row);
     const claimed = await this.claim(row, 'restoring', ['ready', 'failed']);
-    this.launch(key, 'restore', user.id, () => this.runRestore(suite, claimed, user.id));
+    const removeGenerated = options.removeGenerated === true;
+    this.launch(key, 'restore', user.id, () => this.runRestore(suite, claimed, user.id, removeGenerated));
     return this.statusView(claimed);
   }
 
   /**
    * `DELETE /suites/:key`: drop the database and its login, delete the
-   * connection, model and ontology (Neo4j graph included). Benchmark rows are
-   * kept. Synchronous.
+   * connection, model and ontology (Neo4j graph included), and the generated
+   * variant's model and ontology (BM.19). Benchmark rows are kept. Synchronous.
    */
   async uninstall(key: string, user: RequestUser) {
     const suite = this.registry.load(key);
@@ -283,7 +294,10 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     if (this.jobs.has(key) || BUSY.includes(row.status as SuiteInstallStatus)) {
       throw new ConflictException({ code: 'SUITE_BUSY', message: `Benchmark suite "${key}" is busy (${row.status})` });
     }
+    this.assertNotGenerating(row);
     const db = this.database(row.databaseName ?? undefined);
+
+    const generated = await this.removeGeneratedVariant(row, user.id);
 
     if (row.ontologyId && (await this.prisma.ontology.findUnique({ where: { id: row.ontologyId }, select: { id: true } }))) {
       await this.ontologies.delete(row.ontologyId, user.id);
@@ -302,6 +316,8 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       ontologyId: row.ontologyId,
       semanticModelId: row.semanticModelId,
       connectionId: row.connectionId,
+      generatedOntologyId: generated.ontologyId,
+      generatedSemanticModelId: generated.semanticModelId,
       outcome: 'uninstalled',
     });
     return { key, uninstalled: true };
@@ -413,7 +429,12 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     this.logger.log(`Benchmark suite ${manifest.key}: data reloaded`);
   }
 
-  private async runRestore(suite: LoadedSuite, row: BenchmarkSuiteInstall, userId: string): Promise<void> {
+  private async runRestore(
+    suite: LoadedSuite,
+    row: BenchmarkSuiteInstall,
+    userId: string,
+    removeGenerated = false,
+  ): Promise<void> {
     const { manifest } = suite;
     const ontologyId = row.ontologyId!;
     const semanticModelId = row.semanticModelId!;
@@ -444,6 +465,9 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     await this.waitForValueIndex(ontologyId, since);
     await this.syncExamples(suite, ontologyId, userId);
 
+    // The generated variant stays unless asked: it cost tokens and the data is the same pack
+    const generated = removeGenerated ? await this.removeGeneratedVariant(row, userId) : null;
+
     const updated = await this.prisma.benchmarkSuiteInstall.update({
       where: { id: row.id },
       data: {
@@ -460,6 +484,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       suiteVersion: manifest.version,
       ontologyId,
       semanticModelId,
+      generatedRemoved: generated !== null,
       outcome: 'ready',
     });
     this.logger.log(`Benchmark suite ${manifest.key} restored to factory settings`);
@@ -555,7 +580,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     return created.id;
   }
 
-  private assertEmbeddingsAvailable(): void {
+  assertEmbeddingsAvailable(): void {
     try {
       this.embeddings.getProvider();
     } catch (error) {
@@ -566,7 +591,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
   }
 
   /** OntologiesService logs a failed embedding run and goes on: here it is a failure, never a silent pass. */
-  private async assertOntologyEmbedded(ontologyId: string): Promise<void> {
+  async assertOntologyEmbedded(ontologyId: string): Promise<void> {
     const catalog = await this.neoOntology.getGroundingCatalog(ontologyId);
     const datasets = catalog.datasets.length;
     const embedded = catalog.datasets.filter((d) => d.embedded).length;
@@ -578,7 +603,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     }
   }
 
-  private async lastValueIndexRefresh(ontologyId: string): Promise<number> {
+  async lastValueIndexRefresh(ontologyId: string): Promise<number> {
     const status = await this.valueIndex.getStatus(ontologyId);
     return status.lastRefreshedAt ? Date.parse(status.lastRefreshedAt) : 0;
   }
@@ -588,7 +613,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
    * when none was scheduled. Off in system settings: nothing to wait for (the
    * suite page shows it). A build that indexes no field fails the operation.
    */
-  private async waitForValueIndex(ontologyId: string, since: number): Promise<void> {
+  async waitForValueIndex(ontologyId: string, since: number): Promise<void> {
     if (!(await this.valueIndex.getSettings()).enabled) {
       this.logger.warn(`Value index is switched off: ontology ${ontologyId} has none`);
       return;
@@ -624,13 +649,70 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     );
   }
 
-  private async ensureBenchmarkUser(): Promise<string> {
+  async ensureBenchmarkUser(): Promise<string> {
     const user = await this.prisma.user.upsert({
       where: { email: BENCHMARK_USER_EMAIL },
       update: { isActive: true },
       create: { email: BENCHMARK_USER_EMAIL, providerDisplayName: 'Benchmark Runner', isActive: true },
     });
     return user.id;
+  }
+
+  // ─── Generated variant (BM.19) ────────────────────────────────────────────
+
+  /**
+   * Delete the generated variant: its ontology (Neo4j graph included, through
+   * `OntologiesService.delete`) and its semantic model, and clear it on the
+   * install row. Returns the ids it removed (null when there was none).
+   */
+  async removeGeneratedVariant(
+    row: Pick<BenchmarkSuiteInstall, 'id' | 'generatedOntologyId' | 'generatedSemanticModelId'>,
+    userId: string,
+  ): Promise<{ ontologyId: string | null; semanticModelId: string | null }> {
+    const current = await this.prisma.benchmarkSuiteInstall.findUnique({
+      where: { id: row.id },
+      select: { generatedOntologyId: true, generatedSemanticModelId: true },
+    });
+    const ontologyId = current?.generatedOntologyId ?? row.generatedOntologyId ?? null;
+    const semanticModelId = current?.generatedSemanticModelId ?? row.generatedSemanticModelId ?? null;
+    await this.deleteGeneratedArtifacts(ontologyId, semanticModelId, userId);
+    if (current) {
+      await this.prisma.benchmarkSuiteInstall.update({
+        where: { id: row.id },
+        data: {
+          generatedStatus: 'none',
+          generatedOntologyId: null,
+          generatedSemanticModelId: null,
+          generatedRunId: null,
+          generatedCacheKey: null,
+          generatedSettings: Prisma.DbNull,
+          generatedScore: Prisma.DbNull,
+          generatedErrorMessage: null,
+          generatedAt: null,
+        },
+      });
+    }
+    return { ontologyId, semanticModelId };
+  }
+
+  /** Delete a generated ontology (graph included) and semantic model, when they exist. */
+  async deleteGeneratedArtifacts(ontologyId: string | null, semanticModelId: string | null, userId: string): Promise<void> {
+    if (ontologyId && (await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } }))) {
+      await this.ontologies.delete(ontologyId, userId);
+    }
+    if (semanticModelId) {
+      await this.prisma.semanticModel.deleteMany({ where: { id: semanticModelId } });
+    }
+  }
+
+  /** 409 while the generated variant is being generated: the data and connection must stay. */
+  assertNotGenerating(row: Pick<BenchmarkSuiteInstall, 'suiteKey' | 'generatedStatus'>): void {
+    if (row.generatedStatus === 'generating') {
+      throw new ConflictException({
+        code: 'SUITE_BUSY',
+        message: `Benchmark suite "${row.suiteKey}" is generating its semantic model; wait for it to finish`,
+      });
+    }
   }
 
   // ─── Semantics ────────────────────────────────────────────────────────────
@@ -713,7 +795,7 @@ export class SuiteInstallService implements OnApplicationBootstrap {
     return row;
   }
 
-  private async assertNoLiveBenchmark(key: string): Promise<void> {
+  async assertNoLiveBenchmark(key: string): Promise<void> {
     const live = await this.prisma.benchmark.count({ where: { suiteKey: key, status: { in: LIVE_BENCHMARK } } });
     if (live > 0) {
       throw new ConflictException({
@@ -767,6 +849,13 @@ export class SuiteInstallService implements OnApplicationBootstrap {
       installedAt: row.installedAt,
       restoredAt: row.restoredAt,
       updatedAt: row.updatedAt,
+      generated: {
+        status: (row.generatedStatus ?? 'none') as GeneratedStatus,
+        semanticModelId: row.generatedSemanticModelId ?? null,
+        ontologyId: row.generatedOntologyId ?? null,
+        generatedAt: row.generatedAt ?? null,
+        errorMessage: row.generatedErrorMessage ?? null,
+      },
     };
   }
 

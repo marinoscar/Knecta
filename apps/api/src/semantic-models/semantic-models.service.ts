@@ -412,6 +412,35 @@ export class SemanticModelsService {
   }
 
   /**
+   * Record the token usage of a run (BM.19): all LLM calls of the agent, and
+   * the provider type and model it ran on, so the run can be priced. Called
+   * when the run ends, completed or failed.
+   */
+  async recordRunUsage(
+    runId: string,
+    usage: {
+      promptTokens: number;
+      completionTokens: number;
+      totalTokens: number;
+      llmCalls: number;
+      llmProvider?: string | null;
+      llmModel?: string | null;
+    },
+  ) {
+    await this.prisma.semanticModelRun.update({
+      where: { id: runId },
+      data: {
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        totalTokens: usage.totalTokens,
+        llmCalls: usage.llmCalls,
+        llmProvider: usage.llmProvider ? usage.llmProvider.slice(0, 50) : null,
+        llmModel: usage.llmModel ? usage.llmModel.slice(0, 200) : null,
+      },
+    });
+  }
+
+  /**
    * Cancel a semantic model run
    */
   async cancelRun(runId: string, userId: string) {
@@ -559,6 +588,12 @@ export class SemanticModelsService {
       plan: run.plan,
       progress: run.progress,
       errorMessage: run.errorMessage,
+      promptTokens: run.promptTokens ?? null,
+      completionTokens: run.completionTokens ?? null,
+      totalTokens: run.totalTokens ?? null,
+      llmCalls: run.llmCalls ?? null,
+      llmProvider: run.llmProvider ?? null,
+      llmModel: run.llmModel ?? null,
       startedAt: run.startedAt,
       completedAt: run.completedAt,
       createdByUserId: run.createdByUserId,

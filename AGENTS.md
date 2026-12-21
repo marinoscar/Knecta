@@ -542,13 +542,16 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
 - `POST /api/benchmarks/suites/:key/install` - Install in the background (202; `benchmarks:run` and `ontologies:write`; idempotent; missing PostgreSQL privilege → `failed` with the admin SQL)
 - `POST /api/benchmarks/suites/:key/reload-data` - Re-create the data from the pack (202; 409 while a benchmark is live)
-- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
-- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology; benchmark rows kept
-- `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches. A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
+- `POST /api/benchmarks/suites/:key/restore` - Restore factory settings (202; same ontology id, availability switch kept; keeps the generated variant unless `{ removeGenerated: true }`; 409 `BENCHMARK_RUNNING` while a benchmark is queued or running)
+- `DELETE /api/benchmarks/suites/:key` - Uninstall: database, login, connection, model and ontology, and the generated variant; benchmark rows kept
+- `GET /api/benchmarks/suites/:key/generated` - Generated semantics variant: status, run tokens, cost, stale, score against gold (`benchmarks:read`)
+- `POST /api/benchmarks/suites/:key/generated` - Generate the suite semantic model with Knecta's agent, build its ontology (switched off) and score it (202; `benchmarks:run` and `ontologies:write`; spends tokens; cached per suite version, data and settings, `reused: true`, unless `{ regenerate: true }`)
+- `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology (`benchmarks:run`)
+- `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches, semantic model against gold (scores the cached generated variant; `skipped` without one). A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
 - `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
-- `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which)
+- `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which; a separate `generation` line when an arm uses generated semantics)
 - `GET /api/benchmarks` - List benchmarks, newest first (`benchmarks:read`; `page`, `pageSize`)
-- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds? }`). Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
+- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, semantics?: gold|generated, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds? }`). Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
 - `GET /api/benchmarks/:id` - Settings, status, progress, spend (`benchmarks:read`)
 - `GET /api/benchmarks/:id/trials` - Trials in run order (`benchmarks:read`; filters `status`, `verdict`, `arm`, `category`, `question`; paginated)
 - `GET /api/benchmarks/:id/trials/:trialId` - One trial: checks, final SQL, row counts (never result rows), metrics; `trace` (chat and message of the LLM trace) only when the caller also has `data_agent:read`
@@ -611,7 +614,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `storage_object_chunks` - Multipart upload chunk tracking
 - `data_connections` - Database connection configurations (system-level, encrypted credentials)
 - `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level)
-- `semantic_model_runs` - Agent execution tracking (status, plan, progress)
+- `semantic_model_runs` - Agent execution tracking (status, plan, progress; prompt and completion tokens, LLM calls, provider and model of the run)
 - `ontologies` - Graph ontology metadata (status, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time
@@ -630,7 +633,7 @@ Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 - `oauth_grants` - A user's approved scopes per client (one row per user and client)
 - `oauth_refresh_tokens` - Hashed, rotating refresh tokens per grant
 - `mcp_sessions` - MCP sessions (user, client, grant, idle expiry)
-- `benchmark_suite_installs` - One row per installed benchmark suite (status, links to connection, semantic model and ontology, factory hashes)
+- `benchmark_suite_installs` - One row per installed benchmark suite (status, links to connection, semantic model and ontology, factory hashes; the generated variant: status, model, ontology and run, cache key, settings and cost, score)
 - `benchmarks` - One benchmark (config, status, settings snapshot, spend, cached scorecard, baseline)
 - `benchmark_trials` - One trial per question, arm and trial index (verdict, final SQL, per-trial metrics; chat and message links set null on delete)
 - `benchmark_check_runs` - Component-check runs (per check and per question results)

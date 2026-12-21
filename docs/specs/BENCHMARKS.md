@@ -61,7 +61,8 @@ Benchmarks makes measurement a product feature, in Administration:
 | **Pack** | The files a built-in suite ships: schema, seeded data generator, gold semantic model, questions, verified examples. |
 | **Install** | The act that creates a suite's database, connection, semantic model, ontology and value index in this deployment. |
 | **Factory state** | The suite's semantic model, verified examples and data exactly as shipped. The alternative is **modified**. |
-| **Arm** | One configuration that answers every question: provider, model, optional per-phase overrides, and a mode: `ontology` (the product) or `schema_only` (the control). |
+| **Arm** | One configuration that answers every question: provider, model, optional per-phase overrides, and a mode: `ontology` (the product) or `schema_only` (the control). An `ontology` arm also has semantics: `gold` (the installed model, factory or modified; the default) or `generated` (§4.3). |
+| **Generated variant** | A second semantic model and ontology of an installed suite, made by Knecta's own semantic-model agent on the suite database (§4.3). |
 | **Trial** | One question, one arm, one attempt. |
 | **Benchmark** | Questions × arms × trials on one suite, with a budget. |
 | **Scorecard** | The computed result of a benchmark. |
@@ -110,7 +111,30 @@ apps/api/src/benchmarks/packs/knecta-fixture/
 
 The job is idempotent: running it again on a ready install changes nothing. An audit event `benchmark.suite_installed` is written. Implementation (BM.6): `SuiteInstallService` (`apps/api/src/benchmarks/suites/suite-install.service.ts`) and `SuiteDatabase` (`suite-database.ts`). Before creating anything it checks the Knecta user's privileges (`CREATEDB` or an existing database it owns, and `CREATEROLE`); a missing one stops the install with the SQL (`CREATE DATABASE … OWNER …;`, `ALTER DATABASE … OWNER TO …;`, `ALTER ROLE … CREATEROLE;`), shown apart as `adminSql`. The read-only login is `<suite database>_ro` (`knecta_benchmark_ro`, `knecta_benchmark_scale_ro`) with a random password stored only in the connection (encrypted), `default_transaction_read_only = on`, CONNECT on the suite database and SELECT on the pack's schema; the install checks it cannot write. The data fingerprint is a SHA-256 over each table's row count and an md5 of its rows, read from the database. Embeddings: `OntologiesService.create` logs a failed embedding run and still reports `ready`; the install does not accept that. Without an embedding provider it stops `failed` before creating anything, and an ontology built with missing embeddings (or a value index that indexed no field) fails the install with the reason. The ontology is switched off as soon as it exists, so a failed install leaves nothing usable in the Data Agent. Verified examples are written through `VerifiedQueriesController` as the starting user, who needs `ontologies:write` as well as `benchmarks:run`.
 
-Benchmark chats are owned by a system user `benchmark@knecta.local`. Today the command-line runner creates it with an upsert (`apps/api/test/benchmark/lib/bootstrap.ts`, `BENCH_EMAIL`, no roles); the install does the same.
+Benchmark chats are owned by a system user `benchmark@knecta.local`.
+
+### 4.3 Generated semantics (BM.19, #256)
+
+The gold model measures the Data Agent on semantics a person wrote. Generated semantics measure the whole pipeline: Knecta writes the semantic model itself, builds the ontology from it, and the Data Agent answers on that.
+
+**The variant.** An installed suite can hold a second, generated variant beside the gold one (`apps/api/src/benchmarks/generated/generated-semantics.service.ts`). `POST /api/benchmarks/suites/:key/generated` (permission `benchmarks:run`, and `ontologies:write` because it builds an ontology as the signed-in user; 202) runs an in-process task, the mechanism of §4.2:
+
+1. Creates a run with `SemanticModelsService.createRun` on the suite's read-only connection (all tables of the pack's schema), claims it and runs the semantic-model agent in process (`AgentService.createAgentGraph`, `graph.invoke`). The agent is unchanged; it uses the default LLM provider and its configured model, as a run from the Semantic Models page does. The run's tokens are recorded on its row (`docs/specs/SEMANTIC-MODELS.md`, "Token usage of a run").
+2. Builds an ontology from the generated model with `OntologiesService.create`, switches it off in the Data Agent at once (§6), checks its embeddings and waits for its value index, as the install does. It gets no verified examples: a fresh deployment of a generated model has none.
+3. Scores the generated model against the gold one ("semantic model against gold", §7) and stores the score.
+4. Records the variant on the install row: `generated_status` `ready`, the model, ontology and run ids, the cache key, the settings and cost, the score and the time. A previous variant is deleted only after the new one is ready; a failed regeneration leaves the previous one in place (its error is shown), and deletes whatever it half built.
+
+`GET /api/benchmarks/suites/:key/generated` (read) returns the status (`none`, `generating`, `ready`, `failed`), the model and ontology, the run with its tokens, the cost, `stale`, and the score. `DELETE /api/benchmarks/suites/:key/generated` (run) removes the model and the ontology (graph included). A generation cut off by an API restart is marked `failed` at start-up. Audit events: `benchmark.suite_generated` (ids, call and token counts, outcome) and `benchmark.suite_generated_removed`.
+
+**Cache.** Generation spends tokens once per suite version, data and settings. The cache key (`generated_cache_key`) is a SHA-256 of the suite key and version, the data fingerprint, the provider type and model the agent would use, and the `agentConfigs.semanticModel` settings. Asking again with the same key reuses the variant (`reused: true`, no model call); `{ "regenerate": true }` runs the agent again. When any input changes the variant is `stale`: it stays visible, but a benchmark refuses to use it until it is regenerated (409 `GENERATED_SEMANTICS_STALE`).
+
+**Arms.** An `ontology` arm chooses `semantics`: `gold` (default) or `generated`. A generated arm answers on the generated ontology (`ontologyForArm` in `trials/trial-executor.service.ts`; never a silent fallback to gold). Starting a benchmark with a generated arm needs a ready, current variant (409 `GENERATED_SEMANTICS_NOT_READY` or `GENERATED_SEMANTICS_STALE`). A `schema_only` arm has no semantics and cannot ask for `generated` (400). The gold ontology must be up to date only when an arm uses it.
+
+**Semantics state.** `benchmarks.semantics_state` gains `generated`: it is `generated` when every `ontology` arm used the generated variant; a benchmark that mixes gold and generated arms keeps the gold state (`factory` or `modified`), and its arms' `semantics` in `config` say which arm used which. When a generated arm is present the semantics fingerprint also covers the generated model's hash and the cache key.
+
+**Restore and uninstall.** Restore factory settings keeps the generated variant: it cost tokens and the data it was made from is the same pack. `POST .../restore` with `{ "removeGenerated": true }` deletes it as well. Uninstall always deletes it. Restore, reload and uninstall answer 409 `SUITE_BUSY` while a generation runs; a generation is refused while the suite is busy or a benchmark on it is live.
+
+**Cost.** The run's tokens are priced call by call with `costOfAnswer` (`src/llm/pricing.ts`, price overrides of `benchmarks.prices` included) and stored with the variant; an unpriced model makes the cost a lower bound (`known: false`). For a benchmark estimate, `GeneratedSemanticsService.estimate(key, prices)` gives the generation cost apart from the trials: zero when a current variant is cached; otherwise the last generation's tokens at today's prices (`basis: last_generation`), or no figure (`basis: none`, `usd: null`) when no generation has run. Today the command-line runner creates it with an upsert (`apps/api/test/benchmark/lib/bootstrap.ts`, `BENCH_EMAIL`, no roles); the install does the same.
 
 ### 4.3 The scale pack (BM.22)
 
@@ -151,7 +175,7 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 
 **Factory or modified.** At install the server stores `factoryModelHash` (SHA-256 of the canonical JSON of the gold model) and `factoryExamplesHash` (of the verified examples). The suite is **modified** when the current hashes differ. `GET /api/benchmarks/suites/:key/changes` returns the differences by element (dataset, field, relationship, metric, verified example) with the factory value and the current value. A model edited after the last ontology build is reported as "ontology out of date" with a Rebuild action; a benchmark cannot start on an out-of-date ontology. **Decision (BM.6, #243): a hash of the model stored at each build.** `ontologies.source_model_hash` holds the canonical SHA-256 of the semantic model the graph was last built from; `OntologiesService.create` and `rebuild` set it when the build succeeds (any ontology, not only a suite's). The ontology is out of date when that hash differs from the hash of the model now (`model_changed`), or when it is null because the ontology was built before the column existed (`build_not_recorded`; a rebuild sets it). A hash rather than timestamps: a model saved again unchanged, or edited and edited back, is not reported, and the same function gives the factory hash. The hash (`hashSemanticModel` in `apps/api/src/semantic-models/utils/semantic-model-hash.ts`, with tests) sorts object keys and the arrays whose order has no meaning (`semantic_model`, `datasets`, `fields`, `relationships` and `metrics` by name; `custom_extensions`, `dialects`, `synonyms`, outer `unique_keys` by value) and keeps the order of `primary_key`, `from_columns` and `to_columns`. Verified examples are hashed as a set of question, SQL, notes and status (`hashVerifiedExamples`); disabling a factory example is a modification. `changes` also lists model-level properties (name, description, AI context) with kind `model`, so a modified state never has an empty change list.
 
-**Every benchmark records its semantics.** `benchmarks.semanticsState` is `factory` or `modified`, with `semanticsFingerprint` (a SHA-256 of the suite key and version, the two hashes and the data fingerprint; one helper, `suites/semantics-fingerprint.ts`, computes it for benchmarks and component-check runs alike, so both carry the same value on the same semantics; the ontology must be built from the current model before a benchmark starts). The list, the scorecard and the compare page show it. Comparing a factory run with a modified run is allowed and is the point of the feature; the compare page states that the semantics differ.
+**Every benchmark records its semantics.** `benchmarks.semanticsState` is `factory` or `modified` (or `generated`, §4.3), with `semanticsFingerprint` (a SHA-256 of the suite key and version, the two hashes and the data fingerprint, plus the generated variant's model hash and cache key when an arm runs on it; one helper, `suites/semantics-fingerprint.ts`, computes it for benchmarks and component-check runs alike, so both carry the same value on the same semantics; the ontology must be built from the current model before a benchmark starts). The list, the scorecard and the compare page show it. Comparing a factory run with a modified run is allowed and is the point of the feature; the compare page states that the semantics differ.
 
 **Restore factory settings.** `POST /api/benchmarks/suites/:key/restore` (permission `benchmarks:run`, confirmed in the UI with `useConfirm`):
 
@@ -160,9 +184,10 @@ The suite page (`/admin/settings/benchmarks/suites/:key`) shows the four layers 
 3. Keeps the ontology id, so existing benchmark results stay linked. Keeps every past benchmark, with the semantics it ran on.
 4. Leaves the **Available in the Data Agent** switch as the owner set it.
 5. Touches nothing outside the suite: no other connection, model, ontology or setting.
-6. Writes an audit event `benchmark.suite_restored`.
+6. Keeps the generated variant (§4.3) unless the body says `{ "removeGenerated": true }`.
+7. Writes an audit event `benchmark.suite_restored`.
 
-Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology; benchmark results are kept and show "suite not installed".
+Uninstall (`DELETE /api/benchmarks/suites/:key`) removes the database, connection, model and ontology, and the generated variant's model and ontology; benchmark results are kept and show "suite not installed".
 
 ## 6. Ontology availability in the Data Agent
 
@@ -199,11 +224,19 @@ Checks of the stages that feed the agent. They are cheap enough to run on demand
 | Context-pack recall | For each question with reference SQL: are all tables of the reference SQL in the pack that `GroundingService.buildContextPack` (`apps/api/src/ontologies/grounding/grounding.service.ts`) returns? | Recall per question, strict recall (share of questions fully covered), mean pack size in datasets and tokens |
 | Join paths | For each multi-table question: does `JoinPathResolverService.resolve` (`apps/api/src/ontologies/join-paths/join-path-resolver.service.ts`) return the joins of the reference SQL, with the right fan-out direction? | Exact edge-set match per question |
 | Value index matches | Labelled phrases in the pack (`'California'` → `states.state_code = 'CA'`) | Precision and recall of `ValueIndexService.matchQuestion` |
-| Semantic model against gold (calls the model; later phase) | Generate a model for the suite database and compare with the gold model | Precision, recall and F1 for relationships, metrics and primary keys |
+| Semantic model against gold (BM.19) | The suite's generated model (§4.3) against the gold model. The check itself calls no model: it scores the cached variant, and is `skipped` when there is none | Precision, recall and F1 for relationships, metrics and primary keys, with the missed and extra elements |
 
 `POST /api/benchmarks/checks` starts an in-process run (the mechanism of §4.2) for a suite; `GET /api/benchmarks/checks/latest?suite=` returns the last one. Results are stored in `benchmark_check_runs` with per-question detail, so a failing question can be opened.
 
 Implementation (BM.7, `apps/api/src/benchmarks/checks/`): three pure graders and `ComponentChecksService`. The reference SQL does not say which side of a join is the many side, so each reference join is matched, by tables and columns, to a relationship of the suite's gold model, which gives its direction; the resolver's edges must equal that oriented set (an `ambiguous` resolution passes when one alternative equals it). Questions whose reference SQL joins through a CTE or subquery, or joins one table twice in different roles, are `skipped`. A value-phrase question passes when the labelled dataset, field and value is among the matches; precision is correct matches over all matches. A check passes only when every graded question passed; a check or question that cannot run is `inconclusive` with a reason.
+
+Semantic model against gold (BM.19, `apps/api/src/benchmarks/generated/semantic-model-score.ts`; check name `semantic_model_vs_gold`). Tables are named by the last part of a dataset's `source`, lower case, so the generated dataset names need not match gold's.
+
+- **Relationships** match on the unordered pair of `table.column` endpoints, one pair per column of a composite key: direction and name do not count.
+- **Primary keys** match on the table and the set of key columns.
+- **Metrics** match on the result of their expression on the suite data, not on its text. Each metric becomes `SELECT (<expression>) AS metric_value FROM <its datasets>`, the datasets joined with inner joins along the shortest connection of that model's own relationships; column references written `dataset.column`, `schema.table.column` or `db.schema.table.column` are rewritten to the dataset alias, and an unqualified expression is placed on the one dataset that has all its columns. The SELECT runs on the suite's read-only connection through `DiscoveryService.executeQuery` (read-only validator first). Results are compared to six significant digits; a generated metric matches one gold metric with the same result (a same-name candidate first). A gold metric that cannot be evaluated makes the metrics score `inconclusive`; a generated one that cannot be evaluated matches nothing and is listed with its reason.
+
+Each element kind is one entry of the check (`relationships`, `metrics`, `primary_keys`): passed when its F1 is 1, failed below, inconclusive when the metrics could not be evaluated. Precision is matched over generated, recall matched over gold; with nothing generated precision is null and F1 0, and two empty sides score 1. The check's figures are `relationshipsPrecision`, `relationshipsRecall`, `relationshipsF1` and the same for `metrics` and `primaryKeys`; each entry's `data` lists `missed`, `extra` and, for metrics, `pairs` and `unevaluated`. No metric value is stored.
 
 ## 8. Answer benchmarks
 
@@ -349,8 +382,9 @@ See §5 and §6.
 
 | Table | Purpose | Key columns |
 |---|---|---|
-| `benchmark_suite_installs` | One row per installed suite | `suite_key` (unique), `suite_version`, `status` (installing, ready, failed, restoring, reloading), `connection_id`, `semantic_model_id`, `ontology_id`, `database_name`, `factory_model_hash`, `factory_examples_hash`, `data_fingerprint`, `error_message`, `installed_at`, `restored_at` |
-| `benchmarks` | One benchmark | `user_id`, `name`, `suite_key`, `suite_version`, `status` (queued, running, completed, cancelled, failed), `config` (JSON: question ids, arms, trials, budget, timeout, order seed), `semantics_state`, `semantics_fingerprint`, `settings_snapshot` (the `dataAgent.*` and `agentConfigs.dataAgent` values at start), `commit`, `spent_usd`, `summary` (cached scorecard), `baseline_id`, timestamps |
+| `benchmark_suite_installs` | One row per installed suite | `suite_key` (unique), `suite_version`, `status` (installing, ready, failed, restoring, reloading), `connection_id`, `semantic_model_id`, `ontology_id`, `database_name`, `factory_model_hash`, `factory_examples_hash`, `data_fingerprint`, `error_message`, `installed_at`, `restored_at`; the generated variant (§4.3): `generated_status` (none, generating, ready, failed), `generated_semantic_model_id`, `generated_ontology_id`, `generated_run_id` (set null on delete), `generated_cache_key`, `generated_settings` (JSON: key inputs, usage, cost), `generated_score` (JSON), `generated_error_message`, `generated_at` |
+| `semantic_model_runs` (changed) | Token usage of a run (§4.3) | `prompt_tokens`, `completion_tokens`, `total_tokens`, `llm_calls`, `llm_provider`, `llm_model` |
+| `benchmarks` | One benchmark | `user_id`, `name`, `suite_key`, `suite_version`, `status` (queued, running, completed, cancelled, failed), `config` (JSON: question ids, arms with their mode and semantics, trials, budget, timeout, order seed), `semantics_state` (factory, modified, generated), `semantics_fingerprint`, `settings_snapshot` (the `dataAgent.*` and `agentConfigs.dataAgent` values at start), `commit`, `spent_usd`, `summary` (cached scorecard), `baseline_id`, timestamps |
 | `benchmark_trials` | One trial | `benchmark_id` (cascade), `question_id`, `category`, `arm_ref`, `arm_label`, `trial_index`, `slot`, `status`, `verdict`, `failure_reason`, `expected_outcome`, `outcome`, `checks` (JSON), `final_sql`, `result_summary` (JSON: row counts, mismatch kind), `chat_id` and `message_id` (set null on delete), the metrics of §8.3; unique on (`benchmark_id`, `question_id`, `arm_ref`, `trial_index`) |
 | `benchmark_check_runs` | One component-check run | `suite_key`, `suite_version`, `semantics_fingerprint`, `status`, `results` (JSON, per check and per question), `commit`, timestamps |
 | `ontologies` (changed) | Availability switch; model the graph was built from (§5) | `data_agent_enabled`, `source_model_hash` |
@@ -369,8 +403,11 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |
 | `POST /api/benchmarks/suites/:key/install` | run (+ `ontologies:write`) | 202; idempotent; 409 `SUITE_BUSY` |
 | `POST /api/benchmarks/suites/:key/reload-data` | run (+ `ontologies:write`) | 202; 409 while a benchmark is live |
-| `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live |
-| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200); 409 while a benchmark is live |
+| `POST /api/benchmarks/suites/:key/restore` | run (+ `ontologies:write`) | 202; 409 `BENCHMARK_RUNNING` while a benchmark is live; `{ "removeGenerated": true }` also deletes the generated variant |
+| `DELETE /api/benchmarks/suites/:key` | run | Uninstall (200), generated variant included; 409 while a benchmark is live |
+| `GET /api/benchmarks/suites/:key/generated` | read | Generated variant: status, run tokens, cost, stale, score (§4.3) |
+| `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens |
+| `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology |
 | `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
 | `POST /api/benchmarks/estimate` | read | Trials, spend range, time |
 | `GET /api/benchmarks`, `POST /api/benchmarks` | read, run | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
@@ -390,7 +427,7 @@ System settings, block `benchmarks` (defaults in `apps/api/src/common/schemas/se
 
 Environment: `BENCHMARK_DB_NAME` (default `knecta_benchmark`): the fixture's database, and the base of the other suites' databases (`knecta_benchmark_scale`, §4.2).
 
-Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.baseline_set`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.checks_run`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
+Audit events, named in the house style of `ontology.rebuilt` and `verified_query.created` (singular noun, dot, past tense): `benchmark.started`, `benchmark.cancelled`, `benchmark.deleted`, `benchmark.exported`, `benchmark.baseline_set`, `benchmark.suite_installed`, `benchmark.suite_restored`, `benchmark.suite_uninstalled`, `benchmark.suite_generated`, `benchmark.suite_generated_removed`, `benchmark.checks_run`. Audit meta holds ids, names, counts and outcomes: never a question's text for a customer suite, a value, a prompt or SQL.
 
 ## 14. The schema-only control arm
 
@@ -421,6 +458,7 @@ A benchmark uses the LLM providers configured in Administration. It runs only wh
 | Run | Trials | Use |
 |---|---|---|
 | Component checks | 0 chat calls | After every ontology or grounding change |
+| Generated semantics (§4.3) | One agent run: one call per table, one for relationships, one quality review (about 15 for the built-in suite) | Once per suite version, data and generation settings; cached afterwards |
 | One category, one arm, one trial | 3 to 8 | A quick look at a fix |
 | Full suite, one arm, one trial | 83 | A regression check |
 | Full suite, three arms, three trials | 747 | A release or model decision |

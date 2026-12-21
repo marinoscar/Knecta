@@ -59,12 +59,12 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Estimate the trials, spend and time of a benchmark (benchmarks:read)',
     description:
-      'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. No model is called.',
+      'Body: the start body (name optional). trials = questions x arms x trialsPerQuestion. Spend: the median (low) and 90th percentile (high) tokens and model calls per trial of the last completed benchmark on the suite (or the pack defaults), priced per arm with the price table and benchmarks.prices; costKnown false when a model has no price (the range is a lower bound). durationSeconds: trials x median (low) and x p90 (high) duration; trials run one at a time. basis states where the figures came from. generation: null unless an arm has semantics generated; then the generated-semantics estimate (cached: 0; else the cost of the last generation, or usd null and known false), kept out of spendUsd and the budget because the variant is generated before the start (POST /api/benchmarks/suites/:key/generated). No model is called.',
   })
   @ApiResponse({
     status: 200,
     description:
-      '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[], basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile } }',
+      '{ trials, questions, trialsPerQuestion, spendUsd: { low, high }, costKnown, durationSeconds: { low, high }, budgetUsd, mayExceedBudget, perArm[] (with semantics), basis: { source: last_benchmark | pack_defaults, benchmarkId, description, profile }, generation: { cached, needsGeneration, usd, known, basis: cached | last_generation | none, lastCost, arms } | null }',
   })
   @ApiResponse({ status: 400, description: 'Invalid body, unknown question id or category (INVALID_BENCHMARK)' })
   @ApiResponse({ status: 404, description: 'Unknown suite' })
@@ -92,7 +92,7 @@ export class BenchmarksController {
   @ApiOperation({
     summary: 'Start a benchmark (benchmarks:run)',
     description:
-      'Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
+      'Body: { name, suite (or suiteKey), arms: [{ provider or providerId, model?, mode: ontology | schema_only, semantics?: gold | generated (ontology arms only, default gold), label?, ref?, phases? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds?, orderSeed?, baselineId? }. Omitted values take the benchmarks settings defaults. Creates the benchmark (status queued) and its trials, then runs them one at a time in the background. Audited as benchmark.started.',
   })
   @ApiResponse({ status: 201, description: 'The benchmark (same shape as GET /api/benchmarks/:id), status queued' })
   @ApiResponse({
@@ -103,7 +103,7 @@ export class BenchmarksController {
   @ApiResponse({ status: 404, description: 'Unknown suite' })
   @ApiResponse({
     status: 409,
-    description: 'BENCHMARK_RUNNING (one is queued or running), SUITE_NOT_READY, SUITE_VERSION_MISMATCH or ONTOLOGY_OUT_OF_DATE',
+    description: 'BENCHMARK_RUNNING (one is queued or running), SUITE_NOT_READY, SUITE_VERSION_MISMATCH, ONTOLOGY_OUT_OF_DATE (gold arms), GENERATED_SEMANTICS_NOT_READY (a generated arm and no ready generated variant) or GENERATED_SEMANTICS_STALE (the variant was made with another suite version, data or settings: regenerate it)',
   })
   async start(@Body() body: CreateBenchmarkDto, @CurrentUser() user: RequestUser) {
     return this.service.start(body, user);

@@ -146,7 +146,10 @@ describeIf('Benchmark component checks (PostgreSQL + Neo4j integration)', () => 
     expect(results.ontologyId).toBe(install.ontologyId);
 
     const byName = Object.fromEntries(results.checks.map((c) => [c.name, c]));
-    expect(Object.keys(byName).sort()).toEqual(['context_pack_recall', 'join_paths', 'value_index_matches']);
+    expect(Object.keys(byName).sort()).toEqual(['context_pack_recall', 'join_paths', 'semantic_model_vs_gold', 'value_index_matches']);
+    // BM.19: no generated variant yet, so the semantic model check is skipped (never a pass)
+    expect(byName.semantic_model_vs_gold).toMatchObject({ outcome: 'skipped', total: 0 });
+    expect(byName.semantic_model_vs_gold.reason).toMatch(/^no_generated_semantics/);
 
     // Context-pack recall: every reference-SQL question graded, with pack sizes
     const recall = byName.context_pack_recall;

@@ -17,6 +17,19 @@ export class AgentService {
     private readonly osiSpecService: OsiSpecService,
   ) {}
 
+  /**
+   * The provider type and model a run with `llmProvider` answers on (the
+   * default provider when none is given), for recording and pricing its
+   * tokens (BM.19). Reads settings only; makes no model call.
+   */
+  async describeLlm(llmProvider?: string): Promise<{ provider: string; model: string }> {
+    const provider = llmProvider || (await this.llmService.getDefaultProvider());
+    const systemSettings = await this.systemSettingsService.getSettings();
+    const agentConfig = systemSettings.agentConfigs?.semanticModel?.[llmProvider ?? ''] || undefined;
+    const model = await this.llmService.resolveModelName(llmProvider, agentConfig);
+    return { provider, model };
+  }
+
   async createAgentGraph(
     connectionId: string,
     userId: string,

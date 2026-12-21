@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { armModeSchema, armPhasesSchema } from '../../benchmarks.schemas';
+import { armModeSchema, armPhasesSchema, armSemanticsSchema } from '../../benchmarks.schemas';
 import { suiteKeyParamSchema } from '../../suites/dto/suite-key.dto';
 
 /**
@@ -32,9 +32,19 @@ export const benchmarkArmBodySchema = z
     model: optionalText(100),
     mode: armModeSchema.default('ontology'),
     phases: armPhasesSchema.optional(),
+    /**
+     * Semantics of an ontology arm (BM.19): `gold` (the installed model, the
+     * default) or `generated` (the suite's generated variant). Not for
+     * `schema_only`.
+     */
+    semantics: armSemanticsSchema.optional(),
   })
   .strict()
-  .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] });
+  .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] })
+  .refine((a) => !(a.mode === 'schema_only' && a.semantics === 'generated'), {
+    message: 'a schema_only arm has no semantics, so it cannot use "generated"',
+    path: ['semantics'],
+  });
 
 const suiteKey = suiteKeyParamSchema.shape.key;
 
