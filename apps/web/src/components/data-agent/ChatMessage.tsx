@@ -299,10 +299,10 @@ export function ChatMessage({
   const steps = card ? message.metadata?.stepResults ?? [] : [];
   const rowsByStep = card ? new Map(tableSteps(message).map((t) => [t.stepId, t])) : new Map();
   const multiStep = rowsByStep.size > 1;
-  // Answer feedback (DA4.18) leads the answer's actions: in the card's status row, else after the receipt
+  // Answer feedback (DA4.18) leads the answer's actions: inline in the card's status row, else after the receipt
   const feedback =
     feedbackChatId && message.status === 'complete' ? (
-      <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} />
+      <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} inline={card} />
     ) : null;
   const actions =
     feedback || answerActions ? (

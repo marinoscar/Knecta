@@ -64,7 +64,10 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
         </Button>
       )}
       {actions && (
-        <Box sx={{ ml: { sm: 'auto' }, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }} data-testid="answer-actions">
+        <Box
+          sx={{ ml: { sm: 'auto' }, width: { xs: '100%', sm: 'auto' }, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: 1 }}
+          data-testid="answer-actions"
+        >
           {actions}
         </Box>
       )}

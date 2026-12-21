@@ -153,6 +153,7 @@ describe('ChatMessage answer card (DA4.21)', () => {
     const actions = screen.getByTestId('answer-actions');
     expect(screen.getAllByLabelText('Feedback on this answer')).toHaveLength(1);
     expect(within(actions).getByLabelText('Feedback on this answer')).toBeInTheDocument();
+    expect(within(actions).getByTestId('answer-feedback')).toHaveAttribute('data-variant', 'inline');
     expect(within(actions).getByRole('button', { name: 'Share' })).toBeInTheDocument();
   });
 
