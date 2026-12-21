@@ -21,7 +21,7 @@ This is the specification of the Data Agent, version 2 (epic [#108](https://gith
 15. [Limits and known gaps](#15-limits-and-known-gaps)
 16. [Reference](#16-reference)
 
-Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md).
+Deep research mode (epic #333) is specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md). The send-message call takes `mode` (`standard`, the default, or `deep_research`; 409 `RESEARCH_DISABLED` while `dataAgent.research.enabled` is off); a `deep_research` message runs the research graph (`agent/research/graph.ts`, #348) in place of the graph below. With the mode absent or `standard`, everything in this file is unchanged: no research code runs, the pending message is stored as `{}` and the final metadata has no `mode`.
 
 ---
 
@@ -34,7 +34,7 @@ The agent is a LangGraph `StateGraph` (`apps/api/src/data-agent/agent/graph.ts`)
 ### Principles
 
 1. **The ontology decides structure; the LLM decides meaning.** Which tables exist, how they join, what a metric's formula is and which values a column holds come from the graph through code. The LLM maps the question to those objects and writes SQL around them.
-2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, not built yet; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) may navigate the business layer through bounded read-only tools.
+2. **Navigation of the physical ontology is deterministic.** No LLM call lists datasets or looks for joins. The graph is read by the grounding service and traversed by the join path resolver. Deep research mode (epic #333, behind `dataAgent.research.enabled`, default off; specified in [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md)) may navigate the business layer through bounded read-only tools, in its scope stage only.
 3. **One query by default.** A question that one SQL statement can answer does not need the multi-step pipeline.
 4. **Nothing fails silently.** A fallback, a skipped check, a repair or a truncated result is recorded in the message metadata and shown to the user as a caveat.
 5. **Every change is measured** against the benchmark (section 14) for accuracy, LLM call count and latency.
@@ -670,7 +670,7 @@ Deleting an ontology deletes its preferences (cascade). The endpoints are listed
 
 ### SSE events
 
-`POST /api/data-agent/chats/:chatId/messages/:messageId/stream` runs the agent for a pending assistant message and streams `data: <json>` lines (`text/event-stream`, `X-Accel-Buffering: no`, a keep-alive comment every 30 seconds). The message is claimed atomically, so a second request for the same message does not run the agent twice. "New" means added or first actually sent in Data Agent v2.
+`POST /api/data-agent/chats/:chatId/messages/:messageId/stream` runs the agent for a pending assistant message and streams `data: <json>` lines (`text/event-stream`, `X-Accel-Buffering: no`, a keep-alive comment every 30 seconds). The message is claimed atomically, so a second request for the same message does not run the agent twice. "New" means added or first actually sent in Data Agent v2. A `deep_research` message (DA4.15) streams the research events and phases of [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md) section 5 instead of the Planner to Explainer phases; `POST .../messages/:messageId/answer-now` stops it and the report is written from what it found.
 
 | Event | Payload | Status |
 |---|---|---|
