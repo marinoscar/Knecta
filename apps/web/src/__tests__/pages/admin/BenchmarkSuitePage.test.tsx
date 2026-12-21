@@ -25,6 +25,10 @@ vi.mock('../../../services/benchmarks', () => ({
   installBenchmarkSuite: vi.fn(),
   reloadBenchmarkSuiteData: vi.fn(),
   restoreBenchmarkSuite: vi.fn(),
+  getGeneratedSemantics: vi.fn(),
+  generateSemantics: vi.fn(),
+  removeGeneratedSemantics: vi.fn(),
+  estimateGeneratedSemantics: vi.fn(),
 }));
 
 vi.mock('../../../services/api', async (importOriginal) => ({
@@ -40,6 +44,7 @@ import {
   getBenchmarkSuiteChanges,
   getBenchmarkSuiteQuestions,
   getBenchmarks,
+  getGeneratedSemantics,
   installBenchmarkSuite,
   reloadBenchmarkSuiteData,
   restoreBenchmarkSuite,
@@ -179,6 +184,22 @@ let restoreViewport: (() => void) | null = null;
 describe('BenchmarkSuitePage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getGeneratedSemantics).mockResolvedValue({
+      key: 'knecta-fixture',
+      status: 'none',
+      semanticModelId: null,
+      ontology: null,
+      run: null,
+      generatedAt: null,
+      errorMessage: null,
+      stale: false,
+      cacheKey: null,
+      currentCacheKey: null,
+      settings: null,
+      usage: null,
+      cost: null,
+      score: null,
+    });
     vi.mocked(getOntology).mockResolvedValue({
       id: 'o1',
       name: 'Knecta fixture',
@@ -314,6 +335,28 @@ describe('BenchmarkSuitePage', () => {
     expect(screen.getByRole('link', { name: 'Run benchmark' })).toHaveAttribute('href', '/admin/settings/benchmarks/new?suite=knecta-fixture');
   });
 
+  it('ready: shows the Generated semantics section, and a generated run reads "Generated"', async () => {
+    setup('factory', { benchmarks: [factoryRun, bench({ id: 'b7', name: 'Generated run', semanticsState: 'generated' })] });
+    visit();
+    const section = await screen.findByRole('region', { name: 'Generated semantics' });
+    expect(await within(section).findByText('Not generated')).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Generate' })).toBeEnabled();
+    expect(getGeneratedSemantics).toHaveBeenCalledWith('knecta-fixture');
+
+    const table = await screen.findByRole('table', { name: 'Benchmarks on this suite' });
+    const row = within(table).getByText('Generated run').closest('tr')!;
+    expect(within(row).getByText('Generated')).toBeInTheDocument();
+    expect(within(row).queryByText('Not recorded')).not.toBeInTheDocument();
+  });
+
+  it('not installed: no Generated semantics section', async () => {
+    setup('not_installed', { benchmarks: [] });
+    visit();
+    await screen.findByText('Built in · v3');
+    expect(screen.queryByRole('region', { name: 'Generated semantics' })).not.toBeInTheDocument();
+    expect(getGeneratedSemantics).not.toHaveBeenCalled();
+  });
+
   it('ready, modified: lists the changes and restore names how many are discarded', async () => {
     setup('modified');
     vi.mocked(restoreBenchmarkSuite).mockResolvedValue({ key: 'knecta-fixture', status: 'restoring', install: { ...installRow, status: 'restoring' } });
@@ -348,7 +391,11 @@ describe('BenchmarkSuitePage', () => {
     await screen.findByText('Modified from factory');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Restore factory settings' })).toBeDisabled());
     expect(screen.getByRole('button', { name: 'Reload data' })).toBeDisabled();
-    expect(screen.getByText(/A benchmark on this suite is queued or running/)).toBeInTheDocument();
+    expect(screen.getByText(/Restore factory settings and Reload data are unavailable: A benchmark on this suite is queued or running/)).toBeInTheDocument();
+    // Generating is blocked for the same reason (BM.28).
+    const generated = screen.getByRole('region', { name: 'Generated semantics' });
+    expect(await within(generated).findByRole('button', { name: 'Generate' })).toBeDisabled();
+    expect(within(generated).getByText(/Generate is unavailable: A benchmark on this suite is queued or running/)).toBeInTheDocument();
     expect(restoreBenchmarkSuite).not.toHaveBeenCalled();
   });
 
