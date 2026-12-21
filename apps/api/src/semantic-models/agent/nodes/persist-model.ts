@@ -35,7 +35,12 @@ export function createPersistNode(prisma: PrismaService) {
     // written in one transaction: either all of them are stored or none.
     // SMQ.7: relationship rows carry their proof; SMQ.8: kept metrics carry their checks, rejected ones become rejected proposals
     const elementRows = withMetricOutcomes(
-      buildGenerationRows(state.semanticModel, state.relationshipCandidates ?? [], state.relationshipOutcomes ?? []),
+      buildGenerationRows(
+        state.semanticModel,
+        state.relationshipCandidates ?? [],
+        state.relationshipOutcomes ?? [],
+        state.tableProfiles ?? [],
+      ),
       state.metricOutcomes ?? [],
     );
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
