@@ -402,6 +402,14 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/users/{id}` - Update user (roles, activation)
 - `PUT /api/users/{id}/roles` - Update user roles
 
+Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while `AUTH_PASSWORD_ENABLED` is off. Never a password (except `generate`) or a hash in a response, log or audit row.
+- `POST /api/users` - Add a user with a password (`{ email, role, password, mustChange = true }`; 409 `USER_EXISTS`; 400 `PASSWORD_POLICY`, `INVALID_ROLE`)
+- `POST /api/users/invitations` - Invite a single sign-on account with a role (`{ email, role }`; allowlist `invited_role`, given at first sign-in; 404 without an SSO provider)
+- `POST /api/users/password/generate` - One generated password that passes the policy (nothing stored)
+- `PUT /api/users/{id}/password` - Set a password (`{ password, mustChange = true }`; clears the lock, revokes refresh tokens; own account 400 `USE_CHANGE_PASSWORD`)
+- `POST /api/users/{id}/unlock`, `POST /api/users/{id}/require-password-change` - 204; 409 `NO_PASSWORD`
+- `POST /api/users/{id}/sessions/revoke` - Sign the user out of every device (204)
+
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
 - `PUT /api/user-settings` - Replace user settings
