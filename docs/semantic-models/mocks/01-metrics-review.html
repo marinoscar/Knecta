@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic model: metrics review (mock)</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0;background:#0b1220}
+a{color:#6cb4e8}a:hover{color:#9acff2}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:rgba(74,222,128,.14);color:#4ade80}.wa{background:rgba(251,191,36,.14);color:#fbbf24}.er{background:rgba(248,113,113,.14);color:#f87171}.in{background:rgba(108,180,232,.16);color:#6cb4e8}.ne{background:#253047;color:#c3cbd9}
+.btn{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #33415c;background:#141d2e;color:#e8edf5;font:500 14px Inter,sans-serif;cursor:pointer}
+.btn.p{background:#6cb4e8;border-color:#6cb4e8;color:#0b1220;font-weight:600}
+.btn.d{color:#f87171;border-color:rgba(248,113,113,.5)}
+.tab{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;color:#a0aabb;text-decoration:none;font-weight:500;border-bottom:2px solid transparent}
+.tab:hover{color:#e8edf5}.tab.on,.tab.on:hover{color:#6cb4e8;border-bottom-color:#6cb4e8}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:14px}
+.t th{text-align:left;font-size:12px;font-weight:600;color:#a0aabb;padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t td{padding:10px 12px;border-bottom:1px solid #253047;vertical-align:top}
+.t tbody tr:last-child td{border-bottom:0}
+code,.m{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;overflow-wrap:anywhere}
+.card{background:#141d2e;border:1px solid #253047;border-radius:12px}
+.k{font-size:12px;color:#a0aabb;margin:0 0 4px;font-weight:500}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;letter-spacing:-.01em;margin:0}
+</style>
+</head>
+<body>
+<!-- Static design mock for epic SMQ. Not application code. -->
+<div id="top" style="background: #0b1220; color: #e8edf5; font-family: Inter, sans-serif; font-size: 14px; line-height: 1.5; min-height: 100vh; box-sizing: border-box; padding: 28px 32px 48px">
+<div style="max-width: 1400px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px">
+<div style="font-size: 13px; color: #a0aabb"><a href="#top">Semantic models</a> / retail_sales</div>
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between">
+<div style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<h1 style="font-size: 30px">retail_sales</h1>
+<span class="chip in">Ossie 0.1.1</span>
+<span class="chip ok">Valid against the Ossie schema</span>
+<span class="chip ne">Version 7</span>
+</div>
+<p style="margin: 0; color: #a0aabb; max-width: 720px">Orders, order lines, customers, products and stores of the retail business. Source: PostgreSQL, database <span class="m">retail</span>.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn">Validate against Ossie</button>
+<button class="btn">Import</button>
+<button class="btn">Export YAML or JSON</button>
+</div>
+</div>
+<div class="card" style="padding: 14px 18px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center">
+<div style="flex: 1 1 320px; min-width: 0">
+<div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px"><span style="font-weight: 600">Review progress</span><span style="color: #a0aabb">41 of 63 elements reviewed</span></div>
+<div style="height: 8px; border-radius: 4px; background: #253047"><div style="width: 65%; height: 8px; border-radius: 4px; background: #6cb4e8"></div></div>
+</div>
+<span class="chip wa">14 need review</span>
+<span class="chip er">8 rejected by checks</span>
+<span class="chip wa">1 table failed</span>
+</div>
+<nav style="display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #253047">
+<a class="tab" href="#top">Overview</a>
+<a class="tab " href="02-dataset-field-editor.html">Datasets <span class="chip ne">12</span></a>
+<a class="tab " href="03-relationships-evidence.html">Relationships <span class="chip ne">14</span></a>
+<a class="tab on" href="01-metrics-review.html">Metrics <span class="chip ne">10</span></a>
+<a class="tab " href="04-run-report.html">Run report</a>
+<a class="tab" href="#top">YAML</a>
+</nav>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between">
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+
+<button class="btn" style="border-color: #6cb4e8; color: #6cb4e8">All · 10</button>
+
+<button class="btn" style="border-color: #33415c; color: #e8edf5">Needs review · 5</button>
+
+<button class="btn" style="border-color: #33415c; color: #e8edf5">Rejected by checks · 5</button>
+
+<button class="btn" style="border-color: #33415c; color: #e8edf5">Accepted · 0</button>
+
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn p">Accept all that passed</button>
+<button class="btn d">Delete rejected</button>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start">
+<div class="card" style="flex: 999 1 620px; min-width: 0; overflow-x: auto">
+<table class="t" style="min-width: 720px">
+<thead><tr>
+<th scope="col" style="width: 24%">Metric</th>
+<th scope="col" style="width: 34%">Question it answers</th>
+<th scope="col" style="width: 26%">Evidence</th>
+<th scope="col" style="width: 16%">Status</th>
+</tr></thead>
+<tbody>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">total_revenue</button></td>
+<td><div style="padding-top: 11px">What was revenue last quarter?</div></td>
+<td><div style="padding-top: 11px; color: #c3cbd9">Passed 5 of 5 checks. Returned 4,821,330.50</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(251,191,36,.14); color: #fbbf24">Needs review</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">average_order_value</button></td>
+<td><div style="padding-top: 11px">How much does a customer spend per order?</div></td>
+<td><div style="padding-top: 11px; color: #c3cbd9">Passed 5 of 5 checks. Returned 86.42</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(251,191,36,.14); color: #fbbf24">Needs review</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">active_customers</button></td>
+<td><div style="padding-top: 11px">How many customers bought in the period?</div></td>
+<td><div style="padding-top: 11px; color: #c3cbd9">Passed 5 of 5 checks. Returned 18,204</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(251,191,36,.14); color: #fbbf24">Needs review</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">return_rate</button></td>
+<td><div style="padding-top: 11px">What share of orders is returned?</div></td>
+<td><div style="padding-top: 11px; color: #c3cbd9">Passed 5 of 5 checks. Returned 0.047</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(251,191,36,.14); color: #fbbf24">Needs review</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">order_count</button></td>
+<td><div style="padding-top: 11px">How many orders were placed?</div></td>
+<td><div style="padding-top: 11px; color: #c3cbd9">Passed 5 of 5 checks. Returned 55,790</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(251,191,36,.14); color: #fbbf24">Needs review</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">gross_margin</button></td>
+<td><div style="padding-top: 11px">How much margin did we make?</div></td>
+<td><div style="padding-top: 11px; color: #f87171">A column it names does not exist.</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(248,113,113,.14); color: #f87171">Rejected by checks</span></div></td>
+</tr>
+
+<tr style="background: rgba(108,180,232,.08)">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">sum_store_id</button></td>
+<td><div style="padding-top: 11px">No business question given</div></td>
+<td><div style="padding-top: 11px; color: #f87171">It sums a foreign key. The total has no meaning.</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(248,113,113,.14); color: #f87171">Rejected by checks</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">avg_postal_code</button></td>
+<td><div style="padding-top: 11px">No business question given</div></td>
+<td><div style="padding-top: 11px; color: #f87171">It averages a code. The average has no meaning.</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(248,113,113,.14); color: #f87171">Rejected by checks</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">count_distinct_order_id</button></td>
+<td><div style="padding-top: 11px">How many orders were placed?</div></td>
+<td><div style="padding-top: 11px; color: #f87171">Same expression as order_count.</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(248,113,113,.14); color: #f87171">Rejected by checks</span></div></td>
+</tr>
+
+<tr style="background: transparent">
+<td><button class="m" style="background: none; border: 0; padding: 0; min-height: 44px; text-align: left; color: #6cb4e8; cursor: pointer; font-weight: 500">total_tax</button></td>
+<td><div style="padding-top: 11px">How much tax was charged?</div></td>
+<td><div style="padding-top: 11px; color: #f87171">A plain sum of one column. Kept as the default aggregation of orders.tax_amount instead of a metric.</div></td>
+<td><div style="padding-top: 9px"><span class="chip" style="background: rgba(248,113,113,.14); color: #f87171">Rejected by checks</span></div></td>
+</tr>
+
+</tbody>
+</table>
+
+</div>
+<aside class="card" style="flex: 1 1 360px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between">
+<h2 class="m" style="font-size: 16px; font-family: 'JetBrains Mono', monospace">sum_store_id</h2>
+<span class="chip" style="background: rgba(248,113,113,.14); color: #f87171">Rejected by checks</span>
+</div>
+<div><p class="k">Expression (Ossie <span class="m">expression</span>)</p>
+<div class="m" style="background: #0b1220; border: 1px solid #253047; border-radius: 8px; padding: 10px 12px">SUM(orders.store_id)</div></div>
+<div><p class="k">Question it answers</p><div>No business question given</div></div>
+<div><p class="k">Dry run on the warehouse</p><div class="m">1,402,118</div></div>
+<div><p class="k">Checks</p>
+<div style="display: flex; flex-direction: column; gap: 6px">
+
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>SQL parses</span><span style="color: #4ade80; font-weight: 600">Passed</span></div>
+
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Every column exists</span><span style="color: #4ade80; font-weight: 600">Passed</span></div>
+
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Not a key, code or percentage</span><span style="color: #f87171; font-weight: 600">Failed</span></div>
+
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>Not a duplicate</span><span style="color: #4ade80; font-weight: 600">Passed</span></div>
+
+<div style="display: flex; justify-content: space-between; gap: 12px"><span>More than one plain aggregate</span><span style="color: #4ade80; font-weight: 600">Passed</span></div>
+
+</div></div>
+<div style="background: #0b1220; border: 1px solid #253047; border-radius: 8px; padding: 10px 12px; color: #c3cbd9">It sums a foreign key. The total has no meaning.</div>
+<div><p class="k">Synonyms (Ossie <span class="m">ai_context.synonyms</span>)</p><div style="color: #c3cbd9">none</div></div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button class="btn p">Accept</button>
+<button class="btn d">Reject</button>
+<button class="btn">Edit</button>
+<button class="btn">View YAML</button>
+</div>
+</aside>
+</div>
+</div>
+</div>
+</body>
+</html>
