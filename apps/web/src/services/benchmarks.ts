@@ -15,7 +15,9 @@ import type {
   BenchmarkSuiteOperationResponse,
   BenchmarkSuiteQuestions,
   CreateBenchmarkBody,
+  EstimateBenchmarkBody,
 } from '../types/benchmarks';
+import type { BenchmarkExportFormat, BenchmarkTrialDetail, BenchmarkTrialListResponse, BenchmarkTrialsQuery } from '../types/benchmarks';
 
 const enc = encodeURIComponent;
 
@@ -103,7 +105,7 @@ export function getBenchmarkScorecard(id: string): Promise<BenchmarkScorecard> {
 }
 
 /** Trials, spend range and time of a benchmark not yet started (`benchmarks:read`). */
-export function estimateBenchmark(body: CreateBenchmarkBody): Promise<BenchmarkEstimate> {
+export function estimateBenchmark(body: EstimateBenchmarkBody): Promise<BenchmarkEstimate> {
   return api.post<BenchmarkEstimate>('/benchmarks/estimate', body);
 }
 
@@ -119,6 +121,57 @@ export function cancelBenchmark(id: string): Promise<BenchmarkDetail> {
 /** Delete a benchmark (409 while live); `deleteChats` also removes its trial chats. */
 export function deleteBenchmark(id: string, options?: { deleteChats?: boolean }): Promise<void> {
   return api.delete<void>(`/benchmarks/${enc(id)}${options?.deleteChats ? '?deleteChats=true' : ''}`);
+}
+
+// ─── Benchmark detail: trials and export (BM.16, #253) ──────────────────────
+
+/** Trials in run order, filtered (`benchmarks:read`). */
+export function getBenchmarkTrials(id: string, query: BenchmarkTrialsQuery = {}): Promise<BenchmarkTrialListResponse> {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  }
+  const qs = search.toString();
+  return api.get<BenchmarkTrialListResponse>(`/benchmarks/${enc(id)}/trials${qs ? `?${qs}` : ''}`);
+}
+
+/** One trial: checks, final SQL, row counts (never rows), metrics; `trace` only with `data_agent:read`. */
+export function getBenchmarkTrial(id: string, trialId: string): Promise<BenchmarkTrialDetail> {
+  return api.get<BenchmarkTrialDetail>(`/benchmarks/${enc(id)}/trials/${enc(trialId)}`);
+}
+
+export interface BenchmarkExportFile {
+  blob: Blob;
+  filename: string;
+}
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
+
+/** The filename of a `Content-Disposition: attachment; filename="…"` header. */
+function filenameOf(disposition: string | null, fallback: string): string {
+  const match = disposition?.match(/filename="?([^";]+)"?/i);
+  return match?.[1] ?? fallback;
+}
+
+/**
+ * The scorecard as a file (`benchmarks:read`; 20 per user per minute, then 429).
+ * The API sends an attachment, not the `{ data }` envelope, so this reads the
+ * raw body with the web token (refreshed once on a 401).
+ */
+export async function exportBenchmark(id: string, format: BenchmarkExportFormat): Promise<BenchmarkExportFile> {
+  const url = `${API_BASE_URL}/benchmarks/${enc(id)}/export?format=${format}`;
+  const send = () => {
+    const token = api.getAccessToken();
+    return fetch(url, { method: 'GET', credentials: 'include', headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  };
+  let response = await send();
+  if (response.status === 401 && (await api.refreshToken())) response = await send();
+  if (!response.ok) {
+    const error = (await response.json().catch(() => ({}))) as { message?: string; code?: string; details?: unknown };
+    const message = response.status === 429 ? 'Too many exports; try again in a minute' : error.message || 'Export failed';
+    throw new ApiError(message, response.status, error.code, error.details);
+  }
+  return { blob: await response.blob(), filename: filenameOf(response.headers.get('Content-Disposition'), `benchmark-${id}.${format}`) };
 }
 
 // ─── Compare with a baseline (BM.12, #249) ──────────────────────────────────

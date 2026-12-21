@@ -13,6 +13,10 @@ export const CATEGORIES = [
   'single_table',
   'join_2',
   'join_3_4',
+  /** BM.22 (#259): five tables joined (four hops); the scale pack. */
+  'join_5',
+  /** BM.22 (#259): a many-to-many walk through a bridge table; the scale pack. */
+  'bridge',
   'metric',
   'filter_literal',
   'time',

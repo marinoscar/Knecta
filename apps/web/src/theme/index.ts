@@ -3,7 +3,7 @@ import type { Components, Theme, ThemeOptions } from '@mui/material/styles';
 
 import { BRAND, DISPLAY_FONT } from './brand';
 
-export { BRAND, DISPLAY_FONT } from './brand';
+export { BRAND, BRAND_SERIES, DISPLAY_FONT } from './brand';
 
 type Mode = 'light' | 'dark';
 

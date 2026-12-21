@@ -13,9 +13,9 @@
 //   price was unknown, so the figure is a lower bound ("at least").
 //
 // The scorecard (§9) has its own file: `benchmark-scorecard.ts`.
-import type { BenchmarkArmMode, BenchmarkScorecard } from './benchmark-scorecard';
+import type { BenchmarkArmMode, BenchmarkScorecard, BenchmarkTrialVerdict } from './benchmark-scorecard';
 
-export type { BenchmarkArmMode, BenchmarkScorecard };
+export type { BenchmarkArmMode, BenchmarkScorecard, BenchmarkTrialVerdict };
 
 // ─── Suites (GET /api/benchmarks/suites, POST /api/benchmarks/suites/:key/install) ──
 // Shapes copied from apps/api/src/benchmarks/suites/suite-install.service.ts.
@@ -290,7 +290,8 @@ export interface BenchmarkArmSummary {
   ref: string;
   label: string;
   provider: string;
-  model: string;
+  /** The arm's model, else the provider model of the settings snapshot; null when neither is known. */
+  model: string | null;
   mode: BenchmarkArmMode;
 }
 
@@ -359,27 +360,220 @@ export interface BenchmarkDetail extends BenchmarkListItem {
   questionFilter: { categories?: string[]; questionIds?: string[] } | null;
   errorMessage: string | null;
   cancelledAt: string | null;
+  // The fields below are returned by the API (`BenchmarkDetailView`); optional so older fixtures still type.
+  /** Seconds before one trial is stopped. */
+  trialTimeoutSeconds?: number | null;
+  orderSeed?: number | null;
+  /** The commit the API ran (KNECTA_GIT_SHA); null when not recorded. */
+  commit?: string | null;
+  semanticsFingerprint?: string | null;
+  baselineId?: string | null;
+  updatedAt?: string;
 }
 
-/** `POST /api/benchmarks` body (201, status `queued`; 409 `BENCHMARK_RUNNING` while one is live). */
+// ─── New benchmark form (BM.15, #252): start body and estimate ──
+// Shapes copied from apps/api/src/benchmarks/api/dto/benchmarks.dto.ts and
+// apps/api/src/benchmarks/api/estimate.ts (docs/API.md, "Answer benchmarks").
+
+/** One arm of the start body: a provider (type or name) or an `llm_providers` id, a model and a mode. */
+export interface CreateBenchmarkArm {
+  /** Provider type or name (`openai`, `anthropic`, ...). One of `provider` or `providerId` is required. */
+  provider?: string;
+  /** An `llm_providers` id, resolved to its type by the API. */
+  providerId?: string;
+  /** Omitted: the provider's saved Data Agent model. */
+  model?: string;
+  mode: BenchmarkArmMode;
+  /** Default "<provider> · <model>" (plus " (control)" for schema_only). Unique within the benchmark. */
+  label?: string;
+}
+
+/**
+ * `POST /api/benchmarks` body (201, status `queued`). Errors: 409
+ * `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`,
+ * `ONTOLOGY_OUT_OF_DATE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`;
+ * 403 `BENCHMARKS_DISABLED`. Omitted values take the `benchmarks` settings.
+ */
 export interface CreateBenchmarkBody {
   name: string;
   suite: string;
-  arms: Array<Omit<BenchmarkArmSummary, 'ref' | 'label'> & { label?: string; providerId?: string }>;
-  trialsPerQuestion?: number;
-  budgetUsd?: number;
+  arms: CreateBenchmarkArm[];
+  /** Omitted: the whole suite. */
   categories?: string[];
   questionIds?: string[];
+  /** 1 to 10. */
+  trialsPerQuestion?: number;
+  /** 0 to 100000. */
+  budgetUsd?: number;
+  /** 10 to 3600. */
+  trialTimeoutSeconds?: number;
+}
+
+/** `POST /api/benchmarks/estimate` body: the start body; the name is optional. */
+export type EstimateBenchmarkBody = Omit<CreateBenchmarkBody, 'name'> & { name?: string };
+
+/** Per-trial tokens, model calls and duration the estimate is priced from. */
+export interface BenchmarkTrialProfile {
+  promptTokens: number;
+  completionTokens: number;
+  llmCalls: number;
+  durationMs: number;
+}
+
+export interface BenchmarkProfileRange {
+  /** Median per trial: the low end. */
+  median: BenchmarkTrialProfile;
+  /** 90th percentile per trial: the high end. */
+  p90: BenchmarkTrialProfile;
+  /** Trials the profile came from (0 for pack defaults). */
+  sampleTrials: number;
+}
+
+/** What the estimate rests on: the last completed benchmark on the suite, or the pack defaults. */
+export interface BenchmarkEstimateBasis {
+  source: 'last_benchmark' | 'pack_defaults';
+  benchmarkId: string | null;
+  benchmarkName: string | null;
+  completedAt: string | null;
+  /** In words, for the side panel. */
+  description: string;
+  profile: BenchmarkProfileRange;
+  schemaOnlyProfile: BenchmarkProfileRange | null;
+}
+
+export interface BenchmarkEstimateArm {
+  ref: string;
+  label: string;
+  provider: string;
+  model: string | null;
+  mode: BenchmarkArmMode;
+  trials: number;
+  spendUsd: { low: number; high: number };
+  /** False when the arm's model has no price (it adds 0 to the spend). */
+  priced: boolean;
 }
 
 /** `POST /api/benchmarks/estimate` response: trials, spend range and time. */
 export interface BenchmarkEstimate {
+  /** questions × arms × trials per question. */
   trials: number;
+  /** Questions selected (follow-up parents included). */
+  questions: number;
+  trialsPerQuestion: number;
   spendUsd: { low: number; high: number };
   /** False when a model price is unknown: the range is a lower bound. */
   costKnown: boolean;
   durationSeconds: { low: number; high: number };
+  /** The budget the estimate was compared with (the body's, else the setting). */
+  budgetUsd: number;
+  /** The high end of the spend is above the budget: the run may stop early. */
+  mayExceedBudget: boolean;
+  perArm: BenchmarkEstimateArm[];
+  basis: BenchmarkEstimateBasis;
 }
+
+// ─── Trials (GET /api/benchmarks/:id/trials, GET /api/benchmarks/:id/trials/:trialId) ──
+// Shapes copied from `trialSummary` and `getTrial` in
+// apps/api/src/benchmarks/api/benchmarks-api.service.ts (BM.11, #248).
+
+/** A trial's lifecycle: `skipped` covers a cancelled benchmark and a follow-up whose parent failed. */
+export type BenchmarkTrialStatus = 'pending' | 'running' | 'completed' | 'skipped';
+
+/** One row of `GET /api/benchmarks/:id/trials` (in run order). Never a result row. */
+export interface BenchmarkTrialSummary {
+  id: string;
+  benchmarkId: string;
+  questionId: string;
+  category: string;
+  armRef: string;
+  armLabel: string;
+  armMode: BenchmarkArmMode;
+  /** 0-based attempt of this question on this arm. */
+  trialIndex: number;
+  /** Position in the run order. */
+  slot: number;
+  status: BenchmarkTrialStatus;
+  /** Null until judged. */
+  verdict: BenchmarkTrialVerdict | null;
+  failureReason: string | null;
+  expectedOutcome: string | null;
+  outcome: string | null;
+  durationMs: number | null;
+  llmCalls: number | null;
+  costUsd: number | null;
+  costKnown: boolean;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+/** Filters and paging of `GET /api/benchmarks/:id/trials` (`arm` is an arm ref; pageSize 1 to 200, default 50). */
+export interface BenchmarkTrialsQuery {
+  page?: number;
+  pageSize?: number;
+  status?: BenchmarkTrialStatus;
+  verdict?: BenchmarkTrialVerdict;
+  arm?: string;
+  category?: string;
+  question?: string;
+}
+
+export interface BenchmarkTrialListResponse {
+  items: BenchmarkTrialSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** `GET /api/benchmarks/:id/trials/:trialId` (the trial page, #254). */
+export interface BenchmarkTrialDetail extends BenchmarkTrialSummary {
+  /** The named checks of the grading (§8.2). */
+  checks: Array<{ name: string; outcome: string; detail?: string; [key: string]: unknown }>;
+  /** Can hold warehouse literals (`benchmarks:read`). */
+  finalSql: string | null;
+  /** Row counts and the kind of mismatch: never a row. */
+  resultSummary: Record<string, unknown> | null;
+  metrics: {
+    durationMs: number | null;
+    timeToFirstTextMs: number | null;
+    llmCalls: number | null;
+    promptTokens: number | null;
+    completionTokens: number | null;
+    costUsd: number | null;
+    costKnown: boolean;
+    phaseDurationsMs: Record<string, number> | null;
+    revisionsUsed: number | null;
+    retrievalRecall: number | null;
+    guards: unknown;
+    caveatCount: number | null;
+    fallbackOccurred: boolean | null;
+    models: unknown;
+  };
+  /** Null when the suite no longer has the question. */
+  question: {
+    text: string;
+    referenceSql: string | null;
+    expect: unknown;
+    followUpOf: string | null;
+    orderMatters: boolean;
+  } | null;
+  /** The same question across arms and attempts (ids and outcomes only). */
+  siblings: Array<{
+    id: string;
+    armRef: string;
+    armLabel: string;
+    trialIndex: number;
+    status: BenchmarkTrialStatus;
+    verdict: BenchmarkTrialVerdict | null;
+    failureReason: string | null;
+  }>;
+  traceAvailable: boolean;
+  /** Only for a caller who also has `data_agent:read`. */
+  trace: { chatId: string; messageId: string } | null;
+}
+
+/** `GET /api/benchmarks/:id/export?format=`. */
+export type BenchmarkExportFormat = 'json' | 'csv';
 
 /** Live: the page polls every 5 seconds while one of these is true. */
 export function isBenchmarkLive(status: BenchmarkStatus): boolean {
