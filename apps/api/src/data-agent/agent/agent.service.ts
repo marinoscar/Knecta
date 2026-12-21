@@ -424,6 +424,8 @@ export class DataAgentAgentService {
           ? { evidence: explainerOutput.evidence }
           : {}),
         ...(explainerOutput?.metricConformance ? { guards: { metricConformance: explainerOutput.metricConformance } } : {}),
+        // Executed queries (DA4.20): every statement that ran, in run order (never logged)
+        ...(finalState.executedQueries?.length ? { executedQueries: finalState.executedQueries } : {}),
         ...(contextPack.verifiedExamples?.length
           ? { verifiedExamples: contextPack.verifiedExamples.map((e) => ({ id: e.id, score: e.score })) }
           : {}),

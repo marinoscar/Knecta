@@ -26,6 +26,7 @@ import {
   OntologyNotAvailableException,
   isOntologyAvailableForAgent,
 } from './ontology-availability';
+import { shareExecutedQueries } from './agent/executed-queries/recorder';
 
 /**
  * Options of `createChat`. `benchmarkId` marks a chat the benchmark runner
@@ -805,6 +806,9 @@ export class DataAgentService {
     // Evidence receipt (DA4.4): kept without ids, timings or who verified a query
     const evidence = shareEvidence(raw.evidence);
     if (evidence) safeMetadata.evidence = evidence;
+    // Executed queries (DA4.20): sql, kind, origin and row count; no ids or timings
+    const executedQueries = shareExecutedQueries(raw.executedQueries);
+    if (executedQueries) safeMetadata.executedQueries = executedQueries;
     if (raw.caveats !== undefined) safeMetadata.caveats = raw.caveats;
     if (raw.durationMs !== undefined) safeMetadata.durationMs = raw.durationMs;
     if (raw.revisionsUsed !== undefined) safeMetadata.revisionsUsed = raw.revisionsUsed;
