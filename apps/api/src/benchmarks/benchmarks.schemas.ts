@@ -1,0 +1,150 @@
+import { z } from 'zod';
+
+/**
+ * Zod schemas for the JSON columns of the benchmark tables
+ * (docs/specs/BENCHMARKS.md section 12). Every stored document carries or is
+ * validated against these; a reader treats an unparsable value as missing.
+ */
+
+/** Version of the stored `summary` document. Bump on an incompatible change. */
+export const BENCHMARK_SUMMARY_FORMAT_VERSION = 1;
+
+export const ARM_MODES = ['ontology', 'schema_only'] as const;
+export const armModeSchema = z.enum(ARM_MODES);
+export type ArmMode = z.infer<typeof armModeSchema>;
+
+const phaseOverrideSchema = z.object({
+  model: z.string().min(1).max(100).optional(),
+  reasoningLevel: z.string().min(1).max(30).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+});
+
+/** Per-phase model, effort and temperature overrides of one arm. */
+export const armPhasesSchema = z
+  .object({
+    router: phaseOverrideSchema.optional(),
+    planner: phaseOverrideSchema.optional(),
+    sql: phaseOverrideSchema.optional(),
+    repair: phaseOverrideSchema.optional(),
+    verifier: phaseOverrideSchema.optional(),
+    explainer: phaseOverrideSchema.optional(),
+    chart: phaseOverrideSchema.optional(),
+  })
+  .strict();
+
+export const benchmarkArmSchema = z.object({
+  /** Stable reference within the benchmark; used in trial rows and the unique key. */
+  ref: z.string().trim().min(1).max(100),
+  label: z.string().trim().min(1).max(255),
+  provider: z.string().trim().min(1).max(50),
+  model: z.string().trim().min(1).max(100).optional(),
+  mode: armModeSchema.default('ontology'),
+  phases: armPhasesSchema.optional(),
+});
+export type BenchmarkArm = z.infer<typeof benchmarkArmSchema>;
+
+/** `benchmarks.config`. */
+export const benchmarkConfigSchema = z
+  .object({
+    questionIds: z.array(z.string().min(1).max(100)).min(1).max(5000),
+    categories: z.array(z.string().min(1).max(100)).max(200).optional(),
+    arms: z.array(benchmarkArmSchema).min(1).max(20),
+    trialsPerQuestion: z.number().int().min(1).max(10),
+    budgetUsd: z.number().min(0).max(100000),
+    trialTimeoutSeconds: z.number().int().min(10).max(3600),
+    orderSeed: z.number().int(),
+  })
+  .superRefine((cfg, ctx) => {
+    const seen = new Set<string>();
+    cfg.arms.forEach((arm, i) => {
+      if (seen.has(arm.ref)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['arms', i, 'ref'],
+          message: `Duplicate arm ref "${arm.ref}"`,
+        });
+      }
+      seen.add(arm.ref);
+    });
+  });
+export type BenchmarkConfig = z.infer<typeof benchmarkConfigSchema>;
+
+/** One check of a trial: it passed, failed, or could not run (never a silent pass). */
+export const checkOutcomeSchema = z.enum(['passed', 'failed', 'inconclusive', 'skipped']);
+
+export const benchmarkCheckSchema = z.object({
+  name: z.string().min(1).max(100),
+  outcome: checkOutcomeSchema,
+  detail: z.string().max(2000).optional(),
+});
+
+/** `benchmark_trials.checks`. */
+export const benchmarkChecksSchema = z.array(benchmarkCheckSchema).max(100);
+export type BenchmarkChecks = z.infer<typeof benchmarkChecksSchema>;
+
+/** `benchmark_trials.result_summary`: counts and mismatch kind, never row values. */
+export const benchmarkResultSummarySchema = z.object({
+  expectedRowCount: z.number().int().min(0).nullable().optional(),
+  actualRowCount: z.number().int().min(0).nullable().optional(),
+  mismatchKind: z.string().max(100).nullable().optional(),
+});
+export type BenchmarkResultSummary = z.infer<typeof benchmarkResultSummarySchema>;
+
+const armCategoryStatSchema = z.object({
+  trials: z.number().int().min(0),
+  passed: z.number().int().min(0),
+  accuracy: z.number().min(0).max(1).nullable(),
+});
+
+const armSummarySchema = z.object({
+  armRef: z.string(),
+  label: z.string(),
+  trials: z.number().int().min(0),
+  passed: z.number().int().min(0),
+  accuracy: z.number().min(0).max(1).nullable(),
+  llmCalls: z.number().int().min(0),
+  promptTokens: z.number().int().min(0),
+  completionTokens: z.number().int().min(0),
+  costUsd: z.number().min(0),
+  /** False when any call had no price: the cost is "at least". */
+  costKnown: z.boolean(),
+  durationMsP50: z.number().min(0).nullable(),
+  durationMsP95: z.number().min(0).nullable(),
+  byCategory: z.record(z.string(), armCategoryStatSchema).default({}),
+});
+
+/** `benchmarks.summary`: the cached scorecard (versioned). */
+export const benchmarkSummarySchema = z.object({
+  formatVersion: z.literal(BENCHMARK_SUMMARY_FORMAT_VERSION),
+  generatedAt: z.string(),
+  totalTrials: z.number().int().min(0),
+  completedTrials: z.number().int().min(0),
+  erroredTrials: z.number().int().min(0),
+  healthy: z.boolean(),
+  spentUsd: z.number().min(0),
+  costKnown: z.boolean(),
+  arms: z.array(armSummarySchema),
+});
+export type BenchmarkSummary = z.infer<typeof benchmarkSummarySchema>;
+
+/** `benchmark_check_runs.results`: per check and per question. */
+export const benchmarkCheckRunResultsSchema = z.object({
+  checks: z.array(
+    z.object({
+      name: z.string().min(1).max(100),
+      outcome: checkOutcomeSchema,
+      total: z.number().int().min(0),
+      passed: z.number().int().min(0),
+      perQuestion: z
+        .array(
+          z.object({
+            questionId: z.string().min(1).max(100),
+            outcome: checkOutcomeSchema,
+            detail: z.string().max(2000).optional(),
+          }),
+        )
+        .default([]),
+    }),
+  ),
+});
+export type BenchmarkCheckRunResults = z.infer<typeof benchmarkCheckRunResultsSchema>;

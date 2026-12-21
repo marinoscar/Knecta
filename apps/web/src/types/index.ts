@@ -76,6 +76,8 @@ export interface SystemSettings {
   mcp?: McpSystemSettings;
   /** Data Agent settings (epic #108); the API fills defaults. */
   dataAgent?: DataAgentSystemSettings;
+  /** Benchmarks (epic #237); the API fills defaults. */
+  benchmarks?: BenchmarksSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -87,6 +89,25 @@ export interface ValueIndexSettings {
   maxValuesPerField: number;
   maxFieldsPerOntology: number;
   denyPatterns: string[];
+}
+
+export interface BenchmarkPriceOverride {
+  provider: string;
+  model: string;
+  /** USD per million tokens. */
+  inputPerMTok: number;
+  cachedInputPerMTok?: number;
+  outputPerMTok: number;
+}
+
+export interface BenchmarksSystemSettings {
+  enabled: boolean;
+  defaultTrials: number;
+  defaultBudgetUsd: number;
+  trialTimeoutSeconds: number;
+  healthMaxErrorRate: number;
+  maxArms: number;
+  prices?: BenchmarkPriceOverride[];
 }
 
 export interface DataAgentSystemSettings {

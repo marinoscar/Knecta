@@ -6,6 +6,9 @@ import {
   dataAgentSettingsSchema,
   dataAgentSettingsPatchSchema,
   mcpSettingsSchema,
+  benchmarksSettingsSchema,
+  benchmarksSettingsPatchSchema,
+  resolveBenchmarksSettings,
   resolveDataAgentSettings,
   resolveMcpSettings,
   systemSettingsSchema,
@@ -181,5 +184,57 @@ describe('dataAgent guards settings (epic #166)', () => {
       emptyResultProbe: { enabled: false, maxFilters: 3 },
     });
     expect(mergeGuardSettings(current, undefined)).toEqual(current);
+  });
+});
+
+describe('benchmarks settings schema (epic #237)', () => {
+  const defaults = {
+    enabled: true,
+    defaultTrials: 3,
+    defaultBudgetUsd: 20,
+    trialTimeoutSeconds: 180,
+    healthMaxErrorRate: 0.05,
+    maxArms: 6,
+  };
+
+  it('fills defaults; old rows without the block still parse', () => {
+    expect(resolveBenchmarksSettings(undefined)).toEqual(defaults);
+    expect(resolveBenchmarksSettings({ defaultTrials: 5 })).toEqual({ ...defaults, defaultTrials: 5 });
+    expect(systemSettingsSchema.parse({ ui: { allowUserThemeOverride: true }, features: {} }).benchmarks).toBeUndefined();
+  });
+
+  it('enforces bounds', () => {
+    expect(benchmarksSettingsSchema.safeParse({ defaultTrials: 0 }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ defaultTrials: 11 }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ defaultTrials: 10 }).success).toBe(true);
+    expect(benchmarksSettingsSchema.safeParse({ defaultTrials: 1.5 }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ defaultBudgetUsd: -1 }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ healthMaxErrorRate: 1.1 }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ maxArms: 0 }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ trialTimeoutSeconds: 0 }).success).toBe(false);
+  });
+
+  it('accepts price overrides and rejects invalid ones', () => {
+    const prices = [
+      { provider: 'openai', model: 'gpt-x', inputPerMTok: 2.5, cachedInputPerMTok: 1.25, outputPerMTok: 10 },
+      { provider: 'anthropic', model: 'claude-x', inputPerMTok: 3, outputPerMTok: 15 },
+    ];
+    expect(resolveBenchmarksSettings({ prices }).prices).toEqual(prices);
+    expect(benchmarksSettingsSchema.safeParse({ prices: [{ provider: 'p', model: 'm', inputPerMTok: -1, outputPerMTok: 1 }] }).success).toBe(false);
+    expect(benchmarksSettingsSchema.safeParse({ prices: [{ provider: 'p', model: 'm', inputPerMTok: 1 }] }).success).toBe(false);
+  });
+
+  it('an invalid stored block falls back to defaults; the patch form is partial', () => {
+    expect(resolveBenchmarksSettings({ defaultTrials: 99 })).toEqual(defaults);
+    expect(benchmarksSettingsPatchSchema.parse({ maxArms: 4 })).toEqual({ maxArms: 4 });
+  });
+
+  it('is kept by the system settings schema', () => {
+    const parsed = systemSettingsSchema.parse({
+      ui: { allowUserThemeOverride: true },
+      features: {},
+      benchmarks: { defaultTrials: 2 },
+    });
+    expect(parsed.benchmarks).toEqual({ ...defaults, defaultTrials: 2 });
   });
 });
