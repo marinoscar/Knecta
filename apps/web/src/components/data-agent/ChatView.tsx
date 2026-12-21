@@ -35,7 +35,7 @@ import {
   AccountTree as AccountTreeIcon,
 } from '@mui/icons-material';
 import { ChatMessage } from './ChatMessage';
-import { PhaseIndicator } from './PhaseIndicator';
+import { AgentProgressFeed } from './AgentProgressFeed';
 import { StepResultPreview } from './StepResultPreview';
 import type { DataChat, DataChatMessage, DataAgentStreamEvent } from '../../types';
 import { useConfirm } from '../../ui';
@@ -102,6 +102,8 @@ export function ChatView({
   const isCompact = useMediaQuery(theme.breakpoints.down('sm'), { noSsr: true });
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   const closeMore = () => setMoreAnchor(null);
+  // Header buttons are 44 px touch targets on a phone (#357)
+  const touch = { minWidth: { xs: 44, sm: 0 }, minHeight: { xs: 44, sm: 0 } };
   const runFromMenu = (action: () => void) => () => {
     closeMore();
     action();
@@ -180,7 +182,7 @@ export function ChatView({
       <Box
         sx={{
           px: { xs: 1, sm: 2 },
-          py: 1.5,
+          py: { xs: 0.5, sm: 1.5 },
           gap: 1,
           borderBottom: 1,
           borderColor: 'divider',
@@ -196,20 +198,27 @@ export function ChatView({
             size="small"
             onClick={onToggleSidebar}
             aria-label={sidebarOpen ? 'Hide conversations' : 'Show conversations'}
-            sx={{ flexShrink: 0 }}
+            sx={{ flexShrink: 0, ...touch }}
           >
             {sidebarOpen ? <ChevronLeftIcon /> : <MenuIcon />}
           </IconButton>
           <Tooltip title={titleTooltip} enterDelay={500}>
             <Typography
               variant="h6"
-              noWrap
               data-testid="chat-title"
               sx={{
                 // The title is the most important text: the chip (flexShrink 100)
                 // gives way long before it, then it truncates with an ellipsis.
+                // On a phone it wraps to two lines first (#357).
                 flex: '0 1 auto',
                 minWidth: '3rem',
+                overflow: 'hidden',
+                display: '-webkit-box',
+                WebkitBoxOrient: 'vertical',
+                WebkitLineClamp: { xs: 2, sm: 1 },
+                overflowWrap: 'anywhere',
+                lineHeight: { xs: 1.3, sm: 1.6 },
+                fontSize: { xs: '1.05rem', sm: '1.25rem' },
                 cursor: 'pointer',
                 '&:hover': { color: 'primary.main' },
               }}
@@ -218,7 +227,7 @@ export function ChatView({
               {chat.name}
             </Typography>
           </Tooltip>
-          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation" sx={{ flexShrink: 0 }}>
+          <IconButton size="small" onClick={handleEditName} aria-label="Rename conversation" sx={{ flexShrink: 0, ...touch }}>
             <EditIcon fontSize="small" />
           </IconButton>
           {chat.ontology && !isCompact && (
@@ -239,7 +248,7 @@ export function ChatView({
             </Tooltip>
           )}
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0, sm: 0.5 }, flexShrink: 0 }}>
           {onOpenPreferences && !isCompact && (
             <Tooltip title="Agent Preferences">
               <IconButton onClick={onOpenPreferences} size="small" aria-label="Agent Preferences">
@@ -252,7 +261,9 @@ export function ChatView({
             color={insightsPanelOpen ? 'primary' : 'default'}
             title={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
             aria-label={insightsPanelOpen ? 'Hide insights' : 'Show insights'}
+            aria-expanded={insightsPanelOpen}
             size="small"
+            sx={touch}
           >
             <AnalyticsIcon />
           </IconButton>
@@ -265,6 +276,7 @@ export function ChatView({
                 aria-controls={moreAnchor ? 'chat-more-actions' : undefined}
                 aria-expanded={moreAnchor ? 'true' : undefined}
                 onClick={(e) => setMoreAnchor(e.currentTarget)}
+                sx={touch}
               >
                 <MoreVertIcon />
               </IconButton>
@@ -368,6 +380,17 @@ export function ChatView({
               {messages.map((message, index) => {
                 const isSelectable = message.role === 'assistant' && message.status === 'complete' && onMessageSelect;
                 const isSelected = message.id === selectedMessageId;
+                // The stream's events belong to the answer they were sent for (stamped
+                // by useDataChat); unstamped events go to the answer being written.
+                const runFor = streamEvents[0]?.clientMessageId;
+                const feedEvents =
+                  message.role === 'assistant' &&
+                  streamEvents.length > 0 &&
+                  (runFor
+                    ? runFor === message.id
+                    : message.status === 'generating' && index === messages.length - 1)
+                    ? streamEvents
+                    : null;
 
                 return (
                   <Box
@@ -386,6 +409,14 @@ export function ChatView({
                       } : {},
                     }}
                   >
+                    {feedEvents && (
+                      <AgentProgressFeed
+                        events={feedEvents}
+                        isStreaming={isStreaming}
+                        messageStatus={message.status}
+                        totalMs={message.metadata?.durationMs ?? null}
+                      />
+                    )}
                     <ChatMessage
                       message={message}
                       isStreaming={isStreaming}
@@ -422,11 +453,8 @@ export function ChatView({
                       message.status === 'generating' &&
                       index === messages.length - 1 &&
                       streamEvents.length > 0 && (
-                        <>
-                          <PhaseIndicator events={streamEvents} isStreaming={isStreaming} />
-                          {/* Early result tables; the final message replaces them */}
-                          <StepResultPreview events={streamEvents} />
-                        </>
+                        // Early result tables; the final message replaces them
+                        <StepResultPreview events={streamEvents} />
                       )}
                   </Box>
                 );

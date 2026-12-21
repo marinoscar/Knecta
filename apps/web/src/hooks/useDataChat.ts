@@ -194,7 +194,12 @@ export function useDataChat(): UseDataChatResult {
 
             if (part.startsWith('data: ')) {
               try {
-                const event: DataAgentStreamEvent = JSON.parse(part.slice(6));
+                const event: DataAgentStreamEvent = {
+                  ...JSON.parse(part.slice(6)),
+                  // Arrival time and answer, for the progress feed's step timings (#357)
+                  receivedAt: Date.now(),
+                  clientMessageId: assistantMessage.id,
+                };
 
                 // Answer text deltas: buffer and flush in batches. They are not
                 // kept in streamEvents, so a token never re-renders the phases.
