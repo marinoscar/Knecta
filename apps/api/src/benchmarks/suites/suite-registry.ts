@@ -22,16 +22,25 @@ export function packFilePath(manifest: BenchmarkPackManifest, file: keyof Benchm
   return path.join(manifest.dir, manifest.files[file]);
 }
 
+/**
+ * The text of one of a pack's files: built in memory for a generated pack
+ * (`buildFiles`), read from the pack directory otherwise.
+ */
+export function readPackFile(manifest: BenchmarkPackManifest, file: keyof BenchmarkPackManifest['files']): { full: string; text: string } {
+  const full = packFilePath(manifest, file);
+  if (manifest.buildFiles) {
+    return { full: `${manifest.key}:${manifest.files[file]} (generated)`, text: manifest.buildFiles()[file] };
+  }
+  try {
+    return { full, text: fs.readFileSync(full, 'utf8') };
+  } catch (err) {
+    throw new Error(`Suite ${manifest.key}: cannot read ${full}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Read and validate every file of a pack. */
 export function loadPack(manifest: BenchmarkPackManifest): LoadedSuite {
-  const read = (file: keyof BenchmarkPackManifest['files']) => {
-    const full = packFilePath(manifest, file);
-    try {
-      return { full, text: fs.readFileSync(full, 'utf8') };
-    } catch (err) {
-      throw new Error(`Suite ${manifest.key}: cannot read ${full}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+  const read = (file: keyof BenchmarkPackManifest['files']) => readPackFile(manifest, file);
 
   const q = read('questions');
   const questions = parseQuestionsYaml(q.text);
