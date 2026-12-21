@@ -90,6 +90,72 @@ export interface BenchmarkSuiteGenerated {
   errorMessage: string | null;
 }
 
+/** Precision, recall and F1 of one element kind of the generated model against gold (BM.19). */
+export interface BenchmarkGeneratedElementScore {
+  gold: number;
+  generated: number;
+  matched: number;
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  missed: string[];
+  extra: string[];
+}
+
+/** The score of the generated model against the gold one (`semantic-model-score.ts`). */
+export interface BenchmarkGeneratedScore {
+  relationships: BenchmarkGeneratedElementScore;
+  primaryKeys: BenchmarkGeneratedElementScore;
+  metrics: BenchmarkGeneratedElementScore & { status: 'scored' | 'inconclusive'; reason?: string };
+}
+
+/**
+ * `GET /api/benchmarks/suites/:key/generated` (BM.19, spec §4.3): the variant's
+ * status, model and ontology, the agent run with its tokens, the cost, whether
+ * it is stale, and its score against gold. Shape copied from `status` in
+ * apps/api/src/benchmarks/generated/generated-semantics.service.ts. Never a value.
+ */
+export interface BenchmarkGeneratedSemantics {
+  key: string;
+  status: BenchmarkGeneratedStatus;
+  semanticModelId: string | null;
+  ontology: { id: string; status: string; dataAgentEnabled: boolean; builtAt: string } | null;
+  run: {
+    id: string;
+    status: string;
+    promptTokens: number | null;
+    completionTokens: number | null;
+    totalTokens: number | null;
+    llmCalls: number | null;
+    llmProvider: string | null;
+    llmModel: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+  } | null;
+  generatedAt: string | null;
+  /** Why the last generation failed (a previous ready variant may still be in place). */
+  errorMessage: string | null;
+  /** Generated with other settings, suite version or data: a benchmark refuses it until regenerated. */
+  stale: boolean;
+  cacheKey: string | null;
+  currentCacheKey: string | null;
+  /** The settings the variant was generated with. */
+  settings: { suiteVersion: string; dataFingerprint: string | null; provider: string; model: string } | null;
+  usage: { promptTokens: number; completionTokens: number; totalTokens: number; llmCalls: number } | null;
+  /** What the generation cost; `known: false` makes it a lower bound. */
+  cost: { usd: number; known: boolean; unpricedModels: string[] } | null;
+  score: BenchmarkGeneratedScore | null;
+}
+
+/** `POST /api/benchmarks/suites/:key/generated` (202): the variant, and whether a current one was reused. */
+export type BenchmarkGenerateSemanticsResponse = BenchmarkGeneratedSemantics & { reused: boolean };
+
+/** `DELETE /api/benchmarks/suites/:key/generated`. */
+export interface BenchmarkRemoveGeneratedResponse {
+  key: string;
+  removed: boolean;
+}
+
 /** One entry of `GET /api/benchmarks/suites`. */
 export interface BenchmarkSuite {
   /** Stable forever, e.g. `knecta-fixture`. */
@@ -451,7 +517,7 @@ export interface CreateBenchmarkArm {
 /**
  * `POST /api/benchmarks` body (201, status `queued`). Errors: 409
  * `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`,
- * `ONTOLOGY_OUT_OF_DATE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`;
+ * `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`;
  * 403 `BENCHMARKS_DISABLED`. Omitted values take the `benchmarks` settings.
  */
 export interface CreateBenchmarkBody {
@@ -507,6 +573,8 @@ export interface BenchmarkEstimateArm {
   provider: string;
   model: string | null;
   mode: BenchmarkArmMode;
+  /** Null for a schema-only arm (BM.19). Absent from older responses. */
+  semantics?: BenchmarkArmSemantics | null;
   trials: number;
   spendUsd: { low: number; high: number };
   /** False when the arm's model has no price (it adds 0 to the spend). */
