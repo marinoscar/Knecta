@@ -70,6 +70,24 @@ export interface BenchmarkSuiteInstall {
   installedAt: string | null;
   restoredAt: string | null;
   updatedAt: string;
+  /** The generated-semantics variant (BM.19); `status: 'none'` until generated. */
+  generated?: BenchmarkSuiteGenerated;
+}
+
+/** State of a suite's generated-semantics variant (BM.19, spec §4.3). */
+export type BenchmarkGeneratedStatus = 'none' | 'generating' | 'ready' | 'failed';
+
+/**
+ * The `generated` block of a suite install (BM.19): the semantic model made by
+ * Knecta's agent on the suite connection and its ontology (switched off for
+ * the Data Agent). Details, cost and score: `GET /api/benchmarks/suites/:key/generated`.
+ */
+export interface BenchmarkSuiteGenerated {
+  status: BenchmarkGeneratedStatus;
+  semanticModelId: string | null;
+  ontologyId: string | null;
+  generatedAt: string | null;
+  errorMessage: string | null;
 }
 
 /** One entry of `GET /api/benchmarks/suites`. */
@@ -281,8 +299,14 @@ export interface StartBenchmarkChecksBody {
 /** A benchmark's lifecycle. `queued` and `running` are live: poll. */
 export type BenchmarkStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed';
 
-/** The suite's semantics when the benchmark started (§5): factory settings or modified. */
-export type BenchmarkSemanticsState = 'factory' | 'modified';
+/**
+ * The suite's semantics when the benchmark started (§5): factory settings or
+ * modified, or `generated` when every ontology arm used the generated variant (BM.19).
+ */
+export type BenchmarkSemanticsState = 'factory' | 'modified' | 'generated';
+
+/** Semantics of an ontology arm (BM.19): the installed (gold) model or the generated variant. */
+export type BenchmarkArmSemantics = 'gold' | 'generated';
 
 /** One arm: a provider, a model and a mode (with or without the ontology). */
 export interface BenchmarkArmSummary {
@@ -292,6 +316,8 @@ export interface BenchmarkArmSummary {
   provider: string;
   model: string;
   mode: BenchmarkArmMode;
+  /** Gold unless set; null for a schema-only arm (BM.19). Absent from older responses. */
+  semantics?: BenchmarkArmSemantics | null;
 }
 
 export interface BenchmarkListProgress {
@@ -365,7 +391,14 @@ export interface BenchmarkDetail extends BenchmarkListItem {
 export interface CreateBenchmarkBody {
   name: string;
   suite: string;
-  arms: Array<Omit<BenchmarkArmSummary, 'ref' | 'label'> & { label?: string; providerId?: string }>;
+  arms: Array<
+    Omit<BenchmarkArmSummary, 'ref' | 'label' | 'semantics'> & {
+      label?: string;
+      providerId?: string;
+      /** Ontology arms only; default `gold` (BM.19). `generated` needs a current generated variant (409 otherwise). */
+      semantics?: BenchmarkArmSemantics;
+    }
+  >;
   trialsPerQuestion?: number;
   budgetUsd?: number;
   categories?: string[];
@@ -379,6 +412,28 @@ export interface BenchmarkEstimate {
   /** False when a model price is unknown: the range is a lower bound. */
   costKnown: boolean;
   durationSeconds: { low: number; high: number };
+  /** Null unless an arm uses the generated semantics (BM.19). Absent from older responses. */
+  generation?: BenchmarkGenerationEstimate | null;
+}
+
+/**
+ * The generation line of an estimate (BM.19): what generating the suite's
+ * semantic model costs. Kept out of `spendUsd` and the budget: the variant is
+ * generated before the benchmark starts.
+ */
+export interface BenchmarkGenerationEstimate {
+  /** A current variant exists: nothing to generate, costs 0. */
+  cached: boolean;
+  needsGeneration: boolean;
+  /** Expected US dollars; null when there is no basis (never generated). */
+  usd: number | null;
+  /** False when a model price is unknown or there is no basis. */
+  known: boolean;
+  basis: 'cached' | 'last_generation' | 'none';
+  /** Cost of the last generation, when one was recorded. */
+  lastCost: { usd: number; known: boolean } | null;
+  /** Refs of the arms that use the generated semantics. */
+  arms: string[];
 }
 
 /** Live: the page polls every 5 seconds while one of these is true. */
