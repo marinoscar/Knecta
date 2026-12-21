@@ -7,6 +7,7 @@ import { metrics } from '@opentelemetry/api';
 import { BenchmarksService, CONSECUTIVE_ERROR_LIMIT } from '../benchmarks.service';
 import { FakePrisma } from './fake-prisma';
 import { isScorecardCurrent } from '../../scorecard';
+import { computeSemanticsFingerprint } from '../../suites/semantics-fingerprint';
 import type { StartBenchmarkInput } from '../start-benchmark.schema';
 
 type Verdict = 'pass' | 'fail' | 'error';
@@ -144,6 +145,16 @@ describe('BenchmarksService.start', () => {
     });
     expect(row.semanticsState).toBe('modified');
     expect(row.semanticsFingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+    // The same helper the component checks use (BM.11)
+    expect(row.semanticsFingerprint).toBe(
+      computeSemanticsFingerprint({
+        suiteKey: 'knecta-fixture',
+        suiteVersion: '3',
+        modelHash: 'model-1',
+        examplesHash: 'ex-1',
+        dataFingerprint: 'data-1',
+      }),
+    );
     expect(row.commit).toBe('abc1234');
     expect(row.suiteVersion).toBe('3');
     expect(prisma.benchmarkTrial.rows).toHaveLength(TOTAL);

@@ -13,6 +13,8 @@ import { ComponentChecksService } from './checks/component-checks.service';
 import { BenchmarkChecksController } from './benchmark-checks.controller';
 import { BenchmarksService } from './runner/benchmarks.service';
 import { LlmModule } from '../llm/llm.module';
+import { BenchmarksController } from './benchmarks.controller';
+import { BenchmarksApiService } from './api/benchmarks-api.service';
 import { ControlArmService } from './control/control-arm.service';
 import { SemanticModelsModule } from '../semantic-models/semantic-models.module';
 import { GeneratedSemanticsService } from './generated/generated-semantics.service';
@@ -21,7 +23,8 @@ import { GeneratedSemanticsService } from './generated/generated-semantics.servi
  * Benchmarks (epic #237, docs/specs/BENCHMARKS.md). Suites: registry of the
  * built-in packs (BM.3) and install, restore and uninstall (BM.6). The trial
  * executor (BM.8) runs one trial through the product Data Agent, or through
- * the schema-only control arm (BM.18, `control/`; never exported).
+ * the schema-only control arm (BM.18, `control/`; never exported). The HTTP
+ * API of answer benchmarks (BM.11) is `BenchmarksController`.
  */
 @Module({
   imports: [
@@ -34,13 +37,14 @@ import { GeneratedSemanticsService } from './generated/generated-semantics.servi
     LlmModule,
     SemanticModelsModule,
   ],
-  controllers: [BenchmarkSuitesController, BenchmarkChecksController],
+  controllers: [BenchmarkSuitesController, BenchmarkChecksController, BenchmarksController],
   providers: [
     SuiteRegistry,
     SuiteInstallService,
     TrialExecutor,
     BenchmarksService,
     ComponentChecksService,
+    BenchmarksApiService,
     ControlArmService,
     GeneratedSemanticsService,
   ],

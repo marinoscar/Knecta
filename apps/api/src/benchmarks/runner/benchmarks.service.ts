@@ -36,7 +36,7 @@ import {
   OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import { createHash, randomInt } from 'crypto';
+import { randomInt } from 'crypto';
 import { metrics, type Counter } from '@opentelemetry/api';
 import { Prisma, type Benchmark, type BenchmarkTrial } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -44,6 +44,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { LlmService } from '../../llm/llm.service';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { SuiteInstallService } from '../suites/suite-install.service';
+import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
 import type { BenchmarkQuestion } from '../suites/questions';
 import { TrialExecutor, type TrialExecutionResult } from '../trials/trial-executor.service';
 import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
@@ -57,6 +58,7 @@ import {
   type TrialVerdict,
 } from '../scorecard';
 import { planTrialOrder } from './trial-order';
+import { selectBenchmarkQuestions } from './select-questions';
 import { startBenchmarkSchema, type StartBenchmarkInput } from './start-benchmark.schema';
 
 export const LIVE_BENCHMARK_STATUSES = ['queued', 'running'] as const;
@@ -213,7 +215,7 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       });
     }
 
-    const questions = this.selectQuestions(suite.questions, input.questionIds, input.categories);
+    const questions = selectBenchmarkQuestions(suite.questions, input.questionIds, input.categories);
 
     // Arms: 1..maxArms, unique labels, a configured provider.
     if (input.arms.length > bs.maxArms) {
@@ -258,20 +260,14 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
       agentConfigs: { dataAgent: (settings.agentConfigs as any)?.dataAgent ?? {} },
       benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate },
     };
-    const semanticsFingerprint =
-      'sha256:' +
-      createHash('sha256')
-        .update(
-          JSON.stringify({
-            suite: suite.manifest.key,
-            version: suite.manifest.version,
-            model: view.semantics.currentModelHash,
-            examples: view.semantics.currentExamplesHash,
-            data: view.install.dataFingerprint ?? null,
-            ...(generatedInfo ? { generated: generatedInfo.modelHash, generatedCacheKey: generatedInfo.cacheKey } : {}),
-          }),
-        )
-        .digest('hex');
+    const semanticsFingerprint = computeSemanticsFingerprint({
+      suiteKey: suite.manifest.key,
+      suiteVersion: suite.manifest.version,
+      modelHash: view.semantics.currentModelHash,
+      examplesHash: view.semantics.currentExamplesHash,
+      dataFingerprint: view.install.dataFingerprint,
+      generated: generatedInfo ? { modelHash: generatedInfo.modelHash, cacheKey: generatedInfo.cacheKey } : null,
+    });
 
     const benchmark = await this.prisma.$transaction(async (tx) => {
       // Serialise concurrent starts; the live check below then sees committed rows.
@@ -327,42 +323,6 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     this.logger.log(`Benchmark ${benchmark.id} queued: ${planned.length} trials`);
     this.kick(benchmark.id);
     return benchmark;
-  }
-
-  /**
-   * The questions to run, in suite order: the given ids (or the categories, or
-   * all), plus the parent of every follow-up so it can reuse the parent's chat.
-   */
-  private selectQuestions(all: readonly BenchmarkQuestion[], ids?: string[], categories?: string[]): BenchmarkQuestion[] {
-    const byId = new Map(all.map((q) => [q.id, q]));
-    let wanted: Set<string>;
-    if (ids) {
-      const unknown = ids.filter((id) => !byId.has(id));
-      if (unknown.length > 0) throw this.invalid(`Unknown question ids: ${unknown.slice(0, 20).join(', ')}`);
-      wanted = new Set(ids);
-      if (categories) {
-        const cats = new Set(categories);
-        wanted = new Set([...wanted].filter((id) => cats.has(byId.get(id)!.category)));
-      }
-    } else if (categories) {
-      const known = new Set(all.map((q) => q.category as string));
-      const unknown = categories.filter((c) => !known.has(c));
-      if (unknown.length > 0) throw this.invalid(`Unknown categories: ${unknown.join(', ')}`);
-      const cats = new Set(categories);
-      wanted = new Set(all.filter((q) => cats.has(q.category)).map((q) => q.id));
-    } else {
-      wanted = new Set(all.map((q) => q.id));
-    }
-    for (const id of [...wanted]) {
-      let parent = byId.get(id)?.followUpOf;
-      while (parent && byId.has(parent) && !wanted.has(parent)) {
-        wanted.add(parent);
-        parent = byId.get(parent)?.followUpOf;
-      }
-    }
-    const selected = all.filter((q) => wanted.has(q.id));
-    if (selected.length === 0) throw this.invalid('No question selected');
-    return selected;
   }
 
   // ─── Cancel ───────────────────────────────────────────────────────────────

@@ -549,6 +549,18 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `DELETE /api/benchmarks/suites/:key/generated` - Remove the generated model and ontology (`benchmarks:run`)
 - `POST /api/benchmarks/checks` - Run the component checks of a suite in the background (`{ suite }`; 202; `benchmarks:run`; no chat-model call): context-pack recall, join paths, value index matches, semantic model against gold (scores the cached generated variant; `skipped` without one). A check that cannot run is `inconclusive` with a reason; 409 `CHECKS_RUNNING`
 - `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
+- `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which)
+- `GET /api/benchmarks` - List benchmarks, newest first (`benchmarks:read`; `page`, `pageSize`)
+- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds? }`). Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
+- `GET /api/benchmarks/:id` - Settings, status, progress, spend (`benchmarks:read`)
+- `GET /api/benchmarks/:id/trials` - Trials in run order (`benchmarks:read`; filters `status`, `verdict`, `arm`, `category`, `question`; paginated)
+- `GET /api/benchmarks/:id/trials/:trialId` - One trial: checks, final SQL, row counts (never result rows), metrics; `trace` (chat and message of the LLM trace) only when the caller also has `data_agent:read`
+- `GET /api/benchmarks/:id/scorecard` - Scorecard, live while running, cached once ended (`benchmarks:read`)
+- `GET /api/benchmarks/:id/export?format=json|csv` - Scorecard download (`benchmarks:read`; 20 per user per minute, 429; audited `benchmark.exported`)
+- `POST /api/benchmarks/:id/cancel` - Cancel a live benchmark (`benchmarks:run`; 409 `BENCHMARK_NOT_LIVE` once ended)
+- `DELETE /api/benchmarks/:id` - Delete an ended benchmark (`benchmarks:run`; 204; 409 `BENCHMARK_LIVE` while queued or running; `?deleteChats=true` also deletes its trial chats; audited `benchmark.deleted`)
+
+No MCP tool reaches a benchmark (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
 
 Spec: `docs/specs/BENCHMARKS.md`; API: `docs/API.md`, "Benchmarks".
 

@@ -2538,7 +2538,7 @@ Body `{ "suite": "knecta-fixture" }`. Creates a run with status `running` and st
   }
 }
 ```
-`semanticsFingerprint` hashes the suite's semantic model hash, verified examples hash and ontology build; `commit` is `KNECTA_GIT_SHA` (null when not recorded).
+`semanticsFingerprint` hashes the suite key and version, the current semantic model hash, the verified examples hash and the data fingerprint (the same value a benchmark records, `computeSemanticsFingerprint` in `apps/api/src/benchmarks/suites/semantics-fingerprint.ts`); `commit` is `KNECTA_GIT_SHA` (null when not recorded).
 
 **Error Cases:** 400 missing or malformed `suite`; 403 missing `benchmarks:run`; 404 unknown suite; 409 `CHECKS_RUNNING` (a run of the suite is going).
 
@@ -2575,6 +2575,103 @@ A `failed` run has `results.error` and no checks.
 
 ##### GET /benchmarks/checks/:id
 One run, same shape (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404 not found.
+
+#### Answer benchmarks
+
+A benchmark runs every selected question through the product Data Agent once per arm and trial (spec §8), one trial at a time in the background, and grades each trial (`pass`, `fail`, `error`, `skipped`). Shares are fractions between 0 and 1; a Wilson 95% interval is `[low, high]` in the list and `{ low, high }` in the scorecard; money is USD; times are ISO 8601. `costKnown: false` (or `cost.atLeast: true`) means a model had no price, so the figure is a lower bound. No MCP tool reaches any of these routes (`apps/api/test/architecture/mcp-no-benchmarks.spec.ts`).
+
+##### POST /benchmarks/estimate
+Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; **200**; no model is called). Body: the start body below; `name` is optional.
+
+- `trials` = questions (follow-up parents included) × arms × `trialsPerQuestion` (default `benchmarks.defaultTrials`).
+- **Basis**: the median (low end) and 90th percentile (high end) per trial of prompt tokens, completion tokens, model calls and duration of the last `completed` benchmark on the suite (a schema-only arm uses that benchmark's schema-only trials when it had some). With none, the pack defaults (the fixture's reference run). `basis.source` is `last_benchmark` or `pack_defaults`, with `description` in words.
+- **Spend**: per arm, the tokens priced with the price table and `benchmarks.prices` for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
+- **Time**: trials × median (low) and × p90 (high) duration.
+
+**Response (200):**
+```json
+{
+  "data": {
+    "trials": 498,
+    "questions": 83,
+    "trialsPerQuestion": 3,
+    "spendUsd": { "low": 41.2, "high": 63.9 },
+    "costKnown": true,
+    "durationSeconds": { "low": 26139, "high": 38112 },
+    "budgetUsd": 50,
+    "mayExceedBudget": true,
+    "perArm": [{ "ref": "arm-1", "label": "openai · gpt-5.5", "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "trials": 249, "spendUsd": { "low": 20.6, "high": 31.9 }, "priced": true }],
+    "basis": { "source": "pack_defaults", "benchmarkId": null, "benchmarkName": null, "completedAt": null, "description": "...", "profile": { "median": { "promptTokens": 13610, "completionTokens": 4835, "llmCalls": 7, "durationMs": 52488 }, "p90": { "...": 0 }, "sampleTrials": 0 }, "schemaOnlyProfile": null }
+  }
+}
+```
+
+**Error Cases:** 400 invalid body, unknown question id or category (`INVALID_BENCHMARK`); 403; 404 unknown suite.
+
+##### GET /benchmarks?page=&pageSize=
+Benchmarks, newest first (`benchmarks:read`; `pageSize` 1-100, default 20): `{ items, total, page, pageSize, totalPages }`. Each item:
+
+```json
+{
+  "id": "…", "name": "Nightly", "status": "completed",
+  "suiteKey": "knecta-fixture", "suiteVersion": "2", "semanticsState": "factory",
+  "arms": [{ "ref": "arm-1", "label": "GPT", "provider": "openai", "model": "gpt-5.5", "mode": "ontology" }],
+  "progress": { "total": 166, "done": 166, "byVerdict": { "pass": 140, "fail": 20, "error": 2, "skipped": 4 } },
+  "budgetUsd": 20, "spentUsd": 12.4, "costKnown": true,
+  "topArm": { "ref": "arm-1", "label": "GPT", "accuracy": 0.875, "interval": [0.81, 0.92], "provisional": false },
+  "headlineWithheld": false, "headlineWithheldReason": null,
+  "ontologyLift": { "points": 23.5 },
+  "startedAt": "…", "completedAt": "…", "createdAt": "…"
+}
+```
+`arms[].model` is the arm's model, else the provider model of the settings snapshot, else `null`. `topArm` is the first arm in ranking order once a trial is judged (live while running); `ontologyLift` is `null` until a schema-only arm and its ontology twin are measured.
+
+##### POST /benchmarks
+Start a benchmark (`benchmarks:run`; **201**, status `queued`). Body:
+
+```json
+{
+  "name": "Release check",
+  "suite": "knecta-fixture",
+  "categories": ["join_2"],
+  "arms": [
+    { "provider": "openai", "model": "gpt-5.5", "mode": "ontology", "label": "GPT" },
+    { "providerId": "<llm_providers id>", "model": "claude-sonnet-4-5", "mode": "schema_only" }
+  ],
+  "trialsPerQuestion": 3,
+  "budgetUsd": 20,
+  "trialTimeoutSeconds": 180
+}
+```
+`suiteKey` is accepted for `suite`. An arm names `provider` (type or name) or `providerId`; `label` defaults to `<provider> · <model>` (plus ` (control)` for `schema_only`); `ref` defaults to `arm-<n>`; `phases` overrides per phase. Optional `questionIds`, `orderSeed`, `baselineId`. Omitted values take the `benchmarks` settings. The response is the benchmark (as `GET /benchmarks/:id`). Audited as `benchmark.started`.
+
+**Error Cases:** 400 `INVALID_BENCHMARK` (invalid body, unknown question or category, duplicate arm label, more than `benchmarks.maxArms` arms) or `PROVIDER_NOT_CONFIGURED`; 403 missing `benchmarks:run`, or `BENCHMARKS_DISABLED`; 404 unknown suite; 409 `BENCHMARK_RUNNING` (one is queued or running), `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH` or `ONTOLOGY_OUT_OF_DATE`.
+
+##### GET /benchmarks/:id
+The list item plus `trialsPerQuestion`, `questionFilter` (`{ categories }` or `{ questionIds }`; `null` for the whole suite), `errorMessage`, `cancelledAt`, `trialTimeoutSeconds`, `orderSeed`, `commit`, `semanticsFingerprint`, `baselineId`, `userId`, `settingsSnapshot` and `updatedAt` (`benchmarks:read`). **Error Cases:** 400 not a UUID; 404.
+
+##### GET /benchmarks/:id/trials
+Trials in run order (`benchmarks:read`; `pageSize` 1-200, default 50): `{ items, total, page, pageSize, totalPages }`. Filters: `status` (`pending`, `running`, `completed`, `skipped`), `verdict` (`pass`, `fail`, `error`, `skipped`), `arm` (arm ref), `category`, `question` (question id). An item holds ids, arm, trial index, slot, status, verdict, `failureReason`, expected and actual outcome, `durationMs`, `llmCalls`, `costUsd`, `costKnown` and times; no SQL and no result. **Error Cases:** 400 invalid filter; 404.
+
+##### GET /benchmarks/:id/trials/:trialId
+One trial (`benchmarks:read`): the list fields plus `checks` (`[{ name, pass, detail }]`), `finalSql` (it can hold warehouse literals), `resultSummary` (`expectedRowCount`, `actualRowCount`, `mismatchKind`: never a result row), `metrics` (spec §8.3), `question` (`text`, `referenceSql`, `expect`, `followUpOf`, `orderMatters`), `siblings` (the same question across arms and attempts: ids and verdicts) and `traceAvailable`. `trace` (`{ chatId, messageId }`, the full LLM trace) is returned only when the caller also has `data_agent:read`, because prompts can hold value-index values; otherwise it is `null`. **Error Cases:** 404 unknown benchmark, or a trial of another benchmark.
+
+##### GET /benchmarks/:id/scorecard
+The scorecard of spec §9 (`benchmarks:read`): computed live while the benchmark is queued or running, cached in `benchmarks.summary` when it ends (recomputed when the cached one is of another format version). `{ format: "benchmark-scorecard", version, computedAt, trialsPerQuestion, progress, health, arms, categories, matrix, notAlwaysPassed, ontologyLift }`; `arms` are in ranking order, each with accuracy, all-trials-pass, reliability score, cost, latency, model calls, recall, guards, failure and error reasons, ranking and per-category figures.
+
+##### GET /benchmarks/:id/export?format=json|csv
+Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachment (`Content-Disposition: attachment; filename="benchmark-<id>.<ext>"`), not in the `{ data }` envelope.
+
+- `json`: `{ format: "benchmark-export", version: 1, exportedAt, benchmark, scorecard }`; `scorecard` is exactly `GET /benchmarks/:id/scorecard`, `benchmark` exactly `GET /benchmarks/:id`.
+- `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`.
+
+Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
+
+##### POST /benchmarks/:id/cancel
+Cancel a queued or running benchmark (`benchmarks:run`; **200**, the benchmark). Pending and running trials become `skipped` (`cancelled`), the running trial is stopped and the scorecard cached. Idempotent on a cancelled benchmark. Audited as `benchmark.cancelled`. **Error Cases:** 404; 409 `BENCHMARK_NOT_LIVE` (it completed or failed).
+
+##### DELETE /benchmarks/:id?deleteChats=true
+Delete an ended benchmark and its trials (`benchmarks:run`; **204**). With `deleteChats=true` the chats its trials ran in (owned by the benchmark system user) are deleted too; otherwise they stay, unlinked. Audited as `benchmark.deleted` (status, trials, `deleteChats`, `deletedChats`). **Error Cases:** 404; 409 `BENCHMARK_LIVE` (queued or running: cancel it first).
 
 ---
 
@@ -2711,12 +2808,23 @@ Deployed version information. The git commit is the version; there is no product
 | `VERSION_MISMATCH` | 409 | Optimistic concurrency conflict (If-Match header) |
 | `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
 | `SUITE_BUSY` | 409 | The benchmark suite is being installed, reloaded or restored |
+| `BENCHMARK_LIVE` | 409 | The benchmark is queued or running (delete) |
+| `BENCHMARK_NOT_LIVE` | 409 | The benchmark already completed or failed (cancel) |
+| `SUITE_NOT_READY` | 409 | The suite is not installed and ready (start) |
+| `SUITE_VERSION_MISMATCH` | 409 | The installed suite version differs from the pack: restore it (start) |
+| `ONTOLOGY_OUT_OF_DATE` | 409 | The suite's ontology was not built from its current semantic model: rebuild it (start) |
+| `INVALID_BENCHMARK` | 400 | Invalid benchmark body, unknown question or category, duplicate arm label, too many arms |
+| `PROVIDER_NOT_CONFIGURED` | 400 | An arm's LLM provider is not configured or not enabled |
+| `BENCHMARKS_DISABLED` | 403 | `benchmarks.enabled` is off in the system settings |
+| `TOO_MANY_REQUESTS` | 429 | Rate limit reached (benchmark export); see `Retry-After` |
 
 ---
 
 ## Rate Limits
 
 > **Note:** Rate limiting is recommended for production deployments but is not currently implemented in the application. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
+
+Two routes are limited in the API process today: `POST /api/oauth/register` (20 per IP per hour) and `GET /api/benchmarks/:id/export` (20 per user per minute); both answer 429 with `Retry-After`.
 
 **Recommended limits:**
 
