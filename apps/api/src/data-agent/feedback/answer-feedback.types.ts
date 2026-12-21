@@ -209,7 +209,7 @@ export function answerCompletedAuditMeta(input: {
     chatId: input.chatId,
     messageId: input.messageId,
     ontologyId: input.ontologyId,
-    mode: meta.mode === 'research' ? 'research' : 'standard',
+    mode: meta.mode === 'deep_research' ? 'deep_research' : 'standard',
     outcome: answerOutcome(input.status, input.metadata),
     tier: typeof meta.routing?.tier === 'string' ? meta.routing.tier : null,
     llmCalls: typeof meta.llmCallCount === 'number' ? meta.llmCallCount : null,

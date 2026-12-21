@@ -102,8 +102,8 @@ describe('answer feedback helpers (DA4.18)', () => {
 
     it('records research mode and nulls for missing numbers', () => {
       expect(
-        answerCompletedAuditMeta({ chatId: 'c', messageId: 'm', ontologyId: 'o', status: 'failed', metadata: { mode: 'research' } }),
-      ).toMatchObject({ mode: 'research', outcome: 'error', tier: null, llmCalls: null, durationMs: null });
+        answerCompletedAuditMeta({ chatId: 'c', messageId: 'm', ontologyId: 'o', status: 'failed', metadata: { mode: 'deep_research' } }),
+      ).toMatchObject({ mode: 'deep_research', outcome: 'error', tier: null, llmCalls: null, durationMs: null });
     });
   });
 
