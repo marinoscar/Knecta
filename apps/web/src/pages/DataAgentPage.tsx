@@ -12,6 +12,7 @@ import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceS
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
+import { focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
@@ -270,6 +271,18 @@ export default function DataAgentPage() {
     }
   }, [insightsPanelOpen]);
 
+  // "View SQL" on an answer card (DA4.21): the panel for that message, at its SQL section
+  const [sqlFocusRequest, setSqlFocusRequest] = useState(0);
+  const handleViewSql = useCallback((messageId: string) => {
+    setSelectedMessageId(messageId);
+    setInsightsPanelOpen(true);
+    setSqlFocusRequest((n) => n + 1);
+  }, []);
+  useEffect(() => {
+    if (sqlFocusRequest === 0) return undefined;
+    return focusInsightsSql();
+  }, [sqlFocusRequest]);
+
   // Auto-open insights panel when streaming starts (large screens only)
   useEffect(() => {
     if (isStreaming && isLargeScreen) {
@@ -349,6 +362,7 @@ export default function DataAgentPage() {
               onToggleInsightsPanel={() => setInsightsPanelOpen((prev) => !prev)}
               selectedMessageId={selectedMessageId ?? undefined}
               onMessageSelect={handleMessageSelect}
+              onViewSql={handleViewSql}
               onClarificationAnswer={handleClarificationAnswer}
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
@@ -383,6 +397,7 @@ export default function DataAgentPage() {
       {/* Right Pane - Agent Insights */}
       {!showWelcome && isLargeScreen && insightsPanelOpen && (
         <Box
+          data-insights-panel
           sx={{
             width: 360,
             flexShrink: 0,
@@ -409,6 +424,8 @@ export default function DataAgentPage() {
           onClose={() => setInsightsPanelOpen(false)}
           PaperProps={{
             sx: { width: isMediumScreen ? 360 : '100vw' },
+            // Found by "View SQL" (DA4.21, insightsFocus.ts)
+            ...({ 'data-insights-panel': true } as object),
           }}
         >
           <AgentInsightsPanel

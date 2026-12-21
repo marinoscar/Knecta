@@ -41,17 +41,22 @@ export function ChartRenderer({ chartSpec }: ChartRendererProps) {
   switch (chartSpec.type) {
     case 'bar': {
       const isHorizontal = chartSpec.layout === 'horizontal';
+      // The spec's xAxisLabel names the categories and yAxisLabel the values,
+      // whichever way the bars run (build-chart-spec.ts).
+      const longest = Math.max(0, ...(chartSpec.categories || []).map((c) => c.length));
       const bandAxisConfig = {
         data: chartSpec.categories || [],
         scaleType: 'band' as const,
-        label: (isHorizontal ? chartSpec.yAxisLabel : chartSpec.xAxisLabel) ?? undefined,
+        label: chartSpec.xAxisLabel ?? undefined,
+        // Horizontal bars: room for the category names instead of "Per..."
+        ...(isHorizontal ? { width: Math.min(180, Math.max(60, longest * 7 + 36)) } : {}),
       };
       const valueAxisConfig = {
-        label: (isHorizontal ? chartSpec.xAxisLabel : chartSpec.yAxisLabel) ?? undefined,
+        label: chartSpec.yAxisLabel ?? undefined,
       };
       return (
         <Paper sx={containerSx} elevation={0} variant="outlined">
-          <Typography variant="subtitle2" sx={titleSx}>
+          <Typography variant="subtitle2" component="h4" sx={titleSx}>
             {chartSpec.title}
           </Typography>
           <BarChart
@@ -77,7 +82,7 @@ export function ChartRenderer({ chartSpec }: ChartRendererProps) {
     case 'line': {
       return (
         <Paper sx={containerSx} elevation={0} variant="outlined">
-          <Typography variant="subtitle2" sx={titleSx}>
+          <Typography variant="subtitle2" component="h4" sx={titleSx}>
             {chartSpec.title}
           </Typography>
           <LineChart
@@ -109,7 +114,7 @@ export function ChartRenderer({ chartSpec }: ChartRendererProps) {
     case 'pie': {
       return (
         <Paper sx={containerSx} elevation={0} variant="outlined">
-          <Typography variant="subtitle2" sx={titleSx}>
+          <Typography variant="subtitle2" component="h4" sx={titleSx}>
             {chartSpec.title}
           </Typography>
           <PieChart
@@ -139,7 +144,7 @@ export function ChartRenderer({ chartSpec }: ChartRendererProps) {
     case 'scatter': {
       return (
         <Paper sx={containerSx} elevation={0} variant="outlined">
-          <Typography variant="subtitle2" sx={titleSx}>
+          <Typography variant="subtitle2" component="h4" sx={titleSx}>
             {chartSpec.title}
           </Typography>
           <ScatterChart

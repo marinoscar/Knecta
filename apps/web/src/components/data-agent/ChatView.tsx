@@ -59,6 +59,8 @@ interface ChatViewProps {
   onShare?: () => void;
   selectedMessageId?: string;
   onMessageSelect?: (messageId: string) => void;
+  /** "View SQL" on an answer card (DA4.21): open the Insights panel at the SQL section for that message. */
+  onViewSql?: (messageId: string) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
 }
@@ -78,6 +80,7 @@ export function ChatView({
   onShare,
   selectedMessageId,
   onMessageSelect,
+  onViewSql,
   sidebarOpen,
   onToggleSidebar,
 }: ChatViewProps) {
@@ -385,6 +388,7 @@ export function ChatView({
                     <ChatMessage
                       message={message}
                       isStreaming={isStreaming}
+                      onViewSql={onViewSql && message.role === 'assistant' ? () => onViewSql(message.id) : undefined}
                       onMarkVerified={(() => {
                         if (!canVerify || !chat || message.role !== 'assistant' || message.status !== 'complete') return undefined;
                         const sql = executedSqlOf(message);

@@ -1,0 +1,73 @@
+import type { ReactNode } from 'react';
+import { Box, Button, Chip, Tooltip } from '@mui/material';
+import { Code as CodeIcon, Verified as VerifiedIcon } from '@mui/icons-material';
+import type { DataChatMessage } from '../../types';
+import { StatusChip } from '../../ui';
+import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
+
+interface AnswerStatusRowProps {
+  message: DataChatMessage;
+  /** Opens the Insights panel at its SQL section; the button is hidden without it. */
+  onViewSql?: () => void;
+  /** "Mark as verified" (DA2.15), for users with ontologies:write. */
+  onMarkVerified?: () => void;
+  /** Actions on the right of the row (the answer feedback of #351 goes here). */
+  actions?: ReactNode;
+}
+
+/**
+ * The last row of the answer card (DA4.21, #355): verification, dataset count,
+ * the verified-query badge and View SQL on the left; answer actions on the
+ * right. Wraps on a phone; every button is 44 px high.
+ */
+export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }: AnswerStatusRowProps) {
+  const metadata = message.metadata;
+  const status = verificationStatusOf(metadata?.verificationReport);
+  const display = status ? VERIFICATION_STATUS_DISPLAY[status] : null;
+  const datasetCount = metadata?.evidence?.datasets?.length ?? metadata?.datasetsUsed?.length ?? 0;
+  const verified = metadata?.verifiedQueryUsed;
+
+  return (
+    <Box
+      data-testid="answer-status-row"
+      onClick={(e) => e.stopPropagation()}
+      sx={{
+        mt: 1.5,
+        pt: 1.5,
+        borderTop: 1,
+        borderColor: 'divider',
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: 1,
+      }}
+    >
+      {display && <Chip label={display.messageLabel} color={display.color} size="small" variant="outlined" />}
+      {datasetCount > 0 && (
+        <Chip size="small" variant="outlined" label={`${datasetCount} ${datasetCount === 1 ? 'dataset' : 'datasets'}`} />
+      )}
+      {verified && (
+        <Tooltip title={`Follows the verified query “${verified.question}”`}>
+          <span>
+            <StatusChip status="succeeded" label="Based on a verified query" />
+          </span>
+        </Tooltip>
+      )}
+      {onViewSql && (
+        <Button size="small" variant="outlined" startIcon={<CodeIcon />} onClick={onViewSql} sx={{ minHeight: 44 }}>
+          View SQL
+        </Button>
+      )}
+      {onMarkVerified && (
+        <Button size="small" variant="text" startIcon={<VerifiedIcon />} onClick={onMarkVerified} sx={{ minHeight: 44 }}>
+          Mark as verified
+        </Button>
+      )}
+      {actions && (
+        <Box sx={{ ml: { sm: 'auto' }, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }} data-testid="answer-actions">
+          {actions}
+        </Box>
+      )}
+    </Box>
+  );
+}
