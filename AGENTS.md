@@ -517,6 +517,7 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `GET /api/data-agent/chats/:id/share` - Get share status
 - `DELETE /api/data-agent/chats/:id/share` - Revoke share link
 - `GET /api/data-agent/share/:shareToken` - View shared chat (Public)
+- `GET /api/data-agent/ontologies/:id/starter-questions` - At most 6 starter questions for a new chat, built in code: active verified queries' question text (most recently validated first), then "{metric} by {dimension}" templates over the semantic model (`data_agent:read`; 409 `ONTOLOGY_NOT_AVAILABLE` when switched off; empty with `dataAgent.suggestions.enabled` off; never a field value)
 - `GET /api/data-agent/preferences` - List user preferences
 - `POST /api/data-agent/preferences` - Create/update preference
 - `PATCH /api/data-agent/preferences/:id` - Update preference
@@ -556,7 +557,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`; it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
+- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`) and optional `missingConcepts`)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -873,6 +874,7 @@ Both are set when a session opens, before its configuration is locked, and passe
 - `dataAgent.verifiedQueries.threshold` (0.75) and `maxExamples` (3) - Verified examples in prompts
 - `dataAgent.guards.*` (answer-time guards, epic #166; defaults in `settings.schema.ts`): `conceptCoverage.enabled` (true), `ambiguousDate.enabled` (true), `emptyResultProbe.enabled` (true) and `.maxFilters` (4, 1-10), `requirementsCheck.enabled` (false), `answerNumbers.enabled` (false), `information.enabled` (true); the last two stay off until benchmarked
 - `dataAgent.businessOntology.enabled` (false) - Business concepts in grounding, the "Business terms" prompt block, `no_data_yet` refusals and concept definitions on the information route (BO.13); stays off until benchmarked
+- `dataAgent.suggestions.enabled` (true) - Starter questions and up to 3 `metadata.followUps` (`drill`, `compare`, `detail`) under a data answer, built in code with no model call or prompt change (DA4.22); off, the endpoint returns an empty list and no `followUps` is stored
 - `dataAgent.research.*` (Deep research, epic #333; `docs/specs/DATA_AGENT_RESEARCH.md` §6): `enabled` (false), `maxSubQuestions` (8, 1-20), `maxQueries` (20, 1-100), `maxLlmCalls` (40, 5-200), `maxConceptToolCalls` (15, 0-50; concept tool calls of the scope stage), `maxDurationSeconds` (300, 30-1800), `maxParallel` (3, 1-8), `budgetUsd` (2, 0.05-100), `intermediateRowCap` (10000, 100-50000)
 - `agentConfigs.dataAgent.<provider>.phases.<phase>` - `model`, `reasoningLevel`, `temperature` per phase (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`); see `docs/specs/SETTINGS.md`
 

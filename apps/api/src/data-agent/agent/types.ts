@@ -20,6 +20,7 @@ import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
 import type { FanOutClass } from './utils/fan-out';
 import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from './evidence/types';
+import type { FollowUp } from './suggestions/follow-ups';
 import type { ExecutedQuery } from './executed-queries/types';
 
 // ─── Planner Artifacts ───
@@ -481,7 +482,9 @@ export type DataAgentEventType =
   /** Deep research (DA4.11): a sub-question ended, with the budget so far */
   | 'sub_question_complete'
   /** Deep research (DA4.11): a cap or "Answer now" stopped the loop, `{ cap, limit, used, message }` */
-  | 'research_stopped';
+  | 'research_stopped'
+  /** Deep research (DA4.13): a finding with its status decided by corroboration, `{ subQuestionId, finding }` */
+  | 'finding';
 
 // ─── Routing (fast path, DA2.13) ───
 
@@ -632,6 +635,12 @@ export interface DataAgentMessageMetadata {
   executedQueries?: ExecutedQuery[];
   /** Guard outcomes (DA4.4: `metricConformance`); absent when no such guard ran. */
   guards?: MessageGuardOutcomes;
+  /**
+   * Next questions under a data answer (DA4.22): at most 3, built in code
+   * from the evidence and the context pack. Absent when none can be built or
+   * `dataAgent.suggestions.enabled` is off.
+   */
+  followUps?: FollowUp[];
 }
 
 // ─── LLM Tracing ───

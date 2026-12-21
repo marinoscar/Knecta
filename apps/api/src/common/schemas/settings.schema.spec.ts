@@ -131,6 +131,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
     valueIndex,
     verifiedQueries: { threshold: 0.75, maxExamples: 3 },
     evidence: { inPrompt: false },
+    suggestions: { enabled: true },
     fastPath: { enabled: true },
     guards,
     businessOntology: { enabled: false },
@@ -145,6 +146,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
       evidence: { inPrompt: false },
+      suggestions: { enabled: true },
       fastPath: { enabled: true },
       guards,
       businessOntology: { enabled: false },
@@ -170,6 +172,7 @@ describe('dataAgent settings schema (DA2.6)', () => {
       valueIndex,
       verifiedQueries: defaults.verifiedQueries,
       evidence: { inPrompt: false },
+      suggestions: { enabled: true },
       fastPath: { enabled: true },
       guards,
       businessOntology: { enabled: false },
@@ -251,6 +254,16 @@ describe('dataAgent guards settings (epic #166)', () => {
       emptyResultProbe: { enabled: false, maxFilters: 3 },
     });
     expect(mergeGuardSettings(current, undefined)).toEqual(current);
+  });
+});
+
+describe('suggestions settings (DA4.22)', () => {
+  it('defaults on, accepts a partial patch and refuses a wrong type', () => {
+    expect(resolveDataAgentSettings(undefined).suggestions).toEqual({ enabled: true });
+    expect(resolveDataAgentSettings({ suggestions: { enabled: false } }).suggestions).toEqual({ enabled: false });
+    expect(dataAgentSettingsPatchSchema.parse({ suggestions: { enabled: false } }).suggestions).toEqual({ enabled: false });
+    expect(dataAgentSettingsPatchSchema.parse({}).suggestions).toBeUndefined();
+    expect(dataAgentSettingsPatchSchema.safeParse({ suggestions: { enabled: 'no' } }).success).toBe(false);
   });
 });
 

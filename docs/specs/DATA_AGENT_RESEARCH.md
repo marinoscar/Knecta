@@ -269,7 +269,7 @@ interface ResearchFindingRaw {
 
 **Reflection.** Phase key and purpose `research_reflect` (retry `research_reflect_retry`), default effort `low`, a structured-output phase; model `resolveGraphModels(deps).researchReflect`. Output `{ decision, reason, add: [{ text, purpose, dependsOn, concepts }], drop: [ids] }`. The prompt holds the brief (interpretation, population, time scope, concepts with role and status, `noData`), each finding as one line (id, text, outcome, row count, reason), the planned sub-questions, and at most 20 rows of the batch's results (cells cut to 80 characters) wrapped as data like the concept tools' output. No dataset, table, mapping, join or SQL reaches it. Events: `phase_start`, `llm_call_*`, `phase_artifact` (`{ afterSubQuestionIds, decision, added, dropped, fallback }`), `token_update`, `phase_complete`, all with phase `research_reflect` and no `subQuestionId`.
 
-**Budget.** `ResearchBudget.check(kind)` latches the first stop: `user` when the signal aborted, then `maxDurationSeconds` (elapsed from `startedAt`), `budgetUsd` (spend of priced calls), then by kind: a sub-question is refused at `maxSubQuestions`, and also at `maxQueries` or `maxLlmCalls` (it needs at least one of each); a statement at `maxQueries`; a model call at `maxLlmCalls`. `wrapDiscovery` checks and counts each `executeQuery` (the full query, every empty-result probe query, the reconcile query; a dry run is part of its statement and not counted, but is refused after a stop). `wrapTracer` checks each `trace` / `traceStream` call and counts it with its spend (`costOfCall`); a model with no price makes `costKnown` false and adds nothing, so it cannot trip `budgetUsd`. A refused statement or call throws `ResearchBudgetStopError` inside the node, which fails as on any error, so the sub-run ends with what it has. Corroboration (#346) asks the same object (`require('query')`, or its own `wrapDiscovery`). For scope (#342), #348 passes `budget.wrapTracer(tracer)` as the scope tracer, or counts its traces with `budget.recordTraces`. `snapshot()` is the `budget` payload of `sub_question_complete` (`costUsd` null while every call was unpriced).
+**Budget.** `ResearchBudget.check(kind)` latches the first stop: `user` when the signal aborted, then `maxDurationSeconds` (elapsed from `startedAt`), `budgetUsd` (spend of priced calls), then by kind: a sub-question is refused at `maxSubQuestions`, and also at `maxQueries` or `maxLlmCalls` (it needs at least one of each); a statement at `maxQueries`; a model call at `maxLlmCalls`. `wrapDiscovery` checks and counts each `executeQuery` (the full query, every empty-result probe query, the reconcile query; a dry run is part of its statement and not counted, but is refused after a stop). `wrapTracer` checks each `trace` / `traceStream` call and counts it with its spend (`costOfCall`); a model with no price makes `costKnown` false and adds nothing, so it cannot trip `budgetUsd`. A refused statement or call throws `ResearchBudgetStopError` inside the node, which fails as on any error, so the sub-run ends with what it has. Corroboration (#346) uses the same object but not its latched stop: it checks `queries < maxQueries` and counts with `recordQuery()` (see "Corroborate as built"). For scope (#342), #348 passes `budget.wrapTracer(tracer)` as the scope tracer, or counts its traces with `budget.recordTraces`. `snapshot()` is the `budget` payload of `sub_question_complete` (`costUsd` null while every call was unpriced).
 
 **Events.** Inside a sub-run every event the nodes send carries `subQuestionId` (the sub-run wraps `emit`); `llm_call_start` / `llm_call_end` carry it when the run's tracer was built with `tagSubQuestionEvents(emit)` (an `AsyncLocalStorage` holds the current sub-question). The `finding` event is sent by #346 once a `Finding` exists; this stage does not send it.
 
@@ -304,6 +304,57 @@ Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `com
 
 **Logs.** `Combine <sqId>: inputs=<n> reason=<reason> rows=<n> [standalone] in <ms>`: ids, counts and timings, never SQL, a column value or the step's text.
 
+### Corroborate as built (#346)
+
+Code: `apps/api/src/data-agent/agent/research/corroborate.ts` (the stage, the status rule, the primary finding) and `corroboration-sql.ts` (the statements, built in code from the parsed SQL); types `Finding`, `CorroborationCheck`, `CorroborationQuery`, `FindingCorroboration` in `research/types.ts`. No model call. Not wired into a graph yet: the research graph (#348) calls it after the investigate loop with `research.findingsRaw` and hands its findings to the report (#347).
+
+**Signature.**
+
+```ts
+corroborateFindings(findingsRaw: ResearchFindingRaw[], {
+  discoveryService,      // the run's discovery service, NOT wrapped by the budget: corroboration counts its own statements
+  connectionId, databaseName?, databaseType,
+  budget,                // the run's ResearchBudget
+  emit?,                 // phase_start / phase_artifact / phase_complete research_corroborate, and one `finding` per finding
+  onQuery?,              // (query: CorroborationQuery) => void, as each statement ends: #348 appends it to metadata.executedQueries
+}) => Promise<{
+  findings: Finding[];                     // one per raw finding except not_run, in findingsRaw order; primary set
+  corroboration: FindingCorroboration[];   // per finding: { findingId, subQuestionId, status, reason?, totalCheck, secondRoute }
+  queries: CorroborationQuery[];           // the statements that ran, in run order
+  durationMs: number;
+}>
+```
+
+The raw finding gains graph-state fields the stage reads: `pack` (the sub-run's context pack: datasets and metrics), `plan`, `joinPlan` (for the evidence), `requirementsReport` (the sub-run's requirements check) and `answerCheck` (set when a text of the finding was checked; the report, #347). The sub-run returns `joinPlan` and `requirementsReport`.
+
+**Per finding**, one after the other:
+
+1. The sub-run's verification report and guard outcomes are taken as they are. The evidence is built with `buildEvidence` (#337, `includeConcepts: true`), and the stage appends `requirements_check` (`ok`, `failed` when a requirement is unmet, `inconclusive`, `not_applicable` when the sub-question states none the check reads), `answer_numbers` when `answerCheck` is set, `total_check` and `second_route` to `evidence.checks`.
+2. **Total check** (at most one statement). Read from the last statement that ran and has rows (after any repair): `analyzeSql` (#336) must parse it, it must be grouped, with no row limit (top-N) and no `HAVING`; the parse tree of the same grammar then gives the additive measures: `SUM(x)`, `COUNT(*)`, `COUNT(x)` (not `DISTINCT`, not a window), optionally inside `ROUND`, `CAST` or `COALESCE`. The measure's table is the qualifier of its columns, or for `COUNT(*)` of a join the single `measureDatasets` entry of the query spec. Code then builds `SELECT <the measure expressions> FROM <the measure table> [WHERE <the statement's filters>]`: no joins, no grouping, no ordering. The grand total is compared with the sum of the groups of each checked column within 0.5% (relative to the larger magnitude). A join that multiplies rows makes the groups add up to more than the total, one that drops rows to less; the reason gives the ratio (`total_check: the groups of shipping add up to 3.012 times the total computed on orders alone (ratio 3.012); ...`). The printer quotes every identifier; code keeps quotes only on identifiers the statement quoted, so case folding is unchanged (PostgreSQL lower, Snowflake upper).
+   - `not_applicable`: not grouped; a row limit; `HAVING`; no additive measure; a CTE, a set operation, `DISTINCT`, `SELECT *`, a subquery or table function in `FROM`; a filter that reads another table or uses a subquery; a join condition that compares with a value (the total on the measure table alone would then count another population).
+   - `inconclusive`: the statement does not parse (`not_parsed`, so `confirmed` never rests on declared evidence, section 8), the result was cut at its row cap, the statement could not be printed, its dry run or execution failed, a column is not numeric, or no query is left (`budget`).
+3. **Second route** (at most one statement). Only when the statement applies a pack metric as defined (`metricUsage`, `verbatim`) and another pack metric with the same name or a synonym of it is defined on one other dataset: that is how the semantic model states one measure at two grains. Code builds `SELECT <the other metric's expression> AS corroborate_second_route FROM <its dataset's table>` (PostgreSQL, DuckDB and MySQL name `schema.table`, others the full `source`) and compares it with the sum of the finding's column for the measure within 0.5%. No such metric is `not_applicable` ("no second route"), never a failure; so are a statement with `WHERE`, `HAVING`, a row limit, a CTE or `DISTINCT` (the filters cannot be carried to the other dataset), and a result column that does not compute the metric.
+4. **Statements.** Each goes through `runValidatedQuery` (read-only validator, dry run) with no repair and `maxRows` 1. Before each, the stage checks `budget.queries < limits.maxQueries`; a statement that executes counts with `budget.recordQuery()` (a dry run is part of its statement). It does not use `budget.check`, whose latched stop would refuse every statement after a cap or "Answer now": corroboration runs while `maxQueries` has room (section 7). Each executed statement becomes a `CorroborationQuery` in the shape of `metadata.executedQueries` (#353) without its id: `kind: 'corroboration'`, `origin: 'code'`, `engine: 'warehouse'`, `stepId: null`, `subQuestionId`, `findingId`, the exact `sql`, `rowCount`, `truncated`, `durationMs`, `executedAt`, `error?`, plus `check`. A statement refused at its dry run never reached the warehouse and is not recorded.
+
+**Status rule** (`decideFindingStatus`), in this order; `reason` names the check and its detail, the cap or the cannotAnswer reason:
+
+| Status | When |
+|--------|------|
+| `not_answerable` | the outcome is not `answered` (Locate refused, `cannotAnswer`, failed, abandoned) or no step has a result; reason: the cannotAnswer reason, else the raw reason (a cap, the failure), else `no_result` |
+| `inconclusive` | a check failed and the revision did not fix it: verification `failed`, a step error, an unmet requirement, an answer-numbers `fallback`, an evidence check `failed` |
+| `inconclusive` | a corroboration disagreed: `total_check` or `second_route` `failed` (with the ratio) |
+| `inconclusive` | the result was truncated |
+| `inconclusive` | a required check could not run: no verification or a verification that is not `passed`, any evidence check `inconclusive` (a corroboration with reason `budget`, `join_check` on the declaration, `sql_analysis`), a requirement `inconclusive` |
+| `confirmed` | otherwise; `not_applicable` checks and caveat `finding` outcomes do not block it |
+
+`Finding.statement` is the sub-question's text until the report (#347) writes it. `columns`, `rowCount` and `chart` come from the statement's step; `truncated` from the raw finding. `primary` (`pickPrimaryFinding`) is the last `confirmed` finding in `findingsRaw` order (which respects dependencies), else the last `inconclusive` one, else none.
+
+**Events.** `phase_start research_corroborate`, one `finding` per finding (`{ subQuestionId, finding }`, with the status decided here), `phase_artifact` (`{ findings, confirmed, inconclusive, not_answerable, queries, budget }`), `phase_complete`; none carries `subQuestionId` at the top level except `finding`.
+
+**Logs.** Finding and sub-question ids, statuses, check outcomes, counts and timings; never SQL, a value, a ratio's inputs or a sub-question's text.
+
+**Graph test** (`corroborate.graph.spec.ts`, fixture warehouse, real sub-runs): a correct `SUM(o.shipping_cost)` by segment over `orders JOIN customers` is `confirmed` with `total_check` `ok` (`SELECT SUM(o.shipping_cost) AS corroborate_total_1 FROM knecta_bench.orders AS o`) and `second_route` `not_applicable`; the same measure joined through `order_items` (each order's shipping counted once per line, with the lines declared as the measure dataset so the fan-out guard sees a safe tree) passes the sub-run's own checks and is `inconclusive` with the ratio in the reason; with `maxQueries` leaving room for one statement, the second finding's total check is `inconclusive` with reason `budget`.
+
 ### Rules that hold in every stage
 
 - **No model call navigates the physical ontology.** Only stage 1 navigates, and only the business layer (section 4). Datasets, fields, joins and SQL reach a model only through grounding, the concept mappings and the join path resolver.
@@ -311,7 +362,7 @@ Code: `apps/api/src/data-agent/agent/research/combine.ts` (pure helpers and `com
 - **Clarification is not available inside a sub-run.** A `clarify` route becomes an assumption recorded on the finding. The only clarification is the one raised by stage 1 when the brief has `alternatives` (section 10).
 - **Warehouse access is unchanged.** Every statement goes through `runValidatedQuery` (read-only validator, dry run, at most one repair). A DuckDB combine statement goes through `validateReadOnly` and a dry run, and may name only the `finding_<id>` tables.
 - **Python steps are not offered** for combining in a research run.
-- **In a research run `requirementsCheck` and `answerNumbers` run for each finding** whatever their Standard-mode switches say, because the run is not latency-bound. The checks themselves are unchanged.
+- **In a research run `requirementsCheck` and `answerNumbers` run for each finding** whatever their Standard-mode switches say, because the run is not latency-bound. The checks themselves are unchanged. As built (#346): the requirements check runs in every sub-run, and corroboration records its outcome on the finding (`requirements_check`; an unmet requirement makes it `inconclusive`). A sub-run stops before the Explainer, so it writes no text for the answer-numbers check to read: that check runs on the text of the report (#347), and a finding whose text was checked carries `answerCheck`, which corroboration records as `answer_numbers` (a `fallback` makes it `inconclusive`).
 - **Every part of the brief has a reader in a later stage**, and a test asserts it (#343). A field that only a model writes is not added.
 
 ### Sequence of a three-sub-question run
@@ -340,14 +391,14 @@ sequenceDiagram
     Lo->>In: located pack
     In->>Wh: query (runValidatedQuery)
     Wh-->>In: rows
-    In-->>U: finding SQ1, sub_question_complete SQ1
+    In-->>U: sub_question_complete SQ1 (provisional status)
   and SQ2
     API->>Lo: SQ2
     Lo-->>U: sub_question_start SQ2
     Lo->>In: located pack
     In->>Wh: query
     Wh-->>In: rows
-    In-->>U: finding SQ2, sub_question_complete SQ2
+    In-->>U: sub_question_complete SQ2 (provisional status)
   end
   In->>Rf: findings SQ1, SQ2
   Rf-->>API: continue
@@ -356,12 +407,13 @@ sequenceDiagram
   Lo->>In: located pack and SQL of SQ1, SQ2 as CTEs
   In->>Wh: one pushed-down statement
   Wh-->>In: rows
-  In-->>U: finding SQ3, sub_question_complete SQ3
+  In-->>U: sub_question_complete SQ3 (provisional status)
   In->>Rf: findings SQ1 to SQ3
   Rf-->>API: stop (enough evidence)
   API->>Co: raw findings
   Co->>Wh: total check, second route (counted)
-  Co-->>API: status per finding
+  Co-->>U: finding per finding (status decided in code)
+  Co-->>API: findings
   API->>Re: findings, slots, caveats
   Re-->>U: report (streamed text), message_complete
 ```
@@ -566,12 +618,12 @@ The research events are added to the stream of `POST /api/data-agent/chats/:chat
 |---|---|---|
 | `research_brief` | `{ brief: ResearchBrief }` | Once, when scope ends. Shown to the user; the run continues (section 10) |
 | `sub_question_start` | `{ subQuestionId, text, purpose, dependsOn: string[], index: number, total: number }` | When a sub-question starts running (Locate passed) |
-| `finding` | `{ subQuestionId, finding: Finding }` | When a finding is ready. `status` is provisional (`confirmed`, `inconclusive`, `not_answerable` from the sub-run's own checks); the final status arrives with `report` |
+| `finding` | `{ subQuestionId, finding: Finding }` | Once per finding, from Corroborate (#346), with the status decided in code. While the loop runs, `sub_question_complete` carries the provisional status (from the sub-run's own checks); `report` carries the same findings |
 | `sub_question_complete` | `{ subQuestionId, findingId: string \| null, status: FindingStatus, durationMs: number, queries: number, budget: { queries: number, maxQueries: number, llmCalls: number, maxLlmCalls: number, elapsedSeconds: number, costUsd: number \| null } }` | When a sub-question ends, with the budget so far (drives the progress card) |
 | `research_stopped` | `{ cap: ResearchStopReason, limit: number \| null, used: number \| null, message: string }` | At most once, when a cap is reached or "Answer now" is pressed. `cap` names the setting key, or `user`. The run then goes to Corroborate and Report |
 | `report` | `{ report: ResearchReport }` | Once, after corroboration and the code placement of numbers. The report text also streams as `message_chunk` events before it |
 
-Order in a run: `message_start`, `discovery_start`, `discovery_complete` (once, for the starting pack), `phase_start research_scope`, concept tool events, `research_brief`, then per sub-question `sub_question_start`, the reused events, `finding`, `sub_question_complete`, optionally `research_stopped`, `phase_start` for corroborate and report, `message_chunk`s, `report`, `text`, `message_complete`.
+Order in a run: `message_start`, `discovery_start`, `discovery_complete` (once, for the starting pack), `phase_start research_scope`, concept tool events, `research_brief`, then per sub-question `sub_question_start`, the reused events, `sub_question_complete`, optionally `research_stopped`, `phase_start research_corroborate`, one `finding` per finding, `phase_complete research_corroborate`, `phase_start research_report`, `message_chunk`s, `report`, `text`, `message_complete`.
 
 ### Reused events carry `subQuestionId`
 

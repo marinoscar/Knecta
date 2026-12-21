@@ -601,6 +601,27 @@ No LLM call draws a chart. The Planner sets `chartType` (`bar`, `line`, `pie`, `
 
 The `chart` key in the per-phase model settings remains in the schema but nothing reads it any more (section 12).
 
+### Suggested questions (DA4.22, #356)
+
+A user who does not know what to ask gets questions the ontology can answer: starter questions for a new chat and up to three follow-up questions under a data answer. Both are built in code: no model call, no prompt change, no new value in a prompt. `test/architecture/suggestions-no-model.spec.ts` checks that the builders and everything they import reach no LLM or embedding service. Switch: `dataAgent.suggestions.enabled` (default on; [SETTINGS.md](SETTINGS.md)). Off, the endpoint returns an empty list and no `followUps` is stored; answers and prompts are the same either way, so no benchmark is needed.
+
+**Starter questions.** `GET /api/data-agent/ontologies/:id/starter-questions` (`data_agent:read`; 404 for an unknown ontology, 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent) returns `{ ontologyId, questions: [{ text, source }] }`, at most 6 (`StarterQuestionsService`, `ontologies/suggestions/`):
+
+1. `source: "verified_query"`: the question text of the ontology's active verified queries, most recently validated first (never validated last). Read through `VerifiedQueriesService.listActiveQuestions`, a read with no SQL or embedding; `test/architecture/verified-queries.spec.ts` checks the service calls nothing else.
+2. `source: "template"`, while fewer than 6: one "{Metric} by {dimension}" per metric of the semantic model, in model order (`templateQuestions`, `starter-questions.ts`). The metric label is its name in words (`gross_revenue` → "Gross revenue"); the dimension is the metric's first dimension (`firstDimensionOfMetric`, `dimensions.ts`): of the datasets its expression reads, then of the datasets those reach through one declared relationship, the best field by rank (a declared non-time dimension, then a `*_name` field, then a categorical-looking field such as `status`, `segment` or `category`), shown by its label. Keys, identifiers, time fields and fields that a value-index deny pattern matches (`dataAgent.valueIndex.denyPatterns`: email, phone, a person's name and so on) are never a dimension. A metric without one is skipped.
+
+Duplicates (case, spacing and a final "?" ignored) are dropped. Never a value of a field: only names and labels of the model, and the text of verified queries. The templates are cached in memory per ontology and `source_model_hash` (the stored model's update time when no hash is recorded) and deny patterns; the verified questions are read on every call. On the fixture ontology the templates are "Gross revenue by product name", "Net revenue by store name", "Order count by store name", "Units sold by product name", "Average order value by store name", "Gross margin by product name" and "Units on hand by product name".
+
+**Follow-up questions.** After a data answer (one with `metadata.evidence`, not a cannot-answer) the agent service stores `metadata.followUps: [{ text, kind }]`, at most 3, built by `buildFollowUps` (`agent/suggestions/follow-ups.ts`, pure) from the evidence receipt, the context pack's dataset YAML and the rows of the answer's last statement. The measure is the first pack metric in `evidence.metrics` (applied as defined before adapted); without one there are no follow-ups.
+
+| Kind | Built when | Text |
+|---|---|---|
+| `drill` | a dataset the answer read (`evidence.datasets`, YAML from the pack) has a dimension (as above) that is not in the grain | "{Measure} by {dimension}" plus " for {time window}" when the answer has one |
+| `compare` | the time window is a resolved period: one calendar year (`2024`, `calendar year 2024`), a quarter (`Q3 2024`, `2024-Q3`), a month (`March 2024`) or an ISO date range (whole months shift by their month count, otherwise by their length in days). A relative or open window ("last 30 days", "since 2023", "year to date") is not | "{Measure} by {grain} for {previous period}" (`previousPeriod`) |
+| `detail` | the grain is one column, that field is not matched by a deny pattern, and the last statement's result has that column with a top-row value that is text or a number, on one line, at most 80 characters (the value comes from the row the user already sees) | "{Measure} for {grain} \"{value}\"" plus " by {drill dimension}" and the time window |
+
+A kind that cannot be built is omitted; an empty list is not stored. The web renders them as buttons under the answer; choosing one sends it as the next question in Standard mode. MCP `ask_question` returns them as `followUps` ([MCP.md](MCP.md)). Logs hold counts and kinds only (`follow_ups count=... kinds=... messageId=...`, `starter_questions ontology=... verified=... templates=...`): a suggestion can hold a customer's question text or a value of a result row, so it is never logged or audited.
+
 ---
 
 ## 9. Follow-up context
@@ -702,6 +723,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `caveats` | the limitations the answer must state (section 8) | new |
 | `evidence` | the evidence receipt (section 8, DA4.4): concepts, path, mappings, metrics with usage and fingerprint, datasets, columns, joins with their relationship, filters with `resolvedFrom`, time window, grain, queries, verified query, checks, caveats, `source`; data answers only, absent on conversational, information, clarification and cannot-answer messages | new |
 | `guards` | `metricConformance`: `checked`, `verbatim`, `adapted[]`, optional `reason` and `repairRequested[]` (section 8); only with the guard on and on data answers | new |
+| `followUps` | at most 3 `{ text, kind }` (`drill`, `compare`, `detail`) built in code from the evidence and the context pack (section 8, DA4.22); data answers only, absent when none can be built or `dataAgent.suggestions.enabled` is off | new |
 | `dataLineage` | datasets, joins, time window, filters, grain, row count | kept |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
@@ -964,6 +986,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat`, `useAgentPreferences`, `useCha
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
 | SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`) |
+| Suggested questions (DA4.22) | `agent/suggestions/follow-ups.ts`; starter questions in `../ontologies/suggestions/` (`dimensions.ts`, `starter-questions.ts`, `starter-questions.service.ts`) |
 | Fan-out guard and code checks (#116) | `agent/utils/fan-out.ts`, `agent/verification/checks.ts` |
 | Service and controllers | `data-agent.service.ts`, `data-agent.controller.ts`, `agent-stream.controller.ts`, `agent/agent.service.ts` |
 | Answer feedback, review queue, answer audit (DA4.18) | `feedback/` (`answer-feedback.service.ts`, `answer-feedback.controller.ts`, `answer-feedback.types.ts`) |

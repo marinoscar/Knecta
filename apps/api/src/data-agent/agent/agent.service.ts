@@ -24,6 +24,7 @@ import {
 import { buildTurnSummary } from './conversation/turn-summary';
 import { requirementsMetadata } from './utils/question-requirements';
 import { preferencesFromClarification } from './utils/clarification-preferences';
+import { buildFollowUps } from './suggestions/follow-ups';
 
 /**
  * Routing metadata of a message (DA2.13). With the fast path off the Planner
@@ -445,6 +446,19 @@ export class DataAgentAgentService {
       });
       if (turnSummary) metadata.turnSummary = turnSummary;
 
+      // Follow-up questions (DA4.22): built in code from the evidence and the pack, data answers only
+      if (agentSettings.suggestionsEnabled && explainerOutput?.evidence && !finalState.cannotAnswer) {
+        const followUps = buildFollowUps({
+          evidence: explainerOutput.evidence,
+          packDatasets: contextPack.datasets,
+          resultData: finalState.resultData,
+          denyPatterns: agentSettings.valueIndexDenyPatterns,
+        });
+        if (followUps.length > 0) metadata.followUps = followUps;
+        // Kinds and counts only: a follow-up can hold a value of a result row
+        this.logger.log(`follow_ups count=${followUps.length} kinds=${followUps.map((f) => f.kind).join(',') || 'none'} messageId=${messageId}`);
+      }
+
       await this.dataAgentService.updateAssistantMessage(
         messageId,
         finalContent,
@@ -547,6 +561,7 @@ export class DataAgentAgentService {
     guards: GuardSettings;
     valueIndexDenyPatterns: string[];
     evidenceInPrompt: boolean;
+    suggestionsEnabled: boolean;
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     const fallback = {
@@ -555,6 +570,7 @@ export class DataAgentAgentService {
       guards: defaults.guards,
       valueIndexDenyPatterns: defaults.valueIndex.denyPatterns,
       evidenceInPrompt: defaults.evidence.inPrompt,
+      suggestionsEnabled: defaults.suggestions.enabled,
     };
     if (!this.systemSettingsService) {
       return fallback;
@@ -568,6 +584,7 @@ export class DataAgentAgentService {
         guards: dataAgent.guards,
         valueIndexDenyPatterns: dataAgent.valueIndex.denyPatterns,
         evidenceInPrompt: dataAgent.evidence.inPrompt,
+        suggestionsEnabled: dataAgent.suggestions.enabled,
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent settings, using defaults: ${(error as Error).message}`);
