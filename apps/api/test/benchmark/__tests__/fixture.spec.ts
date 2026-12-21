@@ -3,7 +3,7 @@ import { FIXTURE_SCHEMA, TABLE_ORDER, buildFixtureData, insertStatements, sqlLit
 import { buildOsiModel, osiModelFingerprint } from '../../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { loadQuestions } from '../../../src/benchmarks/suites/questions';
 import { QUESTIONS_PATH } from '../lib/pack';
-import { compareResultSets } from '../lib/compare';
+import { compareResultSets } from '../../../src/benchmarks/grading/compare';
 import { looksNonText, selectFieldCandidates } from '../../../src/ontologies/value-index/field-selection';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../src/common/schemas/settings.schema';
 

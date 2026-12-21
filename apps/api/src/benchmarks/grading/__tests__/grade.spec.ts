@@ -1,5 +1,5 @@
-import { gradeRun } from '../lib/grade';
-import { BenchmarkQuestion, ResultSet, RunMetrics } from '../lib/types';
+import { gradeRun } from '../grade';
+import { BenchmarkQuestion, ResultSet, RunMetrics } from '../types';
 
 const metrics = (over: Partial<RunMetrics> = {}): RunMetrics => ({
   durationMs: 1,

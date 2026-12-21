@@ -16,9 +16,9 @@ import { checkEnvironment, benchmarkProvider } from './lib/env';
 import { loadQuestions, selectQuestions } from '../../src/benchmarks/suites/questions';
 import { QUESTIONS_PATH, VERIFIED_QUERIES_PATH } from './lib/pack';
 import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } from './lib/report';
-import { computeRunMetrics, countQueryCalls } from './lib/metrics';
-import { gradeRun } from './lib/grade';
-import { extractReferenceTables, retrievalRecall } from './lib/retrieval';
+import { computeRunMetrics, countQueryCalls } from '../../src/benchmarks/grading/metrics';
+import { gradeRun } from '../../src/benchmarks/grading/grade';
+import { extractReferenceTables, retrievalRecall } from '../../src/benchmarks/grading/retrieval';
 import { BenchmarkQuestion, BenchmarkReport, QuestionResult, ResultSet, RunResult, TimedEvent, TraceRow } from './lib/types';
 
 function readReport(file: string): BenchmarkReport {

@@ -1,9 +1,12 @@
-import { extractReferenceTables, retrievalRecall, retrievedTablesFromEvents, tableKey } from '../lib/retrieval';
-import { loadQuestions, referencedTables } from '../../../src/benchmarks/suites/questions';
-import { QUESTIONS_PATH } from '../lib/pack';
-import { FIXTURE_SCHEMA } from '../../../src/benchmarks/packs/knecta-fixture/data';
-import { computeRunMetrics } from '../lib/metrics';
-import { TimedEvent } from '../lib/types';
+import { extractReferenceTables, retrievalRecall, retrievedTablesFromEvents, tableKey } from '../retrieval';
+import { loadQuestions, referencedTables } from '../../suites/questions';
+import { KNECTA_FIXTURE_PACK } from '../../packs/knecta-fixture/pack';
+import { packFilePath } from '../../suites/suite-registry';
+import { FIXTURE_SCHEMA } from '../../packs/knecta-fixture/data';
+import { computeRunMetrics } from '../metrics';
+import { TimedEvent } from '../types';
+
+const QUESTIONS_PATH = packFilePath(KNECTA_FIXTURE_PACK, 'questions');
 
 describe('extractReferenceTables', () => {
   it('reads FROM and JOIN targets, qualified or not, quoted or not', () => {
