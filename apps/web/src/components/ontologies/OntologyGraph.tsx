@@ -1,7 +1,8 @@
 import { useMemo, useRef, useEffect, useState } from 'react';
 import { Box, Paper, Typography, useTheme } from '@mui/material';
 import ForceGraph2D from 'react-force-graph-2d';
-import type { OntologyGraph, GraphNode } from '../../types';
+import type { OntologyGraph, GraphNode, GraphEdge } from '../../types';
+import { buildElements } from './graph/graphModel';
 
 interface OntologyGraphProps {
   graph: OntologyGraph;
@@ -58,18 +59,17 @@ export function OntologyGraph({ graph, onNodeClick, showFields = false, showMetr
 
   // Transform graph data to react-force-graph-2d format
   const graphData = useMemo(() => {
-    const filteredNodes = graph.nodes.filter(
-      n => n.label === 'Dataset' || (n.label === 'Field' && showFields) || (n.label === 'Metric' && showMetrics),
-    );
-
-    const nodeIds = new Set(filteredNodes.map(n => n.id));
-    const filteredEdges = graph.edges.filter(e => nodeIds.has(e.source) && nodeIds.has(e.target));
+    const elements = buildElements(graph, { showFields, showMetrics });
+    const filteredNodes = elements
+      .filter(el => el.group === 'nodes')
+      .map(el => ({ node: el.data.graphNode as GraphNode, displayLabel: el.data.displayLabel as string }));
+    const filteredEdges = elements.filter(el => el.group === 'edges').map(el => el.data.graphEdge as GraphEdge);
 
     return {
-      nodes: filteredNodes.map(n => ({
+      nodes: filteredNodes.map(({ node: n, displayLabel }) => ({
         id: n.id,
         name: n.name,
-        displayLabel: (n.properties.label as string) || n.name,
+        displayLabel,
         label: n.label,
         color:
           n.label === 'Dataset'
