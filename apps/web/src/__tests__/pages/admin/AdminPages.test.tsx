@@ -25,7 +25,7 @@ import { AllowlistTable } from '../../../components/admin/AllowlistTable';
 import { LlmProviderSettings } from '../../../components/admin/LlmProviderSettings';
 
 const PAGES = [
-  { name: 'Users', Page: UsersPage, testId: 'user-list', Component: UserList, description: 'Roles and activation of everyone who has signed in.' },
+  { name: 'Users', Page: UsersPage, testId: 'user-list', Component: UserList, description: 'Add people, see how each one signs in, and help someone who is locked out.' },
   { name: 'Allowlist', Page: AllowlistPage, testId: 'allowlist-table', Component: AllowlistTable, description: 'The email addresses allowed to sign in.' },
   { name: 'LLM providers', Page: LlmProvidersPage, testId: 'llm-providers', Component: LlmProviderSettings, description: 'Add, test and choose the default AI providers.' },
 ] as const;

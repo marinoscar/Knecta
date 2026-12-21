@@ -16,6 +16,13 @@ export interface CredentialStatus {
   locked: boolean;
 }
 
+/** Credential counts across all users (never a row). */
+export interface CredentialCountSummary {
+  withPassword: number;
+  locked: number;
+  mustChange: number;
+}
+
 /**
  * Internal record used by the sign-in in this folder only. It carries the
  * encoded hash, so it never leaves `auth/password/`.
@@ -239,6 +246,20 @@ export class CredentialService {
       select: { mustChange: true },
     });
     return row?.mustChange === true;
+  }
+
+  /**
+   * Counts for the administrator's Authentication page (AUTH.10): users with
+   * a password, locked now (`locked_until` in the future) and required to
+   * choose a new one. Counts only; no row leaves this service.
+   */
+  async countSummary(now: Date = new Date()): Promise<CredentialCountSummary> {
+    const [withPassword, locked, mustChange] = await Promise.all([
+      this.prisma.userCredential.count(),
+      this.prisma.userCredential.count({ where: { lockedUntil: { gt: now } } }),
+      this.prisma.userCredential.count({ where: { mustChange: true } }),
+    ]);
+    return { withPassword, locked, mustChange };
   }
 
   /** The `local` identity (provider subject = the user id), created once. */

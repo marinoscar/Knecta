@@ -31,6 +31,13 @@ function fakePrisma() {
         Object.assign(row, data);
         return { count: 1 };
       }),
+      count: jest.fn(async ({ where }: any = {}) =>
+        [...credentials.values()].filter((row) => {
+          if (where?.mustChange !== undefined && row.mustChange !== where.mustChange) return false;
+          if (where?.lockedUntil?.gt && !(row.lockedUntil && row.lockedUntil > where.lockedUntil.gt)) return false;
+          return true;
+        }).length,
+      ),
     },
     userIdentity: {
       upsert: jest.fn(async ({ where, create }: any) => {
@@ -155,5 +162,18 @@ describe('CredentialService', () => {
     await expect(service.mustChange(user.id)).resolves.toBe(false);
     await expect(service.requireChange(user.id)).resolves.toBe(true);
     await expect(service.mustChange(user.id)).resolves.toBe(true);
+  });
+
+  it('countSummary counts passwords, current locks and required changes, never returning a row', async () => {
+    const { prisma, credentials } = fakePrisma();
+    const service = new CredentialService(prisma, hasher);
+    const now = new Date('2026-12-21T12:00:00Z');
+    credentials.set('a', { userId: 'a', passwordHash: 'h', mustChange: true, lockedUntil: null });
+    credentials.set('b', { userId: 'b', passwordHash: 'h', mustChange: false, lockedUntil: new Date(now.getTime() + 60_000) });
+    credentials.set('c', { userId: 'c', passwordHash: 'h', mustChange: false, lockedUntil: new Date(now.getTime() - 60_000) });
+    const summary = await service.countSummary(now);
+    expect(summary).toEqual({ withPassword: 3, locked: 1, mustChange: 1 });
+    expect(JSON.stringify(summary)).not.toContain('passwordHash');
+    expect(prisma.userCredential.count).toHaveBeenCalledWith({ where: { lockedUntil: { gt: now } } });
   });
 });
