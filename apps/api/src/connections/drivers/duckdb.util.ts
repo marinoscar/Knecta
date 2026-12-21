@@ -30,6 +30,46 @@ export interface DuckDBSessionOptions {
 }
 
 // ==========================================
+// SQL string literals and session limits
+// ==========================================
+
+/**
+ * A SQL string literal: the value in single quotes, each single quote doubled
+ * (finding D2 of epic #333). Every value interpolated into a DuckDB statement
+ * (credentials, endpoints, URIs, settings) goes through it.
+ */
+export function sqlString(value: string): string {
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/** A quoted SQL identifier: the name in double quotes, each double quote doubled. */
+export function sqlIdentifier(name: string): string {
+  return `"${String(name).replace(/"/g, '""')}"`;
+}
+
+/** Default `memory_limit` of a DuckDB session (`DUCKDB_MEMORY_LIMIT`). */
+export const DEFAULT_DUCKDB_MEMORY_LIMIT = '1GB';
+/** Default `threads` of a DuckDB session (`DUCKDB_THREADS`). */
+export const DEFAULT_DUCKDB_THREADS = 2;
+
+const MEMORY_LIMIT_PATTERN = /^\d+(\.\d+)?\s*(B|KB|MB|GB|TB|KIB|MIB|GIB|TIB)$/i;
+
+/**
+ * Memory and thread limits of every DuckDB session (finding D1 of epic #333),
+ * from `DUCKDB_MEMORY_LIMIT` (default `1GB`) and `DUCKDB_THREADS` (default 2).
+ * A value that is not a size (`512MB`, `1.5GB`) or a whole number from 1 to 64
+ * falls back to the default, so a typo cannot lift the limit.
+ */
+export function duckdbLimits(env: NodeJS.ProcessEnv = process.env): { memoryLimit: string; threads: number } {
+  const rawMemory = (env.DUCKDB_MEMORY_LIMIT ?? '').trim();
+  const memoryLimit = MEMORY_LIMIT_PATTERN.test(rawMemory) ? rawMemory.replace(/\s+/g, '') : DEFAULT_DUCKDB_MEMORY_LIMIT;
+  const rawThreads = (env.DUCKDB_THREADS ?? '').trim();
+  const parsed = /^\d+$/.test(rawThreads) ? Number(rawThreads) : NaN;
+  const threads = Number.isInteger(parsed) && parsed >= 1 && parsed <= 64 ? parsed : DEFAULT_DUCKDB_THREADS;
+  return { memoryLimit, threads };
+}
+
+// ==========================================
 // Read-only SQL guard
 // ==========================================
 
@@ -124,16 +164,52 @@ export class DuckDBSession {
   // ----------------------------------------
 
   /**
-   * Creates an in-memory DuckDB instance, installs the appropriate cloud
-   * extension, and configures credentials.
+   * Creates an in-memory DuckDB instance, sets its memory and thread limits,
+   * installs the appropriate cloud extension, and configures credentials.
    */
   static async create(options: DuckDBSessionOptions): Promise<DuckDBSession> {
+    const session = await DuckDBSession.open();
+    try {
+      await session.configureCredentials(options);
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+    return session;
+  }
+
+  /**
+   * Creates an in-memory DuckDB instance with its memory and thread limits
+   * and no cloud extension or credentials: the research combine step (#345)
+   * registers the complete results of earlier findings in it, then locks it
+   * down before the model-written statement runs.
+   */
+  static async createInMemory(): Promise<DuckDBSession> {
+    return DuckDBSession.open();
+  }
+
+  private static async open(): Promise<DuckDBSession> {
     const duckdb = loadDuckDB();
     const db = new duckdb.Database(':memory:');
     const conn = db.connect();
     const session = new DuckDBSession(db, conn);
-    await session.configureCredentials(options);
+    try {
+      await session.applyLimits();
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
     return session;
+  }
+
+  /**
+   * Memory and thread limits (finding D1), set first so they hold before any
+   * view, table or statement, and before `lockDown` locks the configuration.
+   */
+  private async applyLimits(): Promise<void> {
+    const { memoryLimit, threads } = duckdbLimits();
+    await this.exec(`SET memory_limit = ${sqlString(memoryLimit)};`);
+    await this.exec(`SET threads = ${threads};`);
   }
 
   // ----------------------------------------
@@ -146,14 +222,14 @@ export class DuckDBSession {
 
       await this.exec('INSTALL httpfs;');
       await this.exec('LOAD httpfs;');
-      await this.exec(`SET s3_region='${creds.region}';`);
-      await this.exec(`SET s3_access_key_id='${creds.accessKeyId}';`);
-      await this.exec(`SET s3_secret_access_key='${creds.secretAccessKey}';`);
+      await this.exec(`SET s3_region=${sqlString(creds.region)};`);
+      await this.exec(`SET s3_access_key_id=${sqlString(creds.accessKeyId)};`);
+      await this.exec(`SET s3_secret_access_key=${sqlString(creds.secretAccessKey)};`);
 
       if (creds.endpointUrl) {
         // Strip protocol — DuckDB expects only the hostname (+ optional port)
         const host = new URL(creds.endpointUrl).host;
-        await this.exec(`SET s3_endpoint='${host}';`);
+        await this.exec(`SET s3_endpoint=${sqlString(host)};`);
         await this.exec(`SET s3_url_style='path';`);
         await this.exec(`SET s3_use_ssl=true;`);
       }
@@ -170,8 +246,8 @@ export class DuckDBSession {
           `CREATE SECRET azure_secret (` +
             `TYPE AZURE, ` +
             `PROVIDER SERVICE_PRINCIPAL, ` +
-            `ACCOUNT_NAME '${creds.accountName}', ` +
-            `SAS_TOKEN '${creds.sasToken}'` +
+            `ACCOUNT_NAME ${sqlString(creds.accountName)}, ` +
+            `SAS_TOKEN ${sqlString(creds.sasToken)}` +
             `);`,
         );
       } else {
@@ -181,7 +257,7 @@ export class DuckDBSession {
           `AccountName=${creds.accountName};` +
           `AccountKey=${creds.accountKey ?? ''};` +
           `EndpointSuffix=core.windows.net`;
-        await this.exec(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING '${connStr}');`);
+        await this.exec(`CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(connStr)});`);
       }
     }
   }
@@ -197,7 +273,7 @@ export class DuckDBSession {
    * @param parquetUri - Full URI of the Parquet file (e.g. s3://bucket/path/file.parquet)
    */
   async registerView(viewName: string, parquetUri: string): Promise<void> {
-    const readExpr = `read_parquet('${parquetUri}')`;
+    const readExpr = `read_parquet(${sqlString(parquetUri)})`;
     await this.exec(`CREATE OR REPLACE TEMP VIEW "${viewName}" AS SELECT * FROM ${readExpr};`);
   }
 
@@ -210,7 +286,7 @@ export class DuckDBSession {
    *                   (e.g. s3://bucket/path/folder/**\/*.parquet)
    */
   async registerPartitionedView(viewName: string, globUri: string): Promise<void> {
-    const readExpr = `read_parquet('${globUri}', hive_partitioning=true)`;
+    const readExpr = `read_parquet(${sqlString(globUri)}, hive_partitioning=true)`;
     await this.exec(`CREATE OR REPLACE TEMP VIEW "${viewName}" AS SELECT * FROM ${readExpr};`);
   }
 
