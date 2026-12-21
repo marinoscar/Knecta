@@ -524,6 +524,23 @@ describe('DataAgentAgentService', () => {
       );
     });
 
+    it('passes a benchmark hold-out to the context pack only when one is given (BM.20)', async () => {
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+        excludeVerifiedQueryIds: ['vq-under-test'],
+      });
+      expect(mockGroundingService.buildContextPack.mock.calls[0][4]).toEqual({
+        databaseType: 'postgresql',
+        excludeVerifiedQueryIds: ['vq-under-test'],
+      });
+
+      mockGroundingService.buildContextPack.mockClear();
+      await service.executeAgent(mockChatId, mockMessageId, 'q', mockUserId, jest.fn(), undefined, undefined, false, {
+        excludeVerifiedQueryIds: [],
+      });
+      // An empty list is the same call as a normal chat's
+      expect(mockGroundingService.buildContextPack.mock.calls[0][4]).toEqual({ databaseType: 'postgresql' });
+    });
+
     it('should emit discovery_complete with the existing fields plus the pack timings and retrieval', async () => {
       const onEvent = jest.fn();
 

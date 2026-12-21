@@ -11,6 +11,7 @@ import { useState, type ReactNode } from 'react';
 import { BenchmarksTable } from '../../components/benchmarks/BenchmarksTable';
 import { ComponentChecksSection } from '../../components/benchmarks/ComponentChecksSection';
 import { SuitesSection } from '../../components/benchmarks/SuitesSection';
+import { OntologySuitesSection } from '../../components/benchmarks/OntologySuitesSection';
 import { SettingsPage } from '../../components/settings/SettingsPage';
 import { settingsCard } from '../../components/settings/registry';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
@@ -39,7 +40,7 @@ export default function BenchmarksPage() {
   const { hasPermission } = usePermissions();
   const canRun = hasPermission('benchmarks:run');
   const canInstall = canRun && hasPermission('ontologies:write');
-  const { suites, benchmarks, checks, checksSuite, live, reload, setChecks } = useBenchmarksOverview();
+  const { suites, ontologySuites, benchmarks, checks, checksSuite, live, reload, setChecks } = useBenchmarksOverview();
   const { succeed, fail, feedback } = useSaveFeedback();
   const [installing, setInstalling] = useState<string | null>(null);
   const [startingChecks, setStartingChecks] = useState(false);
@@ -168,6 +169,7 @@ export default function BenchmarksPage() {
           ) : (
             <SuitesSection suites={suites.data ?? []} canInstall={canInstall} installing={installing} onInstall={(key) => void install(key)} />
           )}
+          <OntologySuitesSection suites={ontologySuites.data ?? []} />
         </Section>
       </Stack>
       {feedback}

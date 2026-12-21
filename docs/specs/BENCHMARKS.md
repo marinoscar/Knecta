@@ -160,6 +160,19 @@ apps/api/src/benchmarks/packs/knecta-scale/
 - **Tests.** `test/benchmark/__tests__/scale-pack.spec.ts`: determinism, shape, model against DDL, category and domain spread, every join a declared relationship with the table count its category names, every reference SQL and verified example runs on a DuckDB copy and returns a non-null row, every metric expression runs. `test/benchmark-scale.pg.integration.spec.ts` (opt-in, `BENCHMARK_SCALE_IT=1`): data load, install, component checks, edit and restore on a real PostgreSQL and Neo4j with fake embeddings.
 - **Measured** (dev container, local PostgreSQL 16 and Neo4j 5.26, fake embeddings, 2026-12-21): data load 1.5 s (83,068 rows; DuckDB copy about 5 s); full install 8.5 to 9.7 s (database, login, model, ontology with embeddings, value index, examples); restore 10.4 s. Component checks: context-pack recall 134/156 questions fully covered (mean recall 0.957, strict recall 0.859, mean pack 16.7 datasets and 8,324 tokens; by category, fully covered: single_table 32/32, join_2 24/24, join_3_4 19/24, join_5 3/12, bridge 8/12, ambiguous_join 12/16, metric 16/16, filter_literal 12/12, time 8/8); join paths 117/117 exact; value index 19/19 recall, precision 0.19. With fake embeddings retrieval leans on names and the graph; a real embedding provider will give other numbers. No answer benchmark was run on the pack (no LLM key).
 
+### 4.3 Your ontology (BM.20, #257)
+
+Implementation: `apps/api/src/benchmarks/own-ontology/` (`ontology-suite.ts`, `own-ontology-suite.service.ts`, `read-only-query.ts`).
+
+- **Suite key** `ontology:<ontologyId>`. Questions: the ontology's active verified queries (question and SQL), question id = verified query id, category `verified` (not a pack category). **Version**: `vq:` plus the first 32 hex characters of a SHA-256 over the selected queries (id, question, SQL), sorted by id; `semantics_state` is `own`; the semantics fingerprint hashes the key, the version, the current semantic model and the ontology's verified queries, with no data fingerprint (nothing is copied).
+- **Listing.** `GET /api/benchmarks/suites` appends, for a caller who also has `ontologies:read`, each `ready` ontology that is not a built-in suite's (kind `ontology`), with its active verified query count; it is `available` from **5** (`MIN_VERIFIED_QUERIES`); otherwise `state` is `too_few_verified_queries` (the Benchmarks page says how to add more) or `ontology_out_of_date`. `?kind=built_in|ontology` narrows the list.
+- **Start** needs `benchmarks:run` and `ontologies:read`, a ready ontology, at least 5 active verified queries, and an ontology whose recorded build hash equals its model's (an ontology built before hashes were recorded is accepted). `schema_only` arms are refused: there is no frozen schema dump. Audit meta holds ids and counts, never a question.
+- **Each trial** reads its verified query again; if the selected queries no longer hash to the benchmark's version (edited, disabled or deleted after the start), the trial is an `error` (`grader_error`) rather than graded against another reference.
+- **Hold-out.** The query under test is passed as `excludeVerifiedQueryIds` through `executeAgent` to `GroundingService.buildContextPack` and `VerifiedQueriesService.findSimilar`, so it never reaches its own trial's prompt. Nothing stored changes; a normal chat's call is unchanged.
+- **Reference SQL** runs first, on the ontology's connection, through `runValidatedQuery` (no repair), with the trial row cap. A failure (dry run, execution, row cap) is an `error` verdict with reason `reference_error` and a failed `reference` check holding the error, recorded for every arm, and the agent is not called; a connection failure is `warehouse_unreachable`. The final SQL is re-run the same way. Errors raised while a statement ran have quoted text removed (they can quote a value read). Rows are compared in memory only.
+- **Availability.** It works on an ontology switched off in the Data Agent (§6: the trial executor's bypass).
+- The trial page does not show the question or reference SQL of an ontology suite (`question: null`); they stay on the ontology's Verified queries tab.
+
 ## 5. Editing the suite and restoring factory settings
 
 ![Suite page: layers, changes from factory, restore](../benchmarks/screens/06-suite-factory-settings.png)
@@ -274,6 +287,8 @@ Verdicts:
 | `skipped` | Cancelled, budget reached, or the run stopped after repeated errors | No |
 
 Result rows of a customer suite are compared in memory and never stored; the trial keeps row counts and the kind of mismatch only. No value is logged or audited.
+
+An ontology suite (§4.3) adds the `reference` check and the error reason `reference_error`: its reference SQL is the owner's verified query, run before the agent; when it fails, the trial is an `error` whatever the arm, and no model is called.
 
 ### 8.3 Metrics per trial
 
@@ -397,7 +412,7 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 
 | Route | Permission | Notes |
 |---|---|---|
-| `GET /api/benchmarks/suites` | read | Built-in, installed and available suites with state |
+| `GET /api/benchmarks/suites` | read (+ `ontologies:read` for ontology suites) | Built-in suites with state, then ontology suites `ontology:<id>` (§4.3); `?kind=built_in\|ontology` |
 | `GET /api/benchmarks/suites/:key` | read | Layers, counts, factory or modified |
 | `GET /api/benchmarks/suites/:key/changes` | read | Differences from factory |
 | `GET /api/benchmarks/suites/:key/questions` | read | Questions and categories; reference SQL included |
@@ -409,8 +424,8 @@ Permissions: `benchmarks:read` and `benchmarks:run`, Admin only by default. They
 | `POST /api/benchmarks/suites/:key/generated` | run (+ `ontologies:write`) | 202; reuses a current variant (`reused: true`) unless `{ "regenerate": true }`; spends tokens |
 | `DELETE /api/benchmarks/suites/:key/generated` | run | Remove the generated model and ontology |
 | `POST /api/benchmarks/checks`, `GET /api/benchmarks/checks/latest`, `GET /api/benchmarks/checks/:id` | run, read, read | Component checks |
-| `POST /api/benchmarks/estimate` | read | Trials, spend range, time |
-| `GET /api/benchmarks`, `POST /api/benchmarks` | read, run | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
+| `POST /api/benchmarks/estimate` | read (+ `ontologies:read` for `ontology:<id>`) | Trials, spend range, time |
+| `GET /api/benchmarks`, `POST /api/benchmarks` | read, run (+ `ontologies:read` for `ontology:<id>`) | List; start (201, status `queued`; 409 `BENCHMARK_RUNNING` when one is live) |
 | `GET /api/benchmarks/:id` | read | Settings, status, progress, spend |
 | `GET /api/benchmarks/:id/trials`, `GET /api/benchmarks/:id/trials/:trialId` | read | Filters: status, verdict, arm, category, question |
 | `GET /api/benchmarks/:id/trials/:trialId/traces` | read and `data_agent:read` | The trial's full LLM trace, same shape as the Data Agent traces route (which stays owner-only); 404 when the trial has no chat or its chat's `benchmark_id` is not `:id`; audit event (#281) |

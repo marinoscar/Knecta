@@ -536,7 +536,7 @@ MCP (MCP access token only, not a web JWT):
 Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide).
 
 ### Benchmarks
-- `GET /api/benchmarks/suites` - Built-in suites with install status and state (`benchmarks:read`)
+- `GET /api/benchmarks/suites` - Built-in suites with install status and state, then ontology suites `ontology:<id>` (active verified query count, available from 5; listed with `ontologies:read` only) (`benchmarks:read`; `?kind=built_in|ontology`)
 - `GET /api/benchmarks/suites/:key` - Layers, counts, install, factory or modified, ontology out of date, value index counts (`benchmarks:read`)
 - `GET /api/benchmarks/suites/:key/changes` - Differences from factory per model property, dataset, field, relationship, metric or verified example, plus "ontology out of date" (`benchmarks:read`)
 - `GET /api/benchmarks/suites/:key/questions` - Questions, categories and reference SQL (`benchmarks:read`)
@@ -551,7 +551,7 @@ Specs: `docs/specs/MCP.md` (technical), `docs/MCP-CLIENTS.md` (owner setup guide
 - `GET /api/benchmarks/checks/latest?suite=` and `GET /api/benchmarks/checks/:id` - A check run with per-check and per-question results (`benchmarks:read`; never a warehouse value)
 - `POST /api/benchmarks/estimate` - Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; median and p90 per trial of the last completed benchmark on the suite, else pack defaults, priced per arm; `basis` says which; a separate `generation` line when an arm uses generated semantics)
 - `GET /api/benchmarks` - List benchmarks, newest first (`benchmarks:read`; `page`, `pageSize`)
-- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, semantics?: gold|generated, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds? }`). Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
+- `POST /api/benchmarks` - Start a benchmark (`benchmarks:run`; 201 `queued`; body `{ name, suite, arms[{ provider|providerId, model, mode, semantics?: gold|generated, label? }], categories?, questionIds?, trialsPerQuestion?, budgetUsd?, trialTimeoutSeconds? }`). `suite` may be `ontology:<id>` (also needs `ontologies:read`; no `schema_only` or `generated` arms): the ontology's active verified queries are the questions, each held out of its own trial's verified examples; reference SQL runs read-only through `runValidatedQuery`, rows are compared in memory and never stored. Errors: 409 `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`, `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`; 403 `BENCHMARKS_DISABLED`
 - `GET /api/benchmarks/:id` - Settings, status, progress, spend (`benchmarks:read`)
 - `GET /api/benchmarks/:id/trials` - Trials in run order (`benchmarks:read`; filters `status`, `verdict`, `arm`, `category`, `question`; paginated)
 - `GET /api/benchmarks/:id/trials/:trialId` - One trial: checks, final SQL, row counts (never result rows), metrics; `trace` (chat and message of the LLM trace) only when the caller also has `data_agent:read`
