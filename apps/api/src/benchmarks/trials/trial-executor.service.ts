@@ -191,6 +191,8 @@ export class TrialExecutor {
     const { question, arm, benchmark } = ctx;
     const asked = questionText(question, ctx.hints);
     const startedAtDate = new Date();
+    // DA4.15: an ontology arm may answer in Deep research (never a schema_only arm)
+    const deepResearch = arm.mode !== 'schema_only' && arm.agentMode === 'deep_research';
     let chatId: string | null = null;
     let messageId: string | null = null;
 
@@ -214,6 +216,8 @@ export class TrialExecutor {
       chatId = await this.chatFor(trial, ctx, suite, userId);
       const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, userId, {
         allowDisabled: true,
+        // DA4.15: a deep_research arm marks its pending message with the mode
+        ...(deepResearch ? { mode: 'deep_research' as const } : {}),
       });
       messageId = assistantMessage.id;
       // Conditional: the runner claims the trial (pending → running) and may
@@ -257,9 +261,11 @@ export class TrialExecutor {
           providerConfig,
           onEvent,
         })
-      : ctx.ownOntology
+      : ctx.ownOntology || deepResearch
         ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, {
-            excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds,
+            ...(ctx.ownOntology ? { excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds } : {}),
+            // DA4.15: the arm's Data Agent mode
+            ...(deepResearch ? { mode: 'deep_research' as const } : {}),
           })
         : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false);
     const agentRun = run

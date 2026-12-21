@@ -121,13 +121,14 @@ export function createExecutorNode(
   emptyResultProbe: ExecutorEmptyResultProbeConfig | null = null, // DA3.2
   metricConformanceRepair: boolean = false, // DA4.4: dataAgent.guards.metricConformance.enabled && .repair
   rowCap: number = FULL_QUERY_ROW_CAP, // DA4.11: a research sub-run raises it to research.intermediateRowCap for a result others depend on
+  sharedQueryIds: { next: number } | null = null, // DA4.15: a research run shares one id counter across its sub-runs
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
   const invoker = webSearchTool ? llm.bindTools([webSearchTool]) : llm;
   const repairInvoker = repairLlm === llm ? invoker : (webSearchTool ? repairLlm.bindTools([webSearchTool]) : repairLlm);
   // DA4.20: one id counter per answer, so a revision's statements get new ids
-  const queryIds = { next: 1 };
+  const queryIds = sharedQueryIds ?? { next: 1 };
 
   return async (state: DataAgentStateType): Promise<Partial<DataAgentStateType>> => {
     emit({ type: 'phase_start', phase: 'executor', description: 'Executing queries and analysis' });

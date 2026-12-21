@@ -18,6 +18,7 @@ import type {
 } from '../../ontologies/grounding/grounding.types';
 import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
+import type { AgentMode, MessageResearchMetadata } from './research/types';
 import type { FanOutClass } from './utils/fan-out';
 import type { Evidence, MessageGuardOutcomes, MetricConformanceOutcome } from './evidence/types';
 import type { FollowUp } from './suggestions/follow-ups';
@@ -606,7 +607,8 @@ export interface DataAgentMessageMetadata {
   /** What was not checked or was changed: repairs, skipped/inconclusive verification, truncation */
   caveats?: string[];
   dataLineage?: DataLineage;
-  clarificationQuestions?: Array<{ question: string; assumption: string }>;
+  /** A research clarification (DA4.15) adds `options`: one per reading of the question. */
+  clarificationQuestions?: Array<{ question: string; assumption: string; options?: Array<{ label: string; interpretation: string }> }>;
   cannotAnswer?: CannotAnswerArtifact;
   /** Fan-out guard classification per SQL step (DA2.8); also in `joinPlan.steps[].fanOut`. */
   fanOut?: Array<{ stepId: number; classification: FanOutClass; measureDatasets: string[]; reasons: string[] }>;
@@ -647,6 +649,13 @@ export interface DataAgentMessageMetadata {
    * `dataAgent.suggestions.enabled` is off.
    */
   followUps?: FollowUp[];
+  /**
+   * The mode that produced the answer (DA4.15, #348): `deep_research` on a
+   * research message; absent on a Standard message (absent means `standard`).
+   */
+  mode?: AgentMode;
+  /** Deep research only (DATA_AGENT_RESEARCH.md section 3): brief, located sub-questions, report, reflections, limits. */
+  research?: MessageResearchMetadata;
 }
 
 // ─── LLM Tracing ───

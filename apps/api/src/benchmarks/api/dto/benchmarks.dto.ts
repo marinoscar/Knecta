@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { armModeSchema, armPhasesSchema, armSemanticsSchema } from '../../benchmarks.schemas';
+import { armAgentModeSchema, armModeSchema, armPhasesSchema, armSemanticsSchema } from '../../benchmarks.schemas';
 import { BENCHMARK_SUITE_KEY_PATTERN } from '../../own-ontology/ontology-suite';
 
 /**
@@ -38,12 +38,21 @@ export const benchmarkArmBodySchema = z
      * `schema_only`.
      */
     semantics: armSemanticsSchema.optional(),
+    /**
+     * Data Agent mode of an ontology arm (DA4.15): `standard` (default) or
+     * `deep_research`. Not for `schema_only`.
+     */
+    agentMode: armAgentModeSchema.optional(),
   })
   .strict()
   .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] })
   .refine((a) => !(a.mode === 'schema_only' && a.semantics === 'generated'), {
     message: 'a schema_only arm has no semantics, so it cannot use "generated"',
     path: ['semantics'],
+  })
+  .refine((a) => !(a.mode === 'schema_only' && a.agentMode === 'deep_research'), {
+    message: 'a schema_only arm has no agent, so it cannot use "deep_research"',
+    path: ['agentMode'],
   });
 
 /** A built-in pack key, or `ontology:<ontologyId>` for an ontology's own verified queries (BM.20). */

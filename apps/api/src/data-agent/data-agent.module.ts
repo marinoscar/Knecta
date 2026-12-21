@@ -12,6 +12,7 @@ import { AgentStreamController } from './agent-stream.controller';
 import { DataAgentService } from './data-agent.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { AnswerFeedbackService } from './feedback/answer-feedback.service';
+import { ResearchRunRegistry } from './agent/research/run-registry';
 import {
   AnswerFeedbackController,
   AnswerFeedbackReviewController,
@@ -34,7 +35,8 @@ import {
     AnswerFeedbackController,
     AnswerFeedbackReviewController,
   ],
-  providers: [DataAgentService, DataAgentAgentService, AnswerFeedbackService],
+  // ResearchRunRegistry (DA4.15): the in-process Deep research runs, for "Answer now"
+  providers: [DataAgentService, DataAgentAgentService, AnswerFeedbackService, ResearchRunRegistry],
   exports: [DataAgentService, DataAgentAgentService],
 })
 export class DataAgentModule {}

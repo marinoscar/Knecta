@@ -65,7 +65,16 @@ export interface DataAgentGraphDeps {
    * the findings the sub-question depends on, to reuse as CTEs, appended to
    * the SQL Builder's prompt. Absent in Standard mode: both nodes unchanged.
    */
-  research?: { sqlOnly: boolean; dependencyContext?: string };
+  research?: {
+    sqlOnly: boolean;
+    dependencyContext?: string;
+    /**
+     * DA4.15 (#348): the id counter of `metadata.executedQueries` shared by
+     * every sub-run of one research run, so query ids stay unique in the
+     * message and on the stream.
+     */
+    queryIds?: { next: number };
+  };
 }
 
 /** The guards a graph runs with: the deps' guards, or the defaults when absent. */
@@ -198,7 +207,7 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
     const conformanceRepair = guards.metricConformance?.enabled === true && guards.metricConformance?.repair === true;
     return options.executorRowCap === undefined
       ? createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair)
-      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap);
+      : createExecutorNode(m.executorCode, m.chart, discoveryService, sandboxService, connectionId, databaseName, emit, tracer, webSearchTool, m.repair, probe, conformanceRepair, options.executorRowCap, deps.research?.queryIds ?? null);
   };
   const core = {
     planner: deps.research

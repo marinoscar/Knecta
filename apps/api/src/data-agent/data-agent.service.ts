@@ -4,6 +4,7 @@ import {
   NotFoundException,
   ConflictException,
   GoneException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
@@ -28,6 +29,25 @@ import {
   isOntologyAvailableForAgent,
 } from './ontology-availability';
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
+import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
+import { RESEARCH_DISABLED, type AgentMode } from './agent/research/types';
+
+/** Options of `createMessagePair`: the availability bypass (benchmarks only) and the mode (DA4.15). */
+export interface CreateMessageOptions extends OntologyAvailabilityOptions {
+  /** `deep_research` is refused with 409 RESEARCH_DISABLED while `dataAgent.research.enabled` is off. Default `standard`. */
+  mode?: AgentMode;
+}
+
+/** 409 with body code RESEARCH_DISABLED: Deep research is switched off (`dataAgent.research.enabled`). */
+export class ResearchDisabledException extends ConflictException {
+  constructor() {
+    super({
+      code: RESEARCH_DISABLED,
+      message: 'Deep research is switched off (dataAgent.research.enabled)',
+    });
+  }
+}
 
 /**
  * Options of `createChat`. `benchmarkId` marks a chat the benchmark runner
@@ -44,7 +64,50 @@ export class DataAgentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    @Optional() private readonly systemSettingsService?: SystemSettingsService,
   ) {}
+
+  /**
+   * Which Data Agent features are on, for any user who can use the Data Agent
+   * (DA4.15): web search (global feature flag), Deep research
+   * (`dataAgent.research.enabled`) and suggestions. Defaults when the settings
+   * cannot be read.
+   */
+  async getFeatures(): Promise<{ webSearch: { enabled: boolean }; research: { enabled: boolean }; suggestions: { enabled: boolean } }> {
+    const defaults = resolveDataAgentSettings(undefined);
+    try {
+      const settings: any = this.systemSettingsService ? await this.systemSettingsService.getSettings() : null;
+      const dataAgent = resolveDataAgentSettings(settings?.dataAgent);
+      return {
+        webSearch: { enabled: settings?.features?.['webSearchEnabled'] === true },
+        research: { enabled: dataAgent.research.enabled === true },
+        suggestions: { enabled: dataAgent.suggestions.enabled },
+      };
+    } catch (error) {
+      this.logger.warn(`Could not read Data Agent features, using defaults: ${(error as Error).message}`);
+      return {
+        webSearch: { enabled: false },
+        research: { enabled: defaults.research.enabled },
+        suggestions: { enabled: defaults.suggestions.enabled },
+      };
+    }
+  }
+
+  /** Whether `dataAgent.research.enabled` is on (false when the settings cannot be read). */
+  async isResearchEnabled(): Promise<boolean> {
+    if (!this.systemSettingsService) return false;
+    try {
+      const settings: any = await this.systemSettingsService.getSettings();
+      return resolveDataAgentSettings(settings?.dataAgent).research.enabled === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Throws 409 RESEARCH_DISABLED while `dataAgent.research.enabled` is off. */
+  async assertResearchEnabled(): Promise<void> {
+    if (!(await this.isResearchEnabled())) throw new ResearchDisabledException();
+  }
 
   /**
    * The Data Agent's availability guard ("Available in the Data Agent",
@@ -271,7 +334,7 @@ export class DataAgentService {
     chatId: string,
     content: string,
     userId: string,
-    options: OntologyAvailabilityOptions = {},
+    options: CreateMessageOptions = {},
   ): Promise<{ userMessage: DataChatMessage; assistantMessage: DataChatMessage }> {
     // Verify chat ownership
     const chat = await this.prisma.dataChat.findFirst({
@@ -286,7 +349,11 @@ export class DataAgentService {
     }
 
     // A chat on a switched-off ontology stays readable but takes no messages
-    await this.assertOntologyAvailableForAgent(chat.ontologyId, options);
+    const { mode, ...availability } = options;
+    await this.assertOntologyAvailableForAgent(chat.ontologyId, availability);
+    // Deep research (DA4.15): refused while switched off, never downgraded to Standard
+    const deepResearch = mode === 'deep_research';
+    if (deepResearch) await this.assertResearchEnabled();
 
     // Create both messages in a transaction
     const [userMessage, assistantMessage] = await this.prisma.$transaction([
@@ -304,7 +371,8 @@ export class DataAgentService {
           role: 'assistant',
           content: '',
           status: 'generating',
-          metadata: {},
+          // The stream route reads the mode here; a Standard message keeps `{}` as before
+          metadata: deepResearch ? { mode: 'deep_research' } : {},
         },
       }),
     ]);
@@ -386,14 +454,35 @@ export class DataAgentService {
   }
 
   /**
+   * `data_agent.answer_now` (DA4.15): ids and outcome only. A failed audit
+   * write never fails the request.
+   */
+  async auditAnswerNow(userId: string, chatId: string, messageId: string, outcome: string): Promise<void> {
+    try {
+      await this.prisma.auditEvent.create({
+        data: {
+          actorUserId: userId,
+          action: 'data_agent.answer_now',
+          targetType: 'data_chat_message',
+          targetId: messageId,
+          meta: { chatId, messageId, outcome } as Prisma.InputJsonValue,
+        },
+      });
+    } catch (err) {
+      this.logger.warn(`Audit data_agent.answer_now for message ${messageId} not written: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
    * Claim a message for processing (atomic, prevents duplicate execution)
    */
   async claimMessage(messageId: string): Promise<boolean> {
     try {
       // Atomic update: only claim if not already claimed.
-      // The message is created with metadata={}, so we check for that exact value.
-      // After claiming, metadata becomes {claimed:true}, so a second attempt won't match.
-      const result = await this.prisma.dataChatMessage.updateMany({
+      // The message is created with metadata={} (Standard) or {mode:'deep_research'}
+      // (DA4.15), so we check for those exact values. After claiming, metadata
+      // gains claimed:true, so a second attempt won't match.
+      let result = await this.prisma.dataChatMessage.updateMany({
         where: {
           id: messageId,
           status: 'generating',
@@ -407,6 +496,12 @@ export class DataAgentService {
           },
         },
       });
+      if (result.count === 0) {
+        result = await this.prisma.dataChatMessage.updateMany({
+          where: { id: messageId, status: 'generating', metadata: { equals: { mode: 'deep_research' } } },
+          data: { metadata: { claimed: true, mode: 'deep_research' } },
+        });
+      }
 
       const claimed = result.count > 0;
       if (claimed) {
@@ -420,6 +515,19 @@ export class DataAgentService {
       this.logger.error(`Failed to claim message ${messageId}`, error);
       return false;
     }
+  }
+
+  /**
+   * The mode stored on a pending assistant message (DA4.15): `deep_research`
+   * when the send-message call asked for it, else `standard`.
+   */
+  async getMessageMode(chatId: string, messageId: string): Promise<AgentMode> {
+    const message = await this.prisma.dataChatMessage.findFirst({
+      where: { id: messageId, chatId, role: 'assistant' },
+      select: { metadata: true },
+    });
+    const meta = message?.metadata as { mode?: unknown } | null | undefined;
+    return meta?.mode === 'deep_research' ? 'deep_research' : 'standard';
   }
 
   /**
@@ -857,6 +965,10 @@ export class DataAgentService {
     if (raw.caveats !== undefined) safeMetadata.caveats = raw.caveats;
     if (raw.durationMs !== undefined) safeMetadata.durationMs = raw.durationMs;
     if (raw.revisionsUsed !== undefined) safeMetadata.revisionsUsed = raw.revisionsUsed;
+    // Deep research (DA4.15; DATA_AGENT_RESEARCH.md section 9): the report and read-only evidence, no ids, timings, cost or limits
+    if (raw.mode === 'deep_research') safeMetadata.mode = 'deep_research';
+    const research = shareResearch(raw.research);
+    if (research) safeMetadata.research = research;
 
     // Include sanitized LLM traces (no prompt messages or response content)
     const traces = (message as any).llmTraces;
@@ -891,4 +1003,62 @@ export function shareEvidence(raw: unknown): Record<string, unknown> | null {
     out.verifiedQuery = { question: verifiedQuery.question ?? null, verifiedAt: verifiedQuery.verifiedAt ?? null };
   }
   return out;
+}
+
+/**
+ * `metadata.research` of a Deep research message for the public share view
+ * (DA4.15; DATA_AGENT_RESEARCH.md section 9). Kept: the brief's
+ * interpretation, concepts, sub-question texts and `noData`; the report's
+ * answer, findings (statement, status, reason, columns, row count, chart,
+ * evidence without ids or timings), unanswered parts, assumptions and
+ * `stoppedBy`. Dropped: every id, timings, token usage, cost, limits,
+ * reflections, located internals and budget. Null when there is none.
+ */
+export function shareResearch(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, any>;
+  const out: Record<string, unknown> = {};
+  const brief = r.brief;
+  if (brief && typeof brief === 'object') {
+    out.brief = {
+      interpretation: typeof brief.interpretation === 'string' ? brief.interpretation : '',
+      concepts: Array.isArray(brief.concepts)
+        ? brief.concepts.map((c: any) => ({
+            name: c?.name,
+            displayName: c?.displayName,
+            role: c?.role,
+            status: c?.status,
+            definition: c?.definition ?? null,
+            source: c?.source,
+          }))
+        : [],
+      subQuestions: Array.isArray(brief.subQuestions) ? brief.subQuestions.map((sq: any) => ({ text: sq?.text, purpose: sq?.purpose })) : [],
+      noData: Array.isArray(brief.noData) ? brief.noData : [],
+    };
+  }
+  const report = r.report;
+  if (report && typeof report === 'object') {
+    out.report = {
+      answer: typeof report.answer === 'string' ? report.answer : '',
+      findings: Array.isArray(report.findings)
+        ? report.findings.map((f: any) => ({
+            statement: f?.statement,
+            status: f?.status,
+            ...(f?.reason ? { reason: f.reason } : {}),
+            primary: f?.primary === true,
+            columns: Array.isArray(f?.columns) ? f.columns : [],
+            rowCount: typeof f?.rowCount === 'number' ? f.rowCount : null,
+            truncated: f?.truncated === true,
+            ...(f?.chart ? { chart: f.chart } : {}),
+            ...(shareEvidence(f?.evidence) ? { evidence: shareEvidence(f.evidence) } : {}),
+          }))
+        : [],
+      unanswered: Array.isArray(report.unanswered) ? report.unanswered : [],
+      assumptions: Array.isArray(report.assumptions) ? report.assumptions : [],
+      stoppedBy: report.stoppedBy ?? null,
+      writer: report.writer,
+      outsideContext: report.outsideContext ?? null,
+    };
+  }
+  return Object.keys(out).length ? out : null;
 }

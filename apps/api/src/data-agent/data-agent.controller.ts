@@ -46,6 +46,22 @@ export class DataAgentController {
     @Optional() private readonly answerFeedbackService?: AnswerFeedbackService,
   ) {}
 
+  // ─── Features (DA4.15, #348) ───
+
+  @Get('features')
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
+  @ApiOperation({
+    summary: 'Which Data Agent features are on',
+    description:
+      'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
+      '(features.webSearchEnabled), Deep research (dataAgent.research.enabled) and suggestions (dataAgent.suggestions.enabled). ' +
+      'The web app hides the Deep research control when research.enabled is false.',
+  })
+  @ApiResponse({ status: 200, description: '{ webSearch: { enabled }, research: { enabled }, suggestions: { enabled } }' })
+  async getFeatures() {
+    return this.dataAgentService.getFeatures();
+  }
+
   // ─── Starter questions (DA4.22, #356) ───
 
   @Get('ontologies/:id/starter-questions')
@@ -262,13 +278,18 @@ export class DataAgentController {
   @ApiResponse({
     status: 409,
     description:
-      "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE)",
+      "The chat's ontology is switched off for the Data Agent (code ONTOLOGY_NOT_AVAILABLE), " +
+      'or mode is deep_research while dataAgent.research.enabled is off (code RESEARCH_DISABLED)',
   })
   async sendMessage(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendMessageDto,
     @CurrentUser('id') userId: string,
   ) {
+    // DA4.15: Standard keeps today's call; deep_research is stored on the pending message
+    if (dto.mode === 'deep_research') {
+      return this.dataAgentService.createMessagePair(id, dto.content, userId, { mode: 'deep_research' });
+    }
     return this.dataAgentService.createMessagePair(id, dto.content, userId);
   }
 

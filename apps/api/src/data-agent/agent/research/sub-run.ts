@@ -27,6 +27,7 @@ import { semanticContextFromPack } from '../utils/semantic-context-from-pack';
 import { ResearchBudget, ResearchBudgetStopError, runInSubQuestion, type BudgetCounter } from './budget';
 import type { LocateResult } from './locate';
 import type { ResearchStop, ResearchSubQuestion } from './types';
+import type { ExecutedQuery } from '../executed-queries/types';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -105,6 +106,12 @@ export interface SubRunResult {
   llmCalls: number;
   tokensUsed: { prompt: number; completion: number; total: number };
   durationMs: number;
+  /**
+   * The statements the sub-run's executor ran (its last attempt), in run
+   * order, tagged with the sub-question (DA4.15, #348): the research graph
+   * appends them to `metadata.executedQueries`. Never logged.
+   */
+  executedQueries: ExecutedQuery[];
 }
 
 const toEnd = <T extends string>(route: T): T | '__end__' => (route === 'explainer' ? '__end__' : route);
@@ -173,14 +180,19 @@ export async function runSubQuestion(
     discoveryService: deps.budget.wrapDiscovery(base.discoveryService, counter),
     fastPath: true,
     // Python is not offered for combining in a research run; the dependencies' SQL goes to the SQL Builder (#345)
-    research: { sqlOnly: true, ...(deps.dependencyContext ? { dependencyContext: deps.dependencyContext } : {}) },
+    research: {
+      sqlOnly: true,
+      ...(deps.dependencyContext ? { dependencyContext: deps.dependencyContext } : {}),
+      // DA4.15: one query id counter for the whole research run (unique ids in metadata.executedQueries)
+      ...(base.research?.queryIds ? { queryIds: base.research.queryIds } : {}),
+    },
     // A research run checks requirements for each finding whatever the Standard switch says
     guards: { ...guards, requirementsCheck: { ...guards.requirementsCheck, enabled: true } },
   };
 
   const empty = (error: string | null, stoppedBy: ResearchStop | null, partial?: Partial<DataAgentStateType>): SubRunResult => {
     const s = partial ?? {};
-    return assemble(s, error, stoppedBy, false, counter, started);
+    return assemble(s, error, stoppedBy, false, counter, started, id);
   };
 
   const pack = located.pack;
@@ -216,7 +228,7 @@ export async function runSubQuestion(
   }
 
   const clarified = !!(finalState.plan?.shouldClarify && (finalState.plan.clarificationQuestions?.length ?? 0) > 0);
-  return assemble(finalState, finalState.error ?? null, deps.budget.stopped, clarified, counter, started);
+  return assemble(finalState, finalState.error ?? null, deps.budget.stopped, clarified, counter, started, id);
 }
 
 function assemble(
@@ -226,6 +238,7 @@ function assemble(
   clarified: boolean,
   counter: BudgetCounter,
   started: number,
+  subQuestionId: string,
 ): SubRunResult {
   const stepResults = s.stepResults ?? [];
   const verificationReport = s.verificationReport ?? null;
@@ -258,5 +271,16 @@ function assemble(
     llmCalls: counter.llmCalls,
     tokensUsed: s.tokensUsed ?? { prompt: 0, completion: 0, total: 0 },
     durationMs: Date.now() - started,
+    executedQueries: (s.executedQueries ?? []).map((q) => ({
+      ...q,
+      subQuestionId,
+      findingId: findingIdOfSubQuestion(subQuestionId),
+    })),
   };
+}
+
+/** `f<n>` for `sq<n>` (the finding id the investigate loop gives a sub-question). */
+export function findingIdOfSubQuestion(subQuestionId: string): string {
+  const n = /^sq(\d+)$/.exec(subQuestionId)?.[1];
+  return n ? `f${n}` : `f_${subQuestionId}`;
 }

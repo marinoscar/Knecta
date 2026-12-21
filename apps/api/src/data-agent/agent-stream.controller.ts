@@ -5,10 +5,12 @@ import {
   Res,
   Logger,
   HttpCode,
+  HttpStatus,
   ParseUUIDPipe,
   NotFoundException,
+  ConflictException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiParam, ApiExcludeEndpoint } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiParam, ApiExcludeEndpoint, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -34,6 +36,11 @@ import { LlmModelConfig } from '../llm/llm.service';
  * - tool_error: Tool execution failed (with error message)
  * - message_complete: Agent execution completed (with full content and metadata)
  * - message_error: Agent execution failed (with error message)
+ *
+ * Deep research (DA4.15, #348) adds `research_brief`, `sub_question_start`,
+ * `sub_question_complete`, `research_stopped`, `finding` and `report`, and
+ * `subQuestionId` on the events of a sub-run (docs/specs/DATA_AGENT_RESEARCH.md
+ * section 5). The mode is read from the pending assistant message.
  */
 @ApiTags('Data Agent')
 @Controller('data-agent')
@@ -142,17 +149,34 @@ export class AgentStreamController {
       const chatWebSearch = (chat as any).webSearchEnabled as boolean | null;
       const webSearchEnabled = globalWebSearch && (chatWebSearch !== false);
 
+      // The mode stored on the pending message (DA4.15); Standard keeps today's call
+      const mode = await this.dataAgentService.getMessageMode(chatId, messageId);
+
       // Execute the agent with streaming
-      await this.agentService.executeAgent(
-        chatId,
-        messageId,
-        userMessage.content,
-        userId,
-        emit,
-        chatProvider || undefined,
-        providerConfig,
-        webSearchEnabled,
-      );
+      if (mode === 'deep_research') {
+        await this.agentService.executeAgent(
+          chatId,
+          messageId,
+          userMessage.content,
+          userId,
+          emit,
+          chatProvider || undefined,
+          providerConfig,
+          webSearchEnabled,
+          { mode },
+        );
+      } else {
+        await this.agentService.executeAgent(
+          chatId,
+          messageId,
+          userMessage.content,
+          userId,
+          emit,
+          chatProvider || undefined,
+          providerConfig,
+          webSearchEnabled,
+        );
+      }
 
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'An error occurred';
@@ -165,5 +189,45 @@ export class AgentStreamController {
         raw.end();
       }
     }
+  }
+
+  /**
+   * "Answer now" (DA4.15, #348; DATA_AGENT_RESEARCH.md section 5): trips the
+   * abort signal of a running Deep research run, so the loop stops and the
+   * report is written from what exists (`research_stopped` with cap `user`
+   * on the stream). Runs are in-process: it works on the API instance that
+   * runs the message. 409 when this message is not running a research run
+   * (a Standard message, a finished run, or another instance).
+   */
+  @Post('chats/:chatId/messages/:messageId/answer-now')
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: 'Stop a running Deep research run and write the report from what exists',
+    description:
+      'Chat owner only. Runs are in-process: works on the API instance that runs the message. ' +
+      'The report still arrives on the stream of the message.',
+  })
+  @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
+  @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
+  @ApiResponse({ status: 202, description: '{ messageId, status: "stopping" }' })
+  @ApiResponse({ status: 404, description: 'Chat not found' })
+  @ApiResponse({ status: 409, description: 'RESEARCH_NOT_RUNNING: the message is not running a Deep research run here' })
+  async answerNow(
+    @Param('chatId', ParseUUIDPipe) chatId: string,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @CurrentUser('id') userId: string,
+  ) {
+    // Chat ownership: 404 for a chat of another user
+    await this.dataAgentService.findChatById(chatId, userId);
+    const outcome = this.agentService.researchRuns.answerNow(messageId, chatId, userId);
+    await this.dataAgentService.auditAnswerNow(userId, chatId, messageId, outcome);
+    if (outcome === 'not_running') {
+      throw new ConflictException({
+        code: 'RESEARCH_NOT_RUNNING',
+        message: 'This message is not running a Deep research run on this server',
+      });
+    }
+    return { messageId, status: 'stopping' as const };
   }
 }
