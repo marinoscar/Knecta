@@ -6,15 +6,17 @@ Design mocks for epic [#381](https://github.com/marinoscar/knecta/issues/381): e
 |---|---|
 | `01-sign-in-both-dark.png` | The sign-in page with password and single sign-on together |
 | `02-sign-in-by-deployment-dark.png` | Password only, both, single sign-on only |
-| `03-sign-in-errors-dark.png` | The single error message, the lockout, the confirmation after a reset |
-| `04-forgot-password-dark.png` | Ask for a link, the same answer every time, a deployment without email |
-| `05-set-password-dark.png` | Set a password from a link, the first administrator's forced change, an expired link |
-| `06-settings-sign-in-and-security-dark.png` | Settings: password, linked single sign-on accounts, sessions |
-| `07-change-password-dark.png` | The change password dialog |
-| `08-admin-users-dark.png` | Users: sign-in methods per user, status, the help actions |
-| `09-admin-setup-link-dark.png` | The setup link shown once, for a deployment without email |
-| `10-admin-authentication-dark.png` | Administration → Authentication: methods, password rules, email delivery |
+| `03-sign-in-errors-dark.png` | The single error message, the lockout, the confirmation after a change |
+| `04-forgot-and-first-sign-in-dark.png` | "Ask an administrator", and the forced choice of a new password at first sign-in |
+| `05-settings-sign-in-and-security-dark.png` | Settings: password, linked single sign-on accounts, sessions |
+| `06-change-password-dark.png` | The change password dialog |
+| `07-admin-users-dark.png` | Users: sign-in methods per user, status, the help actions |
+| `08-admin-add-user-dark.png` | Add user: email, role, a typed or generated password, "must change" |
+| `09-admin-set-password-dark.png` | Set a new password for a locked-out user |
+| `10-admin-authentication-dark.png` | Administration → Authentication: methods, password rules, how passwords are protected |
 | `11-sign-in-phone-dark.png` | The sign-in page on a phone |
+
+No screen sends email: an administrator sets a password and hands it over.
 
 ## Regenerate
 
