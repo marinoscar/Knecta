@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { YamlEditor } from '../../../components/semantic-models/YamlEditor';
 import * as apiModule from '../../../services/api';
+import * as interchange from '../../../services/semanticModelInterchange';
+import type { LocatedProblem, ValidateResult } from '../../../services/semanticModelInterchange';
 
 // Mock CodeMirror
 vi.mock('@uiw/react-codemirror', () => ({
@@ -46,6 +48,16 @@ const updatedYaml = `semantic_model:
       - name: orders
         source: public.orders
 `;
+
+const VALID: ValidateResult = {
+  stored: false,
+  modelVersion: 3,
+  validatedAt: '2026-12-21T16:00:00.000Z',
+  ossie: { specVersion: '0.1.1', valid: true, problems: [], truncated: false },
+  knecta: { valid: true, problems: [], warnings: [], fixedIssues: [], sources: { status: 'checked', checked: 1, missing: [], unchecked: [] } },
+};
+const result = (over: Partial<ValidateResult>): ValidateResult => ({ ...VALID, ...over });
+const problem = (over: Partial<LocatedProblem>): LocatedProblem => ({ source: 'knecta', severity: 'error', pointer: '/semantic_model/0', message: 'Problem', ...over });
 
 describe('YamlEditor', () => {
   const mockOnSaveSuccess = vi.fn();
@@ -184,12 +196,9 @@ describe('YamlEditor', () => {
 
     it('should clear validation results when Cancel is clicked', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: false,
-        fatalIssues: ['Test error'],
-        fixedIssues: [],
-        warnings: [],
-      });
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(
+        result({ knecta: { ...VALID.knecta, valid: false, problems: [problem({ message: 'Test error' })] } }),
+      );
 
       render(<YamlEditor {...defaultProps} />);
 
@@ -197,18 +206,12 @@ describe('YamlEditor', () => {
       await user.clear(editor);
       await user.type(editor, updatedYaml);
 
-      // Validate to show errors
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
+      await user.click(screen.getByRole('button', { name: /validate/i }));
       await waitFor(() => {
         expect(screen.getByText('Test error')).toBeInTheDocument();
       });
 
-      // Cancel should clear validation results
-      const cancelButton = screen.getByRole('button', { name: /cancel/i });
-      await user.click(cancelButton);
-
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
       await waitFor(() => {
         expect(screen.queryByText('Test error')).not.toBeInTheDocument();
       });
@@ -551,215 +554,107 @@ describe('YamlEditor', () => {
     });
   });
 
-  describe('Validate Functionality', () => {
-    it('should call validateSemanticModel API on validate', async () => {
+  describe('Validate Functionality (SMQ.15: POST /semantic-models/:id/validate with the unsaved text)', () => {
+    it('sends the text in the editor as the document, so nothing is stored', async () => {
       const user = userEvent.setup();
-      const mockValidate = vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: true,
-        fatalIssues: [],
-        fixedIssues: [],
-        warnings: [],
-      });
+      const mockValidate = vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(VALID);
 
       render(<YamlEditor {...defaultProps} />);
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
+      fireEvent.change(screen.getByTestId('yaml-editor'), { target: { value: updatedYaml } });
+      await user.click(screen.getByRole('button', { name: /validate/i }));
 
       await waitFor(() => {
-        expect(mockValidate).toHaveBeenCalledWith(expect.any(Object));
+        expect(mockValidate).toHaveBeenCalledWith('model-123', { document: updatedYaml, format: 'yaml' });
       });
+      expect(await screen.findByText('Validation passed')).toBeInTheDocument();
+      expect(screen.getByText('Valid against the Ossie 0.1.1 schema.')).toBeInTheDocument();
+      expect(screen.getByText('The check ran on the text in the editor. Nothing was saved.')).toBeInTheDocument();
     });
 
-    it('should show success message on valid YAML', async () => {
+    it('lists Ossie schema problems and Knecta problems with their pointers and lines', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: true,
-        fatalIssues: [],
-        fixedIssues: [],
-        warnings: [],
-      });
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(
+        result({
+          ossie: { specVersion: '0.1.1', valid: false, truncated: false, problems: [problem({ source: 'ossie', pointer: '/semantic_model/0/datasets/0/source', message: 'must be string' })] },
+          knecta: { ...VALID.knecta, valid: false, problems: [problem({ message: 'Field name is required', element: { kind: 'field', key: 'orders.id' } })] },
+        }),
+      );
 
       render(<YamlEditor {...defaultProps} />);
+      await user.click(screen.getByRole('button', { name: /validate/i }));
 
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Validation passed')).toBeInTheDocument();
-      });
+      const schema = await screen.findByRole('list', { name: 'Ossie schema problems' });
+      expect(within(schema).getByText('/semantic_model/0/datasets/0/source')).toBeInTheDocument();
+      // The pointer is found in the text: source is on line 5
+      expect(within(schema).getByText('line 5')).toBeInTheDocument();
+      const knecta = screen.getByRole('list', { name: 'Knecta problems' });
+      expect(within(knecta).getByText(/Field name is required/)).toBeInTheDocument();
+      expect(within(knecta).getByRole('link', { name: 'Go to field orders.id' })).toHaveAttribute(
+        'href',
+        '/semantic-models/model-123/datasets?element=orders.id',
+      );
     });
 
-    it('should show validation panel with success alert when valid', async () => {
+    it('shows an inconclusive source check as inconclusive, never as passed', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: true,
-        fatalIssues: [],
-        fixedIssues: [],
-        warnings: [],
-      });
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(
+        result({
+          knecta: {
+            ...VALID.knecta,
+            sources: { status: 'inconclusive', checked: 1, missing: [], unchecked: [{ dataset: 'orders', source: 'public.orders', pointer: '/semantic_model/0/datasets/0/source', reason: 'listing_failed' }] },
+          },
+        }),
+      );
 
       render(<YamlEditor {...defaultProps} />);
+      await user.click(screen.getByRole('button', { name: /validate/i }));
 
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Validation passed successfully')).toBeInTheDocument();
-      });
+      const sources = await screen.findByTestId('source-check');
+      expect(sources).toHaveTextContent(/Source check inconclusive: 1 source could not be looked up/);
+      expect(sources.className).toMatch(/Warning/);
     });
 
-    it('should show validation errors', async () => {
+    it('shows a parse error of the text with its line', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: false,
-        fatalIssues: ['Field name is required', 'Invalid expression syntax'],
-        fixedIssues: [],
-        warnings: [],
-      });
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockRejectedValue(
+        new apiModule.ApiError('The document is not valid YAML', 422, 'IMPORT_UNREADABLE', {
+          problems: [problem({ source: 'parse', pointer: '', message: 'bad indentation of a mapping entry', line: 2, column: 3 })],
+        }),
+      );
 
       render(<YamlEditor {...defaultProps} />);
+      fireEvent.change(screen.getByTestId('yaml-editor'), { target: { value: invalidYaml } });
+      await user.click(screen.getByRole('button', { name: /validate/i }));
 
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Field name is required')).toBeInTheDocument();
-        expect(screen.getByText('Invalid expression syntax')).toBeInTheDocument();
-      });
-    });
-
-    it('should show validation warnings', async () => {
-      const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: true,
-        fatalIssues: [],
-        fixedIssues: [],
-        warnings: ['Consider adding a description', 'Missing field type'],
-      });
-
-      render(<YamlEditor {...defaultProps} />);
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Consider adding a description')).toBeInTheDocument();
-        expect(screen.getByText('Missing field type')).toBeInTheDocument();
-      });
-    });
-
-    it('should show YAML syntax error without API call on invalid syntax', async () => {
-      const user = userEvent.setup();
-      const mockValidate = vi.spyOn(apiModule, 'validateSemanticModel');
-
-      render(<YamlEditor {...defaultProps} />);
-
-      const editor = screen.getByTestId('yaml-editor') as HTMLTextAreaElement;
-
-      // Simulate changing the textarea value using fireEvent
-      fireEvent.change(editor, { target: { value: invalidYaml } });
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText(/YAML syntax error/i)).toBeInTheDocument();
-      });
-
-      expect(mockValidate).not.toHaveBeenCalled();
+      expect(await screen.findByText('The text cannot be read')).toBeInTheDocument();
+      expect(screen.getByText(/bad indentation of a mapping entry/)).toBeInTheDocument();
+      expect(screen.getByText('line 2, column 3')).toBeInTheDocument();
     });
 
     it('should show error message if validation request fails', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockRejectedValue({
-        message: 'Server error',
-      });
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockRejectedValue({ message: 'Server error' });
 
       render(<YamlEditor {...defaultProps} />);
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
+      await user.click(screen.getByRole('button', { name: /validate/i }));
 
       await waitFor(() => {
         expect(screen.getByText('Server error')).toBeInTheDocument();
       });
     });
-  });
 
-  describe('Validation Panel', () => {
-    it('should show close button on validation alerts', async () => {
+    it('clears the result when the text changes', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: false,
-        fatalIssues: ['Test error'],
-        fixedIssues: [],
-        warnings: [],
-      });
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockResolvedValue(
+        result({ knecta: { ...VALID.knecta, fixedIssues: ['Removed duplicate field'] } }),
+      );
 
       render(<YamlEditor {...defaultProps} />);
+      await user.click(screen.getByRole('button', { name: /validate/i }));
+      expect(await screen.findByText('Removed duplicate field')).toBeInTheDocument();
 
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Test error')).toBeInTheDocument();
-      });
-
-      // Find the close button in the alert
-      const alert = screen.getByText('Test error').closest('.MuiAlert-root');
-      const closeButton = alert?.querySelector('button');
-      expect(closeButton).toBeInTheDocument();
-    });
-
-    it('should clear validation panel when close button is clicked', async () => {
-      const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: false,
-        fatalIssues: ['Test error'],
-        fixedIssues: [],
-        warnings: [],
-      });
-
-      render(<YamlEditor {...defaultProps} />);
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Test error')).toBeInTheDocument();
-      });
-
-      // Click the close button
-      const alert = screen.getByText('Test error').closest('.MuiAlert-root');
-      const closeButton = alert?.querySelector('button');
-      if (closeButton) {
-        await user.click(closeButton);
-      }
-
-      await waitFor(() => {
-        expect(screen.queryByText('Test error')).not.toBeInTheDocument();
-      });
-    });
-
-    it('should show auto-fixed issues in validation panel', async () => {
-      const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockResolvedValue({
-        isValid: true,
-        fatalIssues: [],
-        fixedIssues: ['Removed duplicate field', 'Fixed invalid reference'],
-        warnings: [],
-      });
-
-      render(<YamlEditor {...defaultProps} />);
-
-      const validateButton = screen.getByRole('button', { name: /validate/i });
-      await user.click(validateButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Removed duplicate field')).toBeInTheDocument();
-        expect(screen.getByText('Fixed invalid reference')).toBeInTheDocument();
-      });
+      fireEvent.change(screen.getByTestId('yaml-editor'), { target: { value: updatedYaml } });
+      expect(screen.queryByText('Removed duplicate field')).not.toBeInTheDocument();
     });
   });
 
@@ -802,7 +697,7 @@ describe('YamlEditor', () => {
 
     it('should show loading indicator while validating', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockImplementation(
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockImplementation(
         () => new Promise((resolve) => setTimeout(resolve, 1000))
       );
 
@@ -817,7 +712,7 @@ describe('YamlEditor', () => {
 
     it('should disable buttons while validating', async () => {
       const user = userEvent.setup();
-      vi.spyOn(apiModule, 'validateSemanticModel').mockImplementation(
+      vi.spyOn(interchange, 'validateSemanticModelDocument').mockImplementation(
         () => new Promise((resolve) => setTimeout(resolve, 5000))
       );
 
