@@ -11,7 +11,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
 - **Backend**: Node.js + TypeScript, NestJS with Fastify adapter
 - **Frontend**: React + TypeScript, Material UI (MUI)
 - **Database**: PostgreSQL with Prisma ORM (external server, not containerized)
-- **Auth**: Passport strategies (Google OAuth required, Microsoft Azure AD optional)
+- **Auth**: Passport strategies (Google OAuth and Microsoft Azure AD, both optional) and optional email and password sign-in
 - **Testing**: Jest + Supertest (backend), React Testing Library + Jest (frontend)
 - **Observability**: OpenTelemetry, Uptrace, Pino structured logging
 - **Containerization**: Docker + Docker Compose
@@ -369,7 +369,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 ## API Endpoints (MVP)
 
 ### Authentication
-- `GET /api/auth/providers` - List enabled OAuth providers
+- `GET /api/auth/providers` - Enabled sign-in methods (Public): `{ providers: [{ name, enabled }], password: { enabled } }`; the array lists only configured OAuth providers, and a disabled provider's routes answer 404
 - `GET /api/auth/google` - Initiate Google OAuth
 - `GET /api/auth/google/callback` - OAuth callback
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
@@ -814,11 +814,16 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `JWT_SECRET` - JWT signing secret (min 32 chars)
 - `JWT_ACCESS_TTL_MINUTES` - Access token TTL (default: 15)
 - `JWT_REFRESH_TTL_DAYS` - Refresh token TTL (default: 14)
-- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials
-- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials
+- `AUTH_PASSWORD_ENABLED` - Email and password sign-in (default: false; `true` or `1` = on)
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` - Google OAuth credentials (optional; Google is on only when both are set)
+- `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` - Microsoft Azure AD OAuth credentials (optional; on only when both are set)
 - `MICROSOFT_TENANT_ID` - Azure AD tenant (default: common)
 - `MICROSOFT_CALLBACK_URL` - Microsoft OAuth callback URL
 - `INITIAL_ADMIN_EMAIL` - First user with this email becomes Admin
+- `INITIAL_ADMIN_AUTH` - How the initial administrator signs in: `sso` (default) or `password`
+- `INITIAL_ADMIN_PASSWORD` - Temporary password for the initial administrator (changed at first sign-in; remove it from `.env` afterwards; never logged)
+
+Every sign-in method is optional, but at least one must be on: with none, the API refuses to start and names the three ways to switch one on.
 - `DEVICE_CODE_EXPIRY_MINUTES` - Device code lifetime (default: 15)
 - `DEVICE_CODE_POLL_INTERVAL` - Device polling interval in seconds (default: 5)
 - `OAUTH_REFRESH_TTL_DAYS` - Refresh token life for MCP apps (default: 30)
