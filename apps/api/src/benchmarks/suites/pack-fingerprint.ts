@@ -4,7 +4,8 @@
  * Covers everything that can change a benchmark result and lives in the pack:
  * the questions with their reference SQL and expectations, the verified
  * examples, the labelled value phrases, the DDL, the schema dump of the
- * control arm, the seeded data and the gold semantic model. YAML comments and key order do not count. The grading rule
+ * control arm, the seeded data, the gold semantic model and the curated
+ * business layer (when the pack has one). YAML comments and key order do not count. The grading rule
  * lives in code; a change to it raises the version by the changelog rule
  * (docs/specs/BENCHMARKS.md §4.1), not through this hash.
  */
@@ -28,7 +29,7 @@ function sha256(text: string): string {
 /** Hash of each part, then of all parts together (`sha256:<hex>`). */
 export function computePackFingerprint(
   manifest: BenchmarkPackManifest,
-  suite: Pick<LoadedSuite, 'questions' | 'verifiedQueries' | 'valuePhrases' | 'schemaSql' | 'schemaDump'>,
+  suite: Pick<LoadedSuite, 'questions' | 'verifiedQueries' | 'valuePhrases' | 'schemaSql' | 'schemaDump' | 'businessLayer'>,
 ): { fingerprint: string; parts: Record<string, string> } {
   const data = manifest.buildData();
   const parts: Record<string, string> = {
@@ -41,5 +42,8 @@ export function computePackFingerprint(
     data: sha256(canonicalJson(manifest.tableOrder.map((t) => data[t]))),
     semanticModel: sha256(canonicalJson(manifest.buildSemanticModel())),
   };
+  // DA4.17: the curated business layer, when the pack has one (a pack without
+  // it keeps the fingerprint it had).
+  if (suite.businessLayer) parts.businessLayer = sha256(canonicalJson(suite.businessLayer));
   return { fingerprint: `sha256:${sha256(canonicalJson(parts))}`, parts };
 }

@@ -423,6 +423,24 @@ It stays **off** until the Data Agent benchmark has run with it on (not run yet:
 
 The evidence receipt itself (`metadata.evidence`) is always built for a data answer; this switch only decides whether its metric definitions reach the prompt. It stays **off** until the benchmark has run with it (not run: no LLM key). PATCH merges the block: `{ "dataAgent": { "evidence": { "inPrompt": true } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#evidence-receipt-da44-337).
 
+### Deep research (`dataAgent.research`, epic #333)
+
+The caps of a Deep research run (`researchSettingsSchema`, added by DA4.8, #341). Every key has a default, so stored settings without `research` keep working; a value outside its range is refused (400). A run reads the block once at its start, so a change does not affect a running research run. Behaviour: [DATA_AGENT_RESEARCH.md](DATA_AGENT_RESEARCH.md#6-settings).
+
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `research.enabled` | `false` | | Deep research exists. Off hides the toggle and refuses `mode: deep_research` with 409 `RESEARCH_DISABLED` |
+| `research.maxSubQuestions` | `8` | 1-20 | Sub-questions per run, planned and added by reflection together |
+| `research.maxQueries` | `20` | 1-100 | Warehouse and DuckDB statements per run |
+| `research.maxLlmCalls` | `40` | 5-200 | Model calls per run, all phases |
+| `research.maxConceptToolCalls` | `15` | 0-50 | Concept tool calls of the scope stage, shared by the four tools; 0 means scope uses only the starting concepts. Over it a tool returns "limit reached; write the brief with what you have" |
+| `research.maxDurationSeconds` | `300` | 30-1800 | Wall time; reaching it ends the run with a partial report |
+| `research.maxParallel` | `3` | 1-8 | Independent sub-questions run at once |
+| `research.budgetUsd` | `2` | 0.05-100 | Spend cap per run, priced with `apps/api/src/llm/pricing.ts` |
+| `research.intermediateRowCap` | `10000` | 100-50000 | Rows of a result that feeds another step; over it the step is refused |
+
+PATCH merges the block key by key: `{ "dataAgent": { "research": { "maxConceptToolCalls": 5 } } }` changes that cap and keeps the others. Only `maxConceptToolCalls` is read by code today (the concept tools of #341); the other caps are read by the research run as its issues land.
+
 ### Benchmarks settings (`benchmarks`, epic #237)
 
 The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) configures the Benchmarks feature ([BENCHMARKS.md](BENCHMARKS.md) section 13). Every key has a default, so rows saved before the block existed still parse; an invalid stored block falls back to the defaults (`resolveBenchmarksSettings`). PATCH merges the block shallowly: a patch of one key keeps the others (`prices` is replaced as a whole).

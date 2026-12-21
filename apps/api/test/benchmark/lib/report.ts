@@ -14,6 +14,7 @@ import {
   type ScorecardTrialInput,
   type TrialVerdict,
 } from '../../../src/benchmarks/scorecard';
+import { expectedOutcomeOf } from '../../../src/benchmarks/suites/questions';
 
 /** `benchmarks.healthMaxErrorRate` default (apps/api/src/common/schemas/settings.schema.ts). */
 export const RUNNER_HEALTH_MAX_ERROR_RATE = 0.05;
@@ -111,8 +112,8 @@ export function runVerdict(
     return { verdict: 'error', failureReason: 'grader_error' };
   }
   if (run.metrics.outcome === 'error') return { verdict: 'fail', failureReason: 'agent_error' };
-  const expected = question.expect ?? 'answer';
-  if (run.metrics.outcome !== expected || /^expected no SQL/.test(reason)) {
+  const expected = expectedOutcomeOf(question);
+  if (run.metrics.outcome !== expected || /^expected (no SQL|a partial)/.test(reason)) {
     return { verdict: 'fail', failureReason: 'wrong_outcome' };
   }
   return { verdict: 'fail', failureReason: 'wrong_result' };

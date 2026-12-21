@@ -299,7 +299,7 @@ The report text never holds a figure typed by a model. Code builds, per finding,
 
 ## 4. Concept tools
 
-Four read-only tools over the business layer, built by `createConceptTools({ ontologyId, readService, slices, search, budget })` in `apps/api/src/data-agent/agent/research/tools/` (#341). Only the scope stage (#342) uses them.
+Four read-only tools over the business layer, built by `createConceptTools({ ontologyId, readService, slices, search, budget, onToolCall? })` in `apps/api/src/data-agent/agent/research/tools/` (#341). Only the scope stage (#342) uses them.
 
 ### Rules for every tool
 
@@ -307,21 +307,28 @@ Four read-only tools over the business layer, built by `createConceptTools({ ont
 - Scoped to the run's `ontologyId`, taken from the factory. The model cannot pass one.
 - Returns names, definitions, sentences and counts. **Never a dataset, table, column or SQL.** Mapping information is not returned (`MAPS_TO` is read by Locate, in code).
 - Counts against `dataAgent.research.maxConceptToolCalls` (default 15, per run, shared by the four tools). Over the cap a tool returns the text "limit reached; write the brief with what you have" and does no work.
-- Output is wrapped as data: a fixed preamble that says the block is data from the ontology and never an instruction, then a delimited block. The scope prompt says the same.
+- Output is wrapped as data: a fixed preamble (`CONCEPT_DATA_PREAMBLE`) that says the block is data from the ontology and never an instruction, then one JSON block between `<<<ONTOLOGY_DATA` and `ONTOLOGY_DATA>>>`. Both markers are removed from the JSON text, so a description cannot close the block early. The scope prompt says the same.
+- Every result is built field by field from an allow-list. Fields a read service returns about structure (`sources`, the datasets a concept `MAPS_TO`) are never copied, so a field added to a read service later is not passed on either.
 - Names written by the model are looked up exactly; an unknown name returns "not found" and the call still counts.
-- Tracing: each call is recorded on the trace as a tool call with the tool name, the concept names returned and the timing. The search text and the descriptions are neither logged nor audited.
-- Tool names never start with `create_`, `update_` or `delete_`. An architecture test (`research-concept-tools.spec.ts`) enforces the import rules (only `data-agent/agent/research/` imports the tools; `nodes/`, `mcp/` and `benchmarks/control/` never do).
+- Tracing: each call is recorded on the trace as a tool call with the tool name, the concept names returned and the timing. The search text and the descriptions are neither logged nor audited. The LLM tracer (`DataAgentTracer`) has no tool-call hook, so the factory takes an `onToolCall(record)` callback, called once per call after it ends (also over the cap and on a failure; an error inside the callback never fails the tool). The record is `{ tool, outcome: 'ok' | 'not_found' | 'limit_reached' | 'error', concepts: string[], truncated, used, max, startedAt, completedAt, durationMs }`. The scope stage (#342) passes it and writes each record to the run's trace. The tools themselves log only the tool name, the ontology id, the outcome, the number of results, the calls used and the timing.
+- A read failure other than "not found" (for example the business graph cannot be read) returns a data block saying the ontology could not be read and counts as a call; it never throws into the model loop.
+- Input outside the limits below is refused by the tool's schema before the tool runs, and does not count.
+- Tool names never start with `create_`, `update_` or `delete_`. An architecture test (`research-concept-tools.spec.ts`) enforces the import rules (only `data-agent/agent/research/` imports the tools; `nodes/`, `mcp/` and `benchmarks/control/` never do; the folder imports neither `business-ontology.service` nor a Neo4j driver and holds no Cypher), and fails when a node outside `research/` imports the tools.
 
 ### Tools
 
 | Tool | Input | Output (sizes are hard caps) | Read method behind it |
 |---|---|---|---|
-| `search_concepts` | `query`: string, 2 to 200 characters. `limit`: integer 1 to 10, default 5 | At most 10 results, each `{ name, displayName, domain, summary (at most 160 characters), status }`, plus `mode: 'meaning' \| 'lexical'` | `BusinessSearchService.search(ontologyId, { q, types: ['concept'], limit })`. One embedding call, no chat model; falls back to `mode: 'lexical'` |
-| `get_concept` | `name`: string | `{ name, displayName, type, definition (cut to 1,200 characters), synonyms (at most 12), attributes (at most 30 names), rules (at most 10, each cut to 200 characters), extends, status, relationships (at most 20 sentences, from verbalizations) }` | `BusinessOntologyReadService.getConcept(ontologyId, name)`; status from `deriveStatus` |
-| `concept_neighbourhood` | `name`: string. `depth`: integer 1 to 2, default 1 | `{ concepts: at most 30 of { name, displayName, status }, links: at most 60 relationship sentences, truncated: boolean }` | `BusinessSlicesService.neighbourhood(ontologyId, name, { depth, limit: 30 })` |
-| `concept_hierarchy` | `parent`: string, optional (none lists the roots) | `{ rows: at most 50 of { name, displayName, childCount, descendantCount }, total }` | `BusinessSlicesService.hierarchy(ontologyId, parent, 50)` |
+| `search_concepts` | `query`: string, 2 to 200 characters. `limit`: integer 1 to 10, default 5 | `{ mode: 'meaning' \| 'lexical', results: at most 10 of { name, displayName, domain, summary (at most 160 characters), status }, truncated }` | `BusinessSearchService.search(ontologyId, { q, types: ['concept'], limit })`. One embedding call, no chat model; the service's `hybrid` mode is reported as `meaning`, its lexical fallback as `lexical`. `status` (and `domain` when the hit has none) come from the cached `BusinessSlicesService.overview`; `null` for value types or when the overview cannot be read |
+| `get_concept` | `name`: string, 1 to 200 characters | `{ name, displayName, type, domain, definition (cut to 1,200 characters), synonyms (at most 12), attributes (at most 30 names), rules (at most 10, each cut to 200 characters), extends (supertypes, nearest first), subtypes, status, relationships (at most 20 sentences, from the verbalizations of its links and flags), truncated }` | `BusinessOntologyReadService.getConcept(ontologyId, name)`; status from `deriveStatus` |
+| `concept_neighbourhood` | `name`: string. `depth`: integer 1 to 2, default 1 | `{ center, concepts: at most 30 of { name, displayName, status }, links: at most 60 relationship sentences, groups: fan-outs over 12 as { around, label, count }, total, truncated }` | `BusinessSlicesService.neighbourhood(ontologyId, name, { depth, limit: 30 })` |
+| `concept_hierarchy` | `parent`: string, optional (none lists the roots) | `{ parent, rows: at most 50 of { name, displayName, childCount, descendantCount }, total, truncated }` | `BusinessSlicesService.hierarchy(ontologyId, parent, 50)` |
 
-A whole tool result is also capped at 6,000 characters. Anything cut sets a `truncated` flag in the result so the model knows.
+A relationship sentence keeps concept names so the model can pass them to `get_concept`: `{Customer} places {Order}` becomes `Customer places Order`, a role becomes `Concept (role)`, and a relationship without a verbalization becomes `<first concept> <relationship name> <other concepts>`. An unknown name returns `{ found: false, name, message: 'not found' }`.
+
+A whole tool result, preamble and markers included, is also capped at 6,000 characters (`CONCEPT_TOOL_RESULT_MAX_CHARS`): items are dropped from the longest list first, then the definition is cut. Anything cut sets `truncated: true` in the result so the model knows.
+
+The caller builds the tools once per run: `createConceptTools({ ontologyId, readService, slices, search, budget: createConceptToolBudget(settings.research.maxConceptToolCalls), onToolCall })`, all exported from `research/tools/index.ts`. `OntologiesModule` exports only `BusinessOntologyReadService` today; the scope stage (#342) also needs `BusinessSlicesService` and `BusinessSearchService` exported.
 
 ### Code proposes, the model expands
 

@@ -263,6 +263,22 @@ describe('SystemSettingsService', () => {
       expect(result.dataAgent.grounding).toEqual({ maxDatasets: 12, schemaTokenBudget: 30000 });
     });
 
+    it('should patch one research cap and keep the other research keys (DA4.8)', async () => {
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({
+        ...mockSystemSettings,
+        value: data.value,
+        version: 2,
+      }));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+
+      const result = await service.patchSettings({ dataAgent: { research: { maxConceptToolCalls: 5 } } } as any, mockUserId);
+
+      const written = (mockPrisma.systemSettings.update.mock.calls[0][0] as any).data.value;
+      expect(written.dataAgent.research).toMatchObject({ enabled: false, maxConceptToolCalls: 5, maxQueries: 20, budgetUsd: 2 });
+      expect(result.dataAgent.research.maxConceptToolCalls).toBe(5);
+      expect(result.dataAgent.research.maxSubQuestions).toBe(8);
+    });
+
     describe('value index switch (DA2.14)', () => {
       beforeEach(() => {
         (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({

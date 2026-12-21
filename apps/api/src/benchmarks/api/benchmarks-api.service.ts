@@ -411,6 +411,9 @@ export class BenchmarksApiService {
             expect: question.expect ?? 'answer',
             followUpOf: question.followUpOf ?? null,
             orderMatters: question.orderMatters ?? false,
+            ...(question.category === 'research'
+              ? { expectFindings: question.expectFindings ?? null, unansweredConcepts: question.unansweredConcepts ?? [] }
+              : {}),
           }
         : null,
       /** The same question across arms and attempts (ids and outcomes only). */

@@ -35,7 +35,12 @@ describe('SuiteRegistry', () => {
 
     const withSql = suite.questions.filter((q) => q.referenceSql);
     expect(Object.keys(suite.referenceSql).sort()).toEqual(withSql.map((q) => q.id).sort());
-    for (const q of suite.questions.filter((x) => x.expect)) expect(suite.referenceSql[q.id]).toBeUndefined();
+    // `expect: partial` (DA4.17) keeps reference SQL for the answered part
+    for (const q of suite.questions.filter((x) => x.expect && x.expect !== 'partial')) expect(suite.referenceSql[q.id]).toBeUndefined();
+    for (const q of suite.questions.filter((x) => x.expect === 'partial')) expect(suite.referenceSql[q.id]).toBeDefined();
+    // DA4.17: the curated business layer is read and parsed
+    expect(suite.businessLayer?.ontology.concepts.length).toBeGreaterThan(0);
+    expect(suite.businessLayer?.mapping.concept_mappings.length).toBeGreaterThan(0);
 
     expect(suite.verifiedQueries).toHaveLength(KNECTA_FIXTURE_PACK.counts.verifiedQueries);
     expect(suite.valuePhrases).toHaveLength(KNECTA_FIXTURE_PACK.counts.valuePhrases);
@@ -95,7 +100,7 @@ describe('SuiteRegistry', () => {
     let dir: string;
     beforeEach(() => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-pack-'));
-      for (const f of Object.values(KNECTA_FIXTURE_PACK.files)) {
+      for (const f of [...Object.values(KNECTA_FIXTURE_PACK.files), ...Object.values(KNECTA_FIXTURE_PACK.businessLayer!)]) {
         fs.copyFileSync(path.join(KNECTA_FIXTURE_PACK.dir, f), path.join(dir, f));
       }
     });
@@ -106,6 +111,11 @@ describe('SuiteRegistry', () => {
     it('names the missing file', () => {
       fs.rmSync(path.join(dir, 'value-phrases.yaml'));
       expect(() => loadPack(manifest())).toThrow(/cannot read .*value-phrases\.yaml/);
+    });
+
+    it('names a missing business layer file (DA4.17)', () => {
+      fs.rmSync(path.join(dir, 'business-mapping.yaml'));
+      expect(() => loadPack(manifest())).toThrow(/cannot read .*business-mapping\.yaml/);
     });
 
     it('rejects questions that fail the question schema', () => {
