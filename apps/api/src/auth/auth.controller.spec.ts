@@ -11,6 +11,7 @@ describe('AuthController', () => {
   beforeEach(async () => {
     mockAuthService = {
       getEnabledProviders: jest.fn(),
+      isPasswordEnabled: jest.fn().mockReturnValue(false),
       handleGoogleLogin: jest.fn(),
       getCurrentUser: jest.fn(),
       logout: jest.fn(),
@@ -41,7 +42,19 @@ describe('AuthController', () => {
       expect(result).toEqual({
         data: {
           providers,
+          password: { enabled: false },
         },
+      });
+    });
+
+    it('should report the password switch next to an unchanged providers array', async () => {
+      mockAuthService.getEnabledProviders.mockResolvedValue([]);
+      mockAuthService.isPasswordEnabled.mockReturnValue(true);
+
+      const result = await controller.getProviders();
+
+      expect(result).toEqual({
+        data: { providers: [], password: { enabled: true } },
       });
     });
   });

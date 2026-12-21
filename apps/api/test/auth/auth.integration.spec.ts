@@ -60,6 +60,22 @@ describe('Auth Controller (Integration)', () => {
         expect.objectContaining({ name: 'google', enabled: true }),
       );
     });
+
+    it('should report password sign-in off when AUTH_PASSWORD_ENABLED is not set', async () => {
+      // .env.test is an "unchanged existing .env": Google set, nothing new.
+      const response = await request(context.app.getHttpServer())
+        .get('/api/auth/providers')
+        .expect(200);
+
+      expect(response.body.data.password).toEqual({ enabled: false });
+    });
+
+    it('should answer 404 on the Microsoft routes when Microsoft is not configured', async () => {
+      const response = await request(context.app.getHttpServer())
+        .get('/api/auth/microsoft')
+        .expect(404);
+      expect(response.body.code).toBe('NOT_FOUND');
+    });
   });
 
   // ── Providers with both Google + Microsoft configured ────────────────────
@@ -132,6 +148,59 @@ describe('Auth Controller (Integration)', () => {
         .get('/api/auth/providers')
         .expect(200);
     });
+  });
+
+  // ── Password only: Google and Microsoft off (epic #381, AUTH.2) ─────────
+  //
+  // A short-lived app built with the Google credentials removed and
+  // AUTH_PASSWORD_ENABLED=true. The Google strategy is not registered, so the
+  // Google routes must answer 404, not reach Passport.
+  //
+  describe('Sign-in methods — password only', () => {
+    let pwContext: TestContext;
+    const savedGoogle: Record<string, string | undefined> = {};
+
+    beforeAll(async () => {
+      for (const key of ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']) {
+        savedGoogle[key] = process.env[key];
+        delete process.env[key];
+      }
+      process.env.AUTH_PASSWORD_ENABLED = 'true';
+
+      pwContext = await createTestApp({ useMockDatabase: true });
+    });
+
+    afterAll(async () => {
+      await closeTestApp(pwContext);
+      for (const [key, value] of Object.entries(savedGoogle)) {
+        if (value !== undefined) process.env[key] = value;
+      }
+      delete process.env.AUTH_PASSWORD_ENABLED;
+    });
+
+    beforeEach(() => {
+      resetPrismaMock();
+      setupBaseMocks();
+    });
+
+    it('starts and reports no OAuth provider and password on', async () => {
+      const response = await request(pwContext.app.getHttpServer())
+        .get('/api/auth/providers')
+        .expect(200);
+
+      expect(response.body.data).toEqual({
+        providers: [],
+        password: { enabled: true },
+      });
+    });
+
+    it.each(['/api/auth/google', '/api/auth/google/callback', '/api/auth/microsoft', '/api/auth/microsoft/callback'])(
+      '%s answers 404 NOT_FOUND',
+      async (path) => {
+        const response = await request(pwContext.app.getHttpServer()).get(path).expect(404);
+        expect(response.body.code).toBe('NOT_FOUND');
+      },
+    );
   });
 
   describe('GET /api/auth/me', () => {

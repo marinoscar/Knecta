@@ -10,6 +10,7 @@ import { GoogleStrategy } from './strategies/google.strategy';
 import { MicrosoftStrategy } from './strategies/microsoft.strategy';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { TokenCleanupTask } from './tasks/token-cleanup.task';
+import { isOAuthProviderEnabled } from './sign-in-methods';
 
 @Module({
   imports: [
@@ -36,17 +37,19 @@ import { TokenCleanupTask } from './tasks/token-cleanup.task';
   controllers: [AuthController],
   providers: [
     AuthService,
-    GoogleStrategy,
+    // Each OAuth strategy is registered only when its client id and secret are
+    // set (epic #381: every sign-in method is optional). Its routes answer 404
+    // when it is off (see the OAuth guards).
+    {
+      provide: 'GOOGLE_STRATEGY',
+      useFactory: (config: ConfigService) =>
+        isOAuthProviderEnabled(config, 'google') ? new GoogleStrategy(config) : null,
+      inject: [ConfigService],
+    },
     {
       provide: 'MICROSOFT_STRATEGY',
-      useFactory: (config: ConfigService) => {
-        const clientId = config.get<string>('microsoft.clientId');
-        const clientSecret = config.get<string>('microsoft.clientSecret');
-        if (clientId && clientSecret) {
-          return new MicrosoftStrategy(config);
-        }
-        return null;
-      },
+      useFactory: (config: ConfigService) =>
+        isOAuthProviderEnabled(config, 'microsoft') ? new MicrosoftStrategy(config) : null,
       inject: [ConfigService],
     },
     JwtStrategy,
