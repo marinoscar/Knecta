@@ -16,6 +16,7 @@ import type { VerifiedQueryRevalidation } from './verified-queries/verified-quer
 import { CreateOntologyDto } from './dto/create-ontology.dto';
 import { OntologyQueryDto } from './dto/ontology-query.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
+import { BusinessProjectionService } from './business/business-projection.service';
 
 @Injectable()
 export class OntologiesService {
@@ -28,6 +29,7 @@ export class OntologiesService {
     @Optional() private readonly groundingService?: GroundingService,
     @Optional() private readonly valueIndexService?: ValueIndexService,
     @Optional() private readonly verifiedQueriesService?: VerifiedQueriesService,
+    @Optional() private readonly businessProjection?: BusinessProjectionService,
   ) {}
 
   /**
@@ -242,6 +244,13 @@ export class OntologiesService {
         `Failed to delete Neo4j graph for ontology ${id}, continuing with PG deletion`,
         error,
       );
+    }
+
+    // The business projection is kept by deleteGraph; drop it too (BO.6).
+    try {
+      await this.businessProjection?.removeAll(id);
+    } catch (error) {
+      this.logger.warn(`Failed to delete the business projection of ontology ${id}, continuing with PG deletion`, error);
     }
 
     // The graph is gone: drop the cached join topology
