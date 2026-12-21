@@ -151,6 +151,42 @@ export function bulkElements(modelId: string, body: BulkBody, modelVersion: numb
   return api.post<WriteResult>(`/semantic-models/${modelId}/elements/bulk`, body, ifMatch(modelVersion));
 }
 
+/** #466: the scope of "Accept all" on the Datasets tab (datasets and fields only). */
+export interface AcceptAllScope {
+  /** One dataset and its fields; all datasets when absent. */
+  dataset?: string;
+  /** Also accept elements whose checks failed (off by default). */
+  includeFailedChecks?: boolean;
+}
+
+/** #466: what "Accept all" takes (dry run) or took (applied). */
+export interface AcceptAllCounts {
+  dryRun?: boolean;
+  counts: { dataset: number; field: number; relationship?: number; metric?: number; total: number };
+  /** Waiting elements left out because a check failed, and rejected elements, which stay rejected. */
+  excluded?: { failedChecks: number; rejected: number };
+  modelVersion?: number;
+}
+
+function acceptAllBody(scope: AcceptAllScope, dryRun: boolean) {
+  return {
+    action: 'accept' as const,
+    filter: { kind: ['dataset', 'field'] as ElementKind[], reviewStatus: ['needs_review'] as ReviewStatus[], ...(scope.dataset ? { dataset: scope.dataset } : {}) },
+    includeFailedChecks: scope.includeFailedChecks ?? false,
+    ...(dryRun ? { dryRun: true } : {}),
+  };
+}
+
+/** #466: the counts "Accept all" would take, without changing anything. */
+export function previewAcceptAll(modelId: string, scope: AcceptAllScope, modelVersion: number): Promise<AcceptAllCounts> {
+  return api.post<AcceptAllCounts>(`/semantic-models/${modelId}/elements/bulk`, acceptAllBody(scope, true), ifMatch(modelVersion));
+}
+
+/** #466: accept every dataset and field still waiting for review (of one dataset when given). */
+export function acceptAll(modelId: string, scope: AcceptAllScope, modelVersion: number): Promise<AcceptAllCounts & Partial<WriteResult>> {
+  return api.post<AcceptAllCounts & Partial<WriteResult>>(`/semantic-models/${modelId}/elements/bulk`, acceptAllBody(scope, false), ifMatch(modelVersion));
+}
+
 /** True for the API's answer to a write based on an older model version. */
 export function isStaleVersion(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && err.code === 'MODEL_VERSION_STALE';
