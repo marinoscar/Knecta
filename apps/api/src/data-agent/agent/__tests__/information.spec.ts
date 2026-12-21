@@ -18,7 +18,7 @@ import {
   RouterOutputWithInformationSchema,
   routerOutputSchemaFor,
 } from '../nodes/router.node';
-import { planArtifactSchemaFor } from '../nodes/planner.node';
+import { planOutputSchemaFor } from '../nodes/planner.node';
 import { DEFAULT_GUARD_SETTINGS, GuardSettings } from '../../../common/schemas/settings.schema';
 import type { RequiredConcept, RouterOutput, RouterQuery } from '../types';
 import { routingMetadata } from '../agent.service';
@@ -476,11 +476,23 @@ describe('Information route (DA3.6)', () => {
     });
 
     it('both guards off: the router schema is the one before epic #166', () => {
-      expect(routerOutputSchemaFor(false, false)).toBe(RouterOutputSchema);
-      expect(routerOutputSchemaFor(true, false)).toBe(RouterOutputWithConceptsSchema);
-      expect(routerOutputSchemaFor(false, true)).toBe(RouterOutputWithInformationSchema);
+      expect(routerOutputSchemaFor({})).toBe(RouterOutputSchema);
+      expect(routerOutputSchemaFor({ conceptCoverage: false, requirementsCheck: false, information: false })).toBe(RouterOutputSchema);
+      expect(routerOutputSchemaFor({ conceptCoverage: true })).toBe(RouterOutputWithConceptsSchema);
+      expect(routerOutputSchemaFor({ information: true })).toBe(RouterOutputWithInformationSchema);
+      expect(routerOutputSchemaFor({ conceptCoverage: true, information: true })).toBe(RouterOutputWithConceptsAndInformationSchema);
       expect(RouterOutputWithInformationSchema.shape.route.options).toContain('information');
-      expect((planArtifactSchemaFor(false, true) as any).shape.complexity.options).toContain('information');
+      expect((planOutputSchemaFor({ information: true }) as any).shape.complexity.options).toContain('information');
+      expect((planOutputSchemaFor({}) as any).shape.complexity.options).toEqual(['simple', 'analytical', 'conversational']);
+    });
+
+    it('works with the requirements check on (DA3.3)', () => {
+      const router = routerOutputSchemaFor({ conceptCoverage: true, requirementsCheck: true, information: true }) as any;
+      expect(Object.keys(router.shape)).toEqual(expect.arrayContaining(['requiredConcepts', 'requirements']));
+      expect(router.shape.route.options).toContain('information');
+      const plan = planOutputSchemaFor({ conceptCoverage: true, requirementsCheck: true, information: true }) as any;
+      expect(Object.keys(plan.shape)).toEqual(expect.arrayContaining(['requiredConcepts', 'requirements']));
+      expect(plan.shape.complexity.options).toContain('information');
     });
   });
 });

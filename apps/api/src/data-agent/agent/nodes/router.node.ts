@@ -11,6 +11,8 @@ import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } fro
 import { AmbiguousDateOutcome, checkAmbiguousDate, hasTimeIntent } from '../utils/ambiguous-date';
 import { buildRouterInformationSection } from '../prompts/information.prompt';
 import { informationNoMatchingData, informationPackIsEmpty } from '../utils/information';
+import { GroundedRequirements, groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
+import { buildRequirementsSection } from '../prompts/requirements.prompt';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -108,10 +110,27 @@ export const RouterOutputWithInformationSchema = RouterOutputSchema.extend({ rou
 /** The router's output with `requiredConcepts` (DA3.1) and the `information` route (DA3.6). */
 export const RouterOutputWithConceptsAndInformationSchema = RouterOutputWithConceptsSchema.extend({ route: RouteWithInformationSchema });
 
-/** The router's structured output schema for the guards that change it. Both off: the schema as before. */
-export function routerOutputSchemaFor(conceptCoverage: boolean, information: boolean) {
-  if (information) return conceptCoverage ? RouterOutputWithConceptsAndInformationSchema : RouterOutputWithInformationSchema;
-  return conceptCoverage ? RouterOutputWithConceptsSchema : RouterOutputSchema;
+/** The answer-time guards that change the router's or the Planner's structured output. */
+export interface OutputSchemaGuards {
+  /** `requiredConcepts` (DA3.1) */
+  conceptCoverage?: boolean;
+  /** `requirements` (DA3.3) */
+  requirementsCheck?: boolean;
+  /** the `information` route or complexity (DA3.6) */
+  information?: boolean;
+}
+
+/**
+ * The router's structured output for the guards that are on: `requiredConcepts`
+ * (DA3.1), `requirements` (DA3.3) and the `information` route (DA3.6). All off
+ * is `RouterOutputSchema` itself.
+ */
+export function routerOutputSchemaFor(guards: OutputSchemaGuards = {}): z.AnyZodObject {
+  const { conceptCoverage = false, requirementsCheck = false, information = false } = guards;
+  const base: z.AnyZodObject = information
+    ? conceptCoverage ? RouterOutputWithConceptsAndInformationSchema : RouterOutputWithInformationSchema
+    : conceptCoverage ? RouterOutputWithConceptsSchema : RouterOutputSchema;
+  return requirementsCheck ? base.extend({ requirements: QuestionRequirementsSchema }) : base;
 }
 
 /** Question label of a query assumption in the synthesized plan's ambiguities. */
@@ -217,6 +236,8 @@ export function createRouterNode(
   /** `dataAgent.guards.conceptCoverage.enabled` (DA3.1); off keeps the router as before. */
   conceptCoverage = false,
   ambiguousDateGuard: { enabled: boolean } = { enabled: true },
+  /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the router as before. */
+  requirementsCheck = false,
   /** `dataAgent.guards.information.enabled` (DA3.6); off keeps the four routes as before. */
   information = false,
 ) {
@@ -255,12 +276,16 @@ export function createRouterNode(
       conversationContext: state.conversationContext,
       webSearchEnabled: !!webSearchTool,
     }) + (conceptCoverage ? buildRouterRequiredConceptsSection() : '')
+      + (requirementsCheck ? buildRequirementsSection() : '')
       + (information ? buildRouterInformationSection() : '');
 
     // No server-side tools here: they break withStructuredOutput (see the Planner).
     let structuredLlm: any;
     try {
-      structuredLlm = llm.withStructuredOutput(routerOutputSchemaFor(conceptCoverage, information), { name: 'route_question', includeRaw: true });
+      structuredLlm = llm.withStructuredOutput(routerOutputSchemaFor({ conceptCoverage, requirementsCheck, information }), {
+        name: 'route_question',
+        includeRaw: true,
+      });
     } catch (error) {
       return escalate(`router unavailable: ${error instanceof Error ? error.message : String(error)}`, {
         prompt: 0,
@@ -295,6 +320,9 @@ export function createRouterNode(
     output.followUpOf = output.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
     const query = output.query ? normalizeRouterQuery(output.query) : null;
     let conceptCoverageResult: RoutingInfo['conceptCoverage'] | undefined;
+    // Requirements check (DA3.3): keep only requirements grounded in the question
+    const questionRequirements: GroundedRequirements | null =
+      requirementsCheck && output.route !== 'conversational' ? groundRequirements(output.requirements, state.userQuestion) : null;
 
     // Concept coverage (DA3.1): a measure or an entity the pack does not hold
     // makes the question unanswerable. Decided in code, before any SQL runs
@@ -442,6 +470,7 @@ export function createRouterNode(
       plan,
       routerQuery: route === 'simple' ? query : null,
       ...(conceptCoverageResult ? { conceptCoverage: conceptCoverageResult } : {}),
+      ...(questionRequirements ? { questionRequirements } : {}),
       currentPhase: 'router',
       tokensUsed: tokens,
     };

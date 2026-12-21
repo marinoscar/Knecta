@@ -44,6 +44,7 @@ import {
   formatRetrievalScore,
 } from './insightsUtils';
 import { GroundingSection } from './GroundingSection';
+import { RequirementsSection } from './RequirementsSection';
 import { useElapsedTimer } from '../../hooks/useElapsedTimer';
 import { useMessageInsights } from '../../hooks/useMessageInsights';
 import { JoinGraphDialog } from './JoinGraphDialog';
@@ -502,6 +503,14 @@ export function AgentInsightsPanel({
               </Box>
             ) : null}
           </Box>
+        </>
+      )}
+
+      {/* Requirements check (DA3.3); absent when the guard is off */}
+      {metadata?.requirements && (
+        <>
+          <Divider />
+          <RequirementsSection requirements={metadata.requirements} />
         </>
       )}
 
