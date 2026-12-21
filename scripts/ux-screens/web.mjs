@@ -120,6 +120,64 @@ const SM_DOCUMENT = {
     })),
   }],
 };
+// SMQ.15: a dry run of an edited copy of the model (replace), and "Validate against Ossie" on the stored model.
+const SM_IMPORT_TEXT = [
+  'version: 0.1.1',
+  'semantic_model:',
+  '  - name: Sales and customers',
+  '    datasets:',
+  '      - name: orders',
+  '        source: ANALYTICS.SALES.ORDERS',
+  '      - name: promotions',
+  '        source: ANALYTICS.SALES.PROMOTIONS',
+  '',
+].join('\n');
+const smKind = (added = [], changed = [], removed = []) => ({ added, changed, removed });
+const smKindCount = (d) => ({ added: d.added.length, changed: d.changed.length, removed: d.removed.length });
+const SM_IMPORT_DIFF = {
+  dataset: smKind(['promotions'], ['orders'], ['returns_archive']),
+  field: smKind(['promotions.promotion_id', 'promotions.discount_pct', 'orders.promotion_id'], ['orders.order_date'], ['returns_archive.return_id']),
+  relationship: smKind(['orders_promotions'], [], []),
+  metric: smKind(['promotion_uplift'], ['total_revenue'], ['count_distinct_order_id']),
+};
+const smImportCounts = () => {
+  const per = Object.fromEntries(Object.entries(SM_IMPORT_DIFF).map(([k, d]) => [k, smKindCount(d)]));
+  const total = Object.values(per).reduce((t, c) => ({ added: t.added + c.added, changed: t.changed + c.changed, removed: t.removed + c.removed }), { added: 0, changed: 0, removed: 0 });
+  return { ...per, total };
+};
+const SM_IMPORT_DRY_RUN = {
+  dryRun: true, mode: 'replace', valid: true, problems: [],
+  warnings: [{
+    source: 'knecta', severity: 'warning', code: 'SOURCE_NOT_FOUND', pointer: '/semantic_model/0/datasets/1/source',
+    message: 'Dataset promotions: source ANALYTICS.SALES.PROMOTIONS was not found on the connection', element: { kind: 'dataset', key: 'promotions' },
+  }],
+  fixedIssues: ['Field orders.Order_Date renamed to order_date to match the column'],
+  diff: SM_IMPORT_DIFF, counts: smImportCounts(), modelChanged: false, documentChanged: true,
+  sources: { status: 'checked', checked: 2, missing: [{ dataset: 'promotions', source: 'ANALYTICS.SALES.PROMOTIONS', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
+  specVersion: '0.1.1', modelVersion: 7,
+};
+const SM_VALIDATION = {
+  stored: true, modelVersion: 7, validatedAt: ago(0),
+  ossie: {
+    specVersion: '0.1.1', valid: false, truncated: false,
+    problems: [{ source: 'ossie', severity: 'error', pointer: '/semantic_model/0/metrics/2/expression/dialects/0/dialect', message: 'must be equal to one of the allowed values', element: { kind: 'metric', key: 'active_customers' } }],
+  },
+  knecta: {
+    valid: true, problems: [], fixedIssues: [],
+    warnings: [{ source: 'knecta', severity: 'warning', code: 'SOURCE_CHECK_INCONCLUSIVE', pointer: '/semantic_model/0/datasets/0/source', message: 'Dataset orders: the catalog of ANALYTICS.SALES could not be listed', element: { kind: 'dataset', key: 'orders' } }],
+    sources: { status: 'inconclusive', checked: 0, missing: [], unchecked: [{ dataset: 'orders', source: 'ANALYTICS.SALES.ORDERS', pointer: '/semantic_model/0/datasets/0/source', reason: 'listing_failed' }] },
+  },
+};
+/** Open a header action: a button from sm up, an item of the More menu on a phone. */
+async function headerAction(p, vp, name) {
+  if (vp === 'phone') {
+    await p.getByRole('button', { name: 'More', exact: true }).click();
+    await p.getByRole('menuitem', { name }).click();
+  } else {
+    await p.getByRole('button', { name, exact: true }).click();
+  }
+}
+
 function smElements(q) {
   let rows = q.get('kind') ? SM_METRICS.filter((m) => m.kind === q.get('kind')) : SM_METRICS;
   if (q.get('status')) rows = rows.filter((m) => m.reviewStatus === q.get('status'));
@@ -484,6 +542,8 @@ function respond(method, path) {
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
+    if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
+    if (/^\/semantic-models\/[^/]+\/validate$/.test(p)) return SM_VALIDATION;
     return {};
   }
   // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
@@ -566,6 +626,29 @@ const SHOTS = [
   { name: 'semantic-model-detail', path: '/semantic-models/m-1', viewports: ['desktop'], modes: ['light'] },
   // SMQ.11: the metrics review (mock 1) with the panel of a metric the checks rejected; on a phone the panel is a full-screen drawer.
   { name: 'semantic-model-metrics', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('sum_store_id', { exact: true }).first().click(); await p.waitForTimeout(500); } },
+  // SMQ.15: Import (a pasted edited copy, dry run in replace mode) and Validate against Ossie on the stored model.
+  {
+    name: 'semantic-model-import', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
+      await p.getByRole('radio', { name: /^Replace/ }).check();
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await p.getByTestId('import-preview').waitFor();
+      // The shot shows the dry run: the dialog scrolls to the summary and the diff.
+      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(400);
+    },
+  },
+  {
+    name: 'semantic-model-validate', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Validate against Ossie');
+      await p.getByTestId('ossie-validation-result').waitFor();
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'semantic-model-metrics-list', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.

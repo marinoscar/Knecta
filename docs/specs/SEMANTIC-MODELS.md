@@ -526,6 +526,13 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 
 **Audit and logs.** `semantic_model.imported` (applied imports only) and `semantic_model.exported` (downloads) hold ids, mode, format, spec, counts per kind, warning counts and the source check outcome. Never a document, a description, an expression or a source name: logs carry ids and counts too.
 
+**Web** (`apps/web/src/components/semantic-models/interchange/`, service `apps/web/src/services/semanticModelInterchange.ts`):
+- **Import** (`ImportModelDialog`, full screen below `sm`): choose a file (or drop one; `.yaml`, `.yml`, `.json`, at most 1 MB, the format follows the extension) or paste the text; format YAML or JSON; mode **Merge** (the default; the label says merge never removes an element) or **Replace**. **Dry run** sends `dryRun: true` and shows the totals, a table of added, changed and removed per kind with the element keys, the source check (all found, N not found, *inconclusive* or *not checked*: never shown as passed), the warnings, the auto-fixes and the problems. **Apply import** is enabled only after a valid dry run of the same text, format and mode that changes something; it sends `If-Match: <modelVersion>`. A 409 offers **Reload**; a 422 shows the API's message and `details.problems`. Afterwards the page reloads the model and the review counts.
+- **Problems** (`ProblemList`) show the check that found each one (Ossie schema, Knecta, parse), the pointer, the line in the text (pasted or chosen YAML, through `yamlPointer.ts`) and, where the element is on the model page, a link to its tab: `/semantic-models/:id/<datasets|relationships|metrics>?element=<key>`. In the import dialog an element the import would add has no link.
+- **Validate against Ossie** (`OssieValidationDialog`) calls `POST /validate` without a body, shows the two results (Ossie schema with its version; Knecta problems, warnings, auto-fixes and the source check), and the page reloads so the header chips show the stored result.
+- **Export** is a header menu: YAML or JSON, Ossie 0.1.1 or Ossie 0.3 (marked development, export only). It downloads `GET /export?format=&spec=` and reads its headers: a development version, `X-Ossie-Lossy-Mappings` above 0 or `X-Ossie-Schema-Valid: false` turn the confirmation into a warning that says so.
+- Tests: `interchange/__tests__/` (dialog, words), `src/__tests__/pages/SemanticModelDetailPage.test.tsx`, `src/__tests__/components/semantic-models/YamlEditor.test.tsx`. Screenshots: `semantic-model-import` and `semantic-model-validate` in `scripts/ux-screens/web.mjs`.
+
 **Tests.** `src/semantic-models/interchange/import-document.spec.ts` (parse, pointers, merge, diff, sources), `test/semantic-model-import.integration.spec.ts` (RBAC, status codes, audit) and `test/semantic-model-import.pg.integration.spec.ts` (opt-in with `IMPORT_IT_DATABASE`: export then import is a no-op, a dry run changes nothing, merge never removes, element rows, validate).
 
 ---
@@ -2059,7 +2066,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 
 **Route.** `/semantic-models/:id/:tab` with `tab` one of `overview` (the bare address `/semantic-models/:id`), `datasets`, `relationships`, `metrics`, `run-report`, `yaml`. Tabs are route segments, so a link opens one; an unknown segment shows Overview.
 
-**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import** (disabled until SMQ.15), **Export YAML**, **Delete** (the write actions need `semantic_models:write`).
+**Header.** Model name and description, then chips: status, Ossie version (`specVersion`), schema validity and the model version. Actions: **Validate against Ossie**, **Import**, **Export** (a menu), **Delete** (Validate and Import need `semantic_models:write`, Delete `semantic_models:delete`). See [Import, export and validate (SMQ.15)](#import-export-and-validate-smq15), "Web".
 
 **Review progress card** (`ReviewProgressCard`). Counts from `GET /semantic-models/:id/elements/summary`: elements accepted, needing review and rejected, and the check totals.
 
@@ -2068,7 +2075,7 @@ File: `apps/web/src/pages/SemanticModelDetailPage.tsx`; review components in `ap
 - **Datasets** and **Relationships**: tables until SMQ.12 and SMQ.13.
 - **Metrics**: the review screen below.
 - **Run report** (`RunReportSummary`): outcome and counts of the last run, from the run `report` (see "Run report").
-- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing.
+- **YAML**: the editor (`YamlCodeEditor`). It is read-only without `semantic_models:write`. Saving sends `PATCH /semantic-models/:id` with `If-Match: <modelVersion>`; a 409 `MODEL_VERSION_STALE` asks the person to reload, and a 422 (`MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`) lists the problems (`details.problems`) beside the editor and saves nothing. **Validate** checks the unsaved text with `POST /semantic-models/:id/validate` and `{ document, format: 'yaml' }` (nothing is stored): the Ossie and Knecta results are shown under the editor, and each problem is marked on its line (`yamlPointer.ts` turns the JSON Pointer into a line; a parse error carries its own line and column).
 
 #### Metrics review screen (`MetricsReviewTab`)
 
