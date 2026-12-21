@@ -735,6 +735,8 @@ export interface DataChatMessage {
     };
     /** Explicit requirements of the question checked against the SQL (DA3.3); absent when the guard is off. */
     requirements?: RequirementsCheck;
+    /** Limitations of the answer, built in code (`utils/result-caveats.ts`); shown under the answer (DA4.5). */
+    caveats?: string[];
     /** Evidence receipt of a data answer (DA4.4); absent on other messages and older ones. */
     evidence?: Evidence;
     /** Guard outcomes (DA4.4); absent when no such guard ran. */
@@ -961,6 +963,8 @@ export interface SharedChatMessage {
       missingDatasets?: string[];
       availableDatasets?: string[];
     };
+    /** Limitations of the answer (DA4.5). */
+    caveats?: string[];
     /** Evidence receipt (DA4.4), without ids, timings or names. */
     evidence?: SharedEvidence;
     durationMs?: number;

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
 import SharedChatPage from '../../pages/SharedChatPage';
 import * as api from '../../services/api';
@@ -138,6 +138,53 @@ describe('SharedChatPage', () => {
       });
 
       expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Limitations and evidence receipt (DA4.5)', () => {
+    it('shows the caveats and the receipt of a shared answer', async () => {
+      vi.mocked(api.getSharedChat).mockResolvedValue({
+        ...mockSharedChat,
+        messages: [
+          mockSharedChat.messages[0],
+          {
+            ...mockSharedChat.messages[1],
+            metadata: {
+              ...mockSharedChat.messages[1].metadata,
+              caveats: ['December is not complete.'],
+              evidence: {
+                concepts: [], path: [], mappings: [], metrics: [],
+                datasets: ['orders'], columns: ['orders.amount'], joins: [], filters: [],
+                timeWindow: null, grain: 'total',
+                queries: [{ sql: 'SELECT SUM(amount) FROM orders', engine: 'warehouse', rowCount: 1, truncated: false }],
+                verifiedQuery: { question: 'Total revenue', verifiedAt: '2026-11-01T00:00:00Z' },
+                checks: [], caveats: ['December is not complete.'], source: 'parsed_sql',
+              },
+            },
+          },
+        ],
+      });
+      render(<SharedChatPage />, { wrapperOptions: { route: '/share/abc123def456' } });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('answer-limitations')).toHaveTextContent('December is not complete.');
+      });
+      expect(screen.getByTestId('evidence-receipt')).toBeInTheDocument();
+      // The insights drawer is open on a narrow screen, so the chat behind it is aria-hidden.
+      fireEvent.click(within(screen.getByTestId('evidence-receipt')).getByRole('button', { name: /how this was answered/i, hidden: true }));
+      const receipt = screen.getByTestId('evidence-receipt');
+      expect(receipt).toHaveTextContent('SELECT SUM(amount) FROM orders');
+      expect(receipt).toHaveTextContent('“Total revenue”');
+    });
+
+    it('shows neither on a shared answer without them', async () => {
+      vi.mocked(api.getSharedChat).mockResolvedValue(mockSharedChat);
+      render(<SharedChatPage />, { wrapperOptions: { route: '/share/abc123def456' } });
+      await waitFor(() => {
+        expect(screen.getByText('The total revenue is $1,234,567.')).toBeInTheDocument();
+      });
+      expect(screen.queryByTestId('answer-limitations')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('evidence-receipt')).not.toBeInTheDocument();
     });
   });
 

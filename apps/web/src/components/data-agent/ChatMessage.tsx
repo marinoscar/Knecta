@@ -11,6 +11,8 @@ import { ChartRenderer } from './ChartRenderer';
 import { VERIFICATION_STATUS_DISPLAY, verificationStatusOf } from './verificationStatus';
 import { StatusChip } from '../../ui';
 import { AnswerFeedback } from './AnswerFeedback';
+import { AnswerLimitations } from './AnswerLimitations';
+import { EvidenceReceipt, answerFacts } from './EvidenceReceipt';
 
 interface ChatMessageProps {
   message: DataChatMessage;
@@ -289,6 +291,11 @@ export function ChatMessage({
           ) : null
         )}
 
+        {/* Limitations of the answer, from metadata (DA4.5) */}
+        {message.status === 'complete' && (
+          <AnswerLimitations caveats={message.metadata?.caveats ?? message.metadata?.evidence?.caveats} />
+        )}
+
         {/* Clarification card for messages awaiting clarification */}
         {message.status === 'clarification_needed' &&
           message.metadata?.clarificationQuestions && (
@@ -310,11 +317,9 @@ export function ChatMessage({
               variant="outlined"
               sx={{ mr: 1 }}
             />
-            {message.metadata.dataLineage && (
+            {answerFacts(message.metadata) && (
               <Typography variant="caption" color="text.secondary" component="span">
-                {message.metadata.dataLineage.datasets.length} dataset(s)
-                {message.metadata.dataLineage.rowCount != null && ` · ${message.metadata.dataLineage.rowCount} rows`}
-                {message.metadata.dataLineage.grain && ` · ${message.metadata.dataLineage.grain}`}
+                {answerFacts(message.metadata)}
               </Typography>
             )}
           </Box>
@@ -350,6 +355,8 @@ export function ChatMessage({
         {feedbackChatId && message.status === 'complete' && (
           <AnswerFeedback chatId={feedbackChatId} messageId={message.id} initial={message.feedback ?? null} />
         )}
+        {/* How this was answered: the evidence receipt (DA4.5) */}
+        {message.status === 'complete' && <EvidenceReceipt evidence={message.metadata?.evidence} />}
       </Paper>
     </Box>
   );
