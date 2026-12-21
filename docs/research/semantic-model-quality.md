@@ -416,7 +416,22 @@ No issue needs a paid run. The repository rule is explicit: a change to prompts,
 | Component check | `semantic_model_vs_gold` reports the new figures; `app benchmarks checks --wait` | No |
 | Paid generation run | Reported as run or "not run" | Yes, optional |
 
-**Thresholds** for the replayed run, set in SMQ.10: relationships F1 at least 0.95, primary keys F1 at least 0.95, metric precision at least 0.8, no fatal validation issue. These are targets, not results; nothing has been measured. SMQ.10 adjusts them to what the first honest run supports, states the numbers in its PR, and a threshold is never lowered silently later. The recorded baseline figures are added to this document when SMQ.10 merges.
+**Thresholds** for the replayed run, set in SMQ.10: relationships F1 at least 0.95, primary keys F1 at least 0.95, metric precision at least 0.8, no fatal validation issue. Extra floors are set at the first measured values (below). A threshold is never lowered silently later.
+
+**First measured baseline (SMQ.10, #318).** Measured on the fixture suite with **hand-recorded stub answers** (`answers/knecta-fixture.json`, `source: hand_recorded_stub`). It measures the deterministic pipeline, not model quality: the answers were written by hand, so these figures say nothing about how a real model performs. Command: see [TESTING.md](../TESTING.md), "Generation replay".
+
+| Element | Result |
+|---|---|
+| Relationships | precision 1.0, recall 1.0, F1 1.0 (18 of 18) |
+| Primary keys | F1 1.0 |
+| Metrics | precision 0.80, recall 1.0, F1 0.8889 (3 gold metrics matched through default aggregation) |
+| Unique keys | precision 0.5, recall 1.0, F1 0.6667 (`customers(email)` is unique in the data but not in gold) |
+| Time dimensions | F1 1.0 (9 of 9) |
+| Datatype accuracy | 1.0 (66 of 66) |
+| Rejected proposals | 6 (`plain_aggregate` 5, `duplicate` 1) |
+| Fatal validation issue | none |
+
+All thresholds above are met. The floors for unique keys, time dimensions, datatype accuracy and metric recall are set at these values. **A recording from a real model was not run**: no LLM key was provided by the owner. Until one is, this baseline guards against regressions in the pipeline only.
 
 Grading stays deterministic: no model judges another model's output. The grading code stays pure and shared, in line with the one-scorecard rule for benchmarks.
 

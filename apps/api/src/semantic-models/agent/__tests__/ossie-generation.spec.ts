@@ -5,7 +5,7 @@
  * described (SMQ.6), and the document handed to Prisma is validated.
  */
 import { routeAfterValidation } from '../graph';
-import { createValidateModelNode } from '../nodes/validate-model';
+import { createVerifyModelNode } from '../nodes/verify-model';
 import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import { readKnectaExtension } from '../osi/knecta-extensions';
 import { runGeneration, service } from './helpers/generation-stubs';
@@ -52,7 +52,7 @@ describe('generation writes Ossie 0.1.1 documents (SMQ.4)', () => {
   });
 
   it('a document the schema refuses fails the run before anything is saved', async () => {
-    const node = createValidateModelNode({ invoke: jest.fn(async () => ({ content: 'OK' })) } as any, service as any, 'run-1', jest.fn());
+    const node = createVerifyModelNode({ invoke: jest.fn(async () => ({ content: 'OK' })) } as any, service as any, 'run-1', jest.fn());
     const model = {
       semantic_model: [
         {

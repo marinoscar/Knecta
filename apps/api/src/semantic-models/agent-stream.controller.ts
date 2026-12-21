@@ -19,7 +19,8 @@ const STEP_LABELS: Record<string, string> = {
   generate_relationships: 'Generating Relationships',
   prove_relationships: 'Proving Relationships',
   assemble_model: 'Assembling Model',
-  validate_model: 'Validating Model',
+  verify_model: 'Verifying Model',
+  repair_model: 'Repairing Model',
   persist_model: 'Saving Model',
   fail_run: 'Run Failed',
 };

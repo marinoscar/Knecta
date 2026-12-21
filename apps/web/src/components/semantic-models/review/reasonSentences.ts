@@ -105,6 +105,9 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   discovery_failed: 'Reading the table from the warehouse failed.',
   llm_error: 'The model call failed (a provider error or a timeout).',
   invalid_response: 'The model did not answer in the expected shape, even after one retry.',
+  // Fields (SMQ.6, SMQ.12)
+  all_empty: 'The column is empty in every profiled row.',
+  not_described: 'The model gave no description for this column.',
   // Review
   referenced: 'Other elements of the model use it.',
 };

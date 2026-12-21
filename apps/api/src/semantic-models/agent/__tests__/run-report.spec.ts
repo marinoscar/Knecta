@@ -7,7 +7,6 @@ import {
   mergeRunReport,
   summarizeStoredReport,
 } from '../report/run-report';
-import { parseQualityReview } from '../nodes/validate-model';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { BUILT_IN_PACKS } from '../../../benchmarks/packs';
 
@@ -81,19 +80,6 @@ describe('mergeRunReport', () => {
 describe('summarizeStoredReport', () => {
   it('returns nulls for an old run without a report', () => {
     expect(summarizeStoredReport(null)).toEqual({ outcome: null, failedTables: [] });
-  });
-});
-
-describe('parseQualityReview', () => {
-  it('has no findings on QUALITY_OK', () => {
-    expect(parseQualityReview('QUALITY_OK')).toEqual([]);
-  });
-  it('splits a numbered list into findings', () => {
-    expect(parseQualityReview('QUALITY_ISSUES:\n1. First\n2) Second\n- Third')).toEqual([
-      { message: 'First' },
-      { message: 'Second' },
-      { message: 'Third' },
-    ]);
   });
 });
 
