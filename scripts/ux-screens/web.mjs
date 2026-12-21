@@ -116,6 +116,30 @@ const chats = [
   { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontology: { id: 'o-2', name: 'Asset maintenance graph', status: 'ready', datasetCount: 12, semanticModelId: 'm-2' }, ownerId: 'u-1', createdAt: ago(60 * 3), updatedAt: ago(60 * 3) },
   { id: 'ch-3', name: 'Returns trend this quarter', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 7, semanticModelId: 'm-1' }, ownerId: 'u-1', createdAt: ago(60 * 26), updatedAt: ago(60 * 26) },
 ];
+// HOME.4 (epic #397): GET /api/home/summary for a workspace that is ready to ask.
+const HOME_SUMMARY = {
+  state: 'ready',
+  defaultOntologyId: 'o-1',
+  ontologies: [
+    { id: 'o-1', name: 'Sales', description: 'Customers, orders, products and territories', conceptCount: 214, datasetCount: 42, verifiedAnswerCount: 18, valuesRefreshedAt: ago(120), outOfDate: false },
+    { id: 'o-2', name: 'Field operations', description: 'Wells, equipment, work orders and crews', conceptCount: 96, datasetCount: 12, verifiedAnswerCount: 6, valuesRefreshedAt: ago(60 * 9), outOfDate: false },
+    { id: 'o-4', name: 'Ledger', description: 'Accounts and journal entries', conceptCount: null, datasetCount: 9, verifiedAnswerCount: 0, valuesRefreshedAt: null, outOfDate: true },
+  ],
+  recentChats: [
+    { id: 'ch-4', name: 'Why did returns rise in the third quarter?', ontologyId: 'o-1', ontologyName: 'Sales', updatedAt: ago(4), lastAnswer: { status: 'running', mode: 'deep_research', verified: false, caveatCount: 0 } },
+    { id: 'ch-1', name: 'Top customers by revenue', ontologyId: 'o-1', ontologyName: 'Sales', updatedAt: ago(25), lastAnswer: { status: 'answered', mode: 'standard', verified: true, caveatCount: 0 } },
+    { id: 'ch-2', name: 'Overdue work orders by field', ontologyId: 'o-2', ontologyName: 'Field operations', updatedAt: ago(60 * 3), lastAnswer: { status: 'answered', mode: 'standard', verified: false, caveatCount: 1 } },
+    { id: 'ch-3', name: 'Crew hours by supervisor, Lucía Hernández', ontologyId: 'o-2', ontologyName: 'Field operations', updatedAt: ago(60 * 26), lastAnswer: { status: 'clarification', mode: 'standard', verified: false, caveatCount: 0 } },
+  ],
+  attention: [
+    { kind: 'semantic_model_run_failed', severity: 'error', entityId: 'm-4', entityName: 'Inventory snapshot', at: ago(40), count: null },
+    { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'o-4', entityName: 'Ledger', at: ago(60 * 20), count: null },
+    { kind: 'draft_concepts', severity: 'info', entityId: 'o-1', entityName: 'Sales', at: ago(90), count: 14 },
+  ],
+  counts: { connections: 3, semanticModels: 4, ontologies: 3 },
+  setup: null,
+  sectionErrors: [],
+};
 const chatDetail = {
   ...chats[0],
   messages: [
@@ -431,6 +455,7 @@ function respond(method, path) {
   }
   const table = [
     [/^\/admin\/about$/, () => ABOUT],
+    [/^\/home\/summary$/, () => HOME_SUMMARY],
     [/^\/auth\/providers$/, () => ({ providers: [{ name: 'google', authUrl: '/api/auth/google' }, { name: 'microsoft', authUrl: '/api/auth/microsoft' }] })],
     [/^\/auth\/me$/, () => me],
     [/^\/user-settings$/, () => userSettings],
