@@ -8,7 +8,7 @@ This is the research record behind the deep research mode of the Data Agent (epi
 |---|---|
 | Study date | 2026-12-21 |
 | Knecta code audited | commit `23c5e6a` on `main`. File paths below are for that commit. |
-| Epic | #333, with children #334 (DA4.1) to #352 (DA4.19) |
+| Epic | #333, with children #334 (DA4.1) to #353 (DA4.20) |
 | Databricks and Snowflake | public documentation and blogs, read 2026-12-21 |
 | NVIDIA Auto Ontology | `github.com/NVIDIA/auto-ontology`, version 1.5.0 in `pyproject.toml`, cloned and read, not run |
 | Apache Ossie | `github.com/apache/ossie`, spec `0.3.0.dev0`, cloned and read, not run |
@@ -109,6 +109,7 @@ The business ontology (epic #202) holds concepts, relationships with verbalizati
 | T6 | No audit event when a question is asked or answered in the web chat. MCP calls are audited. | No audit service use in `apps/api/src/data-agent/` |
 | T7 | With web search on, the Explainer may add external context to a data answer without marking which sentences came from the web. | `prompts/explainer.prompt.ts` (web search section) |
 | T8 | The two checks that protect the answer's content (`requirementsCheck`, `answerNumbers`) are off by default and unmeasured. | `docs/specs/DATA_AGENT.md` sections 1 and 14 |
+| T9 | The Insights panel's SQL Queries section is filled from the LLM traces, not from the statements that ran. SQL produced by code (compiled, corroboration, combine) would not appear, and users copy these queries to run on their own database. | `apps/web/src/components/data-agent/traceInsightsParser.ts` (`extractSqlQueriesFromTraces`), `AgentInsightsPanel.tsx` |
 
 ### 5.3 DuckDB
 
@@ -219,6 +220,7 @@ flowchart TD
 | Keep model-written SQL as a fallback. | Drop it once the compiler exists. | Window functions and other shapes the semantic query cannot express. |
 | Toggle built last. | Toggle first. | It would switch nothing until the pipeline exists. |
 | Evidence built in code from the parsed SQL. | Evidence written by a model. | Today's lineage is the model's plan (T2). |
+| Every statement sent to the warehouse or DuckDB for an answer is recorded in `metadata.executedQueries` with the exact text that ran, and stays visible and copyable in the Insights panel (#353). A DuckDB combine query gets a standalone statement runnable on the warehouse where possible. | Keep filling the panel from the LLM traces. | The owner called this critical on 2026-12-21: users copy these queries to run on their own database (T9). Code-produced SQL (compiled, corroboration, combine) never appears in a trace. |
 
 **DuckDB.** The owner likes DuckDB and asked for pushback where it is not right. The role is narrower than "the centre of the analytical tier".
 
@@ -334,6 +336,7 @@ With `research.enabled` and `semanticQuery.enabled` off, the context pack and ev
 | DA4.17 | #350 | Add research questions to the benchmark | measure |
 | DA4.18 | #351 | Record feedback on answers and audit each answer | A |
 | DA4.19 | #352 | Measure, decide the defaults and update the documentation | all |
+| DA4.20 | #353 | Keep every executed query visible and copyable in the Insights panel | A (built right after DA4.4, #337) |
 
 Order: DA4.1, then DA4.2, then three tracks that can run in parallel sessions. Track A is evidence in Standard mode (DA4.3, DA4.4, DA4.5). Track B is the semantic query compiler (DA4.6, DA4.7). Track C is deep research (DA4.8 to DA4.16). DA4.17 follows DA4.2. DA4.18 follows DA4.4. DA4.19 is last.
 
