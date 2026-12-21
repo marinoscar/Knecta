@@ -13,6 +13,8 @@ import { buildPlannerEscalationSection } from '../prompts/router.prompt';
 import { buildPlannerRequiredConceptsSection } from '../prompts/planner.prompt';
 import { RequiredConceptsSchema } from './router.node';
 import { checkConceptCoverage, conceptCoverageInfo, noMatchingDataArtifact } from '../utils/concept-coverage';
+import { groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
+import { buildRequirementsSection } from '../prompts/requirements.prompt';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -73,6 +75,12 @@ const PlanArtifactSchema = z.object({
 /** The Planner's output with `requiredConcepts`, used when the concept coverage guard is on (DA3.1). */
 const PlanArtifactWithConceptsSchema = PlanArtifactSchema.extend({ requiredConcepts: RequiredConceptsSchema });
 
+/** The Planner's structured output for the guards that are on: `requiredConcepts` (DA3.1), `requirements` (DA3.3). */
+export function planOutputSchemaFor(conceptCoverage: boolean, requirementsCheck: boolean): z.AnyZodObject {
+  const base: z.AnyZodObject = conceptCoverage ? PlanArtifactWithConceptsSchema : PlanArtifactSchema;
+  return requirementsCheck ? base.extend({ requirements: QuestionRequirementsSchema }) : base;
+}
+
 /** Ontology dataset names that are not in the context pack (listed by name only). */
 function otherDatasetNames(state: DataAgentStateType): string[] {
   const inPack = new Set(
@@ -94,6 +102,8 @@ export function createPlannerNode(
   webSearchTool: Record<string, unknown> | null = null,
   /** `dataAgent.guards.conceptCoverage.enabled` (DA3.1); off keeps the Planner as before. */
   conceptCoverage = false,
+  /** `dataAgent.guards.requirementsCheck.enabled` (DA3.3); off keeps the Planner as before. */
+  requirementsCheck = false,
 ) {
   // Ends the run: plan stays null and routeAfterPlanner goes to END.
   const planningFailed = (
@@ -127,13 +137,14 @@ export function createPlannerNode(
         otherDatasetNames(state),
       ) + buildPlannerFollowUpSection(state.previousTurn) + buildVerifiedExamplesSection(state.contextPack?.verifiedExamples)
         + buildPlannerEscalationSection(state.routing)
-        + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '');
+        + (conceptCoverage ? buildPlannerRequiredConceptsSection() : '')
+        + (requirementsCheck ? buildRequirementsSection() : '');
 
       // Do NOT bind web search tool here — server-side tools (OpenAI/Anthropic web search)
       // interfere with withStructuredOutput, causing response.parsed to be null and
       // returning no plan. Web search is available in other phases (Python
       // analysis, verification, explainer) that use llm.invoke() instead of withStructuredOutput.
-      const structuredLlm = llm.withStructuredOutput(conceptCoverage ? PlanArtifactWithConceptsSchema : PlanArtifactSchema, {
+      const structuredLlm = llm.withStructuredOutput(planOutputSchemaFor(conceptCoverage, requirementsCheck), {
         name: 'create_plan',
         includeRaw: true,
       });
@@ -179,6 +190,12 @@ export function createPlannerNode(
       // A follow-up needs a previous data turn to follow (DA2.16)
       result.followUpOf = result.followUpOf === 'previous' && state.previousTurn ? 'previous' : null;
 
+      // Requirements check (DA3.3): the Planner's requirements replace the router's when it reports them
+      const requirementsUpdate =
+        requirementsCheck && result.complexity !== 'conversational' && (Array.isArray(result.requirements) || !state.questionRequirements)
+          ? { questionRequirements: groundRequirements(result.requirements, state.userQuestion) }
+          : {};
+
       // Round-limit backstop: if >= 3 clarification rounds already, force proceed
       if (state.clarificationRound >= 3 && result.shouldClarify) {
         result.shouldClarify = false;
@@ -214,6 +231,7 @@ export function createPlannerNode(
             cannotAnswer,
             conceptCoverage: info,
             ...(routing ? { routing } : {}),
+            ...requirementsUpdate,
             currentPhase: 'planner',
             tokensUsed: nodeTokens,
           };
@@ -225,6 +243,7 @@ export function createPlannerNode(
           plan: result,
           conceptCoverage: info,
           ...(routing ? { routing } : {}),
+          ...requirementsUpdate,
           currentPhase: 'planner',
           tokensUsed: nodeTokens,
         };
@@ -236,6 +255,7 @@ export function createPlannerNode(
 
       return {
         plan: result,
+        ...requirementsUpdate,
         currentPhase: 'planner',
         tokensUsed: nodeTokens,
       };

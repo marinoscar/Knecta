@@ -83,6 +83,7 @@ describe('buildDataAgentGraph', () => {
         mockTracer,
         null,
         true, // dataAgent.guards.conceptCoverage.enabled (default on, DA3.1)
+        false, // dataAgent.guards.requirementsCheck.enabled (default off, DA3.3)
       );
     });
 
@@ -104,7 +105,38 @@ describe('buildDataAgentGraph', () => {
         guards: { ...DEFAULT_GUARD_SETTINGS, conceptCoverage: { ...DEFAULT_GUARD_SETTINGS.conceptCoverage, enabled: false } },
       });
 
-      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false);
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, false, false);
+    });
+
+    it('passes the requirements check switch to the planner and SQL Builder nodes (DA3.3)', () => {
+      buildDataAgentGraph({
+        llm: mockRegularLlm,
+        structuredLlm: mockStructuredLlm,
+        neoOntologyService: mockNeoOntologyService,
+        joinPathResolver: mockJoinPathResolver,
+        discoveryService: mockDiscoveryService,
+        sandboxService: mockSandboxService,
+        ontologyId: 'ontology-123',
+        connectionId: 'connection-123',
+        databaseName: 'testdb',
+        databaseType: 'postgresql',
+        emit: mockEmit,
+        tracer: mockTracer,
+        webSearchTool: null,
+        guards: { ...DEFAULT_GUARD_SETTINGS, requirementsCheck: { enabled: true } },
+      });
+
+      expect(createPlannerNode).toHaveBeenLastCalledWith(mockStructuredLlm, mockEmit, mockTracer, null, true, true);
+      expect(createSqlBuilderNode).toHaveBeenLastCalledWith(
+        mockStructuredLlm,
+        mockNeoOntologyService,
+        'ontology-123',
+        'postgresql',
+        mockEmit,
+        mockTracer,
+        null,
+        true,
+      );
     });
 
     it('should pass structuredLlm to sql_builder node', () => {
@@ -132,6 +164,7 @@ describe('buildDataAgentGraph', () => {
         mockEmit,
         mockTracer,
         null,
+        false, // dataAgent.guards.requirementsCheck.enabled (default off, DA3.3)
       );
     });
 
