@@ -3,7 +3,7 @@ import { AgentStateType } from '../state';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { HumanMessage } from '@langchain/core/messages';
 import { SemanticModelsService } from '../../semantic-models.service';
-import { OSIRelationship, OSIMetric, OSIAIContext } from '../osi/types';
+import { OSIRelationship, OSIAIContext } from '../osi/types';
 import { buildGenerateRelationshipsPrompt } from '../prompts/generate-relationships-prompt';
 import { extractJson, extractTokenUsage } from '../utils';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
@@ -20,12 +20,6 @@ const RelationshipOutputSchema = z.object({
     to_columns: z.array(z.string()),
     ai_context: z.record(z.unknown()).optional(),
   })),
-  model_metrics: z.array(z.object({
-    name: z.string(),
-    expression: z.record(z.unknown()),
-    description: z.string().optional(),
-    ai_context: z.record(z.unknown()).optional(),
-  })).optional().default([]),
   model_ai_context: z.object({
     instructions: z.string().optional(),
     synonyms: z.array(z.string()).optional(),
@@ -57,7 +51,6 @@ export function createGenerateRelationshipsNode(
       const parsed = extracted
         ? ({
             relationships: (extracted.relationships || []) as any[],
-            model_metrics: (extracted.model_metrics || []) as any[],
             model_ai_context: (extracted.model_ai_context || null) as any,
           } as z.infer<typeof RelationshipOutputSchema>)
         : null;
@@ -70,7 +63,6 @@ export function createGenerateRelationshipsNode(
       logger.warn('No datasets available for relationship generation');
       return {
         relationships: [],
-        modelMetrics: [],
         modelAiContext: null,
       };
     }
@@ -104,12 +96,10 @@ export function createGenerateRelationshipsNode(
     emitProgress({ type: 'token_update', tokensUsed });
 
     let relationships: OSIRelationship[] = [];
-    let modelMetrics: OSIMetric[] = [];
     let modelAiContext: OSIAIContext | null = null;
 
     if (parsed) {
       relationships = (parsed.relationships || []) as OSIRelationship[];
-      modelMetrics = ((parsed as any).model_metrics || []) as OSIMetric[];
       modelAiContext = ((parsed as any).model_ai_context || null) as OSIAIContext | null;
     } else {
       logger.warn('Failed to parse relationship generation response');
@@ -140,7 +130,6 @@ export function createGenerateRelationshipsNode(
 
       if (retryResult.parsed) {
         relationships = (retryResult.parsed.relationships || []) as OSIRelationship[];
-        modelMetrics = ((retryResult.parsed as any).model_metrics || []) as OSIMetric[];
         modelAiContext = ((retryResult.parsed as any).model_ai_context || null) as OSIAIContext | null;
         logger.log(`Retry succeeded: ${relationships.length} relationships generated`);
       } else {
@@ -174,17 +163,16 @@ export function createGenerateRelationshipsNode(
         foreignKeys: state.foreignKeys,
         tableMetrics: state.tableMetrics,
         relationships,
-        modelMetrics,
       },
       tableStatus: [],
       steps: [],
     }).catch(() => {});
 
-    logger.log(`Generated ${relationships.length} relationships and ${modelMetrics.length} model metrics from ${state.relationshipCandidates.length} candidates (${callTokens.total} tokens)`);
+    // Metrics come only from propose_metrics (SMQ.8)
+    logger.log(`Generated ${relationships.length} relationships from ${state.relationshipCandidates.length} candidates (${callTokens.total} tokens)`);
 
     return {
       relationships,
-      modelMetrics,
       modelAiContext,
       tokensUsed,
     };

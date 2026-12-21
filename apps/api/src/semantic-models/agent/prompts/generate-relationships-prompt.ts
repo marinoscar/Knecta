@@ -75,7 +75,7 @@ export function buildGenerateRelationshipsPrompt(params: GenerateRelationshipsPr
     .filter(Boolean)
     .join('\n\n');
 
-  return `You are finalizing an OSI semantic model by reviewing validated relationship candidates and generating model-level metadata.
+  return `You are finalizing an OSI semantic model by reviewing validated relationship candidates and generating model-level metadata. Do not propose metrics: a later step does that.
 ${params.osiSpecText ? `
 ## OSI Specification Reference
 
@@ -120,22 +120,13 @@ For each ACCEPTED relationship, provide:
 
 You may also suggest additional relationships if you see patterns the programmatic analysis may have missed, but prioritize the validated candidates.
 
-### 2. model_metrics (Array)
-- Generate cross-table aggregate metrics that make business sense
-- Only create metrics that span multiple datasets
-- Examples: total count of records, average values, ratios
-- Each metric needs: name, expression (ANSI_SQL dialect), description, ai_context with synonyms
-- **CRITICAL**: Metric expressions MUST use fully qualified column names in the format \`schema.table.column\`. Reference the \`source\` field of each dataset (minus the database prefix) for the correct qualification. Example: \`SUM(public.orders.total_amount)\` NOT \`SUM(total_amount)\`
-- If no cross-table metrics make sense, return an empty array
-
-### 3. model_ai_context (Object)
+### 2. model_ai_context (Object)
 - **instructions**: Brief description of what this semantic model represents and how to use it
 - **synonyms**: At least 5 domain-related terms for this database/model
 
 Output ONLY a valid JSON object:
 {
   "relationships": [...],
-  "model_metrics": [...],
   "model_ai_context": { "instructions": "...", "synonyms": [...] }
 }
 
