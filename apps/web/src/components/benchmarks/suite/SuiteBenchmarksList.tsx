@@ -1,6 +1,6 @@
 // "Benchmarks on this suite" (issue #251, docs/specs/BENCHMARKS.md §5): each
-// benchmark run on the suite with the semantics it ran on (factory or
-// modified), its status, top accuracy and start time.
+// benchmark run on the suite with the semantics it ran on (factory,
+// modified or generated), its status, top accuracy and start time.
 import { Box, Link, Paper, Stack, Typography } from '@mui/material';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
@@ -10,10 +10,11 @@ import { benchmarkStatusChip } from '../BenchmarksTable';
 import { benchmarkPath } from '../paths';
 import { formatInterval, formatShare, formatStarted } from '../format';
 
-/** The semantics a benchmark ran on, as a chip: Factory, Modified, or Not recorded. */
+/** The semantics a benchmark ran on, as a chip: Factory, Modified, Generated (BM.19), or Not recorded. */
 export function SemanticsChip({ state }: { state: BenchmarkListItem['semanticsState'] }) {
   if (state === 'factory') return <StatusChip status="ready" label="Factory" />;
   if (state === 'modified') return <StatusChip status="partial" label="Modified" />;
+  if (state === 'generated') return <StatusChip status="generated" label="Generated" />;
   return <StatusChip status="draft" label="Not recorded" />;
 }
 

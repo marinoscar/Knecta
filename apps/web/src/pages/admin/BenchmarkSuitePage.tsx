@@ -5,6 +5,8 @@
 // `ontologies:write`; Run benchmark needs `benchmarks:run`. Restore and Reload
 // are disabled while a benchmark on the suite is queued or running. Polls every
 // 5 s while the suite is installing, reloading or restoring, or a benchmark is live.
+// Generated semantics (BM.28, #295): the suite's generated variant with Generate,
+// Regenerate and Delete (`GeneratedSemanticsSection`, spec §4.3).
 import InsightsOutlinedIcon from '@mui/icons-material/InsightsOutlined';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import RestoreIcon from '@mui/icons-material/Restore';
@@ -13,6 +15,7 @@ import { Button, Chip, Paper, Stack, Typography } from '@mui/material';
 import { useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 
+import { GeneratedSemanticsSection } from '../../components/benchmarks/suite/GeneratedSemanticsSection';
 import { SuiteBenchmarksList } from '../../components/benchmarks/suite/SuiteBenchmarksList';
 import { SuiteChangesTable } from '../../components/benchmarks/suite/SuiteChangesTable';
 import { SuiteLayerCards } from '../../components/benchmarks/suite/SuiteLayerCards';
@@ -248,6 +251,16 @@ export default function BenchmarkSuitePage() {
               onRebuild={() => void rebuild()}
               onAvailabilityChange={(v) => void setAvailability(v)}
               onViewQuestions={() => setQuestionsOpen(true)}
+            />
+          )}
+
+          {detail.semantics && installed && (
+            <GeneratedSemanticsSection
+              suiteKey={key}
+              canRun={canRun}
+              canWriteOntology={canWriteOntology}
+              canOpenOntology={hasPermission('ontologies:read')}
+              blocked={operationBlocked}
             />
           )}
 
