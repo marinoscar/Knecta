@@ -39,12 +39,14 @@ describe('generation writes Ossie 0.1.1 documents (SMQ.4)', () => {
     const status = orders.fields.find((f: any) => f.name === 'status');
     expect(readKnectaExtension(status).sample_data).toEqual(['open']);
 
+    // SMQ.7: relationships are built in code from the proven candidate; the
+    // cardinality and the proof outcome live in the Knecta extension
     const rel = def.relationships[0];
-    expect(rel.ai_context).toEqual({});
+    expect(rel.ai_context ?? {}).toEqual({});
     expect(readKnectaExtension(rel)).toMatchObject({
       source: 'database_constraint',
-      confidence: 'high',
-      overlap_ratio: 1,
+      cardinality: 'many_to_one',
+      check_status: 'passed',
       column_types: { from_columns: { customer_id: { data_type: 'integer' } }, to_columns: { id: { data_type: 'integer' } } },
     });
   });

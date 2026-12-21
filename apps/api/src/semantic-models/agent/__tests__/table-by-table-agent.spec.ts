@@ -257,12 +257,7 @@ describe('buildGenerateRelationshipsPrompt', () => {
       { name: 'orders', source: 'mydb.public.orders', primaryKey: ['id'], columns: ['id', 'customer_id'] },
       { name: 'customers', source: 'mydb.public.customers', primaryKey: ['id'], columns: ['id', 'name'] },
     ],
-    relationshipCandidates: [],
-    failedTableDetails: [],
-    rejectedRelationshipCandidates: 0,
-    validation: null,
-    review: null,
-    phases: [],
+    candidates: [] as any[],
   };
 
   it('should include model name and database name', () => {
@@ -278,38 +273,41 @@ describe('buildGenerateRelationshipsPrompt', () => {
     expect(prompt).toContain('customer_id');
   });
 
-  it('should include high confidence candidates with overlap evidence', () => {
+  it('should list candidates by id with their source (SMQ.7)', () => {
     const params = {
       ...baseParams,
-      relationshipCandidates: [{
-        fromSchema: 'public',
-        fromTable: 'orders',
-        fromColumns: ['customer_id'],
-        toSchema: 'public',
-        toTable: 'customers',
-        toColumns: ['id'],
-        source: 'database_constraint' as const,
-        confidence: 'high' as const,
-        constraintName: 'fk_orders_customer',
-        overlap: {
-          overlapRatio: 0.95,
-          childDistinctCount: 950,
-          parentDistinctCount: 500,
-          nullRatio: 0.01,
-          childSampleSize: 1000,
-          cardinality: 'one_to_many' as const,
+      candidates: [{
+        id: 'c1',
+        from: 'orders',
+        to: 'customers',
+        candidate: {
+          fromSchema: 'public',
+          fromTable: 'orders',
+          fromColumns: ['customer_id'],
+          toSchema: 'public',
+          toTable: 'customers',
+          toColumns: ['id'],
+          source: 'database_constraint' as const,
+          confidence: 'high' as const,
+          constraintName: 'fk_orders_customer',
         },
       }],
     };
     const prompt = buildGenerateRelationshipsPrompt(params);
-    expect(prompt).toContain('High Confidence');
-    expect(prompt).toContain('orders.customer_id');
-    expect(prompt).toContain('fk_orders_customer');
+    expect(prompt).toContain('c1: orders.customer_id → customers.id');
+    expect(prompt).toContain('declared foreign key');
+    expect(prompt).not.toContain('many_to_many');
   });
 
   it('should show no candidates message when none provided', () => {
     const prompt = buildGenerateRelationshipsPrompt(baseParams);
-    expect(prompt).toContain('No relationship candidates found');
+    expect(prompt).toContain('No candidates were found');
+  });
+
+  it('asks the model not to guess and to use exact names (SMQ.7)', () => {
+    const prompt = buildGenerateRelationshipsPrompt(baseParams);
+    expect(prompt).toContain('Do not guess');
+    expect(prompt).toContain('exact dataset names and field names');
   });
 
   it('should include instructions when provided', () => {
@@ -325,7 +323,8 @@ describe('buildGenerateRelationshipsPrompt', () => {
   it('should request JSON output format', () => {
     const prompt = buildGenerateRelationshipsPrompt(baseParams);
     expect(prompt).toContain('valid JSON object');
-    expect(prompt).toContain('"relationships"');
+    expect(prompt).toContain('"selected_candidate_ids"');
+    expect(prompt).toContain('"proposed_relationships"');
     expect(prompt).toContain('"model_metrics"');
     expect(prompt).toContain('"model_ai_context"');
   });
@@ -385,6 +384,10 @@ describe('createAssembleModelNode', () => {
       tableProfiles: [],
       describeReport: null,
       rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
       validation: null,
       review: null,
       phases: [],
@@ -429,6 +432,10 @@ describe('createAssembleModelNode', () => {
       tableProfiles: [],
       describeReport: null,
       rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
       validation: null,
       review: null,
       phases: [],
@@ -473,6 +480,10 @@ describe('createAssembleModelNode', () => {
       tableProfiles: [],
       describeReport: null,
       rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
       validation: null,
       review: null,
       phases: [],
@@ -518,6 +529,10 @@ describe('createAssembleModelNode', () => {
       tableProfiles: [],
       describeReport: null,
       rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
       validation: null,
       review: null,
       phases: [],
@@ -568,6 +583,10 @@ describe('createAssembleModelNode', () => {
       tableProfiles: [],
       describeReport: null,
       rejectedRelationshipCandidates: 0,
+      junctionTables: [],
+      relationshipProposals: [],
+      relationshipOutcomes: [],
+      relationshipDetail: null,
       validation: null,
       review: null,
       phases: [],

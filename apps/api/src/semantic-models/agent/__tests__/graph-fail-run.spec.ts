@@ -19,6 +19,7 @@ import { SemanticModelRunReport } from '../report/run-report';
 import { knectaValue } from '../osi/knecta-extensions';
 import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import type { ProfileColumnSpec } from '../../../discovery/table-profile-sql';
+import { inMemoryProofRunner } from './helpers/in-memory-proof-runner';
 
 type Responder = (prompt: string) => string;
 
@@ -104,6 +105,8 @@ function fakeDiscovery() {
     getTopColumnValues: jest.fn(async (_c: string, _d: string, _s: string, table: string, column: string) => ({
       data: [...new Set((ROWS[table] ?? []).map((r) => r[column]).filter((v) => v !== null && v !== undefined).map(String))],
     })),
+    // SMQ.7: the relationship proof over the same rows
+    runRelationshipProof: jest.fn(inMemoryProofRunner(ROWS).runRelationshipProof),
     getColumnValueOverlap: jest.fn(async () => ({
       data: { childDistinctCount: 3, childNullCount: 0, childSampleSize: 3, parentDistinctCount: 3, overlapCount: 3, overlapRatio: 1, nullRatio: 0 },
     })),
@@ -162,23 +165,29 @@ function describeAnswer(prompt: string, table: string): string {
   });
 }
 
-function relationshipsAnswer(to: string): string {
+/**
+ * SMQ.7: the model picks candidate ids or proposes pairs by exact names. The
+ * declared key orders.customer_id → customers.id is kept whatever it says.
+ * `badModel` proposes a pair to a dataset that does not exist (dropped and
+ * counted) and returns a model metric without dialects (a fatal issue).
+ */
+function relationshipsAnswer(badModel: boolean): string {
   return JSON.stringify({
-    relationships: [{
-      name: 'orders_to_customers', from: 'orders', to, from_columns: ['customer_id'], to_columns: ['id'],
-    }],
-    model_metrics: [],
+    selected_candidate_ids: [],
+    proposed_relationships: badModel
+      ? [{ from: 'orders', from_columns: ['customer_id'], to: 'clients', to_columns: ['id'] }]
+      : [],
+    model_metrics: badModel ? [{ name: 'broken_metric', expression: { dialects: [] } }] : [],
     model_ai_context: { instructions: 'Orders and customers', synonyms: [] },
   });
 }
 
-function responder(opts: { badRelationship?: boolean; failOrders?: boolean }): Responder {
+function responder(opts: { badModel?: boolean; failOrders?: boolean }): Responder {
   return (prompt) => {
     if (prompt.startsWith('Review this OSI semantic model')) return 'QUALITY_ISSUES:\n1. Field descriptions are thin';
     if (prompt.startsWith('You are finalizing an OSI semantic model')) {
-      // Only offer the join when both datasets were generated
-      if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ relationships: [], model_metrics: [] });
-      return relationshipsAnswer(opts.badRelationship ? 'clients' : 'customers');
+      if (!prompt.includes('mydb.public.orders')) return JSON.stringify({ selected_candidate_ids: [], model_metrics: [] });
+      return relationshipsAnswer(!!opts.badModel);
     }
     if (prompt.startsWith('You describe one database table')) {
       if (prompt.includes('Table: public.orders')) return opts.failOrders ? 'I cannot do that' : describeAnswer(prompt, 'orders');
@@ -188,7 +197,7 @@ function responder(opts: { badRelationship?: boolean; failOrders?: boolean }): R
   };
 }
 
-async function runGraph(opts: { badRelationship?: boolean; failOrders?: boolean }) {
+async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveRelationships?: boolean }) {
   const llm = new StubChatModel(responder(opts));
   const discovery = fakeDiscovery();
   const prisma = fakePrisma();
@@ -197,6 +206,7 @@ async function runGraph(opts: { badRelationship?: boolean; failOrders?: boolean 
   const graph = buildAgentGraph(
     llm as any, discovery as any, prisma as any, semanticModelsService as any,
     'conn-1', 'user-1', 'mydb', ['public'], tables, 'run-1', () => undefined,
+    opts.proveRelationships === undefined ? {} : { proveRelationships: opts.proveRelationships },
   );
   const final: any = await graph.invoke({
     connectionId: 'conn-1', userId: 'user-1', databaseName: 'mydb', selectedSchemas: ['public'],
@@ -205,7 +215,7 @@ async function runGraph(opts: { badRelationship?: boolean; failOrders?: boolean 
   return { final, prisma, llm, discovery, semanticModelsService, run: prisma.runs.get('run-1'), report: prisma.runs.get('run-1').report as SemanticModelRunReport & Record<string, unknown> };
 }
 
-const PHASES = ['profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships', 'assemble_model', 'validate_model'];
+const PHASES = ['profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships', 'prove_relationships', 'assemble_model', 'validate_model'];
 
 describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
   const env = process.env.SEMANTIC_MODEL_CONCURRENCY;
@@ -216,7 +226,7 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
   });
 
   it('fails the run and saves no model when the assembled model has a fatal issue', async () => {
-    const { final, prisma, run, report } = await runGraph({ badRelationship: true });
+    const { final, prisma, run, report } = await runGraph({ badModel: true });
 
     expect(prisma.semanticModel.create).not.toHaveBeenCalled();
     expect(prisma.models).toHaveLength(0);
@@ -228,7 +238,9 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
 
     expect(report.version).toBe(1);
     expect(report.outcome).toBe('failed');
-    expect(report.validation.fatal.some((f) => f.includes('clients'))).toBe(true);
+    expect(report.validation.fatal.some((f) => f.includes('broken_metric'))).toBe(true);
+    // SMQ.7: the invented dataset name never reached the document; it is counted
+    expect(report.relationships.droppedNames).toBe(1);
     expect(report.review).toEqual({ ran: false, skippedReason: 'fatal_validation_issues', findings: [] });
     // Fields a later version wrote are kept
     expect(report.futureField).toEqual({ kept: true });
@@ -279,6 +291,13 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(report.relationships.kept).toBe(1);
     expect(report.phases.map((p) => p.name)).toEqual(PHASES);
     expect(report.phases.every((p) => p.status === 'done')).toBe(true);
+    // SMQ.7: the declared key was proven
+    expect(report.relationships).toMatchObject({
+      proofEnabled: true,
+      declared: 1,
+      checks: { passed: 1, inconclusive: 0, failed: 0, notChecked: 0 },
+    });
+    expect(report.phases.find((p) => p.name === 'prove_relationships')!.warehouseQueries).toBeGreaterThan(0);
 
     // SMQ.5: one element row per dataset, field, relationship and metric
     const els = prisma.elements as any[];
@@ -286,10 +305,12 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(kinds.has('dataset')).toBe(true);
     expect(kinds.has('field')).toBe(true);
     expect(els.every((e) => e.semanticModelId === prisma.models[0].id && e.runId === 'run-1')).toBe(true);
-    expect(els.every((e) => e.reviewStatus === 'needs_review' && e.checkStatus === 'not_checked')).toBe(true);
+    expect(els.filter((e) => e.kind !== 'relationship').every((e) => e.reviewStatus === 'needs_review' && e.checkStatus === 'not_checked')).toBe(true);
+    // SMQ.7: a declared key that fully matches is passed and accepted, with numbers as evidence
     const rel = els.find((e) => e.kind === 'relationship');
-    expect(rel).toBeDefined();
-    expect(['declared', 'inferred', 'model_suggested']).toContain(rel.origin);
+    expect(rel).toMatchObject({ origin: 'declared', checkStatus: 'passed', reviewStatus: 'accepted', inModel: true });
+    expect(rel.evidence).toMatchObject({ containment: { ratio: 1 }, orphanRows: 0, cardinality: 'many_to_one', castUsed: false });
+    expect(rel.evidence.decoys).toMatchObject({ status: 'passed', count: 1 });
     expect(els.filter((e) => e.kind !== 'relationship').every((e) => e.origin === 'generated')).toBe(true);
 
     expect(report.profile?.sampleRows).toBe(1000);
@@ -316,6 +337,15 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(validateOssieDocument(model).problems).toEqual([]);
     // No per-table metrics from the describe step (SMQ.8 owns metrics)
     expect(model.semantic_model[0].metrics).toEqual([]);
+  });
+
+  it('with the proof switched off keeps relationships not_checked and runs no proof statement (SMQ.7)', async () => {
+    const { report, prisma, discovery } = await runGraph({ proveRelationships: false });
+    expect(discovery.runRelationshipProof).not.toHaveBeenCalled();
+    expect(report.relationships).toMatchObject({ kept: 1, proofEnabled: false, checks: { notChecked: 1 } });
+    expect(report.phases.find((p) => p.name === 'prove_relationships')!.status).toBe('skipped');
+    const rel = (prisma.elements as any[]).find((e) => e.kind === 'relationship');
+    expect(rel).toMatchObject({ checkStatus: 'not_checked', reviewStatus: 'needs_review', inModel: true });
   });
 
   it('sends no deny-pattern value to any prompt and logs no value', async () => {
