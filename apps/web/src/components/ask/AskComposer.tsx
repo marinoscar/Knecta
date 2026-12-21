@@ -77,6 +77,15 @@ export const MODE_HINT: Record<AskMode, string> = {
 /** Past this many ontologies the scope menu gets a search field. */
 export const SCOPE_SEARCH_THRESHOLD = 8;
 
+/** The docked composer is one row only when it is itself at least this wide (px); narrower, the controls go under the text. */
+const ONE_ROW_MIN_WIDTH = 600;
+/** The same, when the Standard / Deep research switch is shown. */
+const ONE_ROW_MIN_WIDTH_WITH_MODES = 760;
+/** The least width (px) the text keeps on one row. */
+const ONE_ROW_TEXT_MIN_WIDTH = 160;
+/** Below this composer width (px) the controls may wrap to a further row. */
+const CONTROLS_WRAP_BELOW = 480;
+
 const SCOPE_ACCESSIBLE_NAME = 'Change the data this question is asked of';
 
 function isPromiseLike(v: unknown): v is PromiseLike<unknown> {
@@ -238,6 +247,7 @@ export function AskComposer({
             gap: 1,
             minHeight: { xs: 44, sm: 36 },
             maxWidth: { xs: 180, sm: 280 },
+            flex: '0 1 auto',
             '& .ask-scope-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
           }}
         >
@@ -314,6 +324,7 @@ export function AskComposer({
           typography: 'body2',
           minWidth: 0,
           maxWidth: { xs: 180, sm: 280 },
+          flex: '0 1 auto',
         }}
       >
         {scopeDot}
@@ -340,7 +351,7 @@ export function AskComposer({
           onClick={(e) => setModeAnchor(e.currentTarget)}
           disabled={disabled}
           endIcon={<ExpandMoreIcon fontSize="small" />}
-          sx={{ textTransform: 'none', borderColor: 'divider', minHeight: 44 }}
+          sx={{ textTransform: 'none', borderColor: 'divider', minHeight: 44, flex: 'none', whiteSpace: 'nowrap' }}
         >
           {MODE_LABEL[effectiveMode]}
         </Button>
@@ -372,7 +383,7 @@ export function AskComposer({
         }}
         aria-label="Answer mode"
         disabled={disabled}
-        sx={{ '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5, minHeight: 36 } }}
+        sx={{ flex: 'none', '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5, minHeight: 36, whiteSpace: 'nowrap' } }}
       >
         <ToggleButton value="standard">{MODE_LABEL.standard}</ToggleButton>
         <ToggleButton value="deep_research">{MODE_LABEL.deep_research}</ToggleButton>
@@ -394,7 +405,7 @@ export function AskComposer({
             aria-controls={optionsAnchor ? optionsId : undefined}
             onClick={(e) => setOptionsAnchor(e.currentTarget)}
             disabled={disabled}
-            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 } }}
+            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, flex: 'none' }}
           >
             <TuneIcon fontSize="small" />
           </IconButton>
@@ -423,6 +434,7 @@ export function AskComposer({
         aria-label="Stop generating"
         onClick={onStop}
         sx={{
+          flex: 'none',
           width: 44,
           height: 44,
           bgcolor: 'primary.main',
@@ -450,6 +462,7 @@ export function AskComposer({
         onClick={() => void submit()}
         disabled={!canSubmit}
         sx={{
+          flex: 'none',
           width: 44,
           height: 44,
           bgcolor: 'primary.main',
@@ -478,6 +491,12 @@ export function AskComposer({
     .filter(Boolean)
     .join(' ') || undefined;
 
+  // Docked from `sm` up: one row, but only while the composer itself is wide enough for it.
+  const oneRowQuery =
+    variant === 'docked' && !isPhone
+      ? `@container (min-width: ${showModes ? ONE_ROW_MIN_WIDTH_WITH_MODES : ONE_ROW_MIN_WIDTH}px)`
+      : null;
+
   const textArea = (
     <>
       <Box component="label" htmlFor={inputId} sx={visuallyHidden}>
@@ -505,26 +524,17 @@ export function AskComposer({
           typography: 'body1',
           px: 1,
           py: 0.75,
+          // On one row the text keeps a usable width; the scope label gives way first.
+          ...(oneRowQuery ? { [oneRowQuery]: { minWidth: ONE_ROW_TEXT_MIN_WIDTH } } : {}),
         }}
       />
     </>
   );
 
-  const controls = (
-    <>
-      {scopeControl}
-      {modeControl}
-      <Box sx={{ flex: 1 }} />
-      {optionsControl}
-      {actionControl}
-    </>
-  );
-
-  // Docked on a wide window: one row. Hero, or a phone: text, then a row of controls.
-  const oneRow = variant === 'docked' && !isPhone;
-
   return (
-    <Box data-testid="ask-composer" data-variant={variant}>
+    // A size container: the layout follows the width the composer is given (the chat column
+    // narrows when the Insights panel opens), not the width of the window.
+    <Box data-testid="ask-composer" data-variant={variant} sx={{ containerType: 'inline-size' }}>
       <Box
         sx={{
           border: 1,
@@ -534,29 +544,37 @@ export function AskComposer({
           p: variant === 'hero' ? 1.5 : 1,
           transition: (theme) => theme.transitions.create('border-color'),
           '&:focus-within': { borderColor: 'primary.main' },
-          ...(oneRow
-            ? { display: 'flex', alignItems: 'flex-end', gap: 1 }
-            : { display: 'flex', flexDirection: 'column', gap: 1 }),
+          // Text first, then a row of controls.
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1,
+          // Docked, and wide enough for the text and every control: one row.
+          ...(oneRowQuery ? { [oneRowQuery]: { flexDirection: 'row', alignItems: 'flex-end' } } : {}),
         }}
       >
-        {oneRow ? (
-          <>
-            {textArea}
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 'none' }}>
-              {scopeControl}
-              {modeControl}
-              {optionsControl}
-              {actionControl}
-            </Box>
-          </>
-        ) : (
-          <>
-            {textArea}
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
-              {controls}
-            </Box>
-          </>
-        )}
+        {textArea}
+        <Box
+          data-testid="ask-controls"
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            minWidth: 0,
+            // The scope label shrinks (ellipsis) before anything wraps; a row too narrow
+            // even for that wraps. Nothing may leave the box.
+            flexWrap: isPhone ? 'wrap' : 'nowrap',
+            [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' },
+            ...(oneRowQuery
+              ? { [oneRowQuery]: { flex: '0 1 auto', '& > .ask-spacer': { display: 'none' } } }
+              : {}),
+          }}
+        >
+          {scopeControl}
+          {modeControl}
+          <Box className="ask-spacer" sx={{ flex: 1 }} />
+          {optionsControl}
+          {actionControl}
+        </Box>
       </Box>
 
       {showModes && (

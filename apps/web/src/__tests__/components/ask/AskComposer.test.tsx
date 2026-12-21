@@ -377,6 +377,54 @@ describe('AskComposer', () => {
     });
   });
 
+  // #479: the Stop button left the box when the chat column narrowed. jsdom has no
+  // layout, so this pins the rules the fix rests on; the screenshots show the result.
+  describe('narrow column (#479)', () => {
+    const docked: Partial<AskComposerProps> = {
+      variant: 'docked',
+      scopeLocked: true,
+      modes: ['standard', 'deep_research'],
+      options: <span>opts</span>,
+      busy: true,
+      onStop: vi.fn(),
+    };
+
+    it('lets the controls row shrink and keeps every control inside it', () => {
+      setup(docked);
+      const controls = screen.getByTestId('ask-controls');
+      const style = getComputedStyle(controls);
+      expect(style.flexShrink).not.toBe('0');
+      expect(style.minWidth).toMatch(/^0(px)?$/);
+      for (const el of [
+        screen.getByTestId('ask-scope-label'),
+        screen.getByRole('group', { name: 'Answer mode' }),
+        screen.getByRole('button', { name: 'More options' }),
+        screen.getByRole('button', { name: 'Stop generating' }),
+      ]) {
+        expect(controls).toContainElement(el);
+      }
+    });
+
+    it('shrinks the scope label, never the mode switch or Stop', () => {
+      setup(docked);
+      const scope = getComputedStyle(screen.getByTestId('ask-scope-label'));
+      expect(scope.flexShrink).toBe('1');
+      expect(scope.minWidth).toMatch(/^0(px)?$/);
+      expect(getComputedStyle(screen.getByRole('group', { name: 'Answer mode' })).flexShrink).toBe('0');
+      expect(getComputedStyle(screen.getByRole('button', { name: 'Stop generating' })).flexShrink).toBe('0');
+    });
+
+    it('sizes itself by its own width, not the window', () => {
+      setup(docked);
+      const css = Array.from(document.querySelectorAll('style'))
+        .map((el) => el.textContent ?? '')
+        .concat(Array.from(document.styleSheets).flatMap((sh) => Array.from(sh.cssRules).map((r) => r.cssText)))
+        .join('\n');
+      expect(css).toMatch(/container-type:\s*inline-size/);
+      expect(css).toMatch(/@container \(min-width: 760px\)/);
+    });
+  });
+
   describe('phone', () => {
     beforeEach(() => {
       breakpoint.isPhone = true;
