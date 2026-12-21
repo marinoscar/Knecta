@@ -35,6 +35,17 @@ export interface GraphViewOptions {
   metricGroupThreshold?: number;
   /** Dataset node ids whose metric group is expanded into its metrics. */
   expandedGroups?: ReadonlySet<string>;
+  /**
+   * Focus mode (BO.17): keep only the nodes within `depth` hops of `nodeId`
+   * over join (`RELATES_TO`) and `USES` edges, in either direction. A metric
+   * group id focuses on its dataset. An unknown id behaves as no focus.
+   */
+  focus?: GraphFocus | null;
+}
+
+export interface GraphFocus {
+  nodeId: string;
+  depth: 1 | 2;
 }
 
 export const DEFAULT_MAX_FIELDS_PER_CARD = 12;
@@ -190,6 +201,38 @@ export function fieldLines(fields: CardField[], max = DEFAULT_MAX_FIELDS_PER_CAR
   return lines;
 }
 
+/**
+ * Ids of the graph nodes within `depth` hops of `nodeId` over `RELATES_TO`
+ * and `USES` edges, either direction (the node included). A metric group id
+ * (`mg:<dataset>`) starts from its dataset. Null when the node is unknown.
+ */
+export function focusNodeIds(graph: OntologyGraph, nodeId: string, depth: number): Set<string> | null {
+  const ids = new Set((graph.nodes ?? []).map((n) => n.id));
+  const start = !ids.has(nodeId) && nodeId.startsWith('mg:') ? nodeId.slice(3) : nodeId;
+  if (!ids.has(start)) return null;
+  const adjacent = new Map<string, string[]>();
+  const link = (a: string, b: string) => adjacent.set(a, [...(adjacent.get(a) ?? []), b]);
+  for (const edge of graph.edges ?? []) {
+    if (edge.type !== 'RELATES_TO' && edge.type !== 'USES') continue;
+    link(edge.source, edge.target);
+    link(edge.target, edge.source);
+  }
+  const reached = new Set([start]);
+  let frontier = [start];
+  for (let hop = 0; hop < depth && frontier.length > 0; hop += 1) {
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const other of adjacent.get(id) ?? []) {
+        if (reached.has(other) || !ids.has(other)) continue;
+        reached.add(other);
+        next.push(other);
+      }
+    }
+    frontier = next;
+  }
+  return reached;
+}
+
 /** Build the elements drawn for an ontology graph under the given view options. */
 export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): GraphElement[] {
   const nodes: GraphElement[] = [];
@@ -198,6 +241,7 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
   const maxFields = opts.maxFieldsPerCard ?? DEFAULT_MAX_FIELDS_PER_CARD;
   const threshold = opts.metricGroupThreshold ?? DEFAULT_METRIC_GROUP_THRESHOLD;
   const fields = fieldsByDataset(graph);
+  const focused = opts.focus ? focusNodeIds(graph, opts.focus.nodeId, opts.focus.depth) : null;
 
   // Metrics that use exactly one dataset, per dataset: grouped above the threshold.
   const nodeById = new Map((graph.nodes ?? []).map((n) => [n.id, n]));
@@ -227,6 +271,7 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
   for (const node of graph.nodes ?? []) {
     const kind = nodeKind(node);
     if (!kind || !isNodeVisible(kind, opts) || grouped.has(node.id)) continue;
+    if (focused && !focused.has(node.id)) continue;
     keptIds.add(node.id);
     const displayLabel = displayLabelOf(node);
     const head = displayLabel !== node.name ? [displayLabel, node.name] : [displayLabel];
@@ -257,6 +302,7 @@ export function buildElements(graph: OntologyGraph, opts: GraphViewOptions): Gra
   for (const [ds, metrics] of singles) {
     if (!keptIds.has(ds) || !metrics.every((m) => grouped.get(m.id) === ds)) continue;
     if (metrics.length === 0 || !grouped.has(metrics[0].id)) continue;
+    if (focused && !metrics.some((m) => focused.has(m.id))) continue;
     const id = metricGroupId(ds);
     keptIds.add(id);
     nodes.push({
@@ -335,4 +381,40 @@ export function countText(counts: ReturnType<typeof countElements>, opts: Pick<G
 export function legendEntries(elements: GraphElement[]): LegendEntry[] {
   const present = new Set<unknown>(elements.map((el) => el.data.kind));
   return LEGEND_ORDER.filter((entry) => present.has(entry.key));
+}
+
+/** A dataset joined to another one, for "Related datasets" in the inspector. */
+export interface RelatedDataset {
+  node: GraphNode;
+  displayLabel: string;
+  /** The join as `fromColumn = toColumn`, from the dataset's side (see `joinLabel`). */
+  join: string;
+  edgeId: string;
+}
+
+/**
+ * Datasets joined to `datasetId` by a `RELATES_TO` edge, in either
+ * direction, sorted by display label. The join text reads from the given
+ * dataset's side. A self-join is listed once.
+ */
+export function relatedDatasets(graph: OntologyGraph, datasetId: string): RelatedDataset[] {
+  const byId = new Map((graph.nodes ?? []).map((n) => [n.id, n]));
+  const related: RelatedDataset[] = [];
+  for (const edge of graph.edges ?? []) {
+    if (edge.type !== 'RELATES_TO') continue;
+    if (edge.source !== datasetId && edge.target !== datasetId) continue;
+    const outgoing = edge.source === datasetId;
+    const other = byId.get(outgoing ? edge.target : edge.source);
+    if (!other || other.label !== 'Dataset') continue;
+    const from = parseColumns(edge.properties?.fromColumns);
+    const to = parseColumns(edge.properties?.toColumns);
+    const name = typeof edge.properties?.name === 'string' ? edge.properties.name : '';
+    related.push({
+      node: other,
+      displayLabel: displayLabelOf(other),
+      join: outgoing ? joinLabel(from, to, name) : joinLabel(to, from, name),
+      edgeId: edge.id,
+    });
+  }
+  return related.sort((a, b) => a.displayLabel.localeCompare(b.displayLabel));
 }

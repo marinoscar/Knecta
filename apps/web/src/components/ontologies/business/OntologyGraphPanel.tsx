@@ -23,7 +23,7 @@ import type { BusinessModelSummary, Neighbourhood } from '../../../services/busi
 import type { GraphNode, OntologyGraph as OntologyGraphData } from '../../../types';
 import { EmptyState, ErrorBanner } from '../../../ui';
 import type { GraphViewMode } from './GraphToolbar';
-import type { UnconnectedShelf } from './BusinessGraph';
+import type { NeighbourhoodDepth, UnconnectedShelf } from './BusinessGraph';
 import type { MetricGroupSelection } from '../OntologyGraph';
 
 // Both graphs pull in the graph library: their own chunk, loaded on first use.
@@ -49,13 +49,25 @@ export interface OntologyGraphPanelProps {
   graphLoading?: boolean;
   onPhysicalNodeClick?: (node: GraphNode) => void;
   onMetricGroupClick?: (group: MetricGroupSelection) => void;
+  /** Physical view: select (and centre) this dataset from outside (the inspector's "Related datasets"). */
+  physicalSelectedId?: string | null;
+  onPhysicalSelectionChange?: (id: string | null) => void;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
   return <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 2 }}>{children}</Box>;
 }
 
-export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, onPhysicalNodeClick, onMetricGroupClick }: OntologyGraphPanelProps) {
+export function OntologyGraphPanel({
+  ontologyId,
+  canWrite,
+  graph,
+  graphLoading,
+  onPhysicalNodeClick,
+  onMetricGroupClick,
+  physicalSelectedId,
+  onPhysicalSelectionChange,
+}: OntologyGraphPanelProps) {
   const [params, setParams] = useSearchParams();
   const view = parseView(params.get('view'));
   const selected = params.get('concept');
@@ -65,6 +77,7 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
   const [seeding, setSeeding] = useState(false);
   const [centre, setCentre] = useState<string | null>(selected);
   const [expand, setExpand] = useState<string | undefined>(undefined);
+  const [depth, setDepth] = useState<NeighbourhoodDepth>(1);
   const [hood, setHood] = useState<Neighbourhood | null>(null);
   const [hoodLoading, setHoodLoading] = useState(false);
   const [hoodError, setHoodError] = useState<string | null>(null);
@@ -123,14 +136,14 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
     let cancelled = false;
     setHoodLoading(true);
     setHoodError(null);
-    getNeighbourhood(ontologyId, centre, { depth: 1, limit: NEIGHBOURHOOD_LIMIT, expand })
+    getNeighbourhood(ontologyId, centre, { depth, limit: NEIGHBOURHOOD_LIMIT, expand })
       .then((h) => !cancelled && setHood(h))
       .catch((err: unknown) => !cancelled && setHoodError(err instanceof Error ? err.message : 'Failed to load the concept'))
       .finally(() => !cancelled && setHoodLoading(false));
     return () => {
       cancelled = true;
     };
-  }, [ontologyId, businessView, hasConcepts, centre, expand]);
+  }, [ontologyId, businessView, hasConcepts, centre, expand, depth]);
 
   // Concepts not connected to anything (the shelf).
   useEffect(() => {
@@ -146,6 +159,11 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
 
   const handleViewChange = useCallback((next: GraphViewMode) => updateParams({ view: next === 'business' ? null : next }), [updateParams]);
   const handleSelect = useCallback((name: string | null) => updateParams({ concept: name }), [updateParams]);
+  // Recentring (double tap, "Centre here", the shelf) asks for one neighbourhood at the current depth.
+  const handleDepthChange = useCallback((next: NeighbourhoodDepth) => {
+    setExpand(undefined);
+    setDepth(next);
+  }, []);
   const handleRecentre = useCallback(
     (name: string) => {
       setExpand(undefined);
@@ -192,6 +210,8 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
                 showFields={showFields}
                 showMetrics={showMetrics}
                 toolbarProps={{ view, onViewChange: handleViewChange, views: VIEWS }}
+                selectedNodeId={physicalSelectedId}
+                onSelectionChange={onPhysicalSelectionChange}
               />
             </Suspense>
           ) : (
@@ -267,6 +287,8 @@ export function OntologyGraphPanel({ ontologyId, canWrite, graph, graphLoading, 
         selectedConcept={selected}
         onSelectConcept={handleSelect}
         onRecentre={handleRecentre}
+        depth={depth}
+        onDepthChange={handleDepthChange}
         onExpandGroup={setExpand}
         unconnected={shelf}
       />

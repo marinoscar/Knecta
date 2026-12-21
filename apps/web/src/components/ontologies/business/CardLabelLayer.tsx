@@ -19,12 +19,15 @@ import type { Core } from 'cytoscape';
 import type { MappingStatus } from '../../../services/businessOntology';
 import { CARD, CARD_LAYER_MIN_ZOOM, MONO_FONT, statusColors } from './businessGraphStyle';
 import type { CardText } from './businessGraphStyle';
+import { FADED_CLASS, FADED_OPACITY } from '../graph/graphHighlight';
 
 interface PlacedCard {
   id: string;
   x: number;
   y: number;
   data: Record<string, unknown>;
+  /** Outside the highlighted neighbourhood (BO.17): the text fades with its card. */
+  faded: boolean;
 }
 
 interface LayerState {
@@ -49,7 +52,13 @@ export function placeCards(cy: Core): LayerState {
     const width = Number(data.cardWidth ?? CARD.width) * z;
     const height = Number(data.cardHeight ?? 0) * z;
     // The rendered box includes the border; centre the card box on it.
-    cards.push({ id: node.id(), x: (bb.x1 + bb.x2) / 2 - width / 2, y: (bb.y1 + bb.y2) / 2 - height / 2, data });
+    cards.push({
+      id: node.id(),
+      x: (bb.x1 + bb.x2) / 2 - width / 2,
+      y: (bb.y1 + bb.y2) / 2 - height / 2,
+      data,
+      faded: node.hasClass(FADED_CLASS),
+    });
   });
   return { zoom, cards };
 }
@@ -214,12 +223,12 @@ export function CardLabelLayer({ cy, version }: { cy: Core | null; /** Changes w
       if (frame) return;
       frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(update) : (setTimeout(update, 16) as unknown as number);
     };
-    cy.on('render viewport resize add remove position', schedule);
+    cy.on('render viewport resize add remove position class', schedule);
     // After the canvas has added and laid out the elements (its effect runs after this one).
     schedule();
     return () => {
       if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
-      cy.off?.('render viewport resize add remove position', schedule);
+      cy.off?.('render viewport resize add remove position class', schedule);
     };
   }, [cy, version]);
 
@@ -229,8 +238,9 @@ export function CardLabelLayer({ cy, version }: { cy: Core | null; /** Changes w
         <Box
           key={card.id}
           data-card={card.id}
+          data-faded={card.faded ? 'true' : undefined}
           sx={{ position: 'absolute', left: 0, top: 0, transformOrigin: '0 0' }}
-          style={{ transform: `translate(${card.x}px, ${card.y}px) scale(${state.zoom})` }}
+          style={{ transform: `translate(${card.x}px, ${card.y}px) scale(${state.zoom})`, opacity: card.faded ? FADED_OPACITY : undefined }}
         >
           <ConceptCardText data={card.data} />
         </Box>
