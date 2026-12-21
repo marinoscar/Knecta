@@ -335,9 +335,18 @@ describe('Benchmarks API (Integration)', () => {
       cancelledAt: b.completedAt.toISOString(),
       trialTimeoutSeconds: 180,
       orderSeed: 7,
+      hints: null,
       commit: 'abc1234',
       semanticsFingerprint: 'sha256:abc',
     });
+  });
+
+  it('GET /api/benchmarks/:id: hints as the config records them (BM.29, #300)', async () => {
+    const admin = await createMockAdminUser(context);
+    const row = benchmarkRow();
+    const b = seed({ config: { ...row.config, hints: true, gradingRule: 'bird_ex' } });
+    const res = await request(server()).get(`${base}/${b.id}`).set(authHeader(admin.accessToken)).expect(200);
+    expect(res.body.data.hints).toBe(true);
   });
 
   // ─── Start ────────────────────────────────────────────────────────────────
@@ -384,6 +393,22 @@ describe('Benchmarks API (Integration)', () => {
         },
         { id: admin.id },
       );
+    });
+
+    it('passes hints through to the runner; the estimate accepts them (BM.29, #300)', async () => {
+      const admin = await createMockAdminUser(context);
+      const created = benchmarkRow({ status: 'queued', completedAt: null, startedAt: null });
+      const start = jest.spyOn(context.app.get(BenchmarksService), 'start').mockImplementation(async () => {
+        benchmarks.push(created);
+        return created as any;
+      });
+      const h = authHeader(admin.accessToken);
+      await request(server()).post(base).set(h).send({ name: 'Hinted', suite: KEY, arms: [{ provider: 'openai' }], hints: true }).expect(201);
+      expect(start.mock.calls[0][0]).toMatchObject({ hints: true });
+      await request(server()).post(base).set(h).send({ name: 'Plain', suite: KEY, arms: [{ provider: 'openai' }] }).expect(201);
+      expect(start.mock.calls[1][0]).not.toHaveProperty('hints');
+      await request(server()).post(`${base}/estimate`).set(h).send({ suite: KEY, arms: [{ provider: 'openai' }], hints: false }).expect(200);
+      await request(server()).post(base).set(h).send({ name: 'x', suite: KEY, arms: [{ provider: 'openai' }], hints: 'yes' }).expect(400);
     });
 
     it('409 BENCHMARK_RUNNING while one is live', async () => {

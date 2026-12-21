@@ -701,6 +701,80 @@ describe('NewBenchmarkPage', () => {
     });
   });
 
+  describe('Public pack hints (BM.29, #300)', () => {
+    const bird: BenchmarkSuite = { ...suite('bird-minidev', 'BIRD Mini-Dev', 'ready'), kind: 'public', version: 1 };
+    const birdDetail = (hintsAvailable: boolean) =>
+      detail({
+        ...bird,
+        categories: { simple: 44, moderate: 75, challenging: 31 },
+        ontology: null,
+        publicPack: { gradingRule: 'bird_ex', hintsAvailable, publisher: 'BIRD team', homepage: '', licence: 'CC-BY-SA-4.0', sourceQuestions: 500, sampleSize: 150 },
+      });
+    const HINTS = { name: "Give every arm the pack's hints" };
+
+    function withBird(hintsAvailable: boolean) {
+      vi.mocked(getBenchmarkSuites).mockResolvedValue([fixture, bird]);
+      vi.mocked(getBenchmarkSuite).mockImplementation(async (key: string) => (key === 'bird-minidev' ? birdDetail(hintsAvailable) : detail()));
+    }
+
+    it('a built-in suite has no hints switch and sends no hints', async () => {
+      visit();
+      await ready();
+      expect(screen.queryByRole('switch', HINTS)).not.toBeInTheDocument();
+      expect(lastEstimateBody()).not.toHaveProperty('hints');
+    });
+
+    it('a public pack without hints has no switch', async () => {
+      withBird(false);
+      visit({ route: '/admin/settings/benchmarks/new?suite=bird-minidev' });
+      await screen.findByRole('checkbox', { name: /moderate/ }, WAIT);
+      await waitFor(() => expect(lastEstimateBody().suite).toBe('bird-minidev'), WAIT);
+      expect(screen.queryByRole('switch', HINTS)).not.toBeInTheDocument();
+      expect(lastEstimateBody()).not.toHaveProperty('hints');
+    });
+
+    it('a public pack with hints shows the switch off, and sends hints in the estimate and the start', async () => {
+      const user = userEvent.setup();
+      withBird(true);
+      vi.mocked(createBenchmark).mockResolvedValue({ ...sourceBenchmark(), id: 'new-1' });
+      visit({ route: '/admin/settings/benchmarks/new?suite=bird-minidev' });
+      const hints = await screen.findByRole('switch', HINTS, WAIT);
+      expect(hints).not.toBeChecked();
+      await waitFor(() => expect(lastEstimateBody()).toMatchObject({ suite: 'bird-minidev', hints: false }), WAIT);
+
+      await user.click(hints);
+      expect(hints).toBeChecked();
+      await waitFor(() => expect(lastEstimateBody().hints).toBe(true), WAIT);
+
+      await fillName(user);
+      await user.click(screen.getByRole('button', { name: 'Start 69 trials' }));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Start 69 trials' }));
+      await waitFor(() => expect(createBenchmark).toHaveBeenCalled(), WAIT);
+      expect(vi.mocked(createBenchmark).mock.calls[0][0]).toMatchObject({ suite: 'bird-minidev', hints: true });
+    });
+
+    it('choosing another suite turns the switch off and hides it', async () => {
+      const user = userEvent.setup();
+      withBird(true);
+      visit({ route: '/admin/settings/benchmarks/new?suite=bird-minidev' });
+      await user.click(await screen.findByRole('switch', HINTS, WAIT));
+      await user.click(screen.getByRole('radio', { name: /Knecta fixture/ }));
+      await screen.findByRole('checkbox', { name: /single_table/ }, WAIT);
+      expect(screen.queryByRole('switch', HINTS)).not.toBeInTheDocument();
+      await waitFor(() => expect(lastEstimateBody().suite).toBe('knecta-fixture'), WAIT);
+      expect(lastEstimateBody()).not.toHaveProperty('hints');
+    });
+
+    it('?from= keeps hints', async () => {
+      withBird(true);
+      vi.mocked(getBenchmark).mockResolvedValue(sourceBenchmark({ suiteKey: 'bird-minidev', questionFilter: null, hints: true }));
+      visit({ route: '/admin/settings/benchmarks/new?from=src-1' });
+      await screen.findByText(/Prefilled from Nightly/, undefined, WAIT);
+      expect(await screen.findByRole('switch', HINTS, WAIT)).toBeChecked();
+      await waitFor(() => expect(lastEstimateBody()).toMatchObject({ suite: 'bird-minidev', hints: true }), WAIT);
+    });
+  });
+
   describe('409 generated semantics on start', () => {
     it.each([
       ['GENERATED_SEMANTICS_NOT_READY', /has no ready generated model/, 'Generate on the suite page'],

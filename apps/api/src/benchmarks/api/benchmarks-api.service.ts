@@ -116,6 +116,8 @@ export interface BenchmarkDetailView extends BenchmarkListItemView {
   cancelledAt: string | null;
   trialTimeoutSeconds: number | null;
   orderSeed: number | null;
+  /** BM.21: a public pack's hints given to every arm (true) or none (false); null when the config does not record it. */
+  hints: boolean | null;
   commit: string | null;
   semanticsFingerprint: string | null;
   baselineId: string | null;
@@ -569,6 +571,7 @@ export class BenchmarksApiService {
       ...(body.trialTimeoutSeconds !== undefined ? { trialTimeoutSeconds: body.trialTimeoutSeconds } : {}),
       ...(body.orderSeed !== undefined ? { orderSeed: body.orderSeed } : {}),
       ...(body.baselineId ? { baselineId: body.baselineId } : {}),
+      ...(body.hints !== undefined ? { hints: body.hints } : {}),
     };
   }
 
@@ -693,6 +696,7 @@ export class BenchmarksApiService {
       cancelledAt: row.status === 'cancelled' ? iso(row.completedAt) : null,
       trialTimeoutSeconds: config?.trialTimeoutSeconds ?? null,
       orderSeed: config?.orderSeed ?? null,
+      hints: typeof config?.hints === 'boolean' ? config.hints : null,
       commit: row.commit,
       semanticsFingerprint: row.semanticsFingerprint,
       baselineId: row.baselineId,

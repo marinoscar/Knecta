@@ -59,12 +59,18 @@ function DeleteChatsOption({ choice }: { choice: MutableRefObject<boolean> }) {
   );
 }
 
-/** "Suite knecta-fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min". */
+/**
+ * "Suite knecta-fixture v3 · 83 questions · 3 arms · 3 trials each · commit 1473ff3 · started 21 Dec, 09:14 · 1 h 52 min";
+ * a public pack adds "hints given to every arm" or "no hints" after the trials.
+ */
 function factsLine(b: BenchmarkDetail, questions: number | null): string {
   const parts = [`Suite ${b.suiteKey} v${b.suiteVersion}`];
   if (questions !== null) parts.push(`${questions} ${questions === 1 ? 'question' : 'questions'}`);
   parts.push(`${b.arms.length} ${b.arms.length === 1 ? 'arm' : 'arms'}`);
   if (b.trialsPerQuestion) parts.push(`${b.trialsPerQuestion} ${b.trialsPerQuestion === 1 ? 'trial' : 'trials'} each`);
+  // BM.29 (#300): a public pack's hints setting, only when the config records it.
+  if (b.hints === true) parts.push('hints given to every arm');
+  else if (b.hints === false) parts.push('no hints');
   parts.push(b.commit ? `commit ${b.commit.slice(0, 7)}` : 'commit not recorded');
   const started = formatStarted(b.startedAt);
   if (started) parts.push(`started ${started}`);
