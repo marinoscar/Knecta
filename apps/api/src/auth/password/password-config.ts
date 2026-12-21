@@ -1,4 +1,8 @@
 import { ConfigService } from '@nestjs/config';
+import { isOAuthProviderEnabled, isPasswordSignInEnabled } from '../sign-in-methods';
+
+// One rule for the password switch (AUTH.2), re-exported for the password module.
+export { isPasswordSignInEnabled };
 
 /**
  * Reads the sign-in switches that `config/configuration.ts` exposes (AUTH.2):
@@ -6,12 +10,6 @@ import { ConfigService } from '@nestjs/config';
  * `auth.initialAdmin.password`. Missing keys mean "as today": password
  * sign-in off and `INITIAL_ADMIN_AUTH=sso`.
  */
-export function isPasswordSignInEnabled(config: ConfigService): boolean {
-  const value = config.get<unknown>('auth.password.enabled');
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') return ['true', '1'].includes(value.trim().toLowerCase());
-  return false;
-}
 
 /** The raw INITIAL_ADMIN_AUTH value, trimmed and lower case ('sso' when unset). */
 export function initialAdminMethod(config: ConfigService): string {
@@ -35,9 +33,5 @@ export function initialAdminEmail(config: ConfigService): string | undefined {
 
 /** True when Google or Microsoft single sign-on is configured. */
 export function isAnySsoProviderEnabled(config: ConfigService): boolean {
-  const on = (id: string, secret: string) => !!config.get<string>(id) && !!config.get<string>(secret);
-  return (
-    on('google.clientId', 'google.clientSecret') ||
-    on('microsoft.clientId', 'microsoft.clientSecret')
-  );
+  return isOAuthProviderEnabled(config, 'google') || isOAuthProviderEnabled(config, 'microsoft');
 }

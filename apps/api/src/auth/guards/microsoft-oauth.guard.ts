@@ -1,5 +1,11 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
+import {
+  ExecutionContext,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
+import { isOAuthProviderEnabled } from '../sign-in-methods';
 
 /**
  * Microsoft OAuth guard for Fastify
@@ -11,9 +17,27 @@ import { AuthGuard } from '@nestjs/passport';
  * This guard overrides getRequest/getResponse to return raw Node.js http objects
  * that Passport can work with. After authentication, it copies the user back
  * to the Fastify request so controllers can access req.user normally.
+ *
+ * When Microsoft sign-in is off (client id or secret not set) its strategy is not
+ * registered and the route answers 404 NOT_FOUND instead of reaching Passport.
  */
 @Injectable()
 export class MicrosoftOAuthGuard extends AuthGuard('microsoft') {
+  // The passport module options are property-injected by the AuthGuard mixin.
+  constructor(private readonly configService: ConfigService) {
+    super();
+  }
+
+  canActivate(context: ExecutionContext) {
+    if (!isOAuthProviderEnabled(this.configService, 'microsoft')) {
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Microsoft sign-in is not enabled.',
+      });
+    }
+    return super.canActivate(context);
+  }
+
   getRequest(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest();
     // Return the raw Node.js IncomingMessage for Passport compatibility

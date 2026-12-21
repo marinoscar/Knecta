@@ -468,6 +468,43 @@ describe('AuthService', () => {
 
       expect(providers).toEqual([]);
     });
+
+    it('should list google then microsoft when both are configured', async () => {
+      const values: Record<string, string> = {
+        'google.clientId': 'g-id',
+        'google.clientSecret': 'g-secret',
+        'microsoft.clientId': 'm-id',
+        'microsoft.clientSecret': 'm-secret',
+      };
+      mockConfigService.get.mockImplementation((key: string) => values[key]);
+
+      const providers = await service.getEnabledProviders();
+
+      expect(providers).toEqual([
+        { name: 'google', enabled: true },
+        { name: 'microsoft', enabled: true },
+      ]);
+    });
+
+    it('should leave google out when only its client id is set', async () => {
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'google.clientId' ? 'g-id' : undefined,
+      );
+
+      expect(await service.getEnabledProviders()).toEqual([]);
+    });
+  });
+
+  describe('isPasswordEnabled', () => {
+    it('should be true only when auth.password.enabled is true', () => {
+      mockConfigService.get.mockImplementation((key: string) =>
+        key === 'auth.password.enabled' ? true : undefined,
+      );
+      expect(service.isPasswordEnabled()).toBe(true);
+
+      mockConfigService.get.mockReturnValue(undefined);
+      expect(service.isPasswordEnabled()).toBe(false);
+    });
   });
 
   describe('getCurrentUser', () => {
