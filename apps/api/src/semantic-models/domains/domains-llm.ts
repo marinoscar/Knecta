@@ -1,0 +1,66 @@
+/**
+ * What the two domain suggestion endpoints share (SMQ.19 #482 for a semantic
+ * model, SMQ.20 #483 for a business ontology): the `domains` chat model, the
+ * 409 when none is configured, and the per-user rate limit.
+ */
+import { ConflictException, HttpException, HttpStatus, type Logger } from '@nestjs/common';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import type { LlmService } from '../../llm/llm.service';
+import type { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import type { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+
+/** A domain suggestion spends tokens: at most this many per user per minute. */
+export const DOMAIN_SUGGEST_RATE_LIMIT = 10;
+export const DOMAIN_SUGGEST_RATE_WINDOW_MS = 60_000;
+
+/** Provider aliases that share one `agentConfigs.semanticModel` entry ('azure' is the env name). */
+export const PROVIDER_ALIASES: Record<string, string> = { azure: 'azure_openai', azure_openai: 'azure' };
+
+/**
+ * The provider a semantic model call answers on (the default provider when
+ * none is given) and its `agentConfigs.semanticModel` entry.
+ */
+export async function resolveSemanticModelAgentConfig(
+  llmService: Pick<LlmService, 'getDefaultProvider'>,
+  systemSettingsService: Pick<SystemSettingsService, 'getSettings'>,
+  llmProvider?: string,
+) {
+  const provider = llmProvider || (await llmService.getDefaultProvider());
+  const systemSettings = await systemSettingsService.getSettings();
+  const configs = systemSettings.agentConfigs?.semanticModel ?? {};
+  const alias = PROVIDER_ALIASES[provider];
+  const agentConfig = configs[provider] || (alias ? configs[alias] : undefined) || undefined;
+  return { provider, agentConfig };
+}
+
+type AgentConfig = Awaited<ReturnType<typeof resolveSemanticModelAgentConfig>>;
+
+/** The chat model of the `domains` phase; 409 `LLM_NOT_CONFIGURED` when none can be built. */
+export async function domainsChatModel(
+  llmService: Pick<LlmService, 'resolveSemanticModelPhaseConfig' | 'getChatModel'>,
+  resolveConfig: () => Promise<AgentConfig>,
+  logger: Pick<Logger, 'warn'>,
+): Promise<BaseChatModel> {
+  try {
+    const { provider, agentConfig } = await resolveConfig();
+    const { config } = await llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'domains');
+    return await llmService.getChatModel(provider, config);
+  } catch (error) {
+    logger.warn(`No chat model for the domains phase (${(error as Error)?.name ?? 'Error'})`);
+    throw new ConflictException({
+      code: 'LLM_NOT_CONFIGURED',
+      message: 'No LLM provider is configured for domain suggestions. Add or enable one under Administration, LLM providers.',
+    });
+  }
+}
+
+/** Counts one suggestion for the user; 429 (`details.retryAfterSeconds`) over the limit. */
+export function hitDomainSuggestRateLimit(limiter: InMemoryRateLimiter, userId: string): void {
+  const hit = limiter.hit(userId);
+  if (!hit.allowed) {
+    throw new HttpException(
+      { code: 'RATE_LIMITED', message: 'Too many domain suggestions; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+}

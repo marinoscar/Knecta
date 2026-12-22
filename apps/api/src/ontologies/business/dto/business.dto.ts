@@ -43,10 +43,42 @@ export const seedBusinessSchema = z.preprocess((v) => v ?? {}, z.object({
   /**
    * `initial` (default): seed an ontology that has no business model (409 when
    * one exists). `add_missing`: add concepts only for datasets that no
-   * concept maps to.
+   * concept maps to. `fill_domains` (SMQ.20): give concepts without a domain
+   * the domain of their one mapped dataset; nothing else changes.
    */
-  mode: z.enum(['initial', 'add_missing']).default('initial'),
+  mode: z.enum(['initial', 'add_missing', 'fill_domains']).default('initial'),
 }));
+
+/** Loose on the domain name on purpose: the service answers 422 `DOMAIN_NAME_INVALID`. */
+const domainName = z.string().max(500);
+
+export const assignDomainSchema = z
+  .object({
+    /** Concept names, 1 to 500. */
+    concepts: z.array(z.string().min(1).max(500)).min(1).max(500),
+    /** The domain, or null to clear it. */
+    domain: domainName.nullable(),
+  })
+  .strict();
+
+export const renameDomainSchema = z.object({ from: domainName.min(1), to: domainName }).strict();
+
+export const removeDomainSchema = z.object({ domain: domainName.min(1) }).strict();
+
+export const suggestBusinessDomainsSchema = z
+  .object({
+    /** `unassigned` (default): concepts without a domain. `all`: every entity concept. */
+    scope: z.enum(['unassigned', 'all']).default('unassigned'),
+    /** LLM provider type; the default provider when omitted. */
+    llmProvider: z.string().min(1).max(100).optional(),
+  })
+  .strict();
+export type SuggestBusinessDomainsBody = z.infer<typeof suggestBusinessDomainsSchema>;
+
+export class AssignDomainDto extends createZodDto(assignDomainSchema) {}
+export class RenameDomainDto extends createZodDto(renameDomainSchema) {}
+export class RemoveDomainDto extends createZodDto(removeDomainSchema) {}
+export class SuggestBusinessDomainsDto extends createZodDto(suggestBusinessDomainsSchema) {}
 
 export class SeedBusinessDto extends createZodDto(seedBusinessSchema) {}
 export class ImportBusinessDto extends createZodDto(importBusinessSchema) {}

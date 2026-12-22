@@ -103,7 +103,7 @@ export function stubLlm(
       invoke: jest.fn(async (messages: Array<{ content: unknown }>) => {
         if (opts?.name === 'describe_dataset') {
           const prompt = String(messages[0]?.content ?? '');
-          const table = /Table: (?:public\.)?(\w+)/.exec(prompt)?.[1];
+          const table = /Table: (?:\w+\.)?(\w+)/.exec(prompt)?.[1];
           if (!table || !COLUMNS[table]) throw new Error('unexpected describe prompt');
           return { parsed: describeAnswer(table), raw: { content: '', ...usage } };
         }

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -26,7 +27,13 @@ import { BusinessSlicesService } from './business-slices.service';
 import { HierarchyQueryDto, ListConceptsQueryDto, NeighbourhoodQueryDto } from './dto/business-slices.dto';
 import { BusinessSearchService } from './business-search.service';
 import { BusinessSearchQueryDto } from './dto/business-search.dto';
+import { DomainSuggestionService } from './domain-suggestion.service';
 import {
+  SuggestBusinessDomainsDto,
+  suggestBusinessDomainsSchema,
+  AssignDomainDto,
+  RemoveDomainDto,
+  RenameDomainDto,
   ExportBusinessQueryDto,
   ExportConceptQueryDto,
   ImportBusinessDto,
@@ -313,7 +320,7 @@ export class BusinessOntologyController {
   @ApiOperation({
     summary: 'Seed a draft business model from the semantic model (ontologies:write)',
     description:
-      'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, identify_by from the primary key, a link per relationship, one concept mapping per keyed dataset. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept. Audited as ontology.business_seeded (counts only).',
+      'Deterministic, no model call: one EntityType per dataset, a ValueType and an attribute per field, identify_by from the primary key, a link per relationship, one concept mapping per keyed dataset. Seeded concepts are drafts (origin seeded, review_status draft). mode=initial (default) answers 409 when the ontology already has a business model; mode=add_missing adds concepts only for datasets that no concept maps to and never changes a stored concept. A dataset with a domain in the semantic model gives its entity concept knecta:domain. mode=fill_domains seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset\'s domain, and answers { mode, dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }; a concept that has a domain is never changed. Audited as ontology.business_seeded or ontology.business_domains_filled (counts only).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 201, description: '{ mode, added, datasets: [{ dataset, concept?, mapped, skipped? }], warnings, layerVersion }' })
@@ -326,7 +333,98 @@ export class BusinessOntologyController {
     @Body() dto: SeedBusinessDto,
     @CurrentUser('id') userId: string,
   ) {
+    if (dto.mode === 'fill_domains') return this.seeder.fillDomains(id, userId);
     return this.seeder.seedOntology(id, dto.mode ?? 'initial', userId);
+  }
+
+  // -------------------------------------------------------------------------
+  // Domains (SMQ.20, #483): the knecta:domain annotation of concepts.
+  // -------------------------------------------------------------------------
+
+  @Get('domains')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @ApiOperation({
+    summary: 'The domains of the business layer (ontologies:read)',
+    description:
+      '{ layerVersion, domains: [{ name, concepts }] (name order; concepts counts entity concepts), unassigned (entity concepts without a domain) }. Read from PostgreSQL, so it never lags a write. Send layerVersion as If-Match on the domain writes.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiResponse({ status: 200, description: 'The domains' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async getDomains(@Param('id', ParseUUIDPipe) id: string) {
+    return this.reader.getDomains(id);
+  }
+
+  @Post('domains/assign')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Set or clear the domain of concepts (ontologies:write)',
+    description:
+      '{ concepts: string[] (1 to 500 names), domain: string | null }. Sets knecta:domain on each named concept, or clears it with null. All or nothing: an unknown name answers 422 CONCEPTS_NOT_FOUND with details.unknown. A domain name is trimmed, has 1 to 60 characters and cannot be "Unassigned" (422 DOMAIN_NAME_INVALID); a name that differs from an existing domain only by letter case takes the existing spelling. The whole model is validated once, each changed concept and the layer get a new version. If-Match (the layer version) is required. Audited as ontology.business_domain_assigned (ids, the domain name and counts).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', description: 'The layer version, e.g. "7"', required: true })
+  @ApiResponse({ status: 200, description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
+  @ApiResponse({ status: 422, description: 'CONCEPTS_NOT_FOUND, DOMAIN_NAME_INVALID, or the model has errors' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  async assignDomain(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AssignDomainDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.assignDomain(id, dto, parseIfMatch(ifMatch), userId);
+  }
+
+  @Post('domains/rename')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Rename a domain, or merge it into another (ontologies:write)',
+    description:
+      '{ from, to }. Every concept of from moves to to; when to is already a domain the two are merged. from is matched exactly (404 DOMAIN_NOT_FOUND); from equal to to is 400 DOMAIN_UNCHANGED; the name rules of assign apply to to (422 DOMAIN_NAME_INVALID). If-Match (the layer version) is required. Audited as ontology.business_domain_renamed.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
+  @ApiResponse({ status: 200, description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiResponse({ status: 400, description: 'DOMAIN_UNCHANGED' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
+  @ApiResponse({ status: 422, description: 'DOMAIN_NAME_INVALID' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async renameDomain(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RenameDomainDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.renameDomain(id, dto, parseIfMatch(ifMatch), userId);
+  }
+
+  @Post('domains/remove')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Remove a domain: its concepts become unassigned (ontologies:write)',
+    description:
+      '{ domain }. Clears knecta:domain on every concept of the domain; no concept is deleted. 404 DOMAIN_NOT_FOUND when no concept has it. If-Match (the layer version) is required. Audited as ontology.business_domain_removed.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiHeader({ name: 'If-Match', description: 'The layer version', required: true })
+  @ApiResponse({ status: 200, description: '{ layerVersion, changed, domains: [{ name, concepts }] }' })
+  @ApiResponse({ status: 404, description: 'Ontology not found, or DOMAIN_NOT_FOUND' })
+  @ApiResponse({ status: 409, description: 'The layer changed since it was read' })
+  @ApiResponse({ status: 428, description: 'If-Match missing' })
+  async removeDomain(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RemoveDomainDto,
+    @CurrentUser('id') userId: string,
+    @Headers('if-match') ifMatch?: string,
+  ) {
+    return this.service.removeDomain(id, dto, parseIfMatch(ifMatch), userId);
   }
 
   // -------------------------------------------------------------------------
@@ -418,6 +516,37 @@ export class BusinessOntologyController {
     const { rows, total } = await this.slices.hierarchy(id, query.parent, query.limit);
     res.header('X-Total-Count', String(total));
     return rows;
+  }
+
+  @Inject(DomainSuggestionService) private readonly domainSuggestions!: DomainSuggestionService;
+
+  @Post('domains/suggest')
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Suggest domains for concepts (ontologies:write; writes nothing)',
+    description:
+      'Body { scope?: "unassigned" (default) | "all", llmProvider? }. First, with no model: an entity concept whose mapping reads exactly one dataset takes that dataset\'s domain from the semantic model (source semantic_model). Then one model call (phase domains) for the entity concepts left, at most 400 by name (report.truncated and report.remaining beyond that); the model sees names, display names, the first sentence of each description, parents and link pairs, never a dataset or a value. The answer is sanitised in code: unknown names and repeats are dropped and counted, at most semanticModel.domains.max domains overall. Nothing is saved and no concept changes: apply what you keep with POST domains/assign. Returns { layerVersion, suggestions: [{ concept, displayName, currentDomain, domain, reason, source, newDomain }], unassigned, domains: [{ name, existing, concepts }], report: { fromModel, fromAi, dropped, fallback?, skippedAi?, truncated?, remaining? }, usage: { promptTokens, completionTokens } }. report.fallback (llm_error | invalid_response) when the call failed twice; report.skippedAi "disabled" while semanticModel.domains.enabled is off. Spends tokens: 10 per user per minute. Audited as ontology.business_domains_suggested (counts and token numbers only).',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiBody({ type: SuggestBusinessDomainsDto, required: false })
+  @ApiResponse({ status: 200, description: 'The suggestion' })
+  @ApiResponse({ status: 400, description: 'Invalid request body' })
+  @ApiResponse({ status: 404, description: 'Ontology not found' })
+  @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED: a model call is needed and no provider is configured' })
+  @ApiResponse({ status: 429, description: 'Too many suggestions (details.retryAfterSeconds)' })
+  async suggestDomains(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') userId: string,
+    // The body is optional (no body suggests for the unassigned concepts), so it is parsed here
+    @Body() body?: unknown,
+  ) {
+    const parsed = suggestBusinessDomainsSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException({ message: 'Invalid request body', details: { issues: parsed.error.issues } });
+    }
+    this.domainSuggestions.checkRateLimit(userId);
+    return this.domainSuggestions.suggest(id, parsed.data, userId);
   }
 
   // BO.8: injected as a property so the constructor stays as BO.4 left it.
