@@ -7,8 +7,8 @@
  * shared one: like the `auth-*.pg` specs it creates, migrates and drops its own
  * database. Opt-in: runs only with AUTH_E2E_IT=1; the user needs CREATEDB.
  *
- *   AUTH_E2E_IT=1 AUTH_E2E_PG_HOST=127.0.0.1 AUTH_E2E_PG_USER=postgres AUTH_E2E_PG_PASSWORD=postgres \
- *   npx jest --config ./test/jest.config.js trace-retention.pg -w 1
+ *   AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js trace-retention.pg -w 1
+ *   (connection through the AUTH_E2E_PG_* variables, see ./helpers/auth-pg.helper)
  *
  * The database runs in a time zone other than UTC on purpose: a cut-off bound
  * or compared without its zone would move by hours and fail the boundary rows.
