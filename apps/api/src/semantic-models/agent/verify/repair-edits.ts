@@ -8,15 +8,24 @@
  * changed. Each edit is applied in code on a copy, the copy must pass the
  * structural validator and the Ossie schema and keep the same structure;
  * otherwise the edit is not applied, its finding stays open and the element
- * stays `needs_review`. Pure functions: no database, no logging.
+ * stays `needs_review`.
+ *
+ * `is_time` is applied only when it agrees with the evidence (#511,
+ * `utils/time-flag.ts`): `true` needs a date or time data type or a detected
+ * date format, `false` is refused on a date-typed column. A refused `is_time`
+ * is that one property not applied (`not_supported_by_evidence`); the other
+ * properties of the same edit still apply. Pure functions: no database, no
+ * logging.
  */
 import { z } from 'zod';
 import { definitionOf } from '../../elements/element-document';
 import type { ElementKind } from '../../elements/element-document';
-import { setKnectaValues } from '../osi/knecta-extensions';
+import { knectaValue, setKnectaValues } from '../osi/knecta-extensions';
 import { checkOssieDocument } from '../osi/ossie-document';
 import { validateAndFixModel } from '../validation/structural-validator';
-import { ElementIndex, VerifyFinding, isRepairable } from './verify-findings';
+import type { TableProfile } from '../profile/table-profile';
+import { TimeFlagEvidence, timeFlagEvidence, timeFlagSupported } from '../utils/time-flag';
+import { ElementIndex, VerifyFinding, isRepairable, schemaTable } from './verify-findings';
 
 /** The properties a repair may set. */
 export const REPAIR_PROPERTIES = ['description', 'label', 'synonyms', 'instructions', 'is_time'] as const;
@@ -56,6 +65,8 @@ export type RepairNotAppliedReason =
   | 'no_finding'
   /** A value of the wrong type, empty or too long. */
   | 'invalid_value'
+  /** `is_time` disagrees with the column: `true` without a date type or date format, or `false` on a date-typed column. */
+  | 'not_supported_by_evidence'
   /** The edit changes nothing. */
   | 'no_change'
   /** After the edit the document has a structural or Ossie schema problem it did not have. */
@@ -75,7 +86,13 @@ export interface RepairRecord {
   status: 'applied' | 'not_applied';
   /** Property names only, never values. */
   fields: string[];
+  /**
+   * Why the edit was not applied. On an `applied` record it is the reason of
+   * `notAppliedFields`: the rest of the edit was applied.
+   */
   reason?: RepairNotAppliedReason;
+  /** Properties of an applied edit that were refused (only `is_time`, `not_supported_by_evidence`). */
+  notAppliedFields?: string[];
 }
 
 export interface ApplyRepairResult {
@@ -205,6 +222,27 @@ function applyValues(doc: Obj, kind: ElementKind, key: string, values: CleanEdit
   return JSON.stringify(el) === before ? [] : changed;
 }
 
+/**
+ * The time-flag evidence of a field: its profiled column (data type, detected
+ * date format) and the data type the document records. Without a profile only
+ * the recorded data type counts, so `true` on text is refused.
+ */
+function fieldTimeEvidence(doc: Obj, key: string, profiles: TableProfile[]): TimeFlagEvidence {
+  const def = definitionOf(doc);
+  const datasets: Obj[] = (Array.isArray(def?.datasets) ? def!.datasets : []).filter(isObj);
+  for (const ds of datasets) {
+    if (typeof ds.name !== 'string' || !key.startsWith(`${ds.name}.`)) continue;
+    const name = key.slice(ds.name.length + 1);
+    const field = (Array.isArray(ds.fields) ? ds.fields : []).find((x: unknown) => isObj(x) && x.name === name);
+    if (!field) continue;
+    const table = schemaTable(ds.source || ds.name);
+    const profile = profiles.find((p) => String(p.table ?? '').trim().toLowerCase() === table);
+    const column = profile?.columns.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase());
+    return timeFlagEvidence(column, knectaValue(field, 'data_type'));
+  }
+  return timeFlagEvidence(undefined);
+}
+
 /** Fatal structural issues and Ossie schema problems of a document, as one list of strings. */
 function documentProblems(doc: Obj): string[] {
   const structural = validateAndFixModel(clone(doc));
@@ -216,13 +254,15 @@ function documentProblems(doc: Obj): string[] {
  * Apply the repair answer to `document` (not mutated). Only open findings
  * with a suggested fix (`targets`) may be repaired. Every target without an
  * applied edit gets a `not_applied` record (`no_edit` when the answer did
- * not address it). Pure.
+ * not address it). `profiles` are the table profiles of the run, the
+ * evidence an `is_time` edit is checked against. Pure.
  */
 export function applyRepairEdits(
   document: Record<string, unknown>,
   candidate: unknown,
   index: ElementIndex,
   targets: VerifyFinding[],
+  profiles: TableProfile[] = [],
 ): ApplyRepairResult {
   const records: RepairRecord[] = [];
   let dropped = 0;
@@ -275,10 +315,16 @@ export function applyRepairEdits(
       notApplied('not_applicable');
       continue;
     }
+    // `is_time` must agree with the column; refused, the rest of the edit still applies
+    const refused: string[] = [];
+    if (typeof values.is_time === 'boolean' && !timeFlagSupported(values.is_time, fieldTimeEvidence(current, element.key, profiles))) {
+      delete values.is_time;
+      refused.push('is_time');
+    }
     const next = clone(current);
     const changed = applyValues(next, element.kind, element.key, values);
     if (changed.length === 0) {
-      notApplied('no_change');
+      notApplied(refused.length > 0 ? 'not_supported_by_evidence' : 'no_change');
       continue;
     }
     if (documentProblems(next).some((p) => !baseline.has(p))) {
@@ -290,7 +336,13 @@ export function applyRepairEdits(
       continue;
     }
     current = next;
-    records.push({ elementKey: element.key, elementKind: element.kind, status: 'applied', fields: changed });
+    records.push({
+      elementKey: element.key,
+      elementKind: element.kind,
+      status: 'applied',
+      fields: changed,
+      ...(refused.length > 0 ? { notAppliedFields: refused, reason: 'not_supported_by_evidence' as const } : {}),
+    });
   }
 
   // A target the answer did not address stays open

@@ -107,6 +107,8 @@ export interface RunRepairsReport {
     status: 'applied' | 'not_applied';
     fields: string[];
     reason?: string;
+    /** Properties of an applied edit that were refused (`reason` says why). */
+    notAppliedFields?: string[];
   }[];
 }
 
