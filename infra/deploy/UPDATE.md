@@ -51,7 +51,7 @@ Deep research (epic #333) ships **switched off**. Updating changes nothing for u
 
 - **Migrations.** The database migrations of epics #333 (Deep research) and #381 (password sign-in) apply automatically in step 3 of `update.sh`. They only add tables and columns.
 - **Proxy.** `knecta.conf` already has the long-timeout, unbuffered locations for the chat stream and `/api/data-agent/mcp`; nothing changes there. "Answer now" is a normal short request.
-- **Memory limit.** `compose.yml` raises the API container limit from 512M to 1536M, caps each DuckDB session at 512MB (`DUCKDB_MEMORY_LIMIT`, 2 threads) and the Node heap at 1024 MB. Without this the API can be killed for running out of memory (exit code 137) while combining results.
+- **Memory limit.** `compose.yml` raises the API container limit from 512M to 1536M, caps each DuckDB session at 512MB (`DUCKDB_MEMORY_LIMIT`, 2 threads) and the Node heap at 1024 MB. Without this the API can be killed for running out of memory (exit code 137) while combining results. To check which limit is in force, see [API runs out of memory](#api-runs-out-of-memory-check-the-limit-in-force).
 
 **Check before you update**
 
@@ -245,6 +245,29 @@ docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revis
 - **They differ**: a previous update did not finish (build, migration or health check failed). Run `./update.sh` again: it rebuilds because the deployed commit is not `origin/main`. Read the step that fails and fix it.
 - **The About page shows no commit**: the images were built without `GIT_SHA` (for example by a manual `docker compose build`). Run `./update.sh --force` so they are rebuilt with the commit recorded.
 - **They match but the page still looks old**: the browser cached the old bundle (hard refresh), or Docker reused stale layers. Rebuild from scratch with `./update.sh --force --no-cache`.
+
+### API runs out of memory (check the limit in force)
+
+The file in the repository is not proof of what the container runs with. Check:
+
+```bash
+docker inspect knecta-api --format '{{.HostConfig.Memory}}'
+# expect 1610612736 (1536M); 536870912 is the old 512M limit
+```
+
+**Symptom of the old limit:** building a large ontology fails, the API log shows `JavaScript heap out of memory`, and the container restarts. The ontology is then marked `failed`; delete it and create it again after the fix.
+
+**Cause:** if `/opt/infra/apps/knecta` is tracked by git (an infrastructure repository), `update.sh` does not copy `compose.yml`. It only warns that the file differs.
+
+**Fix:** take `compose.yml` from `repo/infra/deploy/` into the infrastructure repository by hand (keep your local changes), then recreate the API and check again:
+
+```bash
+cd /opt/infra/apps/knecta
+diff compose.yml repo/infra/deploy/compose.yml
+docker compose up -d api
+```
+
+Take `knecta.conf` the same way if the script warns about it.
 
 ### API health check fails after update
 
