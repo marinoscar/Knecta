@@ -10,6 +10,7 @@ import type { MetricOutcome, ProposedMetric } from './metrics/metric-checks';
 import type { MetricsProposalReport, RunRepairsReport } from './report/run-report';
 import type { VerifyFinding } from './verify/verify-findings';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
+import type { DomainProposal } from './nodes/suggest-domains';
 
 export const AgentState = Annotation.Root({
   // Input context
@@ -134,6 +135,13 @@ export const AgentState = Annotation.Root({
   metricOutcomes: Annotation<MetricOutcome[]>({
     reducer: (_, next) => next,
     default: () => [],
+  }),
+
+  // SMQ.19: suggest_domains result (new domains, domain per dataset, report);
+  // assemble_model writes it into the document
+  domainProposal: Annotation<DomainProposal | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
 
   // Generated model

@@ -194,7 +194,8 @@ export class SemanticModelRegenerationService {
     return {
       ...run.plan,
       semanticModelId: model.id,
-      base: inlineKnectaDocument(model.model) as Record<string, unknown>,
+      // SMQ.19: the domains stay on the base, so the merged document keeps them
+      base: inlineKnectaDocument(model.model, { keepDisplayOnly: true }) as Record<string, unknown>,
       baseRows: rows as unknown as MergeRow[],
     };
   }

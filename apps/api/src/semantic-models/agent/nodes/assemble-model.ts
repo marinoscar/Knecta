@@ -7,6 +7,7 @@ import { validateAndFixModel } from '../validation/structural-validator';
 import { contextDatasets } from '../../regeneration/regeneration-graph';
 import { mergeCounts, mergeRegeneration } from '../../regeneration/merge-regeneration';
 import { liveColumnsOf } from '../../regeneration/persist-regeneration';
+import { readDomains, writeDomains } from '../../domains/domain-document';
 
 const logger = new Logger('AssembleModel');
 
@@ -30,9 +31,15 @@ export function createAssembleModelNode(
     // SMQ.16: a regeneration merges its partial document into the stored model
     if (state.regeneration) {
       const ctx = state.regeneration;
-      const partial = JSON.parse(JSON.stringify({
+      let partial = JSON.parse(JSON.stringify({
         semantic_model: [{ name: modelName, datasets: state.datasets, relationships: state.relationships, metrics: allMetrics }],
       }));
+      // SMQ.19: the run's domain suggestions travel on the partial document; the merge keeps
+      // every domain and assignment the model already has
+      if (state.domainProposal && Object.keys(state.domainProposal.assignments).length > 0) {
+        // The list holds the model's own domains too, so an assignment to one of them is written
+        partial = writeDomains(partial, [...readDomains(ctx.base).domains, ...state.domainProposal.domains], state.domainProposal.assignments);
+      }
       // The validator's auto-fixes (missing ai_context, expressions) on the run's
       // own elements, so they compare with stored elements on content only
       validateAndFixModel(partial);
@@ -52,7 +59,7 @@ export function createAssembleModelNode(
     }
 
     // Build the full OSI semantic model
-    const semanticModel: OSISemanticModel = {
+    let semanticModel: OSISemanticModel = {
       semantic_model: [{
         name: modelName,
         description: `Semantic model for ${state.databaseName}`,
@@ -62,6 +69,11 @@ export function createAssembleModelNode(
         metrics: allMetrics,
       }],
     };
+
+    // SMQ.19: suggested domains and the domain of each dataset (Knecta extension data)
+    if (state.domainProposal && state.domainProposal.domains.length > 0) {
+      semanticModel = writeDomains(semanticModel, state.domainProposal.domains, state.domainProposal.assignments) as unknown as OSISemanticModel;
+    }
 
     // Update progress
     await semanticModelsService.updateRunProgress(runId, {

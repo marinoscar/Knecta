@@ -24,13 +24,19 @@
  * - Elements outside the scope (other datasets, relationships between other
  *   datasets, metrics when `includeMetrics` is off) are not touched.
  * - New elements are added and get `needs_review` rows (`added`).
+ * - Domains (SMQ.19) are not part of an element's content. A dataset that is
+ *   replaced keeps the domain it had; a domain entry and an assignment the
+ *   model already holds are never changed. A dataset without a domain takes
+ *   the one the run suggested, in an existing domain of that name or in a new
+ *   `suggested` one.
  *
  * The comparison reads Knecta values in one shape (inline), so a stored,
  * normalized document and a freshly generated one compare equal when their
  * content is.
  */
 import { definitionOf, ElementKind, ElementProposal, elementId, stableJson } from '../elements/element-document';
-import { withKnectaInline } from '../agent/osi/knecta-extensions';
+import { copyKnectaDisplayOnly, withKnectaInline } from '../agent/osi/knecta-extensions';
+import { DomainAssignments, readDomains, writeDomains } from '../domains/domain-document';
 import { MergeRow, schemaTableOf } from './regeneration-types';
 
 type Obj = Record<string, any>;
@@ -266,6 +272,8 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
       // The run's own properties; the fields and metrics are merged one by one below
       const next: Obj = { ...clone(ownOf(g)), fields: curFields };
       if (cur.metrics !== undefined) next.metrics = cur.metrics;
+      // SMQ.19: the domain is not part of the regenerated version
+      copyKnectaDisplayOnly(cur, next, 'dataset');
       def.datasets[index] = next;
       take('dataset', name, changed);
     }
@@ -385,7 +393,48 @@ export function mergeRegeneration(input: MergeInput): MergeResult {
     }
   }
 
+  result.document = mergeDomains(document, input.current, aligned.document);
   return result;
+}
+
+/**
+ * SMQ.19: the run's domain suggestions merged into the document. Only a
+ * dataset that had no domain before the run takes one; the model's own
+ * domain entries stay as they are, and a suggested name that already exists
+ * (letter case ignored) reuses that entry. A document without any domain is
+ * returned untouched.
+ */
+function mergeDomains(document: Obj, current: unknown, generated: unknown): Obj {
+  const before = readDomains(current);
+  const gen = readDomains(generated);
+  const domains = [...before.domains];
+  const byKey = new Map(domains.map((d) => [norm(d.name), d]));
+  const inDocument = new Set(list(definitionOf(document)?.datasets).map((d) => d.name));
+  const assignments: DomainAssignments = {};
+  for (const [dataset, a] of Object.entries(gen.assignments)) {
+    if (!inDocument.has(dataset)) continue;
+    if (before.assignments[dataset]?.domain) continue;
+    if (!a.domain) {
+      // A new dataset the run left unassigned carries nothing
+      assignments[dataset] = { domain: null };
+      continue;
+    }
+    let entry = byKey.get(norm(a.domain));
+    if (!entry) {
+      const suggested = gen.domains.find((d) => norm(d.name) === norm(a.domain));
+      entry = {
+        name: suggested?.name ?? a.domain,
+        description: suggested?.description ?? '',
+        origin: suggested?.origin === 'schema' ? 'schema' : 'ai',
+        status: 'suggested',
+      };
+      domains.push(entry);
+      byKey.set(norm(entry.name), entry);
+    }
+    assignments[dataset] = { domain: entry.name, ...(a.reason ? { reason: a.reason } : {}) };
+  }
+  if (domains.length === 0 && !Object.values(assignments).some((a) => a.domain)) return document;
+  return writeDomains(document, domains, assignments) as Obj;
 }
 
 /** Counts of a merge for the run report and the audit entry. */
