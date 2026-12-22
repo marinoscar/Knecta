@@ -49,9 +49,18 @@ export async function fetchDownload(choice: DownloadChoice, ctx: DownloadContext
   };
 }
 
-/** Save text as a file through a temporary object URL. */
-export function saveFile(file: ExportedFile): void {
-  const blob = new Blob([file.text], { type: file.contentType });
+/** A file made in the browser (a picture). */
+export interface BlobFile {
+  blob: Blob;
+  fileName: string;
+}
+
+/** How long the object URL of a large file is kept: some browsers read it after the click. */
+const BLOB_URL_MS = 60_000;
+
+/** Save text or a blob as a file through a temporary object URL. */
+export function saveFile(file: ExportedFile | BlobFile): void {
+  const blob = 'blob' in file ? file.blob : new Blob([file.text], { type: file.contentType });
   const url = window.URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -59,7 +68,8 @@ export function saveFile(file: ExportedFile): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.URL.revokeObjectURL(url);
+  if ('blob' in file) setTimeout(() => window.URL.revokeObjectURL(url), BLOB_URL_MS);
+  else window.URL.revokeObjectURL(url);
 }
 
 /** Fetch and save one choice. */
