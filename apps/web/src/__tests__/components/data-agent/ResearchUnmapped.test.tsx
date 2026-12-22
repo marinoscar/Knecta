@@ -7,8 +7,10 @@ import { ChatMessage } from '../../../components/data-agent/ChatMessage';
 import { ResearchBriefCard } from '../../../components/data-agent/ResearchBriefCard';
 import {
   NO_DATA_YET_HELP,
+  UNANSWERED_REASON_TEXT,
   hasUnmappedRefusal,
   ontologyBusinessViewPath,
+  unansweredReasonCode,
   unansweredReasonText,
 } from '../../../components/data-agent/researchView';
 import type { DataChatMessage, ResearchUnanswered } from '../../../types';
@@ -53,6 +55,58 @@ describe('unansweredReasonText', () => {
     expect(unansweredReasonText('constructor')).toBe('constructor');
     expect(unansweredReasonText(undefined)).toBe('');
     expect(unansweredReasonText(null)).toBe('');
+  });
+});
+
+describe('reason codes and free text', () => {
+  it.each([
+    'user mapping not found',
+    'budget was fine',
+    'verification: totals differ',
+    'user: who is asking? no',
+    'no_data_yet for this one',
+    'refused by the warehouse',
+    'error: budget',
+    'no_data_yet : spaced colon',
+  ])('never rewrites %j', (text) => {
+    // "user: ..." is the exact code form, so it is the one entry that is a code.
+    if (text.startsWith('user:')) {
+      expect(unansweredReasonCode(text)).toBe('user');
+      expect(unansweredReasonText(text)).toBe('the research was stopped at your request: who is asking? no');
+      return;
+    }
+    expect(unansweredReasonCode(text)).toBeNull();
+    expect(unansweredReasonText(text)).toBe(text);
+  });
+
+  it('gives the code for the whole reason and for "code: detail"', () => {
+    expect(unansweredReasonCode('no_data_yet')).toBe('no_data_yet');
+    expect(unansweredReasonCode('no_data_yet: detail')).toBe('no_data_yet');
+    expect(unansweredReasonCode('some_new_code')).toBeNull();
+    expect(unansweredReasonCode('constructor')).toBeNull();
+    expect(unansweredReasonCode('')).toBeNull();
+    expect(unansweredReasonCode(null)).toBeNull();
+    expect(unansweredReasonCode(undefined)).toBeNull();
+  });
+
+  it.each(Object.keys(UNANSWERED_REASON_TEXT))('words the code %s', (code) => {
+    const words = unansweredReasonText(code);
+    expect(words).toBe(UNANSWERED_REASON_TEXT[code]);
+    expect(words).not.toBe(code);
+    expect(words).toContain(' ');
+    // "budget" is also the plain English word its sentence is about.
+    if (code !== 'budget') expect(words).not.toContain(code);
+  });
+
+  it.each([
+    ['dependency_not_run', 'a sub-question it depends on was not run'],
+    ['llm_timeout', 'the model took too long to answer'],
+    ['clarification_not_available', 'it needs a clarification, which Deep research cannot ask for'],
+    ['enough_evidence', 'the research had enough evidence without it'],
+    ['refused', 'the research ended early'],
+  ])('renders %s in words', (code, words) => {
+    expect(unansweredReasonText(code)).toBe(words);
+    expect(unansweredReasonText(`${code}: more`)).toBe(`${words}: more`);
   });
 });
 
