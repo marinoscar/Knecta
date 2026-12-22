@@ -6,6 +6,8 @@
  */
 import type { ExecutedQuery } from '../executed-queries/types';
 import { buildResearchGraph, collectExecutedQueries, type ResearchGraphDeps } from './graph';
+import { DataAgentTracer } from '../utils/data-agent-tracer';
+import { tagSubQuestionEvents } from './budget';
 import type { ResearchInvestigateResult } from './investigate.node';
 import type { ResearchReportInput, ResearchReportResult } from './report.node';
 import type { ResearchScopeResult } from './scope.node';
@@ -349,6 +351,67 @@ describe('buildResearchGraph', () => {
     expect(types.indexOf('research_stopped')).toBeLessThan(types.indexOf('report'));
     expect(events.find((e) => e.type === 'research_stopped')).toMatchObject({ cap: 'user' });
     expect(result.executedQueries).toEqual([]);
+  });
+});
+
+describe('research activity (DA5.1)', () => {
+  it('emits corroboration_checked once per finding, tagged with its sub-question, with the status only', async () => {
+    const finding = (id: string, sq: string, status: Finding['status']): Finding => ({
+      id,
+      subQuestionId: sq,
+      statement: 'Revenue by region was 100',
+      status,
+      primary: false,
+      columns: [],
+      rowCount: 1,
+      truncated: false,
+      evidence: {} as any,
+    });
+    const { deps, events, input } = setup({
+      scope: async () => scopeResult({}),
+      investigate: async (): Promise<ResearchInvestigateResult> => ({
+        research: { findingsRaw: [rawFinding({})], located: [], reflections: [], brief, droppedSubQuestions: [], stoppedBy: null },
+        caveats: [],
+        durationMs: 1,
+      }),
+      corroborate: (async () => ({
+        findings: [finding('f1', 'sq1', 'confirmed'), finding('f2', 'sq2', 'inconclusive')],
+        corroboration: [],
+        queries: [],
+        durationMs: 1,
+      })) as any,
+    });
+    const emit = deps.graph.emit as (e: any) => void;
+    (deps.graph as any).tracer = new DataAgentTracer('m-1', 'openai', 'x', undefined, tagSubQuestionEvents(emit), undefined, {
+      enabled: true,
+      startedAt: Date.now(),
+      slowCallMs: 30_000,
+      callTimeoutMs: 0,
+      maxRetries: 0,
+      reasoningSummary: false,
+    });
+    await buildResearchGraph(deps).invoke(input);
+    const checked = events.filter((e) => e.type === 'activity' && e.kind === 'corroboration_checked');
+    expect(checked.map((e) => ({ subQuestionId: e.subQuestionId, phase: e.phase, detail: e.detail }))).toEqual([
+      { subQuestionId: 'sq1', phase: 'research_corroborate', detail: { findingId: 'f1', status: 'confirmed' } },
+      { subQuestionId: 'sq2', phase: 'research_corroborate', detail: { findingId: 'f2', status: 'inconclusive' } },
+    ]);
+    expect(JSON.stringify(checked)).not.toContain('Revenue');
+  });
+
+  it('emits nothing with activity off (a tracer without activity)', async () => {
+    const { deps, events, input } = setup({
+      scope: async () => scopeResult({}),
+      investigate: async (): Promise<ResearchInvestigateResult> => ({
+        research: { findingsRaw: [rawFinding({})], located: [], reflections: [], brief, droppedSubQuestions: [], stoppedBy: null },
+        caveats: [],
+        durationMs: 1,
+      }),
+      corroborate: (async () => ({ findings: [], corroboration: [], queries: [], durationMs: 1 })) as any,
+    });
+    (deps.graph as any).tracer = new DataAgentTracer('m-1', 'openai', 'x', undefined, deps.graph.emit as any);
+    await buildResearchGraph(deps).invoke(input);
+    expect(events.some((e) => e.type === 'activity')).toBe(false);
   });
 });
 

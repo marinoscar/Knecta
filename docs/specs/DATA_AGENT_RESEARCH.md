@@ -761,6 +761,21 @@ Order in a run: `message_start`, `discovery_start`, `discovery_complete` (once, 
 
 Inside a sub-run the existing events are sent unchanged and gain one optional field, `subQuestionId`: `phase_start`, `phase_artifact`, `phase_complete`, `step_start`, `step_complete`, `step_result`, `tool_start`, `tool_end` (and `queryId`, section 8), `tool_error`, `join_check_failed`, `simple_check_failed`, `route_escalated`, `llm_call_start`, `llm_call_end`, `token_update`. Events outside a sub-run (scope, reflect, corroborate, report) carry no `subQuestionId`; their `phase` is `research_scope`, `research_reflect`, `research_corroborate` or `research_report`. A client that ignores `subQuestionId` still works. `stepId` is unique only inside one sub-question, so a client keys steps by (`subQuestionId`, `stepId`).
 
+### Activity events (DA5.1, #471)
+
+The `activity` event of DATA_AGENT.md section 11 is sent in Deep research too. Inside a sub-run it carries `subQuestionId` (the tracer is built with `tagSubQuestionEvents(emit)`, and code-emitted kinds use `emitResearchActivity`); scope, reflection, corroboration and report events carry none. Research adds four kinds; `detail` holds names, counts and statuses only:
+
+| `kind` | `phase` | `detail` | When |
+|---|---|---|---|
+| `concept_lookup` | `research_scope` | `tool`, `concept` (the first concept name returned, not for `search_concepts`), `results`, `used`, `limit` | Once per concept tool call. Never a search text, definition, relationship sentence, dataset, column or SQL |
+| `data_located` | sub-run | `datasets`, `concepts`, `unmapped` (counts) | After `sub_question_start`, from the sub-question's pack |
+| `combine_started` | `research_combine` | `inputs`, `engine` (`duckdb` or `warehouse`) | When a combine starts |
+| `corroboration_checked` | `research_corroborate` | `findingId`, `status` | Once per finding after corroboration, with the finding's `subQuestionId` |
+
+The model-call kinds (`llm_sent`, `llm_field`, `llm_slow`, `llm_retry`, `llm_timeout`, ...) of a sub-run carry its `subQuestionId`. A streamed structured call counts once toward `maxLlmCalls` and `budgetUsd`; each retry counts as a call and is refused when the cap is reached.
+
+**Time limit.** A model call past `dataAgent.llm.callTimeoutSeconds` inside a sub-question ends that sub-question `not_answerable` with reason `llm_timeout` and a caveat; the run continues to corroboration and the report. A time-out in the scope, reflection or report stage fails the message (`message_error` with `code: 'llm_timeout'` and `phase`).
+
 ### Other events
 
 - `clarification_requested` is sent when the brief has `alternatives` and the run pauses (section 10). The question list holds one question whose options are the alternatives.

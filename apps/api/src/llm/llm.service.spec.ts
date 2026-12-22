@@ -588,4 +588,48 @@ describe('LlmService', () => {
       expect(defaultProvider).toBe('openai');
     });
   });
+
+  describe('client options of the Data Agent (DA5.1)', () => {
+    const openai = (key: string) => (key === 'llm.openai.apiKey' ? 'k' : key === 'llm.openai.model' ? 'o1' : undefined);
+    const anthropic = (key: string) =>
+      key === 'llm.anthropic.apiKey' ? 'k' : key === 'llm.anthropic.model' ? 'claude-opus-4-6' : undefined;
+
+    it('OpenAI: the time limit, client retries off and reasoning.summary auto with an effort', async () => {
+      mockConfigService.get.mockImplementation(openai as any);
+      await service.getChatModel('openai', { reasoningLevel: 'high' }, { maxRetries: 0, timeoutMs: 120000, reasoningSummary: true });
+      expect(ChatOpenAI).toHaveBeenCalledWith(
+        expect.objectContaining({ maxRetries: 0, timeout: 120000, reasoning: { effort: 'high', summary: 'auto' } }),
+      );
+    });
+
+    it('OpenAI: no summary without the switch, and none without an effort', async () => {
+      mockConfigService.get.mockImplementation(openai as any);
+      await service.getChatModel('openai', { reasoningLevel: 'high' }, { maxRetries: 0, timeoutMs: 60000 });
+      expect((ChatOpenAI as jest.MockedClass<typeof ChatOpenAI>).mock.calls[0][0]).toHaveProperty('reasoning', { effort: 'high' });
+    });
+
+    it('Anthropic: the time limit on the client, and summarized thinking only where thinking is on', async () => {
+      mockConfigService.get.mockImplementation(anthropic as any);
+      await service.getChatModel('anthropic', { reasoningLevel: 'adaptive' }, { maxRetries: 0, timeoutMs: 90000, reasoningSummary: true });
+      expect(ChatAnthropic).toHaveBeenCalledWith({
+        anthropicApiKey: 'k',
+        modelName: 'claude-opus-4-6',
+        maxRetries: 0,
+        clientOptions: { timeout: 90000 },
+        thinking: { type: 'adaptive', display: 'summarized' },
+      });
+      (ChatAnthropic as unknown as jest.Mock).mockClear();
+      await service.getChatModel('anthropic', undefined, { maxRetries: 0, reasoningSummary: true });
+      expect((ChatAnthropic as unknown as jest.Mock).mock.calls[0][0]).not.toHaveProperty('thinking');
+    });
+
+    it('without client options the clients are built as before', async () => {
+      mockConfigService.get.mockImplementation(openai as any);
+      await service.getChatModel('openai', { reasoningLevel: 'high' });
+      const args = (ChatOpenAI as jest.MockedClass<typeof ChatOpenAI>).mock.calls[0][0] as any;
+      expect(args.maxRetries).toBe(3);
+      expect(args).not.toHaveProperty('timeout');
+      expect(args.reasoning).toEqual({ effort: 'high' });
+    });
+  });
 });
