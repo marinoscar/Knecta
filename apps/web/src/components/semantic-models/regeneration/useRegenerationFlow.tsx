@@ -42,7 +42,7 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, onFin
 
   const dialogs = (
     <>
-      <RegenerateDialog target={target} failedTables={failedTables} onClose={() => setTarget(null)} onConfirm={confirm} />
+      <RegenerateDialog modelId={modelId} target={target} failedTables={failedTables} onClose={() => setTarget(null)} onConfirm={confirm} />
       <RegenerationRunDialog
         runId={run?.id ?? null}
         title={run?.title ?? ''}
