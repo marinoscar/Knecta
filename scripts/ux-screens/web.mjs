@@ -155,8 +155,9 @@ const SM12_ORDER_FIELDS = [
   smField('legacy_flag', 'Legacy flag', 'varchar', 'No description: the column is empty in every row.'),
 ];
 const SM12_DATASETS = [
-  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders' }), fields: SM12_ORDER_FIELDS, metrics: [] },
-  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [] })),
+  { name: 'orders', source: 'retail.public.orders', primary_key: ['order_id'], unique_keys: [['order_number']], description: 'One row per customer order, with its status, store and totals.', ai_context: { synonyms: ['purchases', 'sales orders'], instructions: 'Count orders, not order lines.' }, custom_extensions: smExt({ label: 'Orders', domain: 'Sales', domain_reason: 'One row per order.' }), fields: SM12_ORDER_FIELDS, metrics: [] },
+  // SMQ.21: each dataset names its domain (Knecta extension), shown as a chip on the Datasets tab.
+  ...['order_items', 'customers', 'products', 'stores'].map((n) => ({ name: n, source: `retail.public.${n}`, primary_key: [`${n.replace(/s$/, '')}_id`], fields: [], metrics: [], custom_extensions: smExt({ domain: { customers: 'Person', products: 'Production' }[n] ?? 'Sales' }) })),
 ];
 const smRow = (id, kind, key, name, dataset, extra = {}) => ({
   id, kind, key, name, dataset, summary: extra.summary ?? {}, origin: 'generated', reviewStatus: extra.status ?? 'needs_review', checkStatus: 'not_checked',
@@ -217,10 +218,83 @@ function smDatasetElements(q) {
   const pageSize = Number(q.get('pageSize') ?? 50);
   return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
 }
+// SMQ.21: the Domains tab (mock 5, docs/semantic-models/screens/05-domains-suggestions.png) in the shape of
+// `GET /semantic-models/:id/domains` (SMQ.19): an AdventureWorks-like model with five domains of mixed status and
+// three technical tables without a domain. Reasons are the AI's one-sentence placements; never a warehouse value.
+const SM_DOMAIN_LIST = [
+  { name: 'Sales', description: 'Orders, order lines, customers, territories and the offers behind a sale.', origin: 'ai', status: 'suggested' },
+  { name: 'Production', description: 'Products, their categories, stock, work orders and bills of materials.', origin: 'schema', status: 'accepted' },
+  { name: 'Person', description: 'People and how to reach them: names, addresses, phones and email.', origin: 'schema', status: 'edited' },
+  { name: 'Human resources', description: 'Employees, departments, shifts and pay history.', origin: 'schema', status: 'accepted' },
+  { name: 'Purchasing', description: 'Vendors, purchase orders and how goods are shipped in.', origin: 'schema', status: 'suggested' },
+];
+const smDomainDataset = (schema, table, label, description, domain, reason = null) => ({
+  name: table.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase(), label, schema, description, domain, reason,
+});
+const SM_DOMAIN_DATASETS = [
+  smDomainDataset('Sales', 'SalesOrderHeader', 'Sales order header', 'One row per customer order.', 'Sales', 'One row per order.'),
+  smDomainDataset('Sales', 'SalesOrderDetail', 'Sales order detail', 'The lines of an order.', 'Sales', 'Lines of an order. Joins to the order.'),
+  smDomainDataset('Sales', 'Customer', 'Customer', 'A person or store that buys.', 'Sales', 'The buyer of each order.'),
+  smDomainDataset('Sales', 'SalesTerritory', 'Sales territory', 'Regions sales are reported by.', 'Sales', 'Orders and customers are grouped by territory.'),
+  smDomainDataset('Sales', 'SpecialOffer', 'Special offer', 'Discounts and promotions.', 'Sales', 'Discounts applied to order lines.'),
+  smDomainDataset('Sales', 'CurrencyRate', 'Currency rate', 'Daily exchange rates.', 'Sales', 'Not sure: used by orders only for conversion.'),
+  smDomainDataset('Production', 'Product', 'Product', 'Items sold or used to build them.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'ProductCategory', 'Product category', 'Top level of the product hierarchy.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'ProductSubcategory', 'Product subcategory', 'Second level of the product hierarchy.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'ProductInventory', 'Product inventory', 'Stock per product and location.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'WorkOrder', 'Work order', 'Manufacturing orders.', 'Production', 'Schema Production.'),
+  smDomainDataset('Production', 'BillOfMaterials', 'Bill of materials', 'Components of each assembly.', 'Production', 'Schema Production.'),
+  smDomainDataset('Person', 'Person', 'Person', 'Everyone the company knows: customers, employees, contacts.', 'Person', 'Schema Person.'),
+  smDomainDataset('Person', 'Address', 'Address', 'Street addresses.', 'Person', 'Schema Person.'),
+  smDomainDataset('Person', 'EmailAddress', 'Email address', 'Email addresses of people.', 'Person', 'Schema Person.'),
+  smDomainDataset('Person', 'PersonPhone', 'Person phone', 'Phone numbers of people.', 'Person'),
+  smDomainDataset('HumanResources', 'Employee', 'Employee', 'People who work for the company.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('HumanResources', 'Department', 'Department', 'Departments of the company.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('HumanResources', 'Shift', 'Shift', 'Work shifts.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('HumanResources', 'EmployeePayHistory', 'Employee pay history', 'Pay rate changes per employee.', 'Human resources', 'Schema HumanResources.'),
+  smDomainDataset('Purchasing', 'PurchaseOrderHeader', 'Purchase order header', 'One row per purchase order.', 'Purchasing', 'Schema Purchasing.'),
+  smDomainDataset('Purchasing', 'PurchaseOrderDetail', 'Purchase order detail', 'The lines of a purchase order.', 'Purchasing', 'Schema Purchasing.'),
+  smDomainDataset('Purchasing', 'Vendor', 'Vendor', 'Companies goods are bought from.', 'Purchasing', 'Schema Purchasing.'),
+  smDomainDataset('Purchasing', 'ShipMethod', 'Ship method', 'Shipping companies.', 'Purchasing', 'Not sure: also used by sales orders.'),
+  smDomainDataset('dbo', 'AWBuildVersion', 'Build version', 'Version of the sample database.', null),
+  smDomainDataset('dbo', 'DatabaseLog', 'Database log', 'Log of schema changes.', null),
+  smDomainDataset('dbo', 'ErrorLog', 'Error log', 'Errors raised by stored procedures.', null),
+];
+const smDomainCount = (rows, name) => rows.filter((d) => d.domain === name).length;
+const SM_DOMAINS = {
+  modelVersion: 7,
+  domains: SM_DOMAIN_LIST.map((d) => ({ ...d, datasetCount: smDomainCount(SM_DOMAIN_DATASETS, d.name) })),
+  unassignedCount: smDomainCount(SM_DOMAIN_DATASETS, null),
+  datasets: SM_DOMAIN_DATASETS,
+};
+// `POST /domains/suggest`: the AI splits Sales in two by meaning and finds a home for one technical table. Nothing is saved.
+const SM_SUGGESTED_MOVES = {
+  customer: ['Customers and territories', 'Describes who buys, not an order.'],
+  sales_territory: ['Customers and territories', 'Customers and sales people are grouped by territory.'],
+  person_phone: ['Customers and territories', 'Not sure: phone numbers are mostly used to reach customers.'],
+  ship_method: ['Sales', 'Not sure: orders name how they were shipped.'],
+};
+const SM_SUGGESTION_DATASETS = SM_DOMAIN_DATASETS.map((d) => ({
+  ...d, currentDomain: d.domain, domain: SM_SUGGESTED_MOVES[d.name]?.[0] ?? d.domain, reason: SM_SUGGESTED_MOVES[d.name]?.[1] ?? d.reason,
+}));
+const SM_DOMAIN_SUGGESTION = {
+  modelVersion: 7,
+  domains: [
+    ...SM_DOMAIN_LIST.map((d) => ({ ...d, datasetCount: smDomainCount(SM_SUGGESTION_DATASETS, d.name), existing: true })),
+    { name: 'Customers and territories', description: 'Who buys and where: customers, their territories and how to reach them.', origin: 'ai', status: 'suggested', datasetCount: 3, existing: false },
+  ],
+  unassignedCount: 3,
+  datasets: SM_SUGGESTION_DATASETS,
+  assignments: SM_SUGGESTION_DATASETS.map((d) => ({ dataset: d.name, domain: d.domain, reason: d.reason })),
+  report: { answer: 'suggested', suggested: 6, fromSchema: 4, fromAi: 2, unassignedDatasets: 3, droppedNames: 0 },
+  usage: { promptTokens: 4200, completionTokens: 900 },
+};
 const SM_DOCUMENT = {
   version: '0.1.1',
   semantic_model: [{
     name: 'Sales and customers',
+    // SMQ.21: the domain list of the model (the tab count and the Overview figure read it)
+    custom_extensions: smExt({ domains: SM_DOMAIN_LIST }),
     datasets: SM12_DATASETS,
     relationships: [],
     metrics: SM_METRICS.filter((m) => m.inModel && !m.dataset).map((m) => ({
@@ -304,7 +378,7 @@ function smElements(q) {
 const SM_PHASES = [
   ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
   ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
-  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
+  ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['suggest_domains', 'done', 1, 4200, 900, 0, 5000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
   ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
 ].map(([name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms]) => ({ name, status, llmCalls, promptTokens, completionTokens, warehouseQueries, ms }));
 const SM_REPORT = {
@@ -313,6 +387,8 @@ const SM_REPORT = {
   relationships: { kept: 14, rejected: 3, proofEnabled: true, checks: { passed: 13, inconclusive: 1, failed: 3, notChecked: 0 } },
   metrics: { kept: 5, rejected: 5, proposed: 10, answer: 'proposed', items: [] },
   validation: { fatal: [], warnings: ['w1', 'w2'], autoFixes: [] }, review: { ran: true, findings: [] }, phases: SM_PHASES,
+  // SMQ.19: how the domain suggestion of the run went (counts only)
+  domains: { answer: 'suggested', suggested: 5, fromSchema: 4, fromAi: 1, unassignedDatasets: 3, droppedNames: 0 },
 };
 const smRun = (id, minutes, over = {}) => ({
   id, semanticModelId: 'm-1', connectionId: 'c-1', databaseName: 'ANALYTICS', selectedSchemas: ['SALES'],
@@ -1257,6 +1333,9 @@ function respond(method, path) {
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
     if (/^\/semantic-models\/[^/]+\/validate$/.test(p)) return SM_VALIDATION;
+    // SMQ.21: a suggestion writes nothing; a domain write answers the domains again.
+    if (/^\/semantic-models\/[^/]+\/domains\/suggest$/.test(p)) return SM_DOMAIN_SUGGESTION;
+    if (/^\/semantic-models\/[^/]+\/domains$/.test(p)) return SM_DOMAINS;
     return {};
   }
   // BO.12: o-2 is a large ontology (412 concepts in 12 domains) for the scale views.
@@ -1290,6 +1369,7 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
     [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
     [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
+    [/^\/semantic-models\/([^/]+)\/domains$/, () => SM_DOMAINS],
     [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
@@ -1416,6 +1496,17 @@ const SHOTS = [
   { name: 'semantic-model-wizard-tables', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: (p) => wizardToTables(p, 'order') },
   { name: 'semantic-model-run-view', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: startWizardRun },
   { name: 'semantic-model-datasets', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', phonePath: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // SMQ.21: the Domains tab (mock 5), and the review of an AI suggestion before anything is saved.
+  { name: 'semantic-model-domains', path: '/semantic-models/m-1/domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  {
+    name: 'semantic-model-domains-suggest', path: '/semantic-models/m-1/domains', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Suggest again' }).click();
+      await p.getByRole('button', { name: 'Suggest', exact: true }).click();
+      await p.getByRole('heading', { name: 'Review the suggested domains' }).waitFor();
+      await p.waitForTimeout(500);
+    },
+  },
   // SMQ.16: regenerate one dataset (confirm dialog), schema changes (drift), and the compare view of a regenerated version.
   { name: 'semantic-model-regenerate', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(500); } },
   {
