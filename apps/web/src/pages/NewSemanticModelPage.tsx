@@ -150,14 +150,17 @@ export default function NewSemanticModelPage() {
     }
   }, [selectedConnection, selectedDatabase, fetchSchemas]);
 
-  // When schemas load, fetch tables for each schema
+  // When schemas load, fetch tables for each schema. Only schemas answered for the selected
+  // database count: right after the database changes, `schemas` still holds the previous one's.
   useEffect(() => {
-    if (selectedConnection && selectedDatabase && schemas.length > 0) {
-      schemas.forEach((schema) => {
-        fetchTables(selectedConnection.id, selectedDatabase, schema.name);
-      });
+    if (selectedConnection && selectedDatabase && schemasLoaded) {
+      schemas
+        .filter((schema) => schema.database === selectedDatabase)
+        .forEach((schema) => {
+          fetchTables(selectedConnection.id, selectedDatabase, schema.name);
+        });
     }
-  }, [selectedConnection, selectedDatabase, schemas, fetchTables]);
+  }, [selectedConnection, selectedDatabase, schemas, schemasLoaded, fetchTables]);
 
   // Handle retry state from location: same source and tables, and the run's name and instructions
   useEffect(() => {
@@ -474,6 +477,12 @@ export default function NewSemanticModelPage() {
                           value={selectedConnection?.id || ''}
                           onChange={(e) => {
                             const conn = testedConnections.find((c) => c.id === e.target.value);
+                            if (conn?.id !== selectedConnection?.id) {
+                              // The selected database belongs to the previous connection: clear it
+                              // with the connection, so nothing is asked of the new one with it.
+                              setSelectedDatabase('');
+                              setSelectedTables([]);
+                            }
                             setSelectedConnection(conn || null);
                           }}
                           label="Connection"

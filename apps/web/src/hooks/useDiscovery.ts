@@ -89,6 +89,8 @@ export function useDiscovery(): UseDiscoveryResult {
     const generation = databaseGen.current;
     pendingDatabase.current += 1;
     syncLoading();
+    // The schemas of the previous database must not be read as this one's while the request runs.
+    setSchemas([]);
     setTables([]);
     try {
       const result = await getConnectionSchemas(connectionId, database);
