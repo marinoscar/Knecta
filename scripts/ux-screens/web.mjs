@@ -811,6 +811,9 @@ const systemSettings = {
   // Deep research card (DRD.1, #447): switched on, a few limits changed from the defaults.
   dataAgent: {
     research: { enabled: true, maxSubQuestions: 6, maxQueries: 24, maxLlmCalls: 40, maxConceptToolCalls: 15, maxDurationSeconds: 420, maxParallel: 3, budgetUsd: 1.5, intermediateRowCap: 10000 },
+    // DA5.1/DA5.2 (#471, #472): live activity and the model call time limit
+    activity: { enabled: true, slowCallSeconds: 30, reasoningSummary: { enabled: false } },
+    llm: { callTimeoutSeconds: 120 },
   },
   mcp: { enabled: true, allowDynamicRegistration: true, acceptClientMetadataDocuments: true, redirectHostAllowlist: ['chatgpt.com', 'claude.ai'], sessionIdleMinutes: 30, askQuestionTimeoutSeconds: 120 },
   updatedAt: ago(60 * 24), updatedBy: { id: 'u-1', email: 'maria.lopez@example.com' }, version: 7,
@@ -933,7 +936,7 @@ const ACTIVITY_HEAD = [
   { wait: 700, e: ACT('llm_first_token', { callIndex: 0, waitedMs: 700 }) },
   { wait: 600, e: ACT('llm_thinking', { callIndex: 0, text: 'Overdue means open past its due date; region comes from the asset of each work order' }) },
   { wait: 700, e: ACT('llm_field', { callIndex: 0, field: 'route', summary: 'simple' }) },
-  { wait: 300, e: ACT('llm_field', { callIndex: 0, field: 'datasets', summary: { names: ['work_orders', 'assets'], more: 0 } }) },
+  { wait: 300, e: ACT('llm_field', { callIndex: 0, field: 'datasets', summary: { count: 2, names: ['work_orders', 'assets'], more: 0 } }) },
   { wait: 0, e: { type: 'phase_complete', phase: 'router' } },
   { wait: 0, e: { type: 'phase_start', phase: 'sql_builder', description: 'Writing SQL' } },
   { wait: 100, e: ACT('llm_sent', { callIndex: 1, model: 'reasoning-large', effort: 'low', promptTokens: 5200 }, 'sql_builder') },
@@ -1625,6 +1628,8 @@ const SHOTS = [
   { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light'] },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-deep-research', path: '/admin/settings/deep-research', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // DA5.2 (#472): the Live activity section of the Agent configuration page.
+  { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => el.scrollIntoView({ block: 'start' })); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research scope', { exact: true }).first().scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   { name: 'settings-connected-apps', path: '/settings/connected-apps', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
