@@ -16,11 +16,19 @@ services:
       target: production
     environment:
       - NODE_ENV=production
+      # Memory budget: the Node heap and every DuckDB session must fit under
+      # the container limit below, or the API dies. A 512M container gives
+      # Node a heap of about 256 MB, which a large ontology build exhausts
+      # ("JavaScript heap out of memory").
+      # Node heap 1024 MB + DuckDB 1 GB per session (DUCKDB_MEMORY_LIMIT in
+      # .env.example) + native overhead fits in 2560M. Raise the limit together
+      # with either value. infra/deploy/compose.yml uses 512MB DuckDB and 1536M.
+      - NODE_OPTIONS=${NODE_OPTIONS:---max-old-space-size=1024}
     restart: unless-stopped
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 2560M
 
   # ---------------------------------------------------------------------------
   # Web - Production settings
@@ -44,9 +52,13 @@ services:
   # Neo4j - Production settings
   # ---------------------------------------------------------------------------
   neo4j:
+    environment:
+      - NEO4J_server_memory_heap_initial__size=512m
+      - NEO4J_server_memory_heap_max__size=512m
+      - NEO4J_server_memory_pagecache_size=256m
     restart: unless-stopped
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 2G   # heap 512m + page cache 256m + JVM + cypher-shell probes; 1G was OOM-killed (exit 137)
     # Note: Ports not exposed in production for security
