@@ -2386,9 +2386,56 @@ Errors: 404 unknown model; 409 `MODEL_EMPTY` (no stored document; `PUT` and `sug
 
 ### Ontologies
 
-Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the availability switch, the rebuild action, the value index and verified queries.
+Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers creation, the availability switch, the rebuild action, the value index and verified queries.
 
 Every ontology object carries `dataAgentEnabled` ("Available in the Data Agent", default `true`). `GET /ontologies`, `GET /ontologies/:id` and `PATCH /ontologies/:id` also return `benchmarkSuiteKey` (BM.29): the key of the benchmark suite whose gold ontology or generated variant this is, else `null` (read-only). `GET /ontologies` accepts `?dataAgentEnabled=true|false` (any other value is 400).
+
+#### POST /ontologies
+Create an ontology from a semantic model. The API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
+
+**Permission:** `ontologies:write`
+
+**Request Body:**
+```json
+{ "name": "Sales Analytics Ontology", "description": "Optional", "semanticModelId": "uuid" }
+```
+
+**Response (201):** the ontology object, with status `creating`:
+```json
+{
+  "data": {
+    "id": "uuid",
+    "name": "Sales Analytics Ontology",
+    "description": "Optional",
+    "semanticModelId": "uuid",
+    "semanticModel": { "name": "Sales Model", "status": "ready" },
+    "status": "creating",
+    "dataAgentEnabled": true,
+    "nodeCount": 0,
+    "relationshipCount": 0,
+    "errorMessage": null,
+    "createdByUserId": "uuid",
+    "createdAt": "2026-12-22T00:00:00.000Z",
+    "updatedAt": "2026-12-22T00:00:00.000Z"
+  }
+}
+```
+
+**The background build**, in order:
+1. Builds the graph and its embeddings.
+2. Sets status `ready` with `nodeCount` and `relationshipCount`, or `failed` with `errorMessage`.
+3. Seeds the draft business model (when `ready`). A failed seed never fails the ontology.
+4. Writes the audit event `ontology.created` (meta: `name`, `semanticModelId`, `status`, and `businessSeed`, `businessSeedConcepts` when a seed ran).
+5. Starts the value index refresh (when `ready`).
+
+Poll `GET /ontologies/:id` (or the list) until the status is `ready` or `failed`. The response has no `businessSeed` field. The status turns `ready` before the business model is seeded, so the business layer can appear shortly after.
+
+**Restart:** a build runs inside the API process. At start-up the API marks every ontology still `creating` as `failed` with `errorMessage` `Creation was interrupted by an API restart. Delete this ontology and create it again.` This assumes one API process per database.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
+- 403 Forbidden - Missing `ontologies:write`
+- 404 Not Found - Semantic model not found
 
 #### PATCH /ontologies/:id
 Switch the ontology on or off for the Data Agent. Off keeps it out of new chats, new messages and MCP; existing chats stay readable, share links keep working, and the ontology pages, graph, rebuild, value index and verified queries are unchanged. Audited as `ontology.data_agent_availability_changed` with meta `{ "dataAgentEnabled": <value> }`.
@@ -2455,7 +2502,7 @@ The business layer (BO.5) is never deleted or changed by a rebuild. Its mappings
 "business": { "checked": true, "concepts": 143, "mappings": 13, "gaps": [ { "concept": "Inventory", "missingDatasets": ["inventory"], "missingFields": [] } ] }
 ```
 
-`checked: false` (with `reason`) when the check could not run; the rebuild still succeeds. `POST /ontologies` likewise answers `businessSeed: { status: "seeded" | "skipped" | "failed", conceptCount, reason? }`: a draft business model is seeded once the graph is built, and a failed seed never fails the ontology.
+`checked: false` (with `reason`) when the check could not run; the rebuild still succeeds.
 
 **Error Cases:**
 - 400 Bad Request - The linked semantic model no longer exists, is not `ready`, or has no data

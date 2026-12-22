@@ -482,7 +482,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`)
 - `GET /api/ontologies/:id` - Get ontology by ID
 - `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
-- `POST /api/ontologies` - Create ontology from semantic model
+- `POST /api/ontologies` - Create ontology from semantic model (201 in `creating`, built in the background: poll `GET` until `ready` or `failed`; no `businessSeed` in the response; a build cut short by an API restart is marked `failed` at start-up)
 - `DELETE /api/ontologies/:id` - Delete ontology (both PG and Neo4j)
 - `GET /api/ontologies/:id/graph` - Get graph data for visualization
 - `GET /api/ontologies/:id/rdf` - Export as RDF Turtle
