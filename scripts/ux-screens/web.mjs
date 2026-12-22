@@ -177,6 +177,49 @@ const SM12_FIELD_ROWS = SM12_ORDER_FIELDS.map((f, i) => smRow(`fd-${i}`, 'field'
   evidence: f.name === 'order_date' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 1096, emptyCount: 0, emptyShare: 0, isUnique: false, allEmpty: false }
     : f.name === 'legacy_flag' ? { profileStatus: 'profiled', sampledRows: 1000, distinctCount: 0, emptyCount: 1000, emptyShare: 1, isUnique: false, allEmpty: true } : {},
 }));
+// SMS.3 (#462, mocks 01-05 and 07 of docs/ux/mocks/semantic-model-suggestions/): the model's generation context and
+// suggestions for orders.order_date. The request body is not seen here, so each shot answers one target.
+const SMS_CONTEXT = {
+  semanticModelId: 'm-1',
+  context: [
+    'Business domain. Retail sales warehouse for the EMEA team: orders, order lines, customers, products and stores in 14 countries, including UK stores.',
+    'Audience. Finance analysts and country managers. Prefer the words used in the monthly finance close: "net sales", "bookings".',
+    'Glossary. Amounts are in EUR. "Net" means after discounts and before VAT.',
+    'Naming conventions. Column suffixes: _amt amount, _dt date, _cd code, _flg Y/N flag. Tables starting stg_ are staging copies.',
+  ].join('\n\n'),
+  createdBy: { id: 'u-1', name: 'María López' },
+  updatedBy: { id: 'u-7', name: 'Javier Castillo' },
+  updatedAt: ago(60 * 24 * 3),
+  modelVersion: 7,
+};
+SMS_CONTEXT.length = SMS_CONTEXT.context.length;
+const SMS_SYNONYMS = {
+  suggestions: [
+    { text: 'order day', kind: 'grounded', reason: 'From the display name and the date datatype.' },
+    { text: 'placed on', kind: 'grounded', reason: 'Matches the description: the day the customer placed the order.' },
+    { text: 'purchase day', kind: 'grounded', reason: 'From the dataset synonym "purchases".' },
+    { text: 'booking date', kind: 'creative', reason: 'Finance teams speak of bookings, from the model\'s context.' },
+    { text: 'sales date', kind: 'creative', reason: 'A common business word for when a sale happened; not shown by the data.' },
+    { text: 'transaction date', kind: 'grounded', reason: 'A date of the order.', conflict: { kind: 'field', name: 'payments.transaction_date', matchedOn: 'name' } },
+  ],
+  contextUsed: 'model',
+  traceId: 'tr-sms-1',
+};
+const SMS_DESCRIPTIONS = {
+  suggestions: [
+    { text: 'Day the customer placed the order, in the store\'s local time. Use it for "when was it ordered"; use the ship date for delivery questions.', kind: 'grounded', reason: 'From the column name, the instructions for AI and 1,096 distinct days in the sample.' },
+    { text: 'Calendar date of the order (no time of day).', kind: 'grounded', reason: 'From the date datatype and the profile: no empty values.' },
+    { text: 'The booking date finance uses to close the month: an order counts in the month it was placed.', kind: 'creative', reason: 'Says more than the data shows: nothing proves the finance close uses this date. Check before you use it.' },
+  ],
+  contextUsed: 'model',
+  traceId: 'tr-sms-2',
+};
+const smsSuggest = (answer) => (method, path) =>
+  method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/[^/]+\/suggestions$/.test(path.split('?')[0]) ? answer : undefined;
+const smsOpenField = async (p, target) => {
+  await p.getByRole('button', { name: target === 'synonyms' ? 'Suggest synonyms' : 'Suggest a description' }).first().click();
+  await p.waitForTimeout(900);
+};
 // #466: "Accept all" dry runs (POST /elements/bulk with dryRun), one per screen: the request body is not seen here.
 const smAcceptAll = (counts) => (method, path) =>
   method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/bulk$/.test(path.split('?')[0]) ? { dryRun: true, ...counts } : undefined;
@@ -1300,6 +1343,7 @@ function respond(method, path) {
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
     [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
     [/^\/semantic-models\/([^/]+)\/drift$/, () => SM16_DRIFT],
+    [/^\/semantic-models\/([^/]+)\/context$/, () => SMS_CONTEXT],
     [/^\/semantic-models\/([^/]+)$/, (m) => smModel(models.find((x) => x.id === m[1]) ?? models[0])],
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
@@ -1443,6 +1487,44 @@ const SHOTS = [
   // SMS.4 (#463, mocks 06a/06b): the "fields without synonyms" banner and the bulk suggestion dialog
   { name: 'semantic-model-synonyms-banner', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200 },
   { name: 'semantic-model-bulk-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders', phonePath: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smBulkSynonyms, action: async (p) => { await p.getByRole('button', { name: 'Suggest synonyms' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.getByRole('button', { name: 'Creative' }).click(); await p.getByRole('region', { name: 'Dataset orders' }).waitFor(); await p.waitForTimeout(600); } },
+  // SMS.3 (#462): Suggest synonyms and a description on a field, the Context modal (read, and edit for this request),
+  // and the regenerate dialog with its context line, then an override for the run.
+  {
+    name: 'semantic-model-suggest-synonyms', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
+    action: async (p) => {
+      await smsOpenField(p, 'synonyms');
+      for (const t of ['order day', 'placed on', 'booking date']) await p.getByRole('checkbox', { name: t }).click();
+      await p.waitForTimeout(300);
+    },
+  },
+  { name: 'semantic-model-suggest-description', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, respond: smsSuggest(SMS_DESCRIPTIONS), action: (p) => smsOpenField(p, 'description') },
+  { name: 'semantic-model-context', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Context', exact: true }).first().click(); await p.waitForTimeout(800); } },
+  {
+    name: 'semantic-model-context-edit', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: smsSuggest(SMS_SYNONYMS),
+    action: async (p) => {
+      await smsOpenField(p, 'synonyms');
+      await p.getByRole('region', { name: 'Suggested synonyms' }).or(p.locator('.MuiDrawer-paperAnchorBottom')).first().getByRole('button', { name: 'Context', exact: true }).click();
+      await p.waitForTimeout(700);
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.getByRole('textbox', { name: 'Context' }).press('Control+End');
+      await p.getByRole('textbox', { name: 'Context' }).pressSequentially('\nUK stores say turnover for revenue.');
+      await p.waitForTimeout(300);
+    },
+  },
+  { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(800); } },
+  {
+    name: 'semantic-model-regenerate-context-override', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Regenerate this dataset' }).click();
+      await p.waitForTimeout(800);
+      await p.getByRole('dialog', { name: /^Regenerate/ }).getByRole('button', { name: 'Context', exact: true }).click();
+      await p.waitForTimeout(600);
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.getByRole('textbox', { name: 'Context' }).fill('Amounts are in cents in this source. Status codes follow the order lifecycle.');
+      await p.getByRole('button', { name: 'Use for this request' }).click();
+      await p.waitForTimeout(800);
+    },
+  },
   { name: 'semantic-model-datasets-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200 },
   { name: 'ontologies', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light'] },
   // The Graph tab: Business (Explore) on a desktop; a phone opens on Browse (BO.15), so its Business shot asks for Explore.

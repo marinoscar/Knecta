@@ -5,14 +5,20 @@
  * document and saved with `PATCH /semantic-models/:id` and `If-Match`: a 409
  * asks to reload, a 422 lists the problems. Closing with unsaved changes
  * asks first. Full screen on a phone.
+ *
+ * "Suggest" next to Description and Synonyms (SMS.3) opens the suggestion
+ * panel for the dataset's element; what it keeps only fills the form.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, AlertTitle, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField } from '@mui/material';
+import { Alert, AlertTitle, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import { ApiError, updateSemanticModel } from '../../../services/api';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from '../../../services/semanticModelElements';
 import { useBreakpoint, useConfirm } from '../../../ui';
 import { applyDatasetEdit, datasetView, findDataset, type DatasetEdit } from './datasetDocument';
 import { problemsOf } from './ossieProblems';
+import { SuggestButton } from '../suggestions/SuggestButton';
+import { SuggestionPanel } from '../suggestions/SuggestionPanel';
+import type { SuggestionTarget } from '../../../services/semanticModelSuggestions';
 
 export interface DatasetEditDialogProps {
   open: boolean;
@@ -20,6 +26,8 @@ export interface DatasetEditDialogProps {
   document: Record<string, unknown> | null;
   modelVersion: number;
   datasetKey: string;
+  /** The dataset's element id: with it (and write access) the Suggest buttons show. */
+  elementId?: string | null;
   onClose: () => void;
   onSaved: () => void;
   onReload: () => void;
@@ -27,7 +35,7 @@ export interface DatasetEditDialogProps {
 
 const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
-export function DatasetEditDialog({ open, modelId, document, modelVersion, datasetKey, onClose, onSaved, onReload }: DatasetEditDialogProps) {
+export function DatasetEditDialog({ open, modelId, document, modelVersion, datasetKey, elementId, onClose, onSaved, onReload }: DatasetEditDialogProps) {
   const { isPhone } = useBreakpoint();
   const confirm = useConfirm();
   const start = useMemo(() => {
@@ -39,9 +47,11 @@ export function DatasetEditDialog({ open, modelId, document, modelVersion, datas
   const [stale, setStale] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [suggest, setSuggest] = useState<SuggestionTarget | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setSuggest(null);
     setValues(start);
     setStale(false);
     setProblems([]);
@@ -49,6 +59,35 @@ export function DatasetEditDialog({ open, modelId, document, modelVersion, datas
   }, [open, start]);
 
   const dirty = JSON.stringify(values) !== JSON.stringify(start);
+  const addSynonyms = (list: string[]) =>
+    setValues((v) => {
+      const cur = splitList(v.synonyms);
+      for (const s of list) if (!cur.some((x) => x.toLowerCase() === s.toLowerCase())) cur.push(s);
+      return { ...v, synonyms: cur.join(', ') };
+    });
+  const suggestRow = (target: SuggestionTarget, label: string) =>
+    elementId ? (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: -1 }}>
+        <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+          {label}
+        </Typography>
+        <SuggestButton target={target} active={suggest === target} onClick={() => setSuggest((c) => (c === target ? null : target))} />
+      </Box>
+    ) : null;
+  const suggestPanel = (target: SuggestionTarget) =>
+    elementId && suggest === target ? (
+      <SuggestionPanel
+        modelId={modelId}
+        elementId={elementId}
+        elementKey={datasetKey}
+        target={target}
+        formSynonyms={splitList(values.synonyms)}
+        currentDescription={values.description}
+        onAddSynonyms={addSynonyms}
+        onUseDescription={(text) => setValues((v) => ({ ...v, description: text }))}
+        onClose={() => setSuggest(null)}
+      />
+    ) : null;
   const set = (k: keyof typeof values) => (e: React.ChangeEvent<HTMLInputElement>) => setValues((v) => ({ ...v, [k]: e.target.value }));
 
   const close = async () => {
@@ -108,8 +147,12 @@ export function DatasetEditDialog({ open, modelId, document, modelVersion, datas
           )}
           {error && <Alert severity="error">{error}</Alert>}
           <TextField label="Display name" value={values.label} onChange={set('label')} />
+          {suggestRow('description', 'Description')}
           <TextField label="Description" value={values.description} onChange={set('description')} multiline minRows={2} />
+          {suggestPanel('description')}
+          {suggestRow('synonyms', 'Synonyms')}
           <TextField label="Synonyms" value={values.synonyms} onChange={set('synonyms')} helperText="Separate them with commas" />
+          {suggestPanel('synonyms')}
           <TextField label="Instructions for AI" value={values.instructions} onChange={set('instructions')} multiline minRows={2} />
         </Box>
       </DialogContent>
