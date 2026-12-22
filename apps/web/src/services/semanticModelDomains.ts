@@ -18,6 +18,8 @@ export type DomainStatus = 'suggested' | 'accepted' | 'edited';
 /** The API's limits (`domain-document.ts`). */
 export const MAX_DOMAIN_NAME = 60;
 export const MAX_DOMAIN_DESCRIPTION = 300;
+/** Longest reason an assignment may carry. */
+export const MAX_ASSIGNMENT_REASON = 200;
 
 export interface ModelDomain {
   name: string;
@@ -54,11 +56,18 @@ export interface DomainInput {
   status?: DomainStatus;
   /** The name the domain had, when this call renames it. */
   previousName?: string;
+  /**
+   * Only on a domain the model does not have yet, and only `ai`: a suggested
+   * domain the person applied is stored with origin `ai`, status `accepted`.
+   */
+  origin?: 'ai';
 }
 
 export interface DomainAssignmentInput {
   dataset: string;
   domain: string | null;
+  /** Why the dataset is in this domain (a suggestion's reason); at most 200 characters. */
+  reason?: string;
 }
 
 export interface PutDomainsBody {

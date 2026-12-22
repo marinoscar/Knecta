@@ -6,9 +6,11 @@
  * holds. A domain listed by name alone stays as it is.
  */
 import {
+  MAX_ASSIGNMENT_REASON,
   MAX_DOMAIN_DESCRIPTION,
   MAX_DOMAIN_NAME,
   type DomainInput,
+  type DomainOrigin,
   type DomainSuggestion,
   type DomainsView,
   type ModelDomain,
@@ -111,7 +113,7 @@ export interface SuggestedChange {
 
 export interface SuggestionGroup {
   /** The proposed domain; null for datasets the suggestion leaves without one. */
-  domain: { name: string; description: string; existing: boolean } | null;
+  domain: { name: string; description: string; existing: boolean; origin?: DomainOrigin } | null;
   changes: SuggestedChange[];
 }
 
@@ -132,7 +134,7 @@ export function planSuggestion(view: DomainsView, suggestion: DomainSuggestion):
   const current = new Map(view.datasets.map((d) => [d.name, d.domain]));
   const status = new Map<string, ModelDomain['status']>(view.domains.map((d) => [key(d.name), d.status]));
   const groups = new Map<string, SuggestionGroup>();
-  for (const d of suggestion.domains) groups.set(key(d.name), { domain: { name: d.name, description: d.description, existing: d.existing }, changes: [] });
+  for (const d of suggestion.domains) groups.set(key(d.name), { domain: { name: d.name, description: d.description, existing: d.existing, origin: d.origin }, changes: [] });
   const none: SuggestionGroup = { domain: null, changes: [] };
   let unchanged = 0;
   const defaultSelected: string[] = [];
@@ -161,7 +163,9 @@ export function planSuggestion(view: DomainsView, suggestion: DomainSuggestion):
 /**
  * Apply the ticked changes of a suggestion in one write: every domain of the
  * model stays, a proposed domain the model lacks is added when a ticked
- * dataset goes to it, and each ticked dataset moves.
+ * dataset goes to it, and each ticked dataset moves. A domain the AI proposed
+ * is added with `origin: 'ai'` (stored as accepted), and each move carries
+ * the suggestion's reason for it.
  */
 export function applySuggestionBody(view: DomainsView, plan: SuggestionPlan, selected: ReadonlySet<string>): PutDomainsBody {
   const domains = keep(view);
@@ -172,9 +176,12 @@ export function applySuggestionBody(view: DomainsView, plan: SuggestionPlan, sel
     if (ticked.length === 0) continue;
     if (group.domain && !known.has(key(group.domain.name))) {
       known.add(key(group.domain.name));
-      domains.push({ name: group.domain.name, description: group.domain.description });
+      domains.push({ name: group.domain.name, description: group.domain.description, ...(group.domain.origin === 'ai' ? { origin: 'ai' as const } : {}) });
     }
-    for (const c of ticked) assignments.push({ dataset: c.dataset.name, domain: group.domain ? group.domain.name : null });
+    for (const c of ticked) {
+      const reason = group.domain ? (c.dataset.reason ?? '').trim().slice(0, MAX_ASSIGNMENT_REASON) : '';
+      assignments.push({ dataset: c.dataset.name, domain: group.domain ? group.domain.name : null, ...(reason ? { reason } : {}) });
+    }
   }
   return { domains, assignments };
 }
