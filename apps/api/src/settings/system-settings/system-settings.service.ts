@@ -275,6 +275,8 @@ export class SystemSettingsService {
           },
         },
         llm: { ...current.dataAgent.llm, ...(dto.dataAgent.llm ?? {}) },
+        // Diagnostics downloads (DIAG.3, #517)
+        diagnostics: { ...current.dataAgent.diagnostics, ...(dto.dataAgent.diagnostics ?? {}) },
       };
     } else if (current.dataAgent) {
       merged.dataAgent = current.dataAgent;
