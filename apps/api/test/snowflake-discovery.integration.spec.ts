@@ -23,6 +23,10 @@ function buildMockStmt(columnNames) {
   };
 }
 
+// SHOW output columns are lower-case; only SHOW TABLES reports `rows`.
+const showTableRows = [{ name: 'USERS', schema_name: 'PUBLIC', rows: 1000 }];
+const showViewRows = [{ name: 'ACTIVE_USERS_VIEW', schema_name: 'PUBLIC' }];
+
 /**
  * The mock execute function.  It inspects sqlText and dispatches the right
  * mock rows + columns.
@@ -62,29 +66,16 @@ const mockExecute = jest.fn(
     }
 
     // ------------------------------------------------------------------
-    // INFORMATION_SCHEMA.TABLES
+    // SHOW TABLES / SHOW VIEWS
     // ------------------------------------------------------------------
-    if (sqlText.includes('INFORMATION_SCHEMA.TABLES')) {
-      const stmt = buildMockStmt([
-        'TABLE_NAME',
-        'TABLE_SCHEMA',
-        'TABLE_TYPE',
-        'ROW_COUNT',
-      ]);
-      complete(null, stmt, [
-        {
-          TABLE_NAME: 'USERS',
-          TABLE_SCHEMA: 'PUBLIC',
-          TABLE_TYPE: 'BASE TABLE',
-          ROW_COUNT: 1000,
-        },
-        {
-          TABLE_NAME: 'USER_VIEW',
-          TABLE_SCHEMA: 'PUBLIC',
-          TABLE_TYPE: 'VIEW',
-          ROW_COUNT: null,
-        },
-      ]);
+    if (sqlText.startsWith('SHOW TABLES IN SCHEMA')) {
+      const stmt = buildMockStmt(['name', 'schema_name', 'rows']);
+      complete(null, stmt, showTableRows);
+      return;
+    }
+    if (sqlText.startsWith('SHOW VIEWS IN SCHEMA')) {
+      const stmt = buildMockStmt(['name', 'schema_name']);
+      complete(null, stmt, showViewRows);
       return;
     }
 
@@ -300,30 +291,12 @@ describe('SnowflakeDriver (mocked integration)', () => {
           ]);
           return;
         }
-        if (sqlText.includes('INFORMATION_SCHEMA.TABLES')) {
-          complete(
-            null,
-            buildMockStmt([
-              'TABLE_NAME',
-              'TABLE_SCHEMA',
-              'TABLE_TYPE',
-              'ROW_COUNT',
-            ]),
-            [
-              {
-                TABLE_NAME: 'USERS',
-                TABLE_SCHEMA: 'PUBLIC',
-                TABLE_TYPE: 'BASE TABLE',
-                ROW_COUNT: 1000,
-              },
-              {
-                TABLE_NAME: 'USER_VIEW',
-                TABLE_SCHEMA: 'PUBLIC',
-                TABLE_TYPE: 'VIEW',
-                ROW_COUNT: null,
-              },
-            ],
-          );
+        if (sqlText.startsWith('SHOW TABLES IN SCHEMA')) {
+          complete(null, buildMockStmt(['name', 'schema_name', 'rows']), showTableRows);
+          return;
+        }
+        if (sqlText.startsWith('SHOW VIEWS IN SCHEMA')) {
+          complete(null, buildMockStmt(['name', 'schema_name']), showViewRows);
           return;
         }
         if (sqlText.includes('INFORMATION_SCHEMA.COLUMNS')) {
@@ -551,6 +524,14 @@ describe('SnowflakeDriver (mocked integration)', () => {
       expect(names).not.toContain('INFORMATION_SCHEMA');
     });
 
+    it('should run SHOW SCHEMAS with the database name quoted', async () => {
+      await driver.listSchemas(testParams, 'MY_DB');
+
+      expect(mockExecute.mock.calls.map(([opts]) => opts.sqlText)).toEqual([
+        'SHOW SCHEMAS IN DATABASE "MY_DB"',
+      ]);
+    });
+
     it('should include the database parameter in each SchemaInfo', async () => {
       const result = await driver.listSchemas(testParams, 'MY_DB');
 
@@ -571,20 +552,35 @@ describe('SnowflakeDriver (mocked integration)', () => {
   // =========================================================================
 
   describe('listTables', () => {
+    it('should run SHOW TABLES then SHOW VIEWS on the quoted schema', async () => {
+      await driver.listTables(testParams, 'MY_DB', 'PUBLIC');
+
+      expect(mockExecute.mock.calls.map(([opts]) => opts.sqlText)).toEqual([
+        'SHOW TABLES IN SCHEMA "MY_DB"."PUBLIC"',
+        'SHOW VIEWS IN SCHEMA "MY_DB"."PUBLIC"',
+      ]);
+    });
+
     it('should return TableInfo[] with correct type mapping', async () => {
       const result = await driver.listTables(testParams, 'MY_DB', 'PUBLIC');
 
-      expect(Array.isArray(result)).toBe(true);
-
-      const usersTable = result.find((t) => t.name === 'USERS');
-      expect(usersTable).toBeDefined();
-      expect(usersTable.type).toBe('TABLE');
-      expect(usersTable.rowCountEstimate).toBe(1000);
-
-      const viewTable = result.find((t) => t.name === 'USER_VIEW');
-      expect(viewTable).toBeDefined();
-      expect(viewTable.type).toBe('VIEW');
-      expect(viewTable.rowCountEstimate).toBeUndefined();
+      // Sorted by name across tables and views; a view has no row estimate
+      expect(result).toEqual([
+        {
+          name: 'ACTIVE_USERS_VIEW',
+          schema: 'PUBLIC',
+          database: 'MY_DB',
+          type: 'VIEW',
+          rowCountEstimate: undefined,
+        },
+        {
+          name: 'USERS',
+          schema: 'PUBLIC',
+          database: 'MY_DB',
+          type: 'TABLE',
+          rowCountEstimate: 1000,
+        },
+      ]);
     });
 
     it('should include schema and database on every TableInfo', async () => {

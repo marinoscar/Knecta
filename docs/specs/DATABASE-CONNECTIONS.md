@@ -796,6 +796,59 @@ All drivers follow the same pattern:
 - Databricks: `@databricks/sql`
 - Snowflake: `snowflake-sdk`
 
+### Snowflake schema discovery
+
+`SnowflakeDriver` (`apps/api/src/connections/drivers/snowflake.driver.ts`) lists what the connection's role can see.
+
+| Step | Statement | Needs a running warehouse |
+|---|---|---|
+| Databases | `SHOW DATABASES` (the `SNOWFLAKE` database is left out) | No |
+| Schemas | `SHOW SCHEMAS IN DATABASE "<db>"` (`INFORMATION_SCHEMA` is left out) | No |
+| Tables and views | `SHOW TABLES IN SCHEMA "<db>"."<schema>"` and `SHOW VIEWS IN SCHEMA "<db>"."<schema>"`, on one connection | No |
+| Columns | A query on `INFORMATION_SCHEMA.COLUMNS`, then `SHOW PRIMARY KEYS` | Yes |
+
+- `SHOW` does not depend on the session's current database, because the schema name is fully qualified.
+- The list holds every kind of table and view, including external tables and materialized views.
+- The schema and table listings quote names exactly as given, with `"` doubled.
+- Row counts come from the `rows` column of `SHOW TABLES`. Views have none.
+
+**Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.
+
+### Troubleshooting: the table step is empty for a Snowflake database
+
+The table step of the new semantic model wizard waits for every schema to answer. It then shows one of two messages, each with **Try again**.
+
+| Message | Cause |
+|---|---|
+| No schemas visible in `<database>` | The connection's role lacks `USAGE` on the schemas |
+| No tables or views in `<database>` | The role lacks `SELECT` on the tables and views, or the schemas hold none |
+
+If a request fails, the wizard shows the error instead.
+
+Grant the connection's role read access. Replace the names in angle brackets. Run only the lines for the object types you use.
+
+```sql
+GRANT USAGE ON WAREHOUSE <warehouse> TO ROLE <read_only_role>;
+GRANT USAGE ON DATABASE <database> TO ROLE <read_only_role>;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT USAGE ON FUTURE SCHEMAS IN DATABASE <database> TO ROLE <read_only_role>;
+
+-- Existing objects
+GRANT SELECT ON ALL TABLES IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT SELECT ON ALL VIEWS IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT SELECT ON ALL MATERIALIZED VIEWS IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT SELECT ON ALL EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only_role>;
+
+-- Objects created later
+GRANT SELECT ON FUTURE TABLES IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT SELECT ON FUTURE VIEWS IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT SELECT ON FUTURE MATERIALIZED VIEWS IN DATABASE <database> TO ROLE <read_only_role>;
+GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only_role>;
+```
+
+- The connection must use this role: set `role` in the connection's options, or make it the user's default role.
+- If a schema has its own future grants for an object type, Snowflake ignores the database-level ones for that type in that schema. Repeat those grants with `IN SCHEMA <database>.<schema>`.
+
 ---
 
 ## Frontend Components
