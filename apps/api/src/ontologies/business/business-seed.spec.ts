@@ -6,12 +6,14 @@ import {
   fieldExpression,
   findMappingGaps,
   mappedDatasets,
+  planMappingRepair,
   seedBusinessModel,
   singularize,
 } from './business-seed';
 import { validateBusinessModel, isValid } from './business-validator';
+import { deriveStatus } from './mapping-status';
 import { prepareOssieDocument } from '../../semantic-models/agent/osi/ossie-document';
-import type { ConceptDocument } from './business.types';
+import type { ConceptDocument, ConceptMapping } from './business.types';
 
 const seedFixture = () =>
   seedBusinessModel({ semanticModel: buildOsiModel(), ontologyName: 'Retail', semanticModelName: 'knecta_benchmark_retail' });
@@ -49,6 +51,8 @@ describe('business seed (pure)', () => {
       const names = seed.ontology.concepts.map((c) => c.name.toLowerCase());
       expect(names.some((n) => n.includes('revenue') || n.includes('margin'))).toBe(false);
       expect(seed.datasets.every((d) => d.mapped && d.concept)).toBe(true);
+      // Every dataset of the fixture declares a primary key (#508: unchanged).
+      expect(seed.datasets.every((d) => d.keySource === 'primary_key')).toBe(true);
     });
 
     it('maps dataset metadata to the concept: description, display name, synonyms, draft-ready shape', () => {
@@ -262,5 +266,324 @@ describe('business seed (pure)', () => {
       ]);
       expect(findMappingGaps(seed.mapping.concept_mappings, buildOsiModel())).toEqual([]);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #508: keys for datasets without a primary key
+// ---------------------------------------------------------------------------
+
+const fields = (...names: string[]) => names.map((name) => ({ name }));
+const dataset = (name: string, names: string[], extra: Record<string, unknown> = {}) => ({
+  name,
+  source: `aw.${name}`,
+  primary_key: [],
+  fields: fields(...names),
+  ...extra,
+});
+const relationship = (from: string, to: string, fromColumns: string[], toColumns: string[]) => ({
+  name: `${from}_to_${to}`,
+  from,
+  to,
+  from_columns: fromColumns,
+  to_columns: toColumns,
+});
+
+/** Shaped like the reported model: a data lake reports no key constraints. */
+const keylessModel = () => ({
+  semantic_model: [
+    {
+      name: 'adventure_works',
+      datasets: [
+        dataset('product', ['productid', 'NAME'], { unique_keys: [['NAME'], ['productid']] }),
+        dataset('address', ['addressid', 'rowguid'], { unique_keys: [['rowguid']] }),
+        dataset('salesperson', ['businessentityid', 'bonus']),
+        dataset('salesorderdetail', ['salesorderid', 'productid', 'orderqty']),
+        dataset('salesterritoryhistory', ['BusinessEntityID', 'startdate']),
+        dataset('empty_table', []),
+      ],
+      relationships: [
+        relationship('salesorderdetail', 'product', ['productid'], ['productid']),
+        relationship('salesterritoryhistory', 'salesperson', ['BusinessEntityID'], ['BusinessEntityID']),
+        relationship('address', 'salesperson', ['addressid'], ['businessentityid']),
+      ],
+    },
+  ],
+});
+
+const seedModel = (semanticModel: unknown) => seedBusinessModel({ semanticModel, ontologyName: 'AW' });
+const oneDataset = (names: string[], extra: Record<string, unknown>, relationships: unknown[] = []) => ({
+  semantic_model: [
+    {
+      name: 'm',
+      datasets: [dataset('things', names, extra), dataset('refs', ['a', 'b', 'c'], { primary_key: ['a'] })],
+      relationships,
+    },
+  ],
+});
+
+describe('business seed: keys without a primary key (#508)', () => {
+  const keySources = (seed: ReturnType<typeof seedModel>) => Object.fromEntries(seed.datasets.map((d) => [d.dataset, d.keySource]));
+  const mappingOf = (seed: ReturnType<typeof seedModel>, name: string) => seed.mapping.concept_mappings.find((m) => m.concept === name);
+  const oneToOne = (c: ConceptDocument) => (c.relationships ?? []).filter((r) => r.multiplicity === 'OneToOne').map((r) => r.name);
+
+  it('chooses the key source of each dataset of a keyless model', () => {
+    const seed = seedModel(keylessModel());
+
+    expect(keySources(seed)).toEqual({
+      product: 'unique_key',
+      address: 'unique_key',
+      salesperson: 'relationship',
+      salesorderdetail: 'row',
+      salesterritoryhistory: 'row',
+      empty_table: 'none',
+    });
+    expect(seed.datasets.filter((d) => !d.mapped).map((d) => d.dataset)).toEqual(['empty_table']);
+  });
+
+  it('prefers the unique key a relationship points at over an earlier one', () => {
+    const seed = seedModel(keylessModel());
+
+    const product = concept(seed.ontology.concepts, 'Product');
+    expect(product.identify_by).toEqual(['productid']);
+    expect(oneToOne(product)).toEqual(['productid']);
+    expect(mappingOf(seed, 'Product')!.object_mappings).toEqual([
+      { referent_mappings: [{ relationship: 'productid', expression: 'product.productid' }] },
+    ]);
+  });
+
+  it('takes the only unique key when no relationship points at the dataset', () => {
+    const address = concept(seedModel(keylessModel()).ontology.concepts, 'Address');
+
+    expect(address.identify_by).toEqual(['rowguid']);
+    expect(oneToOne(address)).toEqual(['rowguid']);
+  });
+
+  it('takes the first usable unique key when none is pointed at, skipping one that names a missing field', () => {
+    const seed = seedModel(oneDataset(['x', 'y'], { unique_keys: [['nope'], ['y'], ['x']] }));
+
+    expect(concept(seed.ontology.concepts, 'Thing').identify_by).toEqual(['y']);
+    expect(keySources(seed).things).toBe('unique_key');
+  });
+
+  it('takes the to_columns of relationships as key, in the field spelling of the dataset', () => {
+    const seed = seedModel(keylessModel());
+
+    const salesperson = concept(seed.ontology.concepts, 'Salesperson');
+    expect(salesperson.identify_by).toEqual(['businessentityid']);
+    expect(oneToOne(salesperson)).toEqual(['businessentityid']);
+    // The mixed-case from side is written in its own dataset's spelling, the target in the target's.
+    const link = mappingOf(seed, 'Salesterritoryhistory')!.link_mappings![0].children!.find(
+      (c) => c.relationship === 'salesterritoryhistory_to_salesperson',
+    );
+    expect(link!.object_mapping.referent_mappings).toEqual([
+      { relationship: 'businessentityid', expression: 'salesterritoryhistory.BusinessEntityID' },
+    ]);
+  });
+
+  it('takes the column set most relationships name, ties by document order', () => {
+    const most = seedModel(
+      oneDataset(['x', 'y'], {}, [
+        relationship('refs', 'things', ['a'], ['x']),
+        { ...relationship('refs', 'things', ['b'], ['y']), name: 'r2' },
+        { ...relationship('refs', 'things', ['c'], ['Y']), name: 'r3' },
+      ]),
+    );
+    const tie = seedModel(
+      oneDataset(['x', 'y'], {}, [relationship('refs', 'things', ['a'], ['y']), { ...relationship('refs', 'things', ['b'], ['x']), name: 'r2' }]),
+    );
+
+    expect(concept(most.ontology.concepts, 'Thing').identify_by).toEqual(['y']);
+    expect(concept(tie.ontology.concepts, 'Thing').identify_by).toEqual(['y']);
+  });
+
+  it('maps a dataset with no key at all by row identity: every field, no identify_by, no OneToOne', () => {
+    const seed = seedModel(keylessModel());
+
+    for (const [name, table, names] of [
+      ['Salesorderdetail', 'salesorderdetail', ['salesorderid', 'productid', 'orderqty']],
+      ['Salesterritoryhistory', 'salesterritoryhistory', ['BusinessEntityID', 'startdate']],
+    ] as const) {
+      const doc = concept(seed.ontology.concepts, name);
+      expect(doc.identify_by).toBeUndefined();
+      expect(oneToOne(doc)).toEqual([]);
+      expect(mappingOf(seed, name)!.object_mappings).toEqual([
+        { referent_mappings: names.map((f) => ({ relationship: f, expression: `${table}.${f}` })) },
+      ]);
+    }
+  });
+
+  it('leaves only a dataset without fields unmapped', () => {
+    const seed = seedModel(keylessModel());
+
+    expect(concept(seed.ontology.concepts, 'EmptyTable').identify_by).toBeUndefined();
+    expect(mappingOf(seed, 'EmptyTable')).toBeUndefined();
+    expect(seed.mapping.concept_mappings).toHaveLength(5);
+  });
+
+  it('validates with no error and gives every mapped concept a status', () => {
+    const semanticModel = keylessModel();
+    const seed = seedModel(semanticModel);
+
+    const { problems } = validateBusinessModel({ ontology: seed.ontology, mapping: seed.mapping, semanticModel });
+    expect(problems.filter((p) => p.severity === 'error')).toEqual([]);
+
+    const statuses = seed.mapping.concept_mappings.map((cm) => [
+      cm.concept,
+      deriveStatus(concept(seed.ontology.concepts, cm.concept), cm, semanticModel, seed.ontology.concepts).status,
+    ]);
+    expect(statuses).toEqual(
+      ['Product', 'Address', 'Salesperson', 'Salesorderdetail', 'Salesterritoryhistory'].map((n) => [n, 'mapped']),
+    );
+  });
+
+  it('identifies by every column of a composite unique key, with no OneToOne', () => {
+    const semanticModel = oneDataset(['x', 'y', 'z'], { unique_keys: [['X', 'y']] });
+    const seed = seedModel(semanticModel);
+
+    const thing = concept(seed.ontology.concepts, 'Thing');
+    expect(thing.identify_by).toEqual(['x', 'y']);
+    expect(oneToOne(thing)).toEqual([]);
+    expect(mappingOf(seed, 'Thing')!.object_mappings![0].referent_mappings!.map((r) => r.relationship)).toEqual(['x', 'y']);
+    expect(isValid(validateBusinessModel({ ontology: seed.ontology, mapping: seed.mapping, semanticModel }))).toBe(true);
+  });
+
+  it('a primary key wins over unique keys and relationship targets', () => {
+    const seed = seedModel(
+      oneDataset(['x', 'y', 'z'], { primary_key: ['z'], unique_keys: [['x']] }, [relationship('refs', 'things', ['a'], ['y'])]),
+    );
+
+    expect(concept(seed.ontology.concepts, 'Thing').identify_by).toEqual(['z']);
+    expect(keySources(seed).things).toBe('primary_key');
+  });
+
+  it('add_missing reports a row-mapped dataset as already mapped', () => {
+    const semanticModel = keylessModel();
+    const full = seedModel(semanticModel);
+
+    const again = seedBusinessModel({
+      semanticModel,
+      ontologyName: 'AW',
+      existing: { concepts: full.ontology.concepts, mappings: full.mapping.concept_mappings },
+    });
+
+    expect(again.datasets.find((d) => d.dataset === 'salesorderdetail')).toEqual({
+      dataset: 'salesorderdetail',
+      mapped: true,
+      skipped: 'already_mapped',
+    });
+    expect(again.datasets.filter((d) => !d.skipped).map((d) => d.dataset)).toEqual(['empty_table']);
+  });
+});
+
+describe('planMappingRepair (#508)', () => {
+  type Stored = { document: ConceptDocument; mapping: ConceptMapping | null };
+
+  /** The layer as the old seed left a keyless model: concepts and links, no identify_by, no mapping. */
+  const unmappedLayer = (): Stored[] =>
+    seedModel(keylessModel()).ontology.concepts.map((c) => {
+      const { identify_by: _key, ...document } = JSON.parse(JSON.stringify(c)) as ConceptDocument;
+      for (const r of document.relationships ?? []) r.multiplicity = 'ManyToOne';
+      return { document, mapping: null };
+    });
+  const plan = (concepts: Stored[], semanticModel: unknown = keylessModel()) =>
+    planMappingRepair({ semanticModel, ontologyName: 'AW', concepts });
+  const stored = (layer: Stored[], name: string) => layer.find((c) => c.document.name === name)!;
+  const without = (layer: Stored[], name: string, rel: string) => {
+    const doc = stored(layer, name).document;
+    doc.relationships = doc.relationships!.filter((r) => r.name !== rel);
+  };
+  const SALES = ['Product', 'Address', 'Salesperson', 'Salesorderdetail', 'Salesterritoryhistory'];
+
+  it('plans the seeded mapping and identify_by for every unmapped entity concept', () => {
+    const result = plan(unmappedLayer());
+    const seed = seedModel(keylessModel());
+
+    expect(result.repairs.map((r) => [r.concept, r.dataset, r.keySource, r.identifyBy])).toEqual([
+      ['Product', 'product', 'unique_key', ['productid']],
+      ['Address', 'address', 'unique_key', ['rowguid']],
+      ['Salesperson', 'salesperson', 'relationship', ['businessentityid']],
+      ['Salesorderdetail', 'salesorderdetail', 'row', undefined],
+      ['Salesterritoryhistory', 'salesterritoryhistory', 'row', undefined],
+    ]);
+    expect(result.repairs.map((r) => r.mapping)).toEqual(seed.mapping.concept_mappings);
+    // The concept of the dataset without fields has no seeded mapping.
+    expect(result.skipped).toEqual([{ concept: 'EmptyTable', reason: 'no_matching_dataset' }]);
+  });
+
+  it('is deterministic and does not change the stored concepts', () => {
+    const layer = unmappedLayer();
+    const before = JSON.stringify(layer);
+
+    expect(JSON.stringify(plan(layer))).toBe(JSON.stringify(plan(layer)));
+    expect(JSON.stringify(layer)).toBe(before);
+  });
+
+  it('leaves a concept that has a mapping out of both lists', () => {
+    const layer = unmappedLayer();
+    stored(layer, 'Product').mapping = { concept: 'Product', object_mappings: [{ expression: 'product.NAME' }] };
+
+    const result = plan(layer);
+
+    expect(result.repairs.map((r) => r.concept)).toEqual(SALES.filter((n) => n !== 'Product'));
+    expect(result.skipped.map((s) => s.concept)).not.toContain('Product');
+  });
+
+  it('skips a concept the seed has no counterpart for with no_matching_dataset', () => {
+    const layer = unmappedLayer();
+    layer.push({ document: { name: 'Campaign', type: 'EntityType' }, mapping: null });
+
+    const result = plan(layer);
+
+    expect(result.skipped).toContainEqual({ concept: 'Campaign', reason: 'no_matching_dataset' });
+    expect(result.repairs.map((r) => r.concept)).not.toContain('Campaign');
+  });
+
+  it.each([
+    ['an attribute the mapping names', 'Product', 'NAME', ['Product']],
+    ['a link the mapping names', 'Salesorderdetail', 'salesorderdetail_to_product', ['Salesorderdetail']],
+    ['the target attribute a link refers to', 'Product', 'productid', ['Product', 'Salesorderdetail']],
+  ])('skips with relationships_changed when the stored layer lost %s', (_what, owner, rel, skipped) => {
+    const layer = unmappedLayer();
+    without(layer, owner, rel);
+
+    const result = plan(layer);
+
+    expect(result.skipped.filter((s) => s.reason === 'relationships_changed').map((s) => s.concept)).toEqual(skipped);
+    expect(result.repairs.map((r) => r.concept)).toEqual(SALES.filter((n) => !skipped.includes(n)));
+  });
+
+  it('maps a link and an attribute to the concept the stored relationship leads to (renamed value type)', () => {
+    const layer = unmappedLayer();
+    stored(layer, 'ProductName').document.name = 'Title';
+    stored(layer, 'Product').document.relationships!.find((r) => r.name === 'NAME')!.roles = [{ concept: 'Title' }];
+
+    const product = plan(layer).repairs.find((r) => r.concept === 'Product')!;
+
+    expect(product.mapping.link_mappings![0].children!.find((c) => c.relationship === 'NAME')!.object_mapping.concept).toBe('Title');
+  });
+
+  it('plans identify_by only for a concept that has none', () => {
+    const layer = unmappedLayer();
+    stored(layer, 'Product').document.identify_by = ['NAME'];
+
+    const result = plan(layer);
+
+    expect(result.repairs.find((r) => r.concept === 'Product')).not.toHaveProperty('identifyBy');
+    expect(result.repairs.find((r) => r.concept === 'Address')!.identifyBy).toEqual(['rowguid']);
+  });
+
+  it('ignores value types and calculated concepts', () => {
+    const layer = unmappedLayer();
+    stored(layer, 'Address').document.derived_by = ['Address is a Product'];
+    layer.push({ document: { name: 'Money', type: 'ValueType', extends: ['Decimal'] }, mapping: null });
+
+    const result = plan(layer);
+    const names = [...result.repairs.map((r) => r.concept), ...result.skipped.map((s) => s.concept)];
+
+    expect(names).not.toContain('Address');
+    expect(names).not.toContain('Money');
+    expect(names).not.toContain('ProductName');
+    expect(names).toHaveLength(5);
   });
 });
