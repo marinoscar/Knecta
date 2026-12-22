@@ -1103,21 +1103,15 @@ The semantic model generation uses **LangGraph.js** for agent orchestration with
 
 ### Agent Pattern: Table-by-Table Pipeline with Parallel Processing
 
-The agent follows a linear pipeline with programmatic discovery and focused LLM generation, with parallel table processing for performance:
+The agent is a LangGraph state graph (`agent/graph.ts`, see "Agent Graph Flow" above). Code gathers evidence and decides structure; the model describes, selects and reviews:
 
-1. **Discover**: Programmatic database introspection (no LLM) — **parallel execution**
-2. **Generate**: One focused LLM call per table for dataset metadata — **parallel execution**
-3. **Relate**: One LLM call for relationships across all tables — explicit FKs + naming pattern inference
-4. **Assemble**: Pure programmatic JSON construction
-5. **Validate**: Structural checks + optional LLM quality review
-6. **Persist**: Save to database
+1. **Profile and describe**: `profile_tables` (no LLM), then `describe_datasets` (one call per batch of columns per table)
+2. **Relate**: `discover_relationships` builds numbered candidates (no LLM), `generate_relationships` picks among them, `prove_relationships` checks each in SQL (no LLM)
+3. **Metrics**: `propose_metrics` (one call, or one per connected group when large), then `check_metrics` (rules and a dry run)
+4. **Assemble and verify**: `assemble_model` (code), then `verify_model` (deterministic checks and a reviewer call)
+5. **Finish**: at most one `repair_model` pass, then `persist_model`, or `fail_run` on a fatal issue
 
-**Key Benefits:**
-- ~80% token reduction vs ReAct pattern
-- Better quality (focused prompts per table)
-- Real-time progress tracking (per-table status)
-- Partial recovery (failed tables don't block others)
-- **5-10x speedup** with parallel table processing (configurable concurrency)
+A table that fails to profile or describe does not stop the others. Table work runs in parallel (`SEMANTIC_MODEL_CONCURRENCY`, below).
 
 ### Parallel Table Processing
 
