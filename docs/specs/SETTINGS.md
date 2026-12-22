@@ -490,13 +490,25 @@ The evidence receipt itself (`metadata.evidence`) is always built for a data ans
 
 No model call and no prompt change, so answers are the same either way and no benchmark is needed. Fields that `valueIndex.denyPatterns` matches are never used as a suggestion's dimension or `detail` filter. PATCH merges the block: `{ "dataAgent": { "suggestions": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#suggested-questions-da422-356).
 
-### Diagnostics downloads (`dataAgent.diagnostics`, DIAG.3)
+### Diagnostics downloads and trace retention (`dataAgent.diagnostics`, DIAG.3, DIAG.5)
 
 | Key | Default | Issue | When on | When off |
 |-----|---------|-------|---------|----------|
 | `diagnostics.enabled` | `true` | DIAG.3, #517 | The owner of a chat can download the diagnostics of one answer or of the whole chat, and `GET /api/data-agent/features` reports `diagnostics: { enabled: true }`. | Both download routes answer 404 and `features` reports `false`. |
 
 The switch covers downloads only. `metadata.diagnostics` is recorded on each run whether it is on or off. PATCH merges the block: `{ "dataAgent": { "diagnostics": { "enabled": false } } }`. Behaviour: [DATA_AGENT.md](DATA_AGENT.md#17-diagnostics).
+
+| Key | Default | Range | Issue | Meaning |
+|-----|---------|-------|-------|---------|
+| `diagnostics.retentionDays` | `90` | `0`, or 7-3650 (whole days) | DIAG.5, #519 | A daily job deletes the LLM traces of Data Agent answers that are older than this. `0` keeps everything. Another value is refused (400). |
+
+- **Deleted:** `llm_traces` rows with a `message_id` (web chat, MCP and benchmark trial answers), and `metadata.activity` of the same messages.
+- **Kept:** the messages, the rest of their metadata (context, signals, checks, SQL), feedback, benchmark trial rows and scorecards. Traces of semantic model runs and suggestions are never deleted.
+- Retention runs whether `diagnostics.enabled` is on or off. That switch covers downloads only.
+- A change applies from the next run. Raising the value does not bring deleted traces back.
+- PATCH merges the block: `{ "dataAgent": { "diagnostics": { "retentionDays": 180 } } }`. A stored block without the key uses 90. Details: [DATA_AGENT.md](DATA_AGENT.md#retention).
+
+**Operator note.** Retention is on by default: after an upgrade, the first run deletes message traces older than 90 days. To keep them, set `retentionDays` to `0` before that run. The migration `20261222100000_add_llm_traces_created_at_index` creates its index with a plain `CREATE INDEX`. This blocks writes to `llm_traces` while the index builds, which can take a while on a large table. Plan the upgrade for a quiet time.
 
 ### Deep research (`dataAgent.research`, epic #333)
 
